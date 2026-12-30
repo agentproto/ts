@@ -41,6 +41,8 @@ export interface FakeOAuthServer {
   refuseRefreshAs(code: string): void
   /** Toggle whether /authorize denies the request. */
   setDeny(deny: boolean): void
+  /** Make `/mcp` answer this response instead of serving MCP (undefined clears it). */
+  setMcpResponse(response: { status: number; body?: string; headers?: Record<string, string> } | undefined): void
   close(): Promise<void>
 }
 
@@ -64,6 +66,7 @@ export async function startFakeOAuthServer(
   let refreshRefusal: string | undefined
   const tokenPath = opts.tokenPath ?? "/token"
   let deny = opts.deny === true
+  let mcpResponse: { status: number; body?: string; headers?: Record<string, string> } | undefined
   const state: FakeOAuthServer = {
     url: "",
     origin: "",
@@ -87,6 +90,9 @@ export async function startFakeOAuthServer(
     },
     setDeny(value: boolean) {
       deny = value
+    },
+    setMcpResponse(response) {
+      mcpResponse = response
     },
     close: async () => {},
   }
@@ -164,6 +170,10 @@ export async function startFakeOAuthServer(
     }
     if (u.pathname === "/mcp") {
       state.counts.mcp++
+      if (mcpResponse) {
+        res.writeHead(mcpResponse.status, mcpResponse.headers ?? {}).end(mcpResponse.body ?? "")
+        return
+      }
       const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1]
       if (!bearer || !valid.has(bearer)) {
         res

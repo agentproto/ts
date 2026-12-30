@@ -58,8 +58,16 @@ import {
 } from "./imports.js"
 import { discoverMcps, type DiscoveredMcp } from "./discovery.js"
 import { mcpOAuthRef } from "./oauth.js"
-import { authRequiredHint, looksLikeAuthFailure, type AuthRequiredHint } from "./auth-required.js"
+import {
+  authRequiredHint,
+  describeMcpFailure,
+  looksLikeAuthFailure,
+  type AuthRequiredHint,
+  type McpFailure,
+  type McpFailureVerdict,
+} from "./auth-required.js"
 import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
+export { describeMcpError } from "./auth-required.js"
 
 interface ProxyClient {
   entry: ImportedMcpEntry
@@ -82,6 +90,8 @@ interface ProxyClient {
   /** Last connection error message, kept so listAliases can surface
    *  diagnostics to the operator without re-throwing on every list. */
   lastError: string | null
+  /** How `lastError` is classified, so status/authRequired never re-reads its text. */
+  lastErrorKind?: McpFailureVerdict
   /** mtime signature of the live source file(s) (`resolve: "live"` only);
    *  a change forces a reconnect so rotated/edited source config applies. */
   liveSig?: string
@@ -441,6 +451,7 @@ export class McpProxyRegistry {
           handle.readOnlyTools = undefined
           handle.toolsFetchedAt = 0
           handle.lastError = "connection closed"
+          handle.lastErrorKind = "other"
         }
       }
       // Before the first `tools/list`: a server may emit an event while the
@@ -470,6 +481,7 @@ export class McpProxyRegistry {
       handle.readOnlyTools = readOnlyNames(t.tools)
       handle.toolsFetchedAt = this.now()
       handle.lastError = null
+      handle.lastErrorKind = undefined
       // A server that advertises `tools.listChanged` (or sends it anyway)
       // invalidates our cache; the next read re-lists. Registered after the
       // first list so a racing notification cannot be overwritten by it.
@@ -484,7 +496,9 @@ export class McpProxyRegistry {
       handle.tools = null
       handle.readOnlyTools = undefined
       handle.toolsFetchedAt = 0
-      handle.lastError = err instanceof Error ? err.message : String(err)
+      const failure = describeMcpFailure(err)
+      handle.lastError = failure.message
+      handle.lastErrorKind = failure.verdict
     }
   }
 
@@ -493,25 +507,40 @@ export class McpProxyRegistry {
   private forgetClient(
     handle: ProxyClient,
     client: Client | null,
-    error?: string
+    error?: string,
+    errorKind?: McpFailureVerdict
   ): void {
     if (client === null || handle.client !== client) return
     handle.client = null
     handle.tools = null
     handle.readOnlyTools = undefined
     handle.toolsFetchedAt = 0
-    if (error !== undefined) handle.lastError = error
+    if (error !== undefined) {
+      handle.lastError = error
+      handle.lastErrorKind = errorKind ?? "other"
+    }
   }
 
   /** Close and drop `client` if it is still the handle's live connection. */
   private async dropClient(
     handle: ProxyClient,
     client: Client,
-    error: string
+    error: string,
+    errorKind: McpFailureVerdict = "other"
   ): Promise<void> {
     const isCurrent = handle.client === client
-    if (isCurrent) this.forgetClient(handle, client, error)
+    if (isCurrent) this.forgetClient(handle, client, error, errorKind)
     await safeClose(client)
+  }
+
+  /** Reconnect after a dead link or an authentication failure. A known 403 is
+   *  a refusal of the action on a live connection: keep it and do not touch
+   *  credentials. Without a structured status, keep the message-shape rules. */
+  private shouldDropFailure(err: unknown, failure: McpFailure): boolean {
+    if (isMcpOAuthUnavailableError(err) || isMcpOAuthTokensRefusedError(err)) return true
+    if (failure.status !== undefined) return failure.verdict === "auth_required"
+    if (failure.verdict === "auth_required") return true
+    return DEAD_CONNECTION_RE.test(failure.message)
   }
 
   /** Re-list one connection's tools, coalescing concurrent callers. A failed
@@ -531,10 +560,16 @@ export class McpProxyRegistry {
         handle.toolsFetchedAt = this.now()
         handle.lastError = null
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        if (handle.client === client) handle.lastError = msg
-        if (isMcpOAuthUnavailableError(err) || DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
-          await this.dropClient(handle, client, msg)
+        const failure = describeMcpFailure(err)
+        const msg = failure.message
+        // A 403 refuses this list/action, not the connection: keep both and
+        // leave no error state on a healthy handle.
+        if (failure.verdict !== "refused" && handle.client === client) {
+          handle.lastError = msg
+          handle.lastErrorKind = failure.verdict
+        }
+        if (this.shouldDropFailure(err, failure)) {
+          await this.dropClient(handle, client, msg, failure.verdict)
         }
       }
     })().finally(() => {
@@ -626,7 +661,10 @@ export class McpProxyRegistry {
           : "pending",
       toolCount: c.tools?.filter(t => importAllows(c.entry, t.name)).length ?? 0,
       ...(c.lastError ? { lastError: c.lastError } : {}),
-      ...((!c.client && c.lastError && isRemote(c.entry) && looksLikeAuthFailure(c.lastError)) ||
+      ...((!c.client && c.lastError && isRemote(c.entry) &&
+        (c.lastErrorKind !== undefined
+          ? c.lastErrorKind === "auth_required"
+          : looksLikeAuthFailure(c.lastError))) ||
       neverConnected.get(c.entry.id)
         ? { authRequired: authRequiredHint(c.entry.alias) }
         : {}),
@@ -853,15 +891,17 @@ export class McpProxyRegistry {
     } catch (err) {
       // Mark the client as dirty — the connection may have died
       // mid-call (process crash, http server restart). The next call
-      // re-opens via connectIfNeeded.
-      const msg = err instanceof Error ? err.message : String(err)
-      if (isUnknownToolError(msg)) {
+      // re-opens via connectIfNeeded. A known 403 is an action refusal on a
+      // live connection: keep it, and never classify by its body text.
+      const failure = describeMcpFailure(err)
+      const msg = failure.message
+      if (failure.verdict !== "refused" && failure.status === undefined && isUnknownToolError(msg)) {
         handle.tools = null
         handle.readOnlyTools = undefined
         handle.toolsFetchedAt = 0
         await this.refreshTools(handle)
-      } else if (isMcpOAuthUnavailableError(err) || DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
-        await this.dropClient(handle, client, msg)
+      } else if (this.shouldDropFailure(err, failure)) {
+        await this.dropClient(handle, client, msg, failure.verdict)
       }
       return { ok: false, error: msg, ...(isTransportFailure(err) ? {} : { answered: true as const }) }
     }
@@ -882,9 +922,10 @@ export class McpProxyRegistry {
     try {
       return { ok: true, result: await client.readResource({ uri }) }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (isMcpOAuthUnavailableError(err) || DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
-        await this.dropClient(handle, client, msg)
+      const failure = describeMcpFailure(err)
+      const msg = failure.message
+      if (this.shouldDropFailure(err, failure)) {
+        await this.dropClient(handle, client, msg, failure.verdict)
       }
       return { ok: false, error: msg }
     }

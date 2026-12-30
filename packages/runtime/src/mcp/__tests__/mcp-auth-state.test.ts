@@ -107,6 +107,36 @@ describe("MCP OAuth auth-state truthfulness", () => {
     expect(server.counts.authorize).toBe(authorizeBefore)
   })
 
+  it("a 403 on /mcp keeps the connection and tokens, without authRequired", async () => {
+    await login()
+    const reg = new McpProxyRegistry()
+    expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
+    const ref = "agentproto/mcp-import/manual:test:shop#oauth:state"
+    const storedBefore = await io.read(ref)
+    const tokensBefore = server.counts.token
+    const authorizeBefore = server.counts.authorize
+
+    for (const body of [undefined, "forbidden", "Unauthorized: body text"]) {
+      server.setMcpResponse({ status: 403, ...(body !== undefined ? { body } : {}) })
+      const failed = await reg.callTool("shop", "search_catalog", {})
+      expect(failed.ok).toBe(false)
+      if (!failed.ok) {
+        expect(failed.error).toContain("HTTP 403")
+        expect(failed.error).toMatch(/access denied|refused/i)
+      }
+      const status = (await reg.listAliases()).find(a => a.alias === "shop")!
+      expect(status.status).toBe("connected")
+      expect(status.authRequired).toBeUndefined()
+      expect(status.lastError).toBeUndefined()
+      expect(await io.read(ref)).toBe(storedBefore)
+      expect(server.counts.token).toBe(tokensBefore)
+      expect(server.counts.authorize).toBe(authorizeBefore)
+    }
+
+    server.setMcpResponse(undefined)
+    expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
+  })
+
   it("a 503 from the token endpoint keeps tokens and recovers without a new sign-in", async () => {
     await login()
     const reg = new McpProxyRegistry()

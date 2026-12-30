@@ -129,6 +129,12 @@ beforeAll(async () => {
       res.end("unauthorized")
       return
     }
+    if (req.url?.startsWith("/forbidden")) {
+      const body = req.url.startsWith("/forbidden-body") ? "forbidden" : undefined
+      res.writeHead(403, body ? { "content-type": "text/plain" } : {})
+      res.end(body)
+      return
+    }
     const server = buildFixtureServer()
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
     res.on("close", () => {
@@ -288,6 +294,21 @@ describe("McpAppsHostService status mapping", () => {
     const bad = await host.uiIndex("s1", "weird")
     expect(bad.status).toBe("unreachable")
     expect(bad.error).toMatch(/unsupported transport type "unknown"/)
+  })
+
+  it("refused: a 403 is reachable and action-refused, not auth_required or unreachable", async () => {
+    for (const path of ["/forbidden", "/forbidden-body"]) {
+      const { host } = makeHost({
+        resolve: async alias => ({ alias, source: "imported", origin: "x", config: fixtureConfig(path) }),
+      })
+      const index = await host.uiIndex("s1", "limited")
+      expect(index.status).toBe("refused")
+      expect(index.status).not.toBe("auth_required")
+      expect(index.status).not.toBe("unreachable")
+      expect(index.error).toContain("HTTP 403")
+      expect(index.error).toMatch(/access denied|refused/i)
+      expect(index.authRequired).toBeUndefined()
+    }
   })
 
   it("classifyMcpError maps 401-shaped errors to auth_required", () => {

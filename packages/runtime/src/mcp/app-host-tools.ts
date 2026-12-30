@@ -70,7 +70,8 @@ export function registerMcpAppHostTools(
       "resolved in the session's scope (session config → project → user → " +
       "imports). Returns `{ server, status, tools, appOnlyTools, " +
       "allToolNames, notAppVisibleTools, error?, source?, refused? }`; status is " +
-      "ok | unresolved | unreachable | auth_required. Cached; failures are " +
+      "ok | unresolved | unreachable | auth_required | refused (the server " +
+      "answered 403 to this action; it is reachable, not disconnected). Cached; failures are " +
       "retried at most once a minute. `refused: true` when the calling session " +
       "may not use the named session.",
     {

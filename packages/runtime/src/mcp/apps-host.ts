@@ -18,14 +18,11 @@
  * transcript full of calls to a dead server costs one attempt a minute.
  */
 
-import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js"
-import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { SseError } from "@modelcontextprotocol/sdk/client/sse.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import type { McpClientPool, PooledMcpClient } from "./client-pool.js"
 import { asAppCall } from "../operator-proof/app-call.js"
 import type { McpServerConfigSource, ResolvedMcpServer } from "./app-resolve.js"
-import { authRequiredHint, type AuthRequiredHint } from "./auth-required.js"
+import { authRequiredHint, describeMcpFailure, type AuthRequiredHint } from "./auth-required.js"
 import { callerSessionIdFromMcpPath, targetsDaemonGateway, targetsDaemonImportedPassthrough } from "../spawn/session-spawn/mcp-mounts.js"
 import { phoneResolveRefusal, type McpProxyRegistry, type ProxyCallContext } from "./proxy.js"
 
@@ -34,6 +31,7 @@ export type McpAppServerStatus =
   | "unresolved"
   | "unreachable"
   | "auth_required"
+  | "refused"
 
 export interface McpAppUiIndex {
   server: string
@@ -264,7 +262,7 @@ export class McpAppsHostService {
     try {
       result = await asAppCall(() => client.callTool(tool, input.args ?? {}, headers))
     } catch (err) {
-      result = errorResult(`mcp_app_tool_call "${server}".${tool}: ${errorMessage(err)}`)
+      result = errorResult(`mcp_app_tool_call "${server}".${tool}: ${describeMcpFailure(err).message}`)
     }
     this.deps.recordToolCall?.(sessionId, {
       server,
@@ -412,16 +410,13 @@ function daemonMountOf(
 
 /** Map a connect / list / read failure onto the contract's statuses. */
 export function classifyMcpError(err: unknown): {
-  status: "unreachable" | "auth_required"
+  status: "unreachable" | "auth_required" | "refused"
   error: string
 } {
-  const error = errorMessage(err)
-  if (err instanceof UnauthorizedError) return { status: "auth_required", error }
-  if ((err instanceof StreamableHTTPError || err instanceof SseError) && err.code === 401) {
-    return { status: "auth_required", error }
-  }
-  if (/\b401\b|unauthori[sz]ed/i.test(error)) return { status: "auth_required", error }
-  return { status: "unreachable", error }
+  const failure = describeMcpFailure(err)
+  if (failure.verdict === "auth_required") return { status: "auth_required", error: failure.message }
+  if (failure.verdict === "refused") return { status: "refused", error: failure.message }
+  return { status: "unreachable", error: failure.message }
 }
 
 function uiMetaOf(meta: unknown): Pick<McpAppUi, "csp" | "permissions" | "prefersBorder" | "domain"> {

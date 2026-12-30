@@ -36,6 +36,7 @@ import { EXTENSION_ID } from "@modelcontextprotocol/ext-apps/server"
 import type { DiscoveredMcp } from "./discovery.js"
 import type { ImportedMcpEntry } from "./imports.js"
 import { createDaemonOAuthProvider, wrapOAuthFetch, type McpOAuthConfig, type McpOAuthSecretIO } from "./oauth.js"
+import { describeMcpFailure } from "./auth-required.js"
 import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 import { createContentKeyedSchemaValidator } from "./schema-validator-cache.js"
 import { DAEMON_PID_ENV } from "../operator-proof/client.js"
@@ -628,9 +629,12 @@ export class PooledMcpClient {
       if (resultIsUnknownTool(normalised)) this.invalidateTools()
       return normalised
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (isUnknownToolError(msg)) this.invalidateTools()
-      else await this.dropIfDead(err, client)
+      const failure = describeMcpFailure(err)
+      if (failure.status === undefined && failure.verdict !== "auth_required" && isUnknownToolError(failure.message)) {
+        this.invalidateTools()
+      } else {
+        await this.dropIfDead(err, client)
+      }
       throw err
     }
   }
@@ -663,8 +667,15 @@ export class PooledMcpClient {
   }
 
   private async dropIfDead(err: unknown, client: Client): Promise<void> {
-    const msg = err instanceof Error ? err.message : String(err)
-    if (DEAD_CONNECTION_RE.test(msg) && this.client === client) await this.reset()
+    const failure = describeMcpFailure(err)
+    // Decide from the structured HTTP status first. A known 403 is a refused
+    // action on a live connection, not a dead one; an untyped error keeps the
+    // historical message-shape reconnection (including `forbidden`/`HTTP 403`).
+    const dead =
+      failure.status !== undefined
+        ? failure.verdict === "auth_required"
+        : failure.verdict === "auth_required" || DEAD_CONNECTION_RE.test(failure.message)
+    if (dead && this.client === client) await this.reset()
   }
 }
 

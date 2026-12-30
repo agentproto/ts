@@ -10797,7 +10797,7 @@
   },
   {
     "name": "mcp_app_ui_index",
-    "description": "MCP Apps host: which tools of one MCP server (as a session's harness names it, e.g. `acme` in `mcp__acme__…`) declare a UI (`_meta.ui.resourceUri`), plus every app-only tool. The server is resolved in the session's scope (session config → project → user → imports). Returns `{ server, status, tools, appOnlyTools, allToolNames, notAppVisibleTools, error?, source?, refused? }`; status is ok | unresolved | unreachable | auth_required. Cached; failures are retried at most once a minute. `refused: true` when the calling session may not use the named session.",
+    "description": "MCP Apps host: which tools of one MCP server (as a session's harness names it, e.g. `acme` in `mcp__acme__…`) declare a UI (`_meta.ui.resourceUri`), plus every app-only tool. The server is resolved in the session's scope (session config → project → user → imports). Returns `{ server, status, tools, appOnlyTools, allToolNames, notAppVisibleTools, error?, source?, refused? }`; status is ok | unresolved | unreachable | auth_required | refused (the server answered 403 to this action; it is reachable, not disconnected). Cached; failures are retried at most once a minute. `refused: true` when the calling session may not use the named session.",
     "inputSchema": {
       "type": "object",
       "properties": {
