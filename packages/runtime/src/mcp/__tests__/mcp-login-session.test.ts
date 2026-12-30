@@ -146,7 +146,7 @@ describe("McpLoginSessions", () => {
     expect(done.message).toMatch(/state/)
     expect(done.message).not.toContain(shop.codes[0]!)
     expect(marked).toEqual([])
-    expect(JSON.parse(io.data.get(mcpOAuthRef("manual:test:shop"))!).tokens).toBeUndefined()
+    expect(JSON.parse(io.data.get(mcpOAuthRef("manual:test:shop")) ?? "{}").tokens).toBeUndefined()
     expect(shop.issued).toEqual([])
   })
 
