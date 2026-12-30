@@ -55,6 +55,35 @@ describe("the protected files", () => {
     expect(refused(join(home, path))).toBe(false)
   })
 
+  it("refuses every file the writer of the registry leaves, what repair put aside included", () => {
+    mkdirSync(join(home, "access.broken-abc123"))
+    for (const path of [
+      "access/registry.copy.json",
+      "access/registry.json.lock",
+      "access/registry.broken-2026-01-01T00-00-00.000Z-abc123.json",
+      "access/registry.copy-replaced-2026-01-01T00-00-00.000Z-abc123.json",
+      "access.broken-abc123",
+      "access.broken-abc123/registry.json",
+    ]) {
+      expect(refused(join(home, path))).toBe(true)
+    }
+  })
+
+  it("does not take what a link moved aside points to for protected", () => {
+    symlinkSync(join(root, "work"), join(home, "access.broken-abc123"))
+    expect(refused(join(root, "work", "note"))).toBe(false)
+  })
+
+  it("refuses to remove or move a folder that holds a link on the way to them", () => {
+    const holder = join(root, "work", "holder")
+    mkdirSync(holder)
+    symlinkSync(home, join(holder, "state-link"))
+    process.env.AGENTPROTO_HOME = join(holder, "state-link")
+    for (const path of [holder, join(holder, "state-link"), join(root, "work")]) expect(refused(path, true)).toBe(true)
+    expect(refused(join(holder, "note"), true)).toBe(false)
+    expect(refused(holder)).toBe(false)
+  })
+
   it("refuses them before they exist", () => {
     rmSync(join(home, "access"), { recursive: true })
     rmSync(join(home, "config.json"))

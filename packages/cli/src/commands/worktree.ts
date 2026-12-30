@@ -45,6 +45,7 @@ import { resolve, dirname, basename, join } from "node:path"
 import { existsSync, readdirSync } from "node:fs"
 import { realpath } from "node:fs/promises"
 import { installedAppDirsStrict } from "../app-serve.js"
+import { protectedPathSpellings } from "@agentproto/runtime/access"
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
 import { execFile, spawnSync } from "node:child_process"
 import { runTool } from "@agentproto/driver"
@@ -840,7 +841,9 @@ function fromGcPlanEntryView(view: WorktreeGcPlanEntryView): GcPlanEntry {
  * Throws when `apps.json` cannot be trusted, so every caller removes nothing.
  */
 async function installedAppDirs(): Promise<string[]> {
-  return Promise.all(installedAppDirsStrict().map(dir => realpath(dir).catch(() => dir)))
+  const apps = await Promise.all(installedAppDirsStrict().map(dir => realpath(dir).catch(() => dir)))
+  // With the apps, on every run: a worktree that holds the access records or the configuration.
+  return [...apps, ...protectedPathSpellings()]
 }
 
 /**

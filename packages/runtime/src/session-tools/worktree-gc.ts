@@ -1,4 +1,5 @@
 import { addReviewWorktree, ownerRepoOfReviewWorktree, removeReviewWorktrees } from "../review/worktree.js"
+import { protectedPathSpellings } from "../access/protected-files.js"
 import { z } from "zod"
 import { effectiveCallerSessionId } from "../sessions/owner.js"
 import { readSandboxLedger } from "../sandbox/ledger.js"
@@ -311,7 +312,8 @@ export function registerWorktreeGcTools(ctx: SessionToolsContext): void {
             includeDetached: input.includeDetached === true,
             // The daemon's own live in-memory registry, not a disk re-read —
             // see `livingSessionCwds`'s doc.
-            protectedPaths: livingSessionCwds(registry),
+            // and a worktree that holds the access records or the configuration.
+            protectedPaths: [...livingSessionCwds(registry), ...protectedPathSpellings()],
             ...(input.noisePaths ? { noisePaths: input.noisePaths } : {}),
             ...(input.ignoredArtifacts ? { ignoredArtifacts: input.ignoredArtifacts } : {}),
             ...(typeof input.activeMinutes === "number" ? { activeMinutes: input.activeMinutes } : {}),

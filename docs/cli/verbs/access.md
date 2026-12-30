@@ -152,9 +152,8 @@ none.
   what they gave others; the journal records every act as coming through `machine`.
 - Only bindings on apps are refused for surviving their target; this is not checked for
   folders or other resources.
-- The daemon's file tools (`file_write`, `file_delete`, …) are **not yet closed** to the
-  registry: where the workspace contains the agentproto home, an agent can write these
-  files through them.
+- The daemon's own tools refuse these files (see
+  [the files no daemon tool writes](../../reference/protected-files.md)).
 - Any program with a terminal on this machine, running as the same user, can edit the
   files directly. The guards above bind this command, not the disk.
 

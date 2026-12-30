@@ -15,10 +15,10 @@
  * the same user, writes these files directly.
  */
 
-import { readlinkSync, statSync } from "node:fs"
+import { lstatSync, readdirSync, readlinkSync, statSync } from "node:fs"
 import { copyFile, mkdir } from "node:fs/promises"
 import { dirname, isAbsolute, join, parse, resolve } from "node:path"
-import { agentprotoPath } from "../agentproto-home.js"
+import { agentprotoHome, agentprotoPath } from "../agentproto-home.js"
 
 export class ProtectedPathError extends Error {
   constructor(path: string) {
@@ -29,14 +29,33 @@ export class ProtectedPathError extends Error {
 
 /** Read at each call: the home can differ from one process (or test) to the next. */
 export function protectedPaths(): string[] {
-  return [["access"], ["config.json"], ["config.json.lock"], ["logs", "access-audit.jsonl"]].map(parts => agentprotoPath(...parts))
+  return [...[["access"], ["config.json"], ["config.json.lock"], ["logs", "access-audit.jsonl"]].map(parts => agentprotoPath(...parts)), ...setAside()]
+}
+
+/** The protected paths, each also as the system resolves it: what a comparison by name needs. */
+export function protectedPathSpellings(): string[] {
+  return [...new Set(protectedPaths().flatMap(path => [path, physical(path)]))]
+}
+
+/** What repair moved out of the place of the `access` directory. A link moved there holds nothing of its own. */
+function setAside(): string[] {
+  try {
+    return readdirSync(agentprotoHome(), { withFileTypes: true })
+      .filter(entry => entry.name.startsWith("access.broken-") && !entry.isSymbolicLink())
+      .map(entry => agentprotoPath(entry.name))
+  } catch {
+    return []
+  }
 }
 
 const SEPARATOR = process.platform === "win32" ? /[\\/]/ : /\//
 const MAX_LINKS = 40
 
-/** `path` with every link followed and every `..` applied where it stands, as the system does it. */
-function physical(path: string, links = 0): string {
+/**
+ * `path` with every link followed and every `..` applied where it stands, as the
+ * system does it. `followed` collects where each link followed on the way is.
+ */
+function physical(path: string, followed?: string[], links = 0): string {
   const absolute = isAbsolute(path) ? path : `${process.cwd()}/${path}`
   const { root } = parse(absolute)
   let real = root
@@ -55,21 +74,26 @@ function physical(path: string, links = 0): string {
       continue
     }
     if (links >= MAX_LINKS) throw new ProtectedPathError(path)
-    real = physical(isAbsolute(target) ? target : `${real}/${target}`, links + 1)
+    followed?.push(next)
+    real = physical(isAbsolute(target) ? target : `${real}/${target}`, followed, links + 1)
   }
   return real
 }
 
 const fold = (name: string): string => name.normalize("NFC").toUpperCase().toLowerCase()
 
-/** For each existing file or folder on the way to `path`: its identity on disk, and what is left of the path below it. */
-function anchors(path: string): Map<string, string[]> {
+/**
+ * For each existing file or folder on the way to `path`: its identity on disk,
+ * and what is left of the path below it. `stat` is `lstatSync` to name a link
+ * itself rather than where it leads.
+ */
+function anchors(path: string, stat: typeof statSync | typeof lstatSync = statSync): Map<string, string[]> {
   const found = new Map<string, string[]>()
   const below: string[] = []
   for (let at = path; ; at = dirname(at)) {
     try {
-      const stat = statSync(at, { bigint: true })
-      found.set(`${stat.dev}:${stat.ino}`, [...below])
+      const { dev, ino } = stat(at, { bigint: true })!
+      found.set(`${dev}:${ino}`, [...below])
     } catch {
       // Not there: only its name can be compared.
     }
@@ -89,15 +113,18 @@ function atOrBelow(inner: Map<string, string[]>, outer: Map<string, string[]>): 
 /**
  * Throws `ProtectedPathError` when writing at `path` would touch a protected
  * file. `subtree`: the act removes, moves or fills everything below `path`, so a
- * folder that CONTAINS a protected file is refused too.
+ * folder that CONTAINS a protected file is refused too, as is one that holds a
+ * link the way to such a file goes through.
  */
 export function refuseProtectedPath(path: string, opts: { subtree?: boolean } = {}): void {
   // As given, and with `..` applied on the text first: a caller may act on either.
   for (const spelling of new Set([path, resolve(path)])) {
     const target = anchors(physical(spelling))
     for (const held of protectedPaths()) {
-      const guarded = anchors(physical(held))
-      if (atOrBelow(target, guarded) || (opts.subtree === true && atOrBelow(guarded, target))) throw new ProtectedPathError(path)
+      const links: string[] = []
+      const guarded = anchors(physical(held, links))
+      const holds = opts.subtree === true && [guarded, ...links.map(link => anchors(link, lstatSync))].some(at => atOrBelow(at, target))
+      if (atOrBelow(target, guarded) || holds) throw new ProtectedPathError(path)
     }
   }
 }

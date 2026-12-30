@@ -14,7 +14,7 @@
  * never rides along on a reclaim removal.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest"
-import { mkdtemp, rm, writeFile, mkdir, realpath, readFile, utimes, stat } from "node:fs/promises"
+import { mkdtemp, rm, writeFile, mkdir, realpath, readFile, symlink, utimes, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
 
@@ -31,7 +31,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 })
 
 import { execGit } from "../exec.js"
-import { planGc, applyGc, classifyForGc, reclaimOneWorktree, type GcApplyOutcome } from "../gc.js"
+import { planGc, applyGc, classifyForGc, isProtectedPath, reclaimOneWorktree, type GcApplyOutcome } from "../gc.js"
 import { InMemoryVerdictMemoStore, listGitWorktrees, type IntegrationState } from "../status.js"
 import { UnreachableForgeClient, type ForgeClient, type ForgePullRequestRef } from "../forge.js"
 
@@ -1436,6 +1436,15 @@ describe("reclaimOneWorktree — exit-time auto-reclaim, scoped to one worktree"
 // use to hold a path unconditionally, regardless of what `classify`
 // concludes.
 describe("gc — protectedPaths: live-session-cwd protection", () => {
+  it("matches a worktree listed through a link to the folder that holds the path", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "gc-protected-")))
+    cleanupPaths.push(root)
+    await mkdir(join(root, "real", "state"), { recursive: true })
+    await symlink(join(root, "real"), join(root, "listed"))
+    expect(isProtectedPath(join(root, "listed"), [join(root, "real", "state")])).toBe(true)
+    expect(isProtectedPath(join(root, "listed", "state"), [join(root, "real", "other")])).toBe(false)
+  })
+
   it("without protectedPaths: a merged, clean worktree is plain reclaim (the defect this section fixes)", async () => {
     const repo = await makeRepo()
     cleanupPaths.push(repo)

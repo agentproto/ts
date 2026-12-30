@@ -67,7 +67,7 @@ const EXEMPT: ReadonlyArray<readonly [reason: string, args: string]> = [
   ],
   ["a path inside the sandbox, not on this disk", "sandbox_exec:cwd sandbox_exec:files sandbox_exec:files[].path"],
   [
-    "only worktrees under the daemon's own review root, or ones git itself lists",
+    "only worktrees under the daemon's own review root, or ones git itself lists; worktree_gc keeps one that holds a protected file (worktree-gc-surface.test.ts)",
     "branch_gc_review_worktree:path branch_gc_review_worktree:paths worktree_gc:leftovers worktree_gc:leftovers[].path " +
       "worktree_gc:noisePaths worktree_gc:reviewedPaths",
   ],

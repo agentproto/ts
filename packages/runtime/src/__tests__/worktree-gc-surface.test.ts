@@ -8,6 +8,7 @@
  * plan/apply engine itself, which lives in `@agentproto/worktree`.
  */
 
+import { protectedPathSpellings } from "../access/protected-files.js"
 import { describe, it, expect } from "vitest"
 import { createServer } from "node:http"
 import { existsSync } from "node:fs"
@@ -392,7 +393,7 @@ describe("worktree_gc — MCP tool", () => {
         includeDetached: false,
         // The harness's registry has no live sessions — see the
         // "protectedPaths" describe block below for the non-empty case.
-        protectedPaths: [],
+        protectedPaths: protectedPathSpellings(),
         // The MCP tool always runs as a background job that shows progress.
         onProgress: expect.any(Function),
       })
@@ -415,7 +416,7 @@ describe("worktree_gc — MCP tool", () => {
         apply: true,
         salvageDirty: true,
         includeDetached: false,
-        protectedPaths: [],
+        protectedPaths: protectedPathSpellings(),
         // The MCP tool always runs as a background job that shows progress.
         onProgress: expect.any(Function),
       })
@@ -462,7 +463,7 @@ describe("worktree_gc — MCP tool", () => {
         apply: true,
         salvageDirty: false,
         includeDetached: true,
-        protectedPaths: [],
+        protectedPaths: protectedPathSpellings(),
         // The MCP tool always runs as a background job that shows progress.
         onProgress: expect.any(Function),
       })
@@ -515,7 +516,8 @@ describe("worktree_gc — MCP tool", () => {
       registry.kill(dying.id)
 
       await client.callTool({ name: "worktree_gc", arguments: { repoRoot: "/repo" } })
-      expect(seen()?.protectedPaths).toEqual(["/tmp/wt/live-session-cwd"])
+      // The live cwd, and always what no gc may remove: the access records and the configuration.
+      expect(seen()?.protectedPaths).toEqual(["/tmp/wt/live-session-cwd", ...protectedPathSpellings()])
     } finally {
       await client.close()
     }
