@@ -269,6 +269,10 @@ messaging client (AIP-53, "Owner opening from a messaging client"):
 | `telegramIds`    | string[] | Telegram account ids (digits) that may open. Empty: nobody.                          |
 | `telegramBotIds` | string[] | Ids of the bots whose Mini App proof is accepted (digits, not secret).               |
 | `closedApps`     | string[] | App ids that are never opened this way.                                              |
+| `buttonEpoch`    | number   | Default 0. Raising it withdraws every button value made before.                      |
+
+The session link and imported tools need a key opened from the host's own button
+([owner opening tools](../../reference/owner-opening-tools.md)).
 
 The proof is the Ed25519 `signature` of the Mini App `initData`, checked with
 Telegram's public key and the bot id: no bot token is stored or needed. The

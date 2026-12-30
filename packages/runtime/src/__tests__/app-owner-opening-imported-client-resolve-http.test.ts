@@ -34,6 +34,7 @@ import { parseRulesBlock } from "../approvals/rules/parse.js"
 import { applyAppImportBinding, releaseAppImportBinding } from "../apps/import-binding.js"
 import { addImport, removeImport, loadImportedMcps, saveImportedMcps } from "../mcp/imports.js"
 import { newTestTelegramKeys, proofFields, signProof } from "./helpers/telegram-ed25519-fixture.js"
+import { testButtonValue } from "./helpers/owner-button-fixture.js"
 
 const BOT = "7000000001"
 const OWNER = "42"
@@ -155,7 +156,7 @@ describe("owner opening: imported tools the operator agreed to", () => {
   const post = (base: string, path: string, body: unknown) =>
     fetch(`${base}${path}`, { method: "POST", headers: { ...FORWARDED, origin: base, "content-type": "application/json" }, body: JSON.stringify(body) })
   async function openKey(base: string): Promise<string> {
-    const ex = (await (await post(base, `/apps/${APP}/open/telegram/exchange`, { initData: proof() })).json()) as { code: string }
+    const ex = (await (await post(base, `/apps/${APP}/open/telegram/exchange`, { initData: proof(), button: testButtonValue(APP) })).json()) as { code: string }
     return ((await (await post(base, `/apps/${APP}/open/telegram/key`, { code: ex.code })).json()) as { key: string }).key
   }
   const call = (base: string, key: string, tool: string, args: Record<string, unknown> = {}) =>

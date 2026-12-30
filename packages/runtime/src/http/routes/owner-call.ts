@@ -99,7 +99,8 @@ async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targe
   if (call.crossApp === null || call.crossApp === "") {
     const facts = await ownerAppFacts(origin)
     // The owner's agreement is read afresh at every call; the manifest takes no part in it. Without it the imports file is not even read.
-    const grant = await call.svc.importedOpenGrant(call.appId)
+    // It counts only for a key opened from the host's own button.
+    const grant = (await call.svc.openedFromButton(call.key)) ? await call.svc.importedOpenGrant(call.appId) : undefined
     let imported: OwnerAppFacts["imported"]
     if (grant !== undefined) {
       let aliasBoundTo: string | undefined

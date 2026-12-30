@@ -118,6 +118,7 @@ GET /inbound-journal
 GET /llm-endpoint/status
 GET /mcps/discovered
 GET /mcps/proxy/status
+GET /owner-opening/*
 GET /pair
 GET /pairings
 GET /pairings/pending

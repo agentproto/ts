@@ -5189,7 +5189,7 @@ export async function startHttpServer(
         // GET itself is NOT — it's the P0 tunnel-auth gate's one static-shell
         // exemption (`tunnelBearerAllowed`'s doc), so a phone can load the
         // page before it has anywhere to put the bearer.
-        if (opts.appRegistry && path.startsWith("/apps/") && countPageCall(req, res, path, opts.pageCalls)) {
+        if (path.startsWith("/owner-opening/") && await handleOwnerOpening(opts, req, res, path)) return; if (opts.appRegistry && path.startsWith("/apps/") && countPageCall(req, res, path, opts.pageCalls)) { // first: the operator's button value
           // Optional trailing slash: a basepath-mounted @tanstack/react-router
           // app (session-chat) rewrites the address bar to ".../ui/" on first
           // render regardless of `trailingSlash`, so a reload requests it.

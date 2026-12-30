@@ -26,6 +26,7 @@ import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { OwnerAuditEntry } from "../apps/owner-opening/service.js"
 import type { OwnerOpeningSetting } from "../apps/owner-opening/settings.js"
 import { newTestTelegramKeys, proofFields, signProof } from "./helpers/telegram-ed25519-fixture.js"
+import { testButtonValue } from "./helpers/owner-button-fixture.js"
 
 const BOT = "7000000001"
 const OWNER = "42"
@@ -145,7 +146,7 @@ describe("AIP-53 owner opening: the session link", () => {
   const post = (base: string, path: string, body: unknown, headers: Record<string, string> = {}) =>
     fetch(`${base}${path}`, { method: "POST", headers: { ...FORWARDED, origin: base, "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
   async function openKey(base: string, app: string): Promise<string> {
-    const ex = (await (await post(base, `/apps/${enc(app)}/open/telegram/exchange`, { initData: proof() })).json()) as { code: string }
+    const ex = (await (await post(base, `/apps/${enc(app)}/open/telegram/exchange`, { initData: proof(), button: testButtonValue(app) })).json()) as { code: string }
     return ((await (await post(base, `/apps/${enc(app)}/open/telegram/key`, { code: ex.code })).json()) as { key: string }).key
   }
   const issue = (base: string, app: string, key: string | undefined, body: unknown) =>
@@ -342,7 +343,7 @@ describe("AIP-53 owner opening: the session link", () => {
 
   it("the page bridge trades the key it holds for a session token (openSession) and never hands the key out", async () => {
     await withServer(async base => {
-      const ex = (await (await post(base, `/apps/${enc(SC)}/open/telegram/exchange`, { initData: proof() })).json()) as { code: string }
+      const ex = (await (await post(base, `/apps/${enc(SC)}/open/telegram/exchange`, { initData: proof(), button: testButtonValue(SC) })).json()) as { code: string }
       const html = await (await fetch(`${base}/apps/${enc(SC)}/ui`, { headers: FORWARDED })).text()
       const bridge = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]!).find(t => t.includes("window.McpApp") && t.includes("ownerCode"))
       expect(bridge).toBeDefined()

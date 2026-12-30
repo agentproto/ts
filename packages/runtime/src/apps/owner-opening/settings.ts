@@ -28,13 +28,15 @@ export interface OwnerOpeningOn {
   launcher?: LauncherSetting
   /** `apps.ownerOpening.importedOpen`: by app id. Absent app = every imported tool of that app stays closed. */
   importedOpen?: ReadonlyMap<string, ImportedOpenGrant>
+  /** `apps.ownerOpening.buttonEpoch`, default 0: raising it withdraws every button value made before (`button-value.ts`). */
+  buttonEpoch?: number
 }
 
 export type OwnerOpeningSetting = OwnerOpeningOn | { state: "off" } | { state: "invalid"; reason: string }
 
 const ACCOUNT_ID_RE = /^\d{1,20}$/
 const APP_ID_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
-const KNOWN_KEYS = new Set(["enabled", "telegramIds", "telegramBotIds", "closedApps", "launcher", "importedOpen"])
+const KNOWN_KEYS = new Set(["enabled", "telegramIds", "telegramBotIds", "closedApps", "launcher", "importedOpen", "buttonEpoch"])
 /** Longest list read. A larger one is wrong, not clipped. */
 const MAX_ENTRIES = 256
 
@@ -116,11 +118,13 @@ export function readOwnerOpeningSetting(apps: unknown): OwnerOpeningSetting {
   if (typeof closedApps === "string") return { state: "invalid", reason: closedApps }
   const importedOpen = importedOpenSetting(o.importedOpen)
   if (typeof importedOpen === "string") return { state: "invalid", reason: importedOpen }
+  const buttonEpoch = o.buttonEpoch ?? 0
+  if (typeof buttonEpoch !== "number" || !Number.isSafeInteger(buttonEpoch) || buttonEpoch < 0) return { state: "invalid", reason: "`apps.ownerOpening.buttonEpoch` must be a whole number, 0 or more" }
   // Off by default, and with no account or no bot to check against there is nothing to open for.
   if (o.enabled !== true) return { state: "off" }
   const launcher = launcherSetting(o.launcher)
   if (o.launcher !== undefined && !launcher) return { state: "invalid", reason: "invalid apps.ownerOpening.launcher" }
-  return { state: "on", telegramIds, telegramBotIds, closedApps, ...(importedOpen.size ? { importedOpen } : {}), ...(launcher ? { launcher } : {}) }
+  return { state: "on", telegramIds, telegramBotIds, closedApps, ...(buttonEpoch ? { buttonEpoch } : {}), ...(importedOpen.size ? { importedOpen } : {}), ...(launcher ? { launcher } : {}) }
 }
 
 /** Reads the setting afresh. Anything that fails to read is "invalid". */
