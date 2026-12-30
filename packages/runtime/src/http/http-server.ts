@@ -5858,7 +5858,7 @@ async function handleSessions(
       throw err
     }
     let rows = params.get("includeCold") === "true"
-      ? (await listSessionHistory(registry, listFilters.ids)).filter(row => includeArchived || !row.archived)
+      ? (await listSessionHistory(registry, listFilters.ids, row => matchesFilter(row) && narrow([row]).length > 0)).filter(row => includeArchived || !row.archived)
       : registry.list({ includeArchived })
     rows = narrow(rows.filter(matchesFilter))
     if (narrowed || params.get("includeCold") === "true") rows = sortNewestActivityFirst(rows)

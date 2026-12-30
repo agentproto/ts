@@ -5,7 +5,7 @@ import { canonicalOperatorRef, operatorDigestStale } from "../sessions/operator.
 import { collectSubtree } from "../agent-tools.js"
 import { buildSessionReportFromRegistry } from "../sessions/report-service.js"
 import { processTreeRss } from "../host/process-memory.js"
-import { applySessionListFilters, collapseLineageChains, pickSessionListFilters, toList, sessionListFilterShape, sortNewestActivityFirst } from "../sessions/list-filters.js"
+import { compileSessionListFilters, collapseLineageChains, pickSessionListFilters, toList, sessionListFilterShape, sortNewestActivityFirst } from "../sessions/list-filters.js"
 import { listSessionHistory } from "../sessions/cold-list.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { INDEX_DEFAULT_LIMIT, buildSessionRecap, indexEntryFromDescriptor, matchesSessionQuery, readSessionIndex } from "../sessions/index-store.js"
@@ -101,34 +101,31 @@ export function registerListingTools(ctx: SessionToolsContext): void {
           ? { parentSessionId: registry.findByIdOrName(parentSessionId)?.id ?? parentSessionId }
           : {}),
       }
-      const narrow = (inputRows: readonly SessionDescriptor[]): SessionDescriptor[] => {
-        let narrowed = [...inputRows]
-        if (!input.includeArchived) {
-          narrowed = narrowed.filter(s => !s.archived)
-        }
+      // Compiled once: cold history tests it on every session of the store.
+      const matchesFilters = compileSessionListFilters(filters)
+      const keep = (s: SessionDescriptor): boolean => {
+        if (!input.includeArchived && s.archived) return false
         if (input.kind && input.kind !== "all") {
-          narrowed = narrowed.filter(s => s.kind === input.kind)
-        } else if (!input.includeCommands) {
+          if (s.kind !== input.kind) return false
+        } else if (!input.includeCommands && s.kind === "command") {
           // Default view = live-able sessions only. `kind:"command"` rows are
           // a shell-execution LOG (already reachable via `command_list` / an
           // explicit `kind:"command"` filter), not resumable sessions — left
           // in, hundreds of finished-command rows bury the real agent/PTY
           // sessions this tool exists to surface.
-          narrowed = narrowed.filter(s => s.kind !== "command")
+          return false
         }
         // Inbox-only external rows are not agents; they never appear in this list.
-        if (input.kind !== "external" && !input.includeExternal) {
-          narrowed = narrowed.filter(s => s.kind !== "external")
-        }
+        if (input.kind !== "external" && !input.includeExternal && s.kind === "external") return false
         if (input.status) {
-          narrowed = narrowed.filter(s => s.status === input.status)
-        } else if (input.onlyAlive) {
-          narrowed = narrowed.filter(
-            s => s.status === "running" || s.status === "starting",
-          )
+          if (s.status !== input.status) return false
+        } else if (input.onlyAlive && s.status !== "running" && s.status !== "starting") {
+          return false
         }
-        narrowed = applySessionListFilters(narrowed, filters)
-        const sorted = sortNewestActivityFirst(narrowed)
+        return matchesFilters(s)
+      }
+      const narrow = (inputRows: readonly SessionDescriptor[]): SessionDescriptor[] => {
+        const sorted = sortNewestActivityFirst(inputRows.filter(keep))
         return input.collapseLineage ? collapseLineageChains(sorted) : sorted
       }
       // Always pull the FULL list (archived included) — subtree scoping
@@ -165,7 +162,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
       // membership (its parent chain may not be held by the registry
       // either), so it never sees cold rows.
       if (wantCold && !callerScope) {
-        rows = narrow(await listSessionHistory(registry, filters.ids))
+        rows = narrow(await listSessionHistory(registry, filters.ids, keep))
       }
 
       if (input.kind === "external" || input.includeExternal) {
@@ -287,7 +284,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
       // never sees cold rows (see session_list's docblock).
       const wantCold = input.includeCold === true || rows.length === 0
       if (wantCold && !callerScope) {
-        const history = await listSessionHistory(registry)
+        const history = await listSessionHistory(registry, undefined, matches)
         const live = registry.list({ includeArchived: true })
         rows = live.filter(matches)
         if (input.includeCold === true || rows.length === 0) {

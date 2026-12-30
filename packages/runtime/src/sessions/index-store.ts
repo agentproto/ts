@@ -431,12 +431,15 @@ const INDEX_SCAN_BATCH = 64
 
 /** Daemon scan of the same sidecars and transcript tails, with bounded I/O
  *  and a yield between batches. Keep directory order for equal timestamps. */
-export async function readAllSessionIndexesAsync(
+export async function readAllSessionIndexesAsync<T extends ActivityTimes>(
   baseDir: string,
   include: (entry: SessionIndexEntry) => Promise<boolean>,
+  /** Applied as each entry is read: a full entry carries prompts and output
+   *  text, too much to hold for every session until the scan ends. */
+  project: (entry: SessionIndexEntry) => T,
   /** Asked first, by directory name: `false` skips the directory unread. */
   wanted?: (id: string) => Promise<boolean>,
-): Promise<SessionIndexEntry[]> {
+): Promise<T[]> {
   let entries: Dirent[]
   try {
     entries = await readdir(baseDir, { withFileTypes: true })
@@ -449,7 +452,7 @@ export async function readAllSessionIndexesAsync(
     if (wanted && !await wanted(ent.name)) return undefined
     const index = (await readSessionIndexAsync(ent.name, baseDir))
       ?? await deriveIndexFromTranscriptAsync(ent.name, baseDir)
-    if (index && await include(index)) return index
+    if (index && await include(index)) return project(index)
     return undefined
   })
   return indexes.filter(index => index !== undefined).sort(compareIndexActivity)
@@ -465,7 +468,9 @@ export async function mapSessionIndexBatches<T, R>(items: readonly T[], read: (i
   return out
 }
 
-function compareIndexActivity(a: SessionIndexEntry, b: SessionIndexEntry): number {
+type ActivityTimes = Pick<SessionIndexEntry, "startedAt" | "lastActivityAt">
+
+function compareIndexActivity(a: ActivityTimes, b: ActivityTimes): number {
   return (b.lastActivityAt ?? b.startedAt).localeCompare(a.lastActivityAt ?? a.startedAt)
 }
 

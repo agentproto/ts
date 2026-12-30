@@ -222,9 +222,8 @@ export function coldSessionRows(
   if (pending) return pending
 
   const startedAt = Date.now()
-  const scan = readAllSessionIndexesAsync(dir, async entry => !await isForgottenSessionAsync(entry.id, dir))
-    .then(entries => {
-      const rows = entries.map(sessionDescriptorFromIndexEntry)
+  const scan = readAllSessionIndexesAsync(dir, async entry => !await isForgottenSessionAsync(entry.id, dir), sessionDescriptorFromIndexEntry)
+    .then(rows => {
       if (inFlight.get(dir) === scan) {
         clearCachedRows()
         const expiry = setTimeout(clearCachedRows, COLD_TTL_MS)
@@ -254,9 +253,10 @@ export async function coldSessionRowsSince(sinceMs: number, baseDir?: string): P
   if (recent && recent.baseDir === dir && recent.sinceMs <= sinceMs) return recent.rows
 
   const startedIn = generation
-  const entries = await readAllSessionIndexesAsync(
+  const rows = await readAllSessionIndexesAsync(
     dir,
     async entry => !await isForgottenSessionAsync(entry.id, dir),
+    sessionDescriptorFromIndexEntry,
     async id => {
       try {
         return mayHoldRecordsSince(await stat(sessionEventsPath(id, dir)), sinceMs)
@@ -265,7 +265,6 @@ export async function coldSessionRowsSince(sinceMs: number, baseDir?: string): P
       }
     },
   )
-  const rows = entries.map(sessionDescriptorFromIndexEntry)
   if (generation === startedIn) {
     clearRecentRows()
     const expiry = setTimeout(clearRecentRows, COLD_TTL_MS)
@@ -301,21 +300,30 @@ async function coldSessionRowsById(ids: readonly string[], baseDir: string): Pro
  * With `ids`, only those sessions are returned and only their own files are
  * read: the scan costs tens of seconds on a store of 100k sessions, and a
  * caller naming its sessions needs none of the others.
+ *
+ * With `matches`, only the rows it accepts are returned. Pass it rather than
+ * filtering the result: each disk row returned costs one more sidecar read,
+ * the check that the registry can still open it.
  */
 export async function listSessionHistory(
   registry: Pick<SessionsRegistry, "get" | "hasSessionForHistory" | "list" | "transcriptBaseDir">,
   ids?: StringOrList,
+  matches: (row: SessionDescriptor) => boolean = () => true,
 ): Promise<SessionDescriptor[]> {
   const wanted = new Set(toList(ids))
   if (wanted.size > 0) {
     const held = registry.list({ includeArchived: true, includeCold: true }).filter(row => wanted.has(row.id))
     for (const row of held) wanted.delete(row.id)
     const disk = await coldSessionRowsById([...wanted], registry.transcriptBaseDir)
-    return [...held, ...await keepVisible(registry, disk)]
+    return [...held.filter(matches), ...await keepVisible(registry, disk.filter(matches))]
   }
-  const cold = await keepVisible(registry, await coldSessionRows(registry.transcriptBaseDir))
+  const cold = await keepVisible(registry, (await coldSessionRows(registry.transcriptBaseDir)).filter(matches))
   const rows = new Map(cold.map(row => [row.id, row]))
-  for (const row of registry.list({ includeArchived: true, includeCold: true })) rows.set(row.id, row)
+  for (const row of registry.list({ includeArchived: true, includeCold: true })) {
+    // The registry's row is authoritative: when it does not match, a sidecar that does is stale.
+    if (matches(row)) rows.set(row.id, row)
+    else rows.delete(row.id)
+  }
   return [...rows.values()]
 }
 
