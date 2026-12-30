@@ -26,6 +26,7 @@ import type { McpClientPool, PooledMcpClient } from "./client-pool.js"
 import { asAppCall } from "../operator-proof/app-call.js"
 import type { McpServerConfigSource, ResolvedMcpServer } from "./app-resolve.js"
 import { authRequiredHint, type AuthRequiredHint } from "./auth-required.js"
+import { phoneResolveRefusal, type McpProxyRegistry, type ProxyCallContext } from "./proxy.js"
 
 export type McpAppServerStatus =
   | "ok"
@@ -84,6 +85,8 @@ export interface McpAppToolCallRecord {
 
 export interface McpAppsHostDeps {
   pool: McpClientPool
+  /** The proxy registry's decision and tool list for a server that is an import. */
+  imports: Pick<McpProxyRegistry, "authorizeImport" | "importFilter">
   /** Resolve `alias` for a session. `undefined` = unknown session. */
   resolve(sessionId: string, alias: string): Promise<ResolvedMcpServer | null | undefined>
   /** Append the call record to the session's event log. */
@@ -171,9 +174,21 @@ export class McpAppsHostService {
     tool: string
     args?: Record<string, unknown>
     originToolCallId: string
+    /** Who makes the call. `sessionId` only names whose servers are meant. */
+    context?: ProxyCallContext
   }): Promise<CallToolResult> {
-    const { sessionId, server, tool, originToolCallId } = input
-    const { index, client } = await this.connect(sessionId, server)
+    const { sessionId, server, tool, originToolCallId, context } = input
+    const refused = (reason: string): CallToolResult => errorResult(`mcp_app_tool_call "${server}".${tool}: ${reason}`)
+    // An import is decided before anything is connected or sent.
+    const target = await this.resolve(sessionId, server)
+    let headers: Record<string, string> | undefined
+    if (target.resolved?.source === "imported") {
+      const verdict = await this.deps.imports.authorizeImport(target.resolved.importId ?? "", tool, input.args ?? {}, context)
+      if (!verdict.allow) return refused(verdict.reason)
+      headers = verdict.headers
+    }
+    // The same resolution as the one just decided on, never a second one.
+    const { index, client } = await this.connect(sessionId, server, target)
     if (index.status !== "ok" || !client) {
       return errorResult(
         `mcp_app_tool_call: server "${server}" is ${index.status}` +
@@ -194,10 +209,15 @@ export class McpAppsHostService {
           : `mcp_app_tool_call: tool "${tool}" does not exist on server "${server}"`
       )
     }
+    if (target.resolved?.source === "imported" && context?.ownerOpening !== undefined) {
+      const hint = (await client.listTools()).find(t => t.name === tool)?._meta?.["x-client-resolve"]
+      const phoneRefusal = phoneResolveRefusal(tool, hint, context)
+      if (phoneRefusal) return refused(phoneRefusal)
+    }
     const startedAt = this.now()
     let result: CallToolResult
     try {
-      result = await asAppCall(() => client.callTool(tool, input.args ?? {}))
+      result = await asAppCall(() => client.callTool(tool, input.args ?? {}, headers))
     } catch (err) {
       result = errorResult(`mcp_app_tool_call "${server}".${tool}: ${errorMessage(err)}`)
     }
@@ -211,40 +231,18 @@ export class McpAppsHostService {
     return result
   }
 
-  /** Resolve + connect, with the per-(session, alias) caches. A non-ok
-   *  outcome is remembered for `ttl`; a resolution for `ttl` too (so the
-   *  config files aren't re-read per call), while an ok index is always
-   *  the pooled client's own cache. */
-  private async connect(
+  /** Resolve a server without connecting to it, with the per-(session,
+   *  alias) caches: a failure and a resolution are both remembered for `ttl`
+   *  (so the config files aren't re-read per call). */
+  private async resolve(
     sessionId: string,
     server: string
-  ): Promise<{ index: McpAppUiIndex; client?: PooledMcpClient }> {
+  ): Promise<{ resolved: ResolvedMcpServer; failed?: undefined } | { resolved?: undefined; failed: McpAppUiIndex }> {
     const key = `${sessionId}\u0000${server}`
     const now = this.now()
     const neg = this.negative.get(key)
-    if (neg && now - neg.at < this.ttl) return { index: neg.value }
+    if (neg && now - neg.at < this.ttl) return { failed: neg.value }
     this.negative.delete(key)
-
-    const fail = (
-      status: Exclude<McpAppServerStatus, "ok">,
-      error: string,
-      source?: McpServerConfigSource
-    ): { index: McpAppUiIndex } => {
-      const index: McpAppUiIndex = {
-        server,
-        status,
-        tools: [],
-        appOnlyTools: [],
-        allToolNames: [],
-        notAppVisibleTools: [],
-        error,
-        ...(source ? { source } : {}),
-        ...(status === "auth_required" && source === "imported" ? { authRequired: authRequiredHint(server) } : {}),
-      }
-      this.negative.set(key, { at: now, value: index })
-      this.resolved.delete(key)
-      return { index }
-    }
 
     let resolved: ResolvedMcpServer | null | undefined
     const cached = this.resolved.get(key)
@@ -254,33 +252,69 @@ export class McpAppsHostService {
       try {
         resolved = await this.deps.resolve(sessionId, server)
       } catch (err) {
-        return fail("unresolved", `resolving "${server}" failed: ${errorMessage(err)}`)
+        return { failed: this.fail(key, server, "unresolved", `resolving "${server}" failed: ${errorMessage(err)}`) }
       }
       if (resolved) this.resolved.set(key, { at: now, value: resolved })
     }
-    if (resolved === undefined) return fail("unresolved", `unknown session "${sessionId}"`)
+    if (resolved === undefined) return { failed: this.fail(key, server, "unresolved", `unknown session "${sessionId}"`) }
     if (resolved === null) {
-      return fail("unresolved", `no MCP server named "${server}" in this session's scope`)
+      return { failed: this.fail(key, server, "unresolved", `no MCP server named "${server}" in this session's scope`) }
     }
+    return { resolved }
+  }
 
+  private fail(
+    key: string,
+    server: string,
+    status: Exclude<McpAppServerStatus, "ok">,
+    error: string,
+    source?: McpServerConfigSource
+  ): McpAppUiIndex {
+    const index: McpAppUiIndex = {
+      server,
+      status,
+      tools: [],
+      appOnlyTools: [],
+      allToolNames: [],
+      notAppVisibleTools: [],
+      error,
+      ...(source ? { source } : {}),
+      ...(status === "auth_required" && source === "imported" ? { authRequired: authRequiredHint(server) } : {}),
+    }
+    this.negative.set(key, { at: this.now(), value: index })
+    this.resolved.delete(key)
+    return index
+  }
+
+  /** Resolve + connect. An ok index is always the pooled client's own cache,
+   *  narrowed for an import to what its `allowTools` lets through now. */
+  private async connect(
+    sessionId: string,
+    server: string,
+    target?: Awaited<ReturnType<McpAppsHostService["resolve"]>>
+  ): Promise<{ index: McpAppUiIndex; client?: PooledMcpClient }> {
+    const { resolved, failed } = target ?? (await this.resolve(sessionId, server))
+    if (!resolved) return { index: failed }
     const client = this.deps.pool.get(resolved.config, `server "${server}"`)
     try {
       const ui = await client.uiIndex()
+      const shown =
+        resolved.source === "imported" ? await this.deps.imports.importFilter(resolved.importId ?? "") : () => true
       return {
         index: {
           server,
           status: "ok",
-          tools: ui.tools.map(t => ({ ...t })),
-          appOnlyTools: [...ui.appOnlyTools],
-          allToolNames: [...ui.allToolNames],
-          notAppVisibleTools: [...ui.notAppVisibleTools],
+          tools: ui.tools.filter(t => shown(t.name)).map(t => ({ ...t })),
+          appOnlyTools: [...ui.appOnlyTools].filter(shown),
+          allToolNames: [...ui.allToolNames].filter(shown),
+          notAppVisibleTools: [...ui.notAppVisibleTools].filter(shown),
           source: resolved.source,
         },
         client,
       }
     } catch (err) {
       const { status, error } = classifyMcpError(err)
-      return fail(status, error, resolved.source)
+      return { index: this.fail(`${sessionId}\u0000${server}`, server, status, error, resolved.source) }
     }
   }
 

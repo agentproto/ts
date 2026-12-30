@@ -23,11 +23,12 @@ import { homedir } from "node:os"
 import { dirname, resolve as resolvePath } from "node:path"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { readCodexMcpServers } from "../config/codex-config.js"
-import { markOwnMount, type McpConnectionConfig } from "./client-pool.js"
+import { markForwardsCallHeaders, markOwnMount, type McpConnectionConfig } from "./client-pool.js"
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { parseMcpServerEntry, type DiscoveredMcp } from "./discovery.js"
 import { connectionOf, resolveImportConnection } from "./import-resolve.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./imports.js"
+import { forwardsCallHeaders } from "./proxy.js"
 
 export type McpServerConfigSource = "session" | "project" | "user" | "imported"
 
@@ -37,6 +38,8 @@ export interface ResolvedMcpServer {
   /** File (or `session:<id>`) the config came from — diagnostics only. */
   origin: string
   config: McpConnectionConfig
+  /** Set with `source: "imported"`: the entry every call is decided against. */
+  importId?: string
 }
 
 /** The slice of a session the resolver reads. */
@@ -110,12 +113,9 @@ export async function resolveMcpServer(
   const imports = await loadImportedMcps(importsPath).catch(() => null)
   const imported = imports?.imports.find(e => e.alias === alias)
   if (imported) {
-    return {
-      alias,
-      source: "imported",
-      origin: importsPath,
-      config: (await resolveImportConnection(imported, getMcpCredentialDeps())).config,
-    }
+    const { config } = await resolveImportConnection(imported, getMcpCredentialDeps())
+    if (forwardsCallHeaders(imported, config)) markForwardsCallHeaders(config)
+    return { alias, source: "imported", origin: importsPath, config, importId: imported.id }
   }
   return null
 }

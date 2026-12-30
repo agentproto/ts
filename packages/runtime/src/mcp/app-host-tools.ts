@@ -12,8 +12,9 @@
  * Gating: registered on the same root `/mcp` surface as
  * `mcp_imported_call` and, like it, NOT on the scoped orchestrator
  * gateway (orchestrator-gateway.ts `DEFAULT_ORCHESTRATOR_TOOLS`).
- * `mcp_imported_call` has no per-call permission check of its own, so
- * neither does `mcp_app_tool_call` beyond the allowlist below.
+ * A call to an imported server is decided like `mcp_imported_call`'s (the
+ * import's `allowTools`, then the call guard), on top of the visibility
+ * rule below.
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -22,6 +23,8 @@ import type { McpAppsHostService } from "./apps-host.js"
 
 export interface RegisterMcpAppHostToolsOptions {
   service: McpAppsHostService
+  /** The session this `/mcp` request comes from, when one does: who the calls are decided for. */
+  callerSessionId?: string
 }
 
 function json(value: unknown): { content: Array<{ type: "text"; text: string }> } {
@@ -32,7 +35,7 @@ export function registerMcpAppHostTools(
   server: McpServer,
   opts: RegisterMcpAppHostToolsOptions
 ): void {
-  const { service } = opts
+  const { service, callerSessionId } = opts
 
   server.tool(
     "mcp_app_ui_index",
@@ -94,6 +97,7 @@ export function registerMcpAppHostTools(
           tool: input.tool,
           originToolCallId: input.originToolCallId,
           ...(input.args ? { args: input.args } : {}),
+          ...(callerSessionId ? { context: { callerSessionId } } : {}),
         })
       )
   )

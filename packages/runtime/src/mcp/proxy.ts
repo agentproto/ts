@@ -178,6 +178,15 @@ export type ProxyCallGuard = (call: {
   context?: ProxyCallContext
 }) => Promise<{ allow: true; headers?: Record<string, string> } | { allow: false; reason: string }>
 
+/** What the daemon decided about one call to an import. */
+export type ImportCallDecision = { allow: true; headers?: Record<string, string> } | { allow: false; reason: string }
+
+/** A call from a phone (an owner's key, a link token) never has the daemon read a local file for it: the path would be the phone's to choose. */
+export function phoneResolveRefusal(toolName: string, hint: unknown, context: ProxyCallContext | undefined): string | undefined {
+  if (hint === undefined || context?.ownerOpening === undefined) return undefined
+  return `tool "${toolName}" asks the daemon to read a client file (x-client-resolve), which a call from a phone may not use`
+}
+
 /**
  * Post-dispatch hook consulted by every successful `callTool`. It sees the
  * upstream result and may return a replacement (e.g. one carrying an approval
@@ -642,6 +651,42 @@ export class McpProxyRegistry {
     return handle.readOnlyTools.has(toolName) ? true : undefined
   }
 
+  /** The ONE decision for a call to an import: its `allowTools`, then the call guard. */
+  private async decideCall(
+    alias: string,
+    entry: ImportedMcpEntry | undefined,
+    toolName: string,
+    args: unknown,
+    context: ProxyCallContext | undefined
+  ): Promise<ImportCallDecision> {
+    if (entry && !importAllows(entry, toolName)) {
+      return { allow: false, reason: `tool "${toolName}" is not available on import "${entry.alias}" (not in its allowTools)` }
+    }
+    if (!this.callGuard) return { allow: true }
+    return this.callGuard({ alias, toolName, args, ...(context ? { context } : {}) })
+  }
+
+  /** `callTool`'s decision for a caller holding its own connection to the import
+   *  (the MCP Apps host). Nothing is connected; the list is read now. */
+  async authorizeImport(
+    importId: string,
+    toolName: string,
+    args: unknown,
+    context?: ProxyCallContext
+  ): Promise<ImportCallDecision> {
+    await this.ensureCurrent()
+    const entry = this.clients.get(importId)?.entry
+    if (!entry) return { allow: false, reason: `import "${importId}" no longer exists` }
+    return this.decideCall(entry.alias, entry, toolName, args, context)
+  }
+
+  /** Which of an import's tools may be shown, read now; none once it is removed. */
+  async importFilter(importId: string): Promise<(toolName: string) => boolean> {
+    await this.ensureCurrent()
+    const entry = this.clients.get(importId)?.entry
+    return name => entry !== undefined && importAllows(entry, name)
+  }
+
   async callTool(
     alias: string,
     toolName: string,
@@ -652,19 +697,9 @@ export class McpProxyRegistry {
     // connection, so a refused tool never reaches the upstream.
     await this.ensureCurrent()
     const target = this.findByAlias(alias)
-    if (target && !importAllows(target.entry, toolName)) {
-      return {
-        ok: false,
-        error: `tool "${toolName}" is not available on import "${target.entry.alias}" (not in its allowTools)`,
-        answered: true,
-      }
-    }
-    let callHeaders: Record<string, string> | undefined
-    if (this.callGuard) {
-      const verdict = await this.callGuard({ alias, toolName, args, ...(context ? { context } : {}) })
-      if (!verdict.allow) return { ok: false, error: verdict.reason, answered: true }
-      callHeaders = verdict.headers
-    }
+    const verdict = await this.decideCall(alias, target?.entry, toolName, args, context)
+    if (!verdict.allow) return { ok: false, error: verdict.reason, answered: true }
+    const callHeaders = verdict.headers
     const handle = await this.connectIfNeeded(alias)
     if (!handle) return { ok: false, error: `unknown alias "${alias}"` }
     if (!handle.client) {
@@ -693,10 +728,8 @@ export class McpProxyRegistry {
       ?._meta?.["x-client-resolve"] as
       | { read: string; inject: string }
       | undefined
-    // A call from a phone (an owner's key, a link token) never has the daemon read a local file for it: the path would be the phone's to choose.
-    if (hint !== undefined && context?.ownerOpening !== undefined) {
-      return { ok: false, error: `tool "${toolName}" asks the daemon to read a client file (x-client-resolve), which a call from a phone may not use`, answered: true }
-    }
+    const phoneRefusal = phoneResolveRefusal(toolName, hint, context)
+    if (phoneRefusal) return { ok: false, error: phoneRefusal, answered: true }
     const resolved = await applyClientResolve(hint, args)
     try {
       const params = {
