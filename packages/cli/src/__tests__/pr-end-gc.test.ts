@@ -13,6 +13,12 @@ import type { ForgePullRequestRef } from "@agentproto/worktree"
 
 const forgePrs = vi.hoisted(() => ({ current: [] as unknown[] }))
 
+// The CLI command asks a running daemon for its sessions: never the real one.
+vi.mock("../commands/_daemon-helpers.js", async importOriginal => ({
+  ...(await importOriginal<typeof import("../commands/_daemon-helpers.js")>()),
+  discoverDaemon: async () => ({ found: null }),
+}))
+
 vi.mock("@agentproto/worktree", async importOriginal => {
   const real = await importOriginal<typeof import("@agentproto/worktree")>()
   return {
@@ -27,7 +33,7 @@ vi.mock("@agentproto/worktree", async importOriginal => {
 })
 
 import { createPrEndGc, hasOpenFilesUnder, linkedWorktreesOnBranch } from "@agentproto/runtime"
-import { makeWorktreeGcRunner } from "../commands/worktree.js"
+import { makeWorktreeAutoReclaimer, makeWorktreeGcRunner, runWorktree } from "../commands/worktree.js"
 
 vi.setConfig({ testTimeout: 60_000 })
 
@@ -110,6 +116,7 @@ async function fixture() {
   // A checkout just written counts as activity: age both copies' files.
   for (const dir of [wt, other]) {
     for (const file of git(dir, "ls-files").split("\n")) await utimes(join(dir, file), OLD, OLD)
+    await utimes(git(dir, "rev-parse", "--path-format=absolute", "--git-path", "index"), OLD, OLD)
   }
   return { repo, wt, other }
 }
@@ -141,22 +148,6 @@ describe("worktree removal when a PR ends", () => {
     expect(existsSync(wt)).toBe(false)
     expect(existsSync(other)).toBe(true)
     expect(git(repo, "branch", "--list", "other")).toContain("other")
-  })
-
-  it("keeps an installed app's copy in a full sweep too", async () => {
-    const { repo, wt, other } = await fixture()
-    const home = join(process.env["HOME"]!, ".agentproto")
-    await mkdir(home, { recursive: true })
-    await writeFile(join(home, "apps.json"), JSON.stringify({ apps: [{ appId: "@acme/live", dir: wt }] }))
-    await makeWorktreeGcRunner()({
-      repoRoot: repo,
-      apply: true,
-      salvageDirty: false,
-      includeDetached: false,
-      minIdleHoursFloor: 2,
-    })
-    expect(existsSync(wt)).toBe(true)
-    expect(existsSync(other)).toBe(false)
   })
 
   it("keeps a dirty copy", async () => {
@@ -211,4 +202,65 @@ describe("worktree removal when a PR ends", () => {
     expect(await closePr(repo)).toEqual([`[pr-end-gc] acme/widgets#7: held ${wt} (recent-activity)`])
     expect(existsSync(wt)).toBe(true)
   })
+})
+
+/** The three daemon and CLI paths that remove worktrees, and their `apps.json` guard. */
+describe.each([
+  [
+    "the daemon sweep",
+    async (repo: string) => {
+      await makeWorktreeGcRunner()({ repoRoot: repo, apply: true, salvageDirty: false, includeDetached: false })
+    },
+  ],
+  [
+    "the `worktree gc` command",
+    async (repo: string) => {
+      const code = await runWorktree(["gc", "--repo", repo, "--apply"])
+      if (code !== 0) throw new Error(vi.mocked(process.stderr.write).mock.calls.map(c => String(c[0])).join(""))
+    },
+  ],
+  [
+    "the session-exit reclaim",
+    async (_repo: string, wt: string) => {
+      await makeWorktreeAutoReclaimer()(wt)
+    },
+  ],
+] as [string, (repo: string, wt: string) => Promise<void>][])("installed apps: %s", (_name, sweep) => {
+  beforeEach(() => {
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  async function appsJson(text: string): Promise<void> {
+    const home = join(process.env["HOME"]!, ".agentproto")
+    await mkdir(home, { recursive: true })
+    await writeFile(join(home, "apps.json"), text)
+  }
+
+  it("removes the copy when there is no apps.json", async () => {
+    const { repo, wt } = await fixture()
+    await sweep(repo, wt)
+    expect(existsSync(wt)).toBe(false)
+  })
+
+  it("keeps the copy an app is installed from", async () => {
+    const { repo, wt } = await fixture()
+    await appsJson(JSON.stringify({ apps: [{ appId: "@acme/live", dir: wt }] }))
+    await sweep(repo, wt)
+    expect(existsSync(wt)).toBe(true)
+  })
+
+  it.each(["{ truncated", '{"apps":{}}', '{"apps":[{"appId":"@acme/live"}]}'])(
+    "removes nothing and says why when apps.json reads %s",
+    async text => {
+      const { repo, wt, other } = await fixture()
+      await appsJson(text)
+      await expect(sweep(repo, wt)).rejects.toThrow(/cannot read the installed apps/)
+      expect(existsSync(wt)).toBe(true)
+      expect(existsSync(other)).toBe(true)
+    },
+  )
 })

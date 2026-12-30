@@ -9,4 +9,4 @@ Worktrees can leave as soon as their pull request ends. Set `worktrees.gcOnPrEnd
 
 `worktree_gc` and `POST /worktrees/gc` accept `onlyBranches` to restrict a run to the worktrees on those branches. The gc engine also takes `refuseRemoval`, a last veto before a removal, and the sentinel runtime an `onEvent` observer.
 
-Every daemon gc run, the scheduled sweep included, now keeps a worktree an installed app runs from.
+Every daemon gc run (the scheduled sweep included), `agentproto worktree gc` and the session-exit reclaim now keep a worktree an installed app runs from. An `apps.json` that is there but unreadable stops the removal, with the reason.

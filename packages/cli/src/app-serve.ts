@@ -110,6 +110,31 @@ function loadAppsJson(): AppsJsonFile {
   }
 }
 
+/**
+ * Every installed app's directory, for a caller about to remove files: unlike
+ * {@link listInstalledApps}, doubt is not "no app". No `apps.json` means none;
+ * one that is there but cannot be read, parsed or understood throws.
+ */
+export function installedAppDirsStrict(): string[] {
+  const path = join(agentprotoHome(), "apps.json")
+  try {
+    const data = JSON.parse(readFileSync(path, "utf8")) as { apps?: unknown } | null
+    if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error("not a JSON object")
+    if (data.apps === undefined) return []
+    if (!Array.isArray(data.apps)) throw new Error("`apps` is not a list")
+    return data.apps.map((app: unknown) => {
+      const dir = (app as { dir?: unknown } | null)?.dir
+      if (typeof dir !== "string" || dir === "") throw new Error("an app has no `dir`")
+      return dir
+    })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return []
+    throw new Error(
+      `cannot read the installed apps from ${path}, so no worktree is removed: ${err instanceof Error ? err.message : String(err)}`,
+    )
+  }
+}
+
 /** Resolve an installed app's directory by its `appId`. Returns `undefined`
  *  when no app with that id is registered. */
 export function findInstalledAppDir(appId: string): string | undefined {

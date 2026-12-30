@@ -44,7 +44,7 @@ import { randomUUID } from "node:crypto"
 import { resolve, dirname, basename, join } from "node:path"
 import { existsSync, readdirSync } from "node:fs"
 import { realpath } from "node:fs/promises"
-import { listInstalledApps } from "../app-serve.js"
+import { installedAppDirsStrict } from "../app-serve.js"
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
 import { execFile, spawnSync } from "node:child_process"
 import { runTool } from "@agentproto/driver"
@@ -818,9 +818,12 @@ function fromGcPlanEntryView(view: WorktreeGcPlanEntryView): GcPlanEntry {
   }
 }
 
-/** Real directories of the installed apps: a leftover worktree holding one is in use. */
+/**
+ * Real directories of the installed apps: a worktree holding one is in use.
+ * Throws when `apps.json` cannot be trusted, so every caller removes nothing.
+ */
 async function installedAppDirs(): Promise<string[]> {
-  return Promise.all(listInstalledApps().map(a => realpath(a.dir).catch(() => a.dir)))
+  return Promise.all(installedAppDirsStrict().map(dir => realpath(dir).catch(() => dir)))
 }
 
 /**
@@ -967,7 +970,8 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
  * that isn't (or no longer is) inside a git repo is a silent no-op — the
  * worktree it would have named is already gone, nothing to reclaim.
  *
- * Deliberately NOT passed `protectedPaths` for OTHER live sessions: the
+ * Its `protectedPaths` are the installed apps' directories only, not OTHER
+ * live sessions: the
  * `WorktreeAutoReclaimer` port (`worktree-isolation.ts`) is a bare `(path:
  * string) => Promise<void>` with no registry handle, and its one call site
  * (`sessions.ts`'s `emitExited`) fires for every terminal session — widening
@@ -979,7 +983,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
  * reads the full bucket-union sessions snapshot (not just the frozen legacy
  * file), a genuinely live OTHER session whose cwd sits inside this same
  * worktree is already caught by that liveness axis and holds instead of
- * reclaiming — no `protectedPaths` needed on this path for that case to be
+ * reclaiming — no session cwd is needed on this path for that case to be
  * safe.
  */
 export function makeWorktreeAutoReclaimer(): WorktreeAutoReclaimer {
@@ -1000,6 +1004,7 @@ export function makeWorktreeAutoReclaimer(): WorktreeAutoReclaimer {
       forge,
       memo: new FileVerdictMemoStore(),
       defaultBranchRef: `origin/${defaultBranch}`,
+      protectedPaths: await installedAppDirs(),
     })
     if (outcome?.result === "failed") {
       throw new Error(`worktree auto-reclaim failed for ${worktreePath}: ${outcome.message}`)
@@ -1679,6 +1684,14 @@ async function runGc(args: readonly string[]): Promise<number> {
     process.stderr.write(`agentproto worktree gc: invalid gc rules layer, refusing to run: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
+  let appDirs: string[]
+  try {
+    appDirs = await installedAppDirs()
+  } catch (err) {
+    process.stderr.write(`agentproto worktree gc: ${err instanceof Error ? err.message : String(err)}\n`)
+    return 2
+  }
+  const protectedPaths = [...(liveSessionCwds ?? []), ...appDirs]
   ignoredArtifacts ??= layered.ignoredArtifacts
   const minIdleHours = activeMinutes !== undefined ? undefined : layered.minIdleHours
   const mergedIdleHours = minIdleHours !== undefined ? layered.mergedIdleHours : undefined
@@ -1694,7 +1707,8 @@ async function runGc(args: readonly string[]): Promise<number> {
     worktreesRoot: join(worktreesRoot, repoName),
     onProgress: makeProgressReporter("worktree gc"),
     ...(concurrency !== undefined ? { concurrency } : {}),
-    ...(liveSessionCwds ? { liveSessionCwds, protectedPaths: liveSessionCwds } : {}),
+    protectedPaths,
+    ...(liveSessionCwds ? { liveSessionCwds } : {}),
     ...(noisePaths ? { noisePaths } : {}),
     ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
@@ -1715,7 +1729,8 @@ async function runGc(args: readonly string[]): Promise<number> {
     defaultBranchRef,
     includeDetached,
     salvageDirty,
-    ...(liveSessionCwds ? { liveSessionCwds, protectedPaths: liveSessionCwds } : {}),
+    protectedPaths,
+    ...(liveSessionCwds ? { liveSessionCwds } : {}),
     ...(noisePaths ? { noisePaths } : {}),
     ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
