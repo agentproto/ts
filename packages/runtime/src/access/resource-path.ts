@@ -4,9 +4,13 @@
  * Every id is ONE segment, percent-encoded with `encodeURIComponent` plus `*`
  * (the policy evaluator reads a trailing `*` as a wildcard). A given id has
  * exactly one valid spelling: `decodeResource` refuses any other.
+ *
+ * Below a folder, a segment is one name: it holds no separator. The paths are
+ * compared as written, so the caller must give the real on-disk names (their
+ * case and Unicode form), or a deny on a name does not cover another spelling.
  */
 
-import { canonicalAppId } from "@agentproto/apps"
+import { appIdAliases } from "@agentproto/apps"
 
 export type ResourceRef =
   | { kind: "host" }
@@ -14,7 +18,7 @@ export type ResourceRef =
   | { kind: "app-data"; app: string; part: string }
   | { kind: "app-tool"; app: string; tool: string }
   | { kind: "agent"; agent: string }
-  /** `path`: the file or subfolder below the folder, one id per segment. */
+  /** `path`: the file or subfolder below the folder, one name per segment. */
   | { kind: "folder"; folder: string; path?: readonly string[] }
   | { kind: "tool-server"; server: string }
   | { kind: "space"; space: string }
@@ -33,13 +37,25 @@ function encodeId(id: string): string {
   return encodeURIComponent(id).replaceAll("*", "%2A")
 }
 
+/** A name below a folder: a separator in it would hide it from a deny on its parent. */
+function encodeName(name: string): string {
+  if (/[/\\\0]/.test(name)) throw new Error("not a file name")
+  return encodeId(name)
+}
+
 function encodeApp(app: string): string {
   if (!APP_ID_RE.test(app)) throw new Error("not an app id")
   return `host/apps/${encodeId(app)}`
 }
 
-/** The path of a resource. Throws on an id that cannot be one. */
+/** The path of a resource. Throws on an id that cannot be one, or on a path too long to be read back. */
 export function encodeResource(ref: ResourceRef): string {
+  const path = write(ref)
+  if (path.length > MAX_PATH_LENGTH) throw new Error("resource path too long")
+  return path
+}
+
+function write(ref: ResourceRef): string {
   switch (ref.kind) {
     case "host":
       return "host"
@@ -52,7 +68,7 @@ export function encodeResource(ref: ResourceRef): string {
     case "agent":
       return `host/agents/${encodeId(ref.agent)}`
     case "folder":
-      return ["host/folders", ref.folder, ...(ref.path ?? [])].map((s, i) => (i === 0 ? s : encodeId(s))).join("/")
+      return ["host/folders", encodeId(ref.folder), ...(ref.path ?? []).map(encodeName)].join("/")
     case "tool-server":
       return `host/tools/${encodeId(ref.server)}`
     case "space":
@@ -113,11 +129,12 @@ export function decodeResource(path: string): ResourceRef | undefined {
 }
 
 /**
- * The path with a renamed app read under its current id, so that the old and the
- * new id of one app are one resource. `undefined` for an invalid path.
+ * `path` under every id of its app (a renamed app has two, and both can be
+ * installed), itself first. `undefined` for an invalid path.
  */
-export function canonicalResource(path: string): string | undefined {
+export function resourceAliases(path: string): string[] | undefined {
   const ref = decodeResource(path)
   if (!ref) return undefined
-  return "app" in ref ? encodeResource({ ...ref, app: canonicalAppId(ref.app) }) : path
+  if (!("app" in ref)) return [path]
+  return [...new Set([path, ...appIdAliases(ref.app).map(app => encodeResource({ ...ref, app }))])]
 }

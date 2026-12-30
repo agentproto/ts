@@ -4,15 +4,18 @@
  * so what a missing one means for a door, is the door's knowledge, not this
  * reader's.
  *
- * On Windows the owner and permission-bit checks are skipped (there are no POSIX
- * owners or modes there); the file must still be a regular file.
+ * The file and its `access` directory must be real ones (no symlink), owned by
+ * the current user and not writable by group or others. On Windows the owner and
+ * permission-bit checks are skipped (there are no POSIX owners or modes there).
  */
 
 import { constants } from "node:fs"
 import { lstat, open } from "node:fs/promises"
+import { dirname } from "node:path"
 import { agentprotoPath } from "../agentproto-home.js"
 import { registryWarnings } from "./evaluated.js"
 import { parseRegistry, type AccessRegistry } from "./format.js"
+import { hasDuplicateKey } from "./json-keys.js"
 
 export const MAX_REGISTRY_BYTES = 4 * 1024 * 1024
 
@@ -34,16 +37,28 @@ export function accessRegistryPath(): string {
 
 const invalid = (reason: string): RegistryRead => ({ state: "invalid", reason, message: INVALID_MESSAGE })
 
-/** The reading of a parsed JSON value. Never throws. */
-export function registryRead(raw: unknown): RegistryRead {
+/** Why these owner and mode bits cannot be trusted, if they cannot. */
+function untrusted(stat: { uid: number; mode: number }, what: string): string | undefined {
+  if (process.platform === "win32") return undefined
+  if (stat.uid !== process.getuid?.()) return `${what} is not owned by the current user`
+  if ((stat.mode & 0o022) !== 0) return `${what} is writable by group or others`
+  return undefined
+}
+
+/** The reading of a parsed JSON value; `now` only words the warnings. Never throws. */
+export function registryRead(raw: unknown, now: Date = new Date()): RegistryRead {
   const parsed = parseRegistry(raw)
   if (!("registry" in parsed)) return invalid(parsed.reason)
-  return { state: "ok", registry: parsed.registry, warnings: registryWarnings(parsed.registry) }
+  return { state: "ok", registry: parsed.registry, warnings: registryWarnings(parsed.registry, now) }
 }
 
 export async function readAccessRegistry(): Promise<RegistryRead> {
   try {
     const path = accessRegistryPath()
+    const directory = await lstat(dirname(path))
+    if (!directory.isDirectory()) return invalid("the access directory is not a directory")
+    const distrust = untrusted(directory, "the access directory")
+    if (distrust) return invalid(distrust)
     const link = await lstat(path)
     if (!link.isFile()) return invalid("the registry is not a regular file")
     // NOFOLLOW and NONBLOCK: a symlink or a pipe swapped in after `lstat` neither redirects nor hangs the read.
@@ -51,10 +66,8 @@ export async function readAccessRegistry(): Promise<RegistryRead> {
     try {
       const stat = await file.stat()
       if (!stat.isFile()) return invalid("the registry is not a regular file")
-      if (process.platform !== "win32") {
-        if (stat.uid !== process.getuid?.()) return invalid("the registry is not owned by the current user")
-        if ((stat.mode & 0o022) !== 0) return invalid("the registry is writable by group or others")
-      }
+      const distrustFile = untrusted(stat, "the registry")
+      if (distrustFile) return invalid(distrustFile)
       const buffer = Buffer.alloc(MAX_REGISTRY_BYTES + 1)
       let length = 0
       for (;;) {
@@ -63,12 +76,14 @@ export async function readAccessRegistry(): Promise<RegistryRead> {
         if (bytesRead === 0 || length === buffer.length) break
       }
       if (length > MAX_REGISTRY_BYTES) return invalid("the registry is too large")
+      const text = buffer.toString("utf8", 0, length)
       let raw: unknown
       try {
-        raw = JSON.parse(buffer.toString("utf8", 0, length))
+        raw = JSON.parse(text)
       } catch {
         return invalid("the registry is not JSON")
       }
+      if (hasDuplicateKey(text, raw)) return invalid("the registry names a key twice")
       return registryRead(raw)
     } finally {
       await file.close()

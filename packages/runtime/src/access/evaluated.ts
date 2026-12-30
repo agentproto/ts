@@ -10,7 +10,7 @@
  */
 
 import type { AccessRegistry, Binding } from "./format.js"
-import { canonicalResource, decodeResource } from "./resource-path.js"
+import { decodeResource } from "./resource-path.js"
 
 /** The adapters whose ids a `when.channel` condition can be read against. */
 export const CHANNELS: readonly string[] = ["machine", "paired-browser", "device", "telegram", "signed-link", "agent-key"]
@@ -30,16 +30,23 @@ function isNotAPerson(who: string): boolean {
   return who.startsWith("app://") && decodeResource(`host/apps/${who.slice("app://".length)}`)?.kind === "app"
 }
 
-/** The parts of `binding` this version does not evaluate. Empty: the binding means exactly what it says. */
-export function unevaluatedParts(binding: Binding, registry: Pick<AccessRegistry, "persons">): UnevaluatedPart[] {
+export function personIds(registry: Pick<AccessRegistry, "persons">): ReadonlySet<string> {
+  return new Set(registry.persons.map(p => p.id))
+}
+
+/**
+ * The parts of `binding` this version does not evaluate, given the persons on
+ * record (`personIds`). Empty: the binding means exactly what it says.
+ */
+export function unevaluatedParts(binding: Binding, persons: ReadonlySet<string>): UnevaluatedPart[] {
   const parts = new Set<UnevaluatedPart>()
   const deny = binding.effect === "deny"
   const { who } = binding
-  const onRecord = registry.persons.some(p => who === `user://${p.id}`)
+  const onRecord = who.startsWith("user://") && persons.has(who.slice("user://".length))
   const forDeny = isPublicPrincipal(who) || isNotAPerson(who)
   if (!onRecord && !(deny && forDeny)) parts.add("who")
   if (!binding.permissions && binding.role !== OWNER_ROLE) parts.add("role")
-  if (canonicalResource(binding.on) === undefined) parts.add("on")
+  if (decodeResource(binding.on) === undefined) parts.add("on")
   for (const [key, value] of Object.entries(binding.when ?? {})) {
     if (key === "channel") {
       const channel = value as readonly string[] | { not: readonly string[] }
@@ -54,12 +61,27 @@ export function unevaluatedParts(binding: Binding, registry: Pick<AccessRegistry
   return [...parts]
 }
 
-/** One line per binding not fully evaluated: its id, the parts and what that does. Ids only, no name or account. */
-export function registryWarnings(registry: AccessRegistry): string[] {
+/** What a deny does because of a part it cannot evaluate. */
+const DENY_EFFECT: ReadonlyArray<[part: (p: UnevaluatedPart) => boolean, effect: string]> = [
+  [p => p === "who", "blocks everyone"],
+  [p => p === "role", "applies to every permission"],
+  [p => p === "on", "applies on every resource"],
+  [p => p.startsWith("when"), "applies whatever its conditions"],
+]
+
+/**
+ * One line per binding not fully evaluated: its id, the parts and what that
+ * does at `now`. Ids only, no name or account.
+ */
+export function registryWarnings(registry: AccessRegistry, now: Date): string[] {
+  const persons = personIds(registry)
   return registry.bindings.flatMap(binding => {
-    const parts = unevaluatedParts(binding, registry)
+    const parts = unevaluatedParts(binding, persons)
     if (parts.length === 0) return []
-    const effect = binding.effect !== "deny" ? "grants nothing" : parts.includes("who") ? "blocks everyone" : "read as matching"
-    return [`binding ${binding.id}: ${parts.join(", ")} not evaluated; ${binding.effect ?? "allow"} ${effect}`]
+    const effect = binding.effect ?? "allow"
+    let does = "grants nothing"
+    if (binding.until && now.getTime() >= Date.parse(binding.until)) does = "expired, no effect"
+    else if (effect === "deny") does = DENY_EFFECT.filter(([part]) => parts.some(part)).map(([, text]) => text).join(", ")
+    return [`binding ${binding.id}: ${parts.join(", ")} not evaluated; ${effect} ${does}`]
   })
 }

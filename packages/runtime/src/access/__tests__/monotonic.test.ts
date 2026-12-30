@@ -4,15 +4,16 @@ import { describe, expect, it } from "vitest"
 import { decide } from "../decide.js"
 import type { Binding } from "../format.js"
 import { registryRead } from "../read.js"
-import { binding, person, raw } from "./fixtures.js"
+import { binding, identity, person, raw } from "./fixtures.js"
 
 const PATHS = ["host", "host/apps/a", "host/apps/ab", "host/apps/a/data/x", "host/apps/a/tools/t", "host/folders/f", "space/s", "not a path"]
 const RESOURCES = PATHS.slice(0, -1)
 const PERMISSIONS = ["app.data.read", "app.data.write", "undeclared"]
 const WHO = ["user://ada", "user://bob", "user://ghost", "group://g", "public://all", "public://authenticated", "session://s", "operator://o"]
 const WHEN = [null, null, { channel: ["telegram"] }, { channel: { not: ["telegram"] } }, { hours: "00:00-12:00" }, { weather: "rain" }]
-const CHANNELS = ["telegram", "machine", undefined]
-const persons = [person("ada"), person("bob")]
+const CHANNELS = ["telegram", "machine", "carrier-pigeon"]
+const through = (id: string) => person(id, { identities: CHANNELS.map(provider => identity(`subject-${id}`, { provider })) })
+const persons = [through("ada"), through("bob")]
 const now = new Date("2026-06-15T12:00:00Z")
 
 /** mulberry32: a failing seed can be replayed. */
@@ -50,7 +51,7 @@ function allowed(bindings: Binding[]): Set<string> {
     for (const resource of RESOURCES) {
       for (const permission of PERMISSIONS) {
         for (const channel of CHANNELS) {
-          const d = decide({ registry, identity: { provider: "telegram", subject }, permission, resource, context: { channel, now } })
+          const d = decide({ registry, identity: { provider: channel, subject }, permission, resource, context: { now }, agent: null })
           if (d.allow) out.add([subject, resource, permission, channel].join(" "))
         }
       }

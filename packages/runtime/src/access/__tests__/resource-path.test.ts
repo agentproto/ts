@@ -65,6 +65,22 @@ describe("resource paths", () => {
     expect(decodeResource(path)).toBeUndefined()
   })
 
+  it.each(["secret/a.txt", "secret\\a.txt", "a\0b"])("refuses a separator in a name below a folder: %j", name => {
+    expect(() => encodeResource({ kind: "folder", folder: "f", path: [name] })).toThrow()
+    expect(decodeResource(`host/folders/f/${encodeURIComponent(name)}`)).toBeUndefined()
+  })
+
+  it("refuses a path too long", () => {
+    expect(decodeResource(`host/folders/${"a".repeat(2000)}`)).toBeDefined()
+    expect(decodeResource(`host/folders/${"a".repeat(2100)}`)).toBeUndefined()
+  })
+
+  it("does not write a path it could not read back", () => {
+    const deep = (names: number) => ({ kind: "folder" as const, folder: "f", path: Array<string>(names).fill("abcdefghi") })
+    expect(decodeResource(encodeResource(deep(200)))).toEqual(deep(200))
+    expect(() => encodeResource(deep(210))).toThrow(/too long/)
+  })
+
   it.each(["", ".", "..", "a%2Fb"])("cannot encode the id %j", id => {
     expect(() => encodeResource({ kind: "folder", folder: id })).toThrow()
   })

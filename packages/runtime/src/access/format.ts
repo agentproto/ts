@@ -60,7 +60,12 @@ export interface Binding {
   /** Default `allow`. */
   effect?: "allow" | "deny"
   until?: string | null
-  /** Closed list of keys: `channel`, `identity_origin`, `hours`. Any other key breaks the binding. */
+  /**
+   * `channel` (provider ids, or `{ not: [...] }`), `identity_origin` (only
+   * `proved`: any other value refuses the file) and `hours`. An unknown key is
+   * kept and reported as not evaluated: an allow then grants nothing, a deny
+   * always applies.
+   */
   when?: Readonly<Record<string, unknown>> | null
   given_by: string
   given_at: string
@@ -178,6 +183,7 @@ function parseIdentity(raw: unknown, where: string, firstPerson: boolean): Ident
   let linkedBy: string | null = null
   if (origin === "linked") {
     linkedBy = id(o.linked_by, `${where}.linked_by`)
+    check(linkedBy !== "self", `${where}.linked_by`, "is a reserved word, never a person")
     check(linkedBy !== "system" || firstPerson, `${where}.linked_by`, "may be `system` only for the first person")
   } else {
     check(o.linked_by === null, `${where}.linked_by`, "must be null for a proved identity")
@@ -259,10 +265,15 @@ export function parseBinding(raw: unknown): Binding | undefined {
 
 function parseRole(raw: unknown, where: string): Role {
   const o = record(raw, where, ["id", "title", "source", "defined_on", "permissions"])
+  const roleId = ref(o.id, `${where}.id`, ["role"])
+  const source = oneOf(o.source, `${where}.source`, ROLE_SOURCES)
+  // The owner holds everything: a list under that id would be silently ignored.
+  check(roleId !== "role://owner", `${where}.id`, "is reserved")
+  check(source === "base" || (roleId !== "role://editor" && roleId !== "role://viewer"), `${where}.id`, "is reserved for a base role")
   return {
-    id: ref(o.id, `${where}.id`, ["role"]),
+    id: roleId,
     title: text(o.title, `${where}.title`),
-    source: oneOf(o.source, `${where}.source`, ROLE_SOURCES),
+    source,
     defined_on: text(o.defined_on, `${where}.defined_on`),
     permissions: permissionList(o.permissions, `${where}.permissions`),
   }

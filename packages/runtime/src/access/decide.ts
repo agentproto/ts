@@ -10,17 +10,23 @@
  * what a deny does; an allow holding such a part grants nothing, and its wide
  * reading is only used to say why.
  *
+ * The channel is the identity's provider: one vocabulary, so no caller can name
+ * another channel than the one that proved the identity.
+ *
+ * A renamed app has two ids and both can be installed: a deny on one covers
+ * both, an allow covers only the id it names.
+ *
  * Anything missing, invalid or unexpected is a deny. There is no exception for the machine itself: the machine
  * entry does not go through this function yet, and repairing the registry is its
  * operator's own right, exercised without asking here.
  */
 
 import { evaluateGrants, type Condition, type Grant, type GrantDecision } from "@agentproto/policy"
-import { CHANNELS, isPublicPrincipal, unevaluatedParts, type UnevaluatedPart } from "./evaluated.js"
+import { CHANNELS, isPublicPrincipal, personIds, unevaluatedParts, type UnevaluatedPart } from "./evaluated.js"
 import { PERMISSION_RE, UNDECLARED_PERMISSION, parseBinding, type AccessRegistry, type Binding } from "./format.js"
 import { resolveIdentity, type ProvedIdentity } from "./identity.js"
 import type { RegistryRead } from "./read.js"
-import { canonicalResource } from "./resource-path.js"
+import { decodeResource, resourceAliases } from "./resource-path.js"
 
 export interface AccessRequest {
   /** What `readAccessRegistry()` returned, this time. */
@@ -29,9 +35,9 @@ export interface AccessRequest {
   permission: string
   /** A path built by `encodeResource`. */
   resource: string
-  context: { channel?: string; now: Date }
-  /** The agent making the request, when one does. Always denied in this version. */
-  agent?: string
+  context: { now: Date }
+  /** The agent making the request, or `null` for the person themself. An agent is always denied in this version. */
+  agent: string | null
   /** Denies the host derives from existing settings. An allow here refuses the whole request. */
   extraDenies?: readonly Binding[]
 }
@@ -57,17 +63,45 @@ export interface AccessDecisionBody {
   reason: AccessReason
   /** The binding that decided, when one did. */
   bindingId?: string
-  /** The resource judged, a renamed app under its current id. */
+  /** What was judged; empty where the request did not give it. */
+  identity: Readonly<ProvedIdentity>
+  permission: string
+  /** The resource judged, as asked. */
   path: string
 }
 
 declare const ACCESS_BRAND: unique symbol
 
-/** Minted by `decide()` only, so that later code can require one as an argument. */
+/** Minted by `decide()` only. A later door checks one with `isAllowedDecision`, not by reading `allow`. */
 export type AccessDecision = Readonly<AccessDecisionBody> & { readonly [ACCESS_BRAND]: true }
 
+/** The brand is a type only, and a spread copy keeps it: this is what tells a minted object apart. */
+const MINTED = new WeakSet<object>()
+
 function mint(body: AccessDecisionBody): AccessDecision {
-  return Object.freeze(body) as AccessDecision
+  Object.freeze(body.identity)
+  MINTED.add(Object.freeze(body))
+  return body as AccessDecision
+}
+
+/**
+ * The check before running something: `decision` was minted by `decide()` and
+ * allows exactly this identity, this permission and this resource. It says
+ * nothing of time passed since: decide again for each act.
+ */
+export function isAllowedDecision(
+  decision: unknown,
+  act: { identity: ProvedIdentity; permission: string; resource: string },
+): decision is AccessDecision {
+  if (typeof decision !== "object" || decision === null || !MINTED.has(decision)) return false
+  const minted = decision as AccessDecision
+  return (
+    minted.allow &&
+    minted.identity.provider === act.identity.provider &&
+    minted.identity.subject === act.identity.subject &&
+    minted.permission === act.permission &&
+    minted.path === act.resource
+  )
 }
 
 interface Compiled {
@@ -77,8 +111,8 @@ interface Compiled {
   grant: Grant
 }
 
-function compile(registry: AccessRegistry, binding: Binding): Compiled {
-  const parts = unevaluatedParts(binding, registry)
+function compile(persons: ReadonlySet<string>, binding: Binding): Compiled {
+  const parts = unevaluatedParts(binding, persons)
   const deny = binding.effect === "deny"
   const { who } = binding
 
@@ -89,8 +123,8 @@ function compile(registry: AccessRegistry, binding: Binding): Compiled {
     principal = "*"
   }
 
-  const on = parts.includes("on") ? undefined : canonicalResource(binding.on)
-  const scopes = on === undefined ? [undefined] : [on, `${on}/*`]
+  const names = parts.includes("on") ? undefined : deny ? resourceAliases(binding.on) : [binding.on]
+  const scopes = names === undefined ? [undefined] : names.flatMap(on => [on, `${on}/*`])
   const actions = (binding.permissions ?? ["*"]).flatMap(action =>
     scopes.map(scope => (scope === undefined ? { action } : { action, scope })),
   )
@@ -110,27 +144,29 @@ function compile(registry: AccessRegistry, binding: Binding): Compiled {
 }
 
 /** `undefined` = cannot be told: unsatisfied for an allow, holding for a deny. */
-function holds(condition: Condition, context: AccessRequest["context"]): boolean | undefined {
-  const { channel, now } = context
+function holds(condition: Condition, channel: string, now: Date): boolean | undefined {
   if (condition.kind === "until") return now.getTime() < Date.parse(condition.at as string)
-  if (condition.kind !== "channel" || channel === undefined || !CHANNELS.includes(channel)) return undefined
+  if (condition.kind !== "channel" || !CHANNELS.includes(channel)) return undefined
   const value = condition.value as readonly string[] | { not: readonly string[] }
   return "not" in value ? !value.not.includes(channel) : value.includes(channel)
 }
 
-function judge(request: AccessRequest, path: string): AccessDecisionBody {
+type Judged = Pick<AccessDecisionBody, "identity" | "permission" | "path">
+
+function judge(request: AccessRequest, judged: Judged): AccessDecisionBody {
   const no = (reason: AccessReason, bindingId?: string): AccessDecisionBody =>
-    bindingId === undefined ? { allow: false, reason, path } : { allow: false, reason, bindingId, path }
-  const { registry: read, identity, permission, context } = request
+    bindingId === undefined ? { allow: false, reason, ...judged } : { allow: false, reason, bindingId, ...judged }
+  const { identity, permission, path } = judged
+  const { registry: read, context, agent } = request
   if (read.state !== "ok") return no(`registry-${read.state}`)
   if (
-    canonicalResource(request.resource) === undefined ||
-    typeof permission !== "string" ||
+    path === "" ||
     !(permission === UNDECLARED_PERMISSION || PERMISSION_RE.test(permission)) ||
-    typeof identity.provider !== "string" || typeof identity.subject !== "string" ||
+    identity.provider === "" || identity.subject === "" ||
+    !(agent === null || typeof agent === "string") ||
     Number.isNaN(context.now.getTime())
   ) return no("invalid-request")
-  if (request.agent !== undefined || identity.provider === "agent-key") return no("agent-not-evaluated")
+  if (agent !== null || identity.provider === "agent-key") return no("agent-not-evaluated")
 
   const bindings = [...read.registry.bindings]
   for (const raw of request.extraDenies ?? []) {
@@ -145,8 +181,9 @@ function judge(request: AccessRequest, path: string): AccessDecisionBody {
   // A suspended identity gets nothing its person was given, and every deny on the person still applies to it.
   const own = who.person && who.record?.state === "suspended" ? `user://${who.person.id}` : undefined
   const principals = own === undefined ? who.principals : [own, ...who.principals]
+  const persons = personIds(read.registry)
   const compiled = bindings
-    .map(b => compile(read.registry, b))
+    .map(b => compile(persons, b))
     .filter(c => own === undefined || c.deny || c.grant.principal !== own)
     // Fully evaluated bindings first, so that one of them is named when it also decides.
     .sort((a, b) => Math.sign(a.parts.length) - Math.sign(b.parts.length))
@@ -156,14 +193,14 @@ function judge(request: AccessRequest, path: string): AccessDecisionBody {
       action: permission,
       scope: path,
       now: context.now,
-      evaluateCondition: condition => holds(condition, context),
+      evaluateCondition: condition => holds(condition, identity.provider, context.now),
     })
     return { verdict, hit: verdict.inputIndex === undefined ? undefined : list[verdict.inputIndex] }
   }
 
   const { verdict, hit } = evaluate(compiled.filter(c => c.deny || c.parts.length === 0))
   if (verdict.decision === "allow") {
-    return hit ? { allow: true, reason: "allowed", bindingId: hit.id, path } : no("error")
+    return hit ? { allow: true, reason: "allowed", bindingId: hit.id, ...judged } : no("error")
   }
   if (verdict.reason === "explicit-deny") {
     return hit ? no(hit.parts.length === 0 ? "denied-by-binding" : "denied-unevaluated", hit.id) : no("error")
@@ -173,13 +210,22 @@ function judge(request: AccessRequest, path: string): AccessDecisionBody {
   return no(verdict.reason === "condition-failed" ? "condition-not-met" : "no-grant")
 }
 
+const string = (value: unknown): string => (typeof value === "string" ? value : "")
+
 export function decide(request: AccessRequest): AccessDecision {
-  let path = ""
+  let judged: Judged = { identity: { provider: "", subject: "" }, permission: "", path: "" }
   try {
-    path = canonicalResource(request.resource) ?? ""
-    return mint(judge(request, path))
+    // Read once: what is judged is what the decision names.
+    const { provider, subject } = request.identity
+    const { permission, resource } = request
+    judged = {
+      identity: { provider: string(provider), subject: string(subject) },
+      permission: string(permission),
+      path: decodeResource(resource) ? resource : "",
+    }
+    return mint(judge(request, judged))
   } catch {
-    return mint({ allow: false, reason: "error", path })
+    return mint({ allow: false, reason: "error", ...judged })
   }
 }
 

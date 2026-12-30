@@ -1,6 +1,6 @@
 import { RENAMED_APPS } from "@agentproto/apps"
 import { describe, expect, it } from "vitest"
-import { decide, explain, type AccessReason, type AccessRequest } from "../decide.js"
+import { decide, explain, isAllowedDecision, type AccessReason, type AccessRequest } from "../decide.js"
 import { UNDECLARED_PERMISSION, type Binding, type Person } from "../format.js"
 import { resolveIdentity } from "../identity.js"
 import { registryRead, type RegistryRead } from "../read.js"
@@ -13,8 +13,13 @@ const NOTES = app("@scope/notes")
 const tool = encodeResource({ kind: "app-tool", app: "@scope/notes", tool: "send" })
 const data = encodeResource({ kind: "app-data", app: "@scope/notes", part: "drafts" })
 
-const read = (bindings: Binding[], persons?: Person[]): RegistryRead => {
-  const result = registryRead(raw({ bindings, ...(persons ? { persons } : {}) }))
+const PERSONS = [
+  person("ada", { identities: [identity("subject-ada"), identity("subject-ada", { provider: "carrier-pigeon" })] }),
+  person("bob"),
+]
+
+const read = (bindings: Binding[], persons: Person[] = PERSONS): RegistryRead => {
+  const result = registryRead(raw({ bindings, persons }))
   expect(result.state).toBe("ok")
   return result
 }
@@ -24,7 +29,8 @@ const request = (bindings: Binding[], more: Partial<AccessRequest> = {}): Access
   identity: { provider: "telegram", subject: "subject-ada" },
   permission: "app.data.read",
   resource: NOTES,
-  context: { channel: "telegram", now: NOW },
+  context: { now: NOW },
+  agent: null,
   ...more,
 })
 
@@ -44,6 +50,8 @@ const NONE: Case["expect"] = [false, "no-grant"]
 const DENIED: Case["expect"] = [false, "denied-by-binding", "no"]
 const ADA_EXCEPT = (more: Partial<Binding>) => [owner, deny(more)]
 const bob = { provider: "telegram", subject: "subject-bob" }
+/** Ada through an adapter no condition can name: the provider is the channel. */
+const unknownChannel = { identity: { provider: "carrier-pigeon", subject: "subject-ada" } }
 
 const CASES: Case[] = [
   // identity x resource x permission
@@ -90,12 +98,10 @@ const CASES: Case[] = [
   { name: "allow on another channel", bindings: [binding("own", { when: { channel: ["device"] } })], expect: [false, "condition-not-met"] },
   { name: "allow on a channel not excluded", bindings: [binding("own", { when: { channel: { not: ["machine"] } } })], expect: ALLOWED },
   { name: "allow on an excluded channel", bindings: [binding("own", { when: { channel: { not: ["telegram"] } } })], expect: [false, "condition-not-met"] },
-  ...[undefined, "carrier-pigeon"].flatMap((channel): Case[] => [
-    { name: `channel ${channel}: listed allow`, bindings: [binding("own", { when: { channel: ["telegram"] } })], ask: { context: { channel, now: NOW } }, expect: [false, "condition-not-met"] },
-    { name: `channel ${channel}: negated allow`, bindings: [binding("own", { when: { channel: { not: ["machine"] } } })], ask: { context: { channel, now: NOW } }, expect: [false, "condition-not-met"] },
-    { name: `channel ${channel}: listed deny`, bindings: ADA_EXCEPT({ when: { channel: ["machine"] } }), ask: { context: { channel, now: NOW } }, expect: DENIED },
-    { name: `channel ${channel}: negated deny`, bindings: ADA_EXCEPT({ when: { channel: { not: ["telegram"] } } }), ask: { context: { channel, now: NOW } }, expect: DENIED },
-  ]),
+  { name: "unknown channel: listed allow", bindings: [binding("own", { when: { channel: ["telegram"] } })], ask: unknownChannel, expect: [false, "condition-not-met"] },
+  { name: "unknown channel: negated allow", bindings: [binding("own", { when: { channel: { not: ["machine"] } } })], ask: unknownChannel, expect: [false, "condition-not-met"] },
+  { name: "unknown channel: listed deny", bindings: ADA_EXCEPT({ when: { channel: ["machine"] } }), ask: unknownChannel, expect: DENIED },
+  { name: "unknown channel: negated deny", bindings: ADA_EXCEPT({ when: { channel: { not: ["telegram"] } } }), ask: unknownChannel, expect: DENIED },
   { name: "deny on a channel not in use", bindings: ADA_EXCEPT({ when: { channel: ["machine"] } }), expect: ALLOWED },
 
   // a broken deny
@@ -224,7 +230,7 @@ describe("decide", () => {
     ]
     for (const [registry, reason] of states) {
       for (const who of [{ provider: "telegram", subject: "000" }, { provider: "machine", subject: "local" }]) {
-        const d = decide(request([], { registry, identity: who, context: { channel: who.provider, now: NOW } }))
+        const d = decide(request([], { registry, identity: who, }))
         expect([d.allow, d.reason]).toEqual([false, reason])
       }
     }
@@ -236,7 +242,7 @@ describe("decide", () => {
     const registry = read([owner, closed], persons)
     const remote = decide(request([], { registry }))
     expect([remote.allow, remote.reason, remote.bindingId]).toEqual([false, "denied-by-binding", "no"])
-    const local = decide(request([], { registry, identity: { provider: "machine", subject: "self" }, context: { channel: "machine", now: NOW } }))
+    const local = decide(request([], { registry, identity: { provider: "machine", subject: "self" } }))
     expect([local.allow, local.bindingId]).toEqual([true, "own"])
   })
 
@@ -273,6 +279,8 @@ describe("decide", () => {
       { resource: "host/apps/*" },
       { resource: `${NOTES}/` },
       { context: { now: new Date(Number.NaN) } },
+      { agent: undefined as unknown as null },
+      { agent: 1 as unknown as string },
     ]) {
       expect(decide(request([owner], more)).reason).toBe("invalid-request")
     }
@@ -281,12 +289,43 @@ describe("decide", () => {
     expect([d.allow, d.reason]).toEqual([false, "error"])
   })
 
-  it("reads a renamed app under either id", () => {
+  it("lets a deny cover every id of a renamed app, and an allow only the id it names", () => {
     const [before, after] = Object.entries(RENAMED_APPS)[0]!
     for (const [written, asked] of [[before, after], [after, before]] as const) {
-      expect(decide(request(ADA_EXCEPT({ on: app(written) }), { resource: app(asked) })).reason).toBe("denied-by-binding")
-      expect(decide(request([binding("own", { on: app(written) })], { resource: app(asked) })).allow).toBe(true)
+      const denied = decide(request(ADA_EXCEPT({ on: app(written) }), { resource: app(asked) }))
+      expect([denied.reason, denied.path]).toEqual(["denied-by-binding", app(asked)])
+      const other = decide(request([binding("own", { on: app(written) })], { resource: app(asked) }))
+      expect([other.reason, other.path]).toEqual(["no-grant", app(asked)])
+      const same = decide(request([binding("own", { on: app(written) })], { resource: app(written) }))
+      expect([same.allow, same.path]).toEqual([true, app(written)])
     }
+  })
+
+  it("does not let a caller name another channel than the identity's", () => {
+    const closed = deny({ who: "public://all", when: { channel: { not: ["machine"] } } })
+    const claimed = { context: { now: NOW, channel: "machine" } as AccessRequest["context"] }
+    expect(decide(request([owner, closed], claimed)).reason).toBe("denied-by-binding")
+  })
+
+  it("checks a decision for exactly the act it allowed", () => {
+    const asked = request([owner])
+    const act = { identity: asked.identity, permission: asked.permission, resource: asked.resource }
+    const allowed = decide(asked)
+    expect(allowed).toMatchObject({ allow: true, identity: act.identity, permission: act.permission, path: act.resource })
+    expect(isAllowedDecision(allowed, act)).toBe(true)
+
+    const denied = decide(request([]))
+    const forged = [{ ...allowed }, structuredClone(allowed), { ...denied, allow: true }, Object.create(allowed), denied, null, "allow"]
+    for (const value of forged) expect(isAllowedDecision(value, act)).toBe(false)
+    for (const other of [
+      { permission: "app.data.write" },
+      { resource: data },
+      { identity: { ...act.identity, subject: "subject-bob" } },
+      { identity: { ...act.identity, provider: "device" } },
+    ]) {
+      expect(isAllowedDecision(allowed, { ...act, ...other })).toBe(false)
+    }
+    expect(Object.isFrozen(allowed.identity)).toBe(true)
   })
 
   it("explains with the same function and returns a frozen decision", () => {
