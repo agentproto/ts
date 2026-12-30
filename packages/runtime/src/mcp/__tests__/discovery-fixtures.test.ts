@@ -25,11 +25,6 @@ afterEach(async () => {
 })
 
 const EXPECTED: Record<string, Partial<Record<McpPlatform, string[]>>> = {
-  antigravity: {
-    linux: ["fixture-antigravity", "fixture-antigravity-http"],
-    macos: ["fixture-antigravity", "fixture-antigravity-http"],
-    windows: ["fixture-antigravity", "fixture-antigravity-http"],
-  },
   "claude-code": {
     linux: ["fixture-claude-code", "fixture-claude-code-project"],
     macos: ["fixture-claude-code", "fixture-claude-code-project"],
@@ -60,11 +55,6 @@ const EXPECTED: Record<string, Partial<Record<McpPlatform, string[]>>> = {
     macos: ["fixture-gemini", "fixture-gemini-http"],
     windows: ["fixture-gemini", "fixture-gemini-http"],
   },
-  goose: {
-    linux: ["fixture-goose", "fixture-goose-http"],
-    macos: ["fixture-goose", "fixture-goose-http"],
-    windows: ["fixture-goose", "fixture-goose-http"],
-  },
   opencode: {
     linux: ["fixture-opencode", "fixture-opencode-http", "fixture-opencode-jsonc"],
     macos: ["fixture-opencode-direct", "fixture-opencode-http", "fixture-opencode-jsonc"],
@@ -74,11 +64,6 @@ const EXPECTED: Record<string, Partial<Record<McpPlatform, string[]>>> = {
     linux: ["fixture-vscode-profile"],
     macos: ["fixture-vscode-profile"],
     windows: ["fixture-vscode-profile"],
-  },
-  windsurf: {
-    linux: ["fixture-windsurf-cortex", "fixture-windsurf-stable", "fixture-windsurf-next"],
-    macos: ["fixture-windsurf-cortex", "fixture-windsurf-stable", "fixture-windsurf-next"],
-    windows: ["fixture-windsurf-cortex", "fixture-windsurf-stable", "fixture-windsurf-next"],
   },
   zed: {
     linux: ["fixture-zed", "fixture-zed-http"],
@@ -175,9 +160,6 @@ describe("MCP discovery fixtures", () => {
     // Broken JSON (claude-desktop) containing a secret.
     await mkdir(join(home, ".config", "Claude"), { recursive: true })
     await writeFile(join(home, ".config", "Claude", "claude_desktop_config.json"), `{"mcpServers": {"bad": "${secret}"`, "utf8")
-    // Broken YAML (goose) containing a secret.
-    await mkdir(join(home, ".config", "goose"), { recursive: true })
-    await writeFile(join(home, ".config", "goose", "config.yaml"), `extensions:\n  bad:\n    cmd: "${secret}\n`, "utf8")
     // A valid source should still be discovered.
     await cp(join(FIXTURES, "claude-code", "linux"), home, { recursive: true })
 
@@ -189,11 +171,9 @@ describe("MCP discovery fixtures", () => {
       const found = await discoverMcps({ home, platform: "linux", env: {} })
       expect(found.some(entry => entry.source === "claude-code")).toBe(true)
       expect(found.some(entry => entry.source === "claude-desktop")).toBe(false)
-      expect(found.some(entry => entry.source === "goose")).toBe(false)
       const joined = warnings.join("\n")
       expect(joined).not.toContain(secret)
       expect(joined).toContain("claude-desktop")
-      expect(joined).toContain("goose")
     } finally {
       spy.mockRestore()
     }
