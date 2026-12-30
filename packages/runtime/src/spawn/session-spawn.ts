@@ -2293,7 +2293,7 @@ async function spawnAgentSessionOnce(
         // prompt dial (the box's `agent_prompt`) must not leave a live-looking
         // session whose turn never arrived; kill it so the box is released
         // and the caller gets the failure, not a stranded row.
-        registry.kill(desc.id)
+        registry.kill(desc.id); revokeSessionTokens(mintedSessionId); void releaseSecretSession(mintedSessionId)
         throw err
       }
       const waitLines: string[] = []

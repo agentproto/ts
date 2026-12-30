@@ -505,7 +505,7 @@ import type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.j
 export { PromptRefusedError, SessionNotAliveError, SessionRetiredError, SessionUnknownError, retiredErrorWire } from "./errors.js"
 export type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.js"
 
-import { HANDOFF_PROMPT_SOURCE } from "../orchestration/handoff-markers.js"
+import { HANDOFF_PROMPT_SOURCE } from "../orchestration/handoff-markers.js"; import { revokeSessionTokens } from "./credentials.js"; import { releaseSecretSession } from "../secret-session.js"
 import {
   BlockingPrompts,
   assertCompactionAdmitted,
@@ -8107,7 +8107,7 @@ export function createSessionsRegistry(opts?: {
         const message = failure ?? "agent_start: spawn failed"; rt.desc.status = "error"; rt.desc.lastError = message; rt.desc.endedAt = new Date().toISOString()
         rt.emitter.emit("status", rt.desc.status)
         registry.recordNotice(rt.desc.id, `[error] ${message}`, "stderr")
-        schedulePersist(); emitExited(rt)
+        schedulePersist(); emitExited(rt); revokeSessionTokens(id); void releaseSecretSession(id)
         return
       }
       bindAgentSession(rt, outcome.agentSession)

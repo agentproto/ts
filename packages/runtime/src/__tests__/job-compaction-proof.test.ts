@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -18,6 +18,10 @@ import { CONTEXT_CONTINUITY_DEFAULTS } from "../lifecycle/context-continuity.js"
 import { runWithProof } from "../operator-proof/context.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
+import { attachSessionCredentialStore, clearSessionCredentials, hasSessionCredential, verifySessionToken } from "../sessions/credentials.js"
+import { deliverSessionToken } from "../sessions/token-file/deliver.js"
+import { SESSION_TOKEN_FILE_ENV } from "../sessions/token-file/shape.js"
+import { hasSecretSession, holdSecretSession } from "../secret-session.js"
 import { runAsDaemon, runAsTask } from "../messaging/turn-origin.js"
 import { inProcessTools } from "../tools/guarded-call/in-process-tools.js"
 import { principalOfCreator } from "../tools/guarded-call/principal.js"
@@ -217,7 +221,7 @@ describe("reserved compaction on spawn", () => {
     expect(a.sent).toEqual([])
   })
 
-  it("settles a deferred spawn whose opening /compact is refused as failed, closing the started session", async () => {
+  it("settles a deferred spawn whose opening /compact is refused as failed, closing the session and revoking its credential", async () => {
     const a = recorder()
     const pending = asAnonymous(() => registry.spawnAgentPending({
       workspaceSlug: "default",
@@ -225,12 +229,39 @@ describe("reserved compaction on spawn", () => {
       adapterSlug: "fake",
       contextContinuity: reserved,
     }))
-    asAnonymous(() => registry.settlePendingAgent(pending.id, { ok: true, agentSession: a.session, cwd: tmp, initialPrompt: "/compact" }))
-    const desc = registry.get(pending.id)!
-    expect(desc.status).toBe("error")
-    expect(desc.lastError).toContain("an unverified caller is refused")
-    await vi.waitFor(() => expect(a.closed()).toBe(true))
-    expect(a.sent).toEqual([])
+    const credDir = mkdtempSync(join(tmpdir(), "job-compaction-creds-"))
+    const storePath = join(credDir, "session-credentials.json")
+    clearSessionCredentials()
+    attachSessionCredentialStore({ path: storePath })
+    try {
+      const delivered = deliverSessionToken(
+        [{ name: "agentproto", transport: "http", ref: "http://127.0.0.1:18790/mcp" }],
+        { mode: "shadow", adapter: "claude-code", daemonMcpUrl: "http://127.0.0.1:18790/mcp", sessionId: pending.id, configDir: join(credDir, "cfg"), cwd: tmp },
+      )
+      const tokenFile = delivered.env[SESSION_TOKEN_FILE_ENV]!
+      const token = (JSON.parse(readFileSync(tokenFile, "utf8")) as { token: string }).token
+      holdSecretSession(pending.id, { env: {}, revoke: async () => {} })
+      expect(hasSessionCredential(pending.id)).toBe(true)
+      expect(verifySessionToken(token)).toBe(pending.id)
+      expect(hasSecretSession(pending.id)).toBe(true)
+      expect(existsSync(tokenFile)).toBe(true)
+      asAnonymous(() => registry.settlePendingAgent(pending.id, { ok: true, agentSession: a.session, cwd: tmp, initialPrompt: "/compact" }))
+      const desc = registry.get(pending.id)!
+      expect(desc.status).toBe("error")
+      expect(desc.lastError).toContain("an unverified caller is refused")
+      await vi.waitFor(() => {
+        expect(hasSessionCredential(pending.id)).toBe(false)
+        expect(verifySessionToken(token)).toBeUndefined()
+        expect(existsSync(tokenFile)).toBe(false)
+        expect(hasSecretSession(pending.id)).toBe(false)
+      })
+      expect(readFileSync(storePath, "utf8")).not.toContain(pending.id)
+      expect(a.closed()).toBe(true)
+      expect(a.sent).toEqual([])
+    } finally {
+      clearSessionCredentials()
+      rmSync(credDir, { recursive: true, force: true })
+    }
   })
 })
 

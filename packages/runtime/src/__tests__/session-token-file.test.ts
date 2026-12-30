@@ -26,7 +26,8 @@ import { continueAgentSessionFresh } from "../lifecycle/continue-fresh.js"
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { cdContractLine } from "../agents-md.js"
-import { attachSessionCredentialStore, clearSessionCredentials, mintSessionToken, revokeSessionTokens, verifySessionToken } from "../sessions/credentials.js"
+import { CONTEXT_CONTINUITY_DEFAULTS } from "../lifecycle/context-continuity.js"
+import { attachSessionCredentialStore, clearSessionCredentials, hasSessionCredential, mintSessionToken, revokeSessionTokens, verifySessionToken } from "../sessions/credentials.js"
 import { deliverSessionToken } from "../sessions/token-file/deliver.js"
 import { sweepStaleSessionTokenFiles, writeSessionTokenFile } from "../sessions/token-file/files.js"
 import { sessionTokenHeaders } from "../operator-proof/client.js"
@@ -171,6 +172,29 @@ describe("the token file at spawn", () => {
     if (!res.ok) throw new Error(res.message)
     expect(calls[0]?.env?.[ENV_NAME]).not.toBe("/tmp/forged")
     expect(fileOf(calls[0]).sessionId).toBe(res.descriptor.id)
+  })
+
+  it("a wait-mode spawn whose opening /compact is refused revokes its token and removes the token file", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const { resolver, calls } = recordingResolver()
+    const res = await spawnAgentSession(spawnDeps({ registry, resolveAgentAdapter: resolver }), {
+      adapter: "claude-code",
+      cwd: work,
+      prompt: [{ type: "text", text: "/compact" }],
+      wait: true,
+      contextContinuity: { ...CONTEXT_CONTINUITY_DEFAULTS, mode: "manual", compactRequiresOperator: true },
+    })
+    expect(res.ok).toBe(false)
+    const tokenFile = calls[0]?.env?.[ENV_NAME]
+    const token = mountToken(calls[0]?.mcpServers)
+    expect(tokenFile).toBeDefined()
+    expect(token).toBeDefined()
+    const id = registry.list()[0]?.id
+    expect(id).toBeDefined()
+    expect(hasSessionCredential(id!)).toBe(false)
+    expect(verifySessionToken(token)).toBeUndefined()
+    expect(existsSync(tokenFile!)).toBe(false)
+    registry.shutdown()
   })
 
   it("mode off: no file, no variable, no header", async () => {
