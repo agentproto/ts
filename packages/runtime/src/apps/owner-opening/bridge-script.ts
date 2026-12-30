@@ -99,7 +99,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       // Deliberate silences: the app gets the code and handles it (a result too large, a body too large, a call that failed).
       if (slug === "result_too_large" || slug === "payload_too_large" || slug === "call_failed") return "";
       if (slug === "owner_access_withdrawn" || slug === "access_withdrawn") return "withdrawn";
-      if (slug === "owner_key_expired" || slug === "owner_key_wrong_app" || slug === "code_invalid" || slug === "button_required") return "reopen";
+      if (slug === "owner_key_expired" || slug === "owner_key_wrong_app" || slug === "code_invalid") return "reopen";
       if (status === 429) return "busy";
       return status >= 500 ? "down" : "";
     };
@@ -197,8 +197,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
         var b = o.b;
         if (o.res.ok && b && typeof b.token === "string") return { token: b.token, exp: b.exp, sessionId: b.sessionId };
         var slug = b && typeof b.error === "string" ? b.error : "http_" + o.res.status;
-        var kind = kindOf(slug, o.res.status);
-        if (kind === "reopen" || kind === "withdrawn" || kind === "busy" || kind === "down") ownerNotice(kind, Date.now());
+        // No notice here: the session app says itself why the session did not open, and two messages at once contradict each other.
         throw fail(slug, b && (b.message || b.error), o.res.status);
       }, function (e) {
         if (e && e.code) throw e;
