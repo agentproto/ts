@@ -42,9 +42,11 @@ offer URL. Use neutral names for machines (`build-box`, `team-laptop`).
 2. When they say the client connected, call `pair_pending` and read out the
    short `code`.
 3. **Human gesture:** the person compares that code with the one on the
-   client's screen. Only when they say it matches, call `pair_confirm` with
-   the code. If it does not match or the client is unknown, `pair_decline`.
-   Never confirm on your own initiative, and never confirm by client name.
+   client's screen. If it matches, they confirm it themselves: `agentproto
+   pair confirm <code>` in a terminal on the daemon's machine, or from a
+   device that is already paired. `pair_confirm` is refused to an agent by
+   default, so give them the command instead of calling it. If the code does
+   not match or the client is unknown, `pair_decline`.
 4. `pair_list` shows the result; `pair_revoke` cuts a client off later.
 
 ## Journey 2: register a host machine you want to drive
@@ -53,8 +55,9 @@ offer URL. Use neutral names for machines (`build-box`, `team-laptop`).
    is refused by `device_add`.
 2. On the controlling daemon, call `device_add` with that `offerUrl` and a
    `name` such as `build-box`.
-3. **Human gesture:** the operator of the host machine runs `pair_pending`
-   there and `pair_confirm` with the matching code. Until then the host is
+3. **Human gesture:** the operator of the host machine runs `agentproto pair
+   pending` there, then `agentproto pair confirm <code>` with the matching
+   code. Until then the host is
    registered on one side only and drives nothing.
 4. `device_sessions` lists the host's sessions or tails one; it is read-only
    and needs no opt-in. To send prompts with `device_prompt`, the host must

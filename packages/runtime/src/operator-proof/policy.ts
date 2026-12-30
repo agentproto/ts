@@ -3,7 +3,7 @@
  * and `local_read`) a call without operator proof may no longer perform (AIP-46 rule 5).
  *
  * An absent key means {@link DEFAULT_REFUSED_ACTS}: answering an approval or a
- * permission request is closed unless the operator says otherwise.
+ * permission request and confirming a pairing are closed unless the operator says otherwise.
  * `"allow"` opens every act. `{ "refuse": [<acts>] }` replaces the default list
  * and refuses those acts to every caller that is not a proven operator, a
  * proven session or a verified scope (see `decision.ts`).
@@ -236,11 +236,11 @@ export function peekRefusedActs(): ReadonlySet<ReservedAct> | undefined {
   return cached && now() - cached.at < READ_REUSE_MS ? cached.refused : undefined
 }
 
-/** One line for the daemon's start when an explicit setting leaves an answering act open; undefined otherwise. */
+/** One line for the daemon's start when an explicit setting leaves a default-refused act open. */
 export function openAnsweringWarning(refused: ReadonlySet<ReservedAct>): string | undefined {
   const open = DEFAULT_REFUSED_ACTS.filter(a => !refused.has(a))
   if (open.length === 0) return undefined
-  return `[identity] defaults.identity.anonymousOperator leaves ${open.join(" and ")} open: a local program without operator proof can answer in your place.`
+  return `[identity] defaults.identity.anonymousOperator leaves ${open.join(" and ")} open to calls without operator proof.`
 }
 
 /** The setting changed through this daemon: the next call reads it again, and a read already running is dropped. */

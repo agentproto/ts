@@ -17,7 +17,7 @@ import { httpReservedActOf } from "../http-routes.js"
 import { reservedActsReportFresh, resetReservedActCounts } from "../reserved-acts.js"
 import { refusalCounts } from "../decision.js"
 
-const DEFAULT = ["approval_card_decision", "permission_answer"]
+const DEFAULT = ["approval_card_decision", "permission_answer", "device_pairing"]
 let home: string
 let prev: string | undefined
 beforeEach(() => {
@@ -39,7 +39,7 @@ const writeSetting = (value: unknown): void =>
   writeFileSync(join(home, "config.json"), JSON.stringify({ defaults: { identity: value === undefined ? {} : { anonymousOperator: value } } }))
 
 describe("the setting", () => {
-  it("closes the two answering acts by default: no key and an absent config", async () => {
+  it("closes the default acts when the config or key is absent", async () => {
     expect([...(await refusedActs())]).toEqual(DEFAULT)
     expect(await anonymousOperatorSetting()).toEqual({ refuse: DEFAULT })
     expect([...parseAnonymousOperator(undefined).refused]).toEqual(DEFAULT)

@@ -3,6 +3,7 @@
 export type ReservedAct =
   | "approval_card_decision" // 1: decide an approval from a card
   | "permission_answer" // 3: answer a permission request
+  | "device_pairing" // confirm a pending daemon pairing
   | "operator_launch" // 5: start a session as/for an operator, or without protection
   | "config_write" // 6: change configuration
   | "session_drive" // 7: kill or steer another session
@@ -13,6 +14,7 @@ export type ReservedAct =
 export const RESERVED_ACT_IDS: readonly ReservedAct[] = [
   "approval_card_decision",
   "permission_answer",
+  "device_pairing",
   "operator_launch",
   "config_write",
   "session_drive",
@@ -22,11 +24,10 @@ export const RESERVED_ACT_IDS: readonly ReservedAct[] = [
 ]
 
 /**
- * The acts that answer in the owner's place. They are refused to a caller
- * without proof even when the setting is absent; an explicit value replaces
- * this list.
+ * The acts refused to a caller without proof when the setting is absent.
+ * An explicit value replaces this list.
  */
-export const DEFAULT_REFUSED_ACTS: readonly ReservedAct[] = ["approval_card_decision", "permission_answer"]
+export const DEFAULT_REFUSED_ACTS: readonly ReservedAct[] = ["approval_card_decision", "permission_answer", "device_pairing"]
 
 /** The acts the setting `defaults.identity.anonymousOperator` can refuse: every act, `unclassified` and `local_read` included. */
 export const REFUSABLE_ACT_IDS: readonly ReservedAct[] = RESERVED_ACT_IDS

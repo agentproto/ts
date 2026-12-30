@@ -213,6 +213,18 @@ confirmation gate. REST routes: `POST /pairings/offer`, `GET /pairings`,
 `GET /pairings/pending`, `POST /pairings/confirm`, `POST /pairings/decline`,
 `POST /pairings/purge-revoked`, `POST /pairings/reconnect`. `pair_revoke` takes `force`.
 
+By default, `pair_confirm` and `POST /pairings/confirm` require the owner's
+proof. After comparing the short code, run `agentproto pair confirm <code>`
+in a terminal on the machine that runs the daemon, or confirm from an already
+paired device. A browser without proof displays these instructions on the
+Config page. This setting covers daemon pairing confirmation. App device
+enrollment through `device_offer` uses its own approval flow.
+
+`defaults.identity.anonymousOperator` governs this check through the
+`device_pairing` act. The value `"allow"` reopens it. An explicit
+`{ "refuse": [...] }` replaces the default list, so include
+`device_pairing` in that list to keep confirmation owner-only.
+
 ### Persistence, reconnect epochs, autoconnect
 
 - Daemon pairings live in `~/.agentproto/pairings.json` (`0600`); the client

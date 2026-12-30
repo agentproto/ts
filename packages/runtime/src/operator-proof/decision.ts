@@ -3,16 +3,15 @@
  * caller, count as "would be refused" / get refused?
  *
  * A call is refused when its act is in `defaults.identity.anonymousOperator`
- * (by default the two answering acts) and the caller is none of: a proven
+ * (by default approval answers, permission answers and pairing confirmation) and the caller is none of: a proven
  * operator, a proven session, a verified scope, a session of an app that came through its own access (kind `app`: that
  * access has its own closed list of tools), or a claim from a live session that
  * could not be given a token (rule 8: those are never refused whatever the
  * count says). A session that ended, was killed or lost its token is not one of
  * those.
  *
- * An owner-only route (the HTTP routes that answer an approval or a permission
- * request) has no authority check of its own, so there only a proven operator
- * or a paired device passes: never a session, proven or claimed.
+ * An owner-only tool or route requires a proven operator or a paired device
+ * when its act is refused. A proven or claimed session cannot satisfy that check.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks"
@@ -46,7 +45,7 @@ export interface OperatorProofRequired {
   message: string
 }
 
-/** Why an answering act was refused, and where the owner can answer instead. */
+/** Why an act was refused, and where the owner can perform it. */
 const WHERE_TO_ANSWER: Partial<Record<ReservedAct, string>> = {
   approval_card_decision:
     " Only the owner answers an approval. Answer it from its Telegram buttons, a paired device, " +
@@ -61,6 +60,8 @@ const WHERE_TO_ANSWER: Partial<Record<ReservedAct, string>> = {
     "From an app opened by a Telegram link: your Telegram id must be in `approvals.humanTelegramIds`. " +
     "A workflow step: its approval card, or `agentproto workflow resolve <runId>` on that machine. " +
     "A supervising agent session answers its child with the `permissions_respond` tool, within its delegation.",
+  device_pairing:
+    " Confirm with `agentproto pair confirm <code>` in a terminal on the machine that runs the daemon, or from an already paired device.",
 }
 
 /** Fill the request's id into the command an approval refusal names. Only a well-formed id is echoed. */

@@ -452,6 +452,22 @@ describe("config app edit flows (real panel script, fake McpApp bridge)", () => 
     expect(panel.calls.some(c => c.tool === "pair_confirm" && c.args.target === fp)).toBe(true)
   })
 
+  it("shows the daemon's instructions when pairing confirmation requires proof", async () => {
+    const fingerprint = "abcdef0123456789abcdef0123456789"
+    const message = "Use `agentproto pair confirm <code>` on this machine or confirm from a paired device."
+    const panel = renderPanel({
+      pair_pending: () => ok({ pending: [{ id: fingerprint, fingerprint, code: "abcdef01", name: "Phone" }] }),
+      pair_confirm: () => ok(fail(JSON.stringify({ error: "operator_proof_required", act: "device_pairing", message }))),
+    })
+    await settle(50)
+    navigate(panel.window, "#remote")
+    await settle()
+
+    click(panel.window, panel.window.document.querySelector(`[data-pair-confirm="${fingerprint}"]`) as DomElement)
+    await settle()
+    expect(el(panel.window, "toast").textContent).toBe(message)
+  })
+
   it("revoke-all leaves pending pairings untouched for confirm or decline", async () => {
     const fp = "abcdef0123456789abcdef0123456789"
     const panel = renderPanel({

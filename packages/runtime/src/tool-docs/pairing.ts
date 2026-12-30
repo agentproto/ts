@@ -17,7 +17,7 @@ export const pairingToolDoc = defineToolFamilyDoc({
   workflow: [
     "Call `pair_offer` to get the offer `url`; hand it to the client (`agentproto pair accept \"<url>\"`, or the web pair page).",
     "The client connects; call `pair_pending` to read its short `code` and compare it with the code on the client's screen.",
-    "A human decides: `pair_confirm` with that code promotes the pairing, `pair_decline` drops it.",
+    "The owner confirms the matching code with `agentproto pair confirm <code>` on the daemon's machine or with `pair_confirm` through an already paired device. `pair_decline` drops the pending pairing.",
     "Later, `pair_list` shows the paired clients and `pair_revoke` (fingerprint or name) removes one.",
   ],
   cliCommands: [
@@ -105,13 +105,14 @@ export const pairingToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`target` is the short code or the full fingerprint, never the client name.",
         "A code that matches more than one pending pairing promotes nothing; use the fingerprint.",
+        "By default, confirmation requires operator proof or an already paired device. Give the owner the short code and the command `agentproto pair confirm <code>` to run on the daemon's machine.",
         "After confirmation the client can drive this daemon: confirm only a client you expected.",
         "Not available to a session of an app.",
       ],
       humanGate: {
         when: "always",
         action:
-          "The human compares the short code from `pair_pending` with the code shown on the client's screen, and tells you to confirm. Do not confirm on your own initiative.",
+          "The owner compares the short code from `pair_pending` with the code shown on the client's screen, then confirms it from a terminal on the daemon's machine or from an already paired device.",
       },
       aip: [59],
     },
