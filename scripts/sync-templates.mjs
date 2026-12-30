@@ -500,23 +500,24 @@ RUN agentproto serve --port 18790 --bind 127.0.0.1 --workspace /home/user >/tmp/
 
 # --- User-level npm prefix: the unprivileged \`user\` account must be able to
 #     run \`npm install -g\` without EACCES on root-owned /usr. The baked
-#     packages above stay in root's system npm tree and are validated by the
-#     checks above; the user prefix ENV is set only after them so \`npm ls -g\`
-#     and the agentproto/adapter smoke checks keep inspecting the baked tree. ---
+#     packages above stay in the system npm tree and are validated by the
+#     checks above; the user-level npm config is written only after them so
+#     \`npm ls -g\` and the agentproto/adapter smoke checks keep inspecting the
+#     baked tree. The sandbox runtime does not pass image-level ENV to user
+#     commands, so configure npm through /home/user/.npmrc instead. ---
 
-# Create a writable prefix under the user's home and point npm at it. Put the
-# user bin directory first on PATH so user-installed packages take precedence.
-RUN mkdir -p /home/user/.npm-global \\
-  && chown user:"$(id -gn user)" /home/user/.npm-global
-ENV NPM_CONFIG_PREFIX=/home/user/.npm-global
-ENV PATH=/home/user/.npm-global/bin:\${PATH}
+# Make the system-wide /usr/local tree explicitly world-writable and write the
+# user-level npm prefix there via ~/.npmrc. /usr/local/bin is already first on
+# PATH in the base image.
+RUN mkdir -p /usr/local /usr/local/bin /usr/local/lib /usr/local/lib/node_modules \\
+  && chmod 0777 /usr/local /usr/local/bin /usr/local/lib /usr/local/lib/node_modules \\
+  && printf 'prefix=/usr/local\\n' > /home/user/.npmrc \\
+  && chown user:"$(id -gn user)" /home/user/.npmrc
 
-# 6. Verify as \`user\` that the resulting npm prefix is exactly the writable
-#    home directory above (not root-owned /usr).
-RUN su -s /bin/sh user -c 'test "$(npm config get prefix)" = "/home/user/.npm-global" \\
-      && touch /home/user/.npm-global/.write-test \\
-      && rm -f /home/user/.npm-global/.write-test' \\
-  || (echo "smoke: user npm prefix is not writable /home/user/.npm-global" && exit 1)
+# 6. Verify as \`user\` with image-level ENV stripped that npm resolves
+#    prefix=/usr/local from ~/.npmrc and /usr/local/bin is writable.
+RUN su -s /bin/sh user -c 'env -u NPM_CONFIG_PREFIX HOME=/home/user PATH=/usr/local/bin:/usr/bin:/bin sh -c "test \\"$(npm config get prefix)\\" = \\"/usr/local\\" && touch /usr/local/bin/.write-test && rm -f /usr/local/bin/.write-test"' \\
+  || (echo "smoke: user npm prefix is not writable /usr/local" && exit 1)
 `
 
 const pinList = [
