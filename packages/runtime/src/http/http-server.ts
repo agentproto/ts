@@ -3466,7 +3466,7 @@ export async function startHttpServer(
             res.writeHead(400, { "content-type": "application/json" })
             res.end(
               JSON.stringify({
-                error: "invalid_expected_plan",
+                error: String(err).includes("onlyBranches") ? "invalid_only_branches" : "invalid_expected_plan",
                 message: err instanceof Error ? err.message : String(err),
               })
             )

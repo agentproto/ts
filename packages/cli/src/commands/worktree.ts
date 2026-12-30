@@ -879,6 +879,10 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     const mergedIdleHours =
       minIdleHoursFloor === undefined && minIdleHours !== undefined ? layered.mergedIdleHours : undefined
 
+    // An installed app runs from its directory with no session in it: every run
+    // of this port (the scheduled sweep included) keeps that worktree.
+    const keptPaths = [...(protectedPaths ?? []), ...(await installedAppDirs())]
+
     // An empty list means "nothing to settle", never "run a gc instead".
     if (leftovers) {
       const settled = await resolveLeftovers(leftovers, {
@@ -887,8 +891,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
         forge,
         memo,
         defaultBranchRef,
-        // An installed app runs from its directory with no session in it.
-        protectedPaths: [...(protectedPaths ?? []), ...(await installedAppDirs())],
+        protectedPaths: keptPaths,
         liveSessionCwds: protectedPaths,
         ...(noisePaths ? { noisePaths } : {}),
         ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
@@ -900,9 +903,6 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
       })
       return apply ? { mode: "apply", outcomes: [], leftovers: settled } : { mode: "plan", plan: [], leftovers: settled }
     }
-
-    // A targeted run also keeps a worktree an installed app runs from.
-    const keptPaths = onlyBranches ? [...(protectedPaths ?? []), ...(await installedAppDirs())] : protectedPaths
 
     // Applying a plan an earlier dry run produced: no re-plan, `applyGc` re-checks every
     // entry against it and skips whatever changed since (`skipped-stale`).

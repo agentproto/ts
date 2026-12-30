@@ -143,6 +143,22 @@ describe("worktree removal when a PR ends", () => {
     expect(git(repo, "branch", "--list", "other")).toContain("other")
   })
 
+  it("keeps an installed app's copy in a full sweep too", async () => {
+    const { repo, wt, other } = await fixture()
+    const home = join(process.env["HOME"]!, ".agentproto")
+    await mkdir(home, { recursive: true })
+    await writeFile(join(home, "apps.json"), JSON.stringify({ apps: [{ appId: "@acme/live", dir: wt }] }))
+    await makeWorktreeGcRunner()({
+      repoRoot: repo,
+      apply: true,
+      salvageDirty: false,
+      includeDetached: false,
+      minIdleHoursFloor: 2,
+    })
+    expect(existsSync(wt)).toBe(true)
+    expect(existsSync(other)).toBe(false)
+  })
+
   it("keeps a dirty copy", async () => {
     const { repo, wt } = await fixture()
     await put(wt, "notes.txt", "not committed\n")

@@ -71,10 +71,13 @@ interface Copy {
 
 export function createPrEndGc(deps: PrEndGcDeps): PrEndGc {
   const log = deps.log ?? ((line: string): void => console.warn(line))
-  const seen = new Set<string>()
+  // When each PR was last taken up: several sentinels report one close, while a
+  // PR reopened and closed again after the retry window is news.
+  const seen = new Map<string, number>()
   const timers = new Set<NodeJS.Timeout>()
   let queue: Promise<void> = Promise.resolve()
   let stopped = false
+  const retryDelayMs = deps.retryDelayMs ?? RETRY_DELAY_MS
 
   const stillThere = async (copies: readonly Copy[]): Promise<Copy[]> => {
     const out: Copy[] = []
@@ -146,7 +149,7 @@ export function createPrEndGc(deps: PrEndGcDeps): PrEndGc {
         if (copies && (await stillThere(copies)).length === 0) return
         await attempt(repo, number)
       })
-    }, deps.retryDelayMs ?? RETRY_DELAY_MS)
+    }, retryDelayMs)
     timer.unref()
     timers.add(timer)
   }
@@ -161,9 +164,12 @@ export function createPrEndGc(deps: PrEndGcDeps): PrEndGc {
       if (typeof number !== "number" || !Number.isInteger(number) || number <= 0) return
       const key = `${repo.toLowerCase()}#${number}`
       enqueue(async () => {
-        if (seen.has(key) || !(await deps.enabled())) return
-        seen.add(key)
-        if (seen.size > SEEN_CAP) seen.delete(seen.values().next().value!)
+        const takenAt = seen.get(key)
+        if (takenAt !== undefined && Date.now() - takenAt <= retryDelayMs) return
+        if (!(await deps.enabled())) return
+        seen.delete(key)
+        seen.set(key, Date.now())
+        if (seen.size > SEEN_CAP) seen.delete(seen.keys().next().value!)
         let left: Copy[] | null = null
         try {
           left = await attempt(repo, number)

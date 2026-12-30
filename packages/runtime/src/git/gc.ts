@@ -309,7 +309,7 @@ export function parseGcBodyLists(
     if (Array.isArray(value)) out[key] = value.filter((p): p is string => typeof p === "string")
   }
   const branches = raw["onlyBranches"]
-  if (branches !== undefined && branches !== null) {
+  if (branches !== undefined) {
     if (!Array.isArray(branches) || !branches.every((b): b is string => typeof b === "string" && b.length > 0)) {
       throw new Error("onlyBranches must be an array of branch names.")
     }

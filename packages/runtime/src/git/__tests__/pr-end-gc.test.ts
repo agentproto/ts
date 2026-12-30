@@ -6,9 +6,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
+import { spawnSync } from "node:child_process"
 import { join } from "node:path"
 import { parseGcBodyLists, type WorktreeGcRunInput } from "../gc.js"
-import { createPrEndGc, hasOpenFilesUnder, type PrEndGcDeps, type PrEndView } from "../pr-end-gc.js"
+import { createPrEndGc, hasOpenFilesUnder, localClonesOf, viewPrWithGh, type PrEndGcDeps, type PrEndView } from "../pr-end-gc.js"
+import { runGh } from "../runner.js"
+
+vi.mock("../runner.js", () => ({ runGh: vi.fn() }))
 
 const RETRY = 1000
 const closed = { type: "github.pull_request.closed", data: { repo: "acme/widgets", number: 7, merged: true } }
@@ -90,6 +94,21 @@ describe("pr-end gc", () => {
     expect(runs).toHaveLength(2)
   })
 
+  it("takes up a PR closed again once the retry window has passed", async () => {
+    vi.useFakeTimers()
+    const { gc, deps, copies } = harness()
+    copies.clear()
+    gc.onEvent(closed)
+    await gc.idle()
+    await fire(gc, RETRY + 1)
+    vi.mocked(deps.viewPr).mockClear()
+    gc.onEvent(closed)
+    gc.onEvent(closed)
+    await gc.idle()
+    expect(deps.viewPr).toHaveBeenCalledTimes(1)
+    gc.stop()
+  })
+
   it("drops the retry when the copy is gone", async () => {
     vi.useFakeTimers()
     const { gc, deps, copies } = harness()
@@ -153,11 +172,51 @@ describe("hasOpenFilesUnder", () => {
   })
 })
 
+describe("viewPrWithGh", () => {
+  const answer = (stdout: string, exitCode = 0) =>
+    vi.mocked(runGh).mockResolvedValueOnce({ exitCode, stdout, stderr: exitCode ? "boom" : "" })
+
+  it("returns the four fields, and throws on a failure or another shape", async () => {
+    answer(JSON.stringify(merged))
+    expect(await viewPrWithGh("acme/widgets", 7)).toEqual(merged)
+    answer("", 1)
+    await expect(viewPrWithGh("acme/widgets", 7)).rejects.toThrow("boom")
+    answer(JSON.stringify({ state: "MERGED" }))
+    await expect(viewPrWithGh("acme/widgets", 7)).rejects.toThrow(/unexpected shape/)
+  })
+})
+
+describe("localClonesOf", () => {
+  it("matches the origin in any spelling, keeps every clone, honours maintain.exclude", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pr-end-clones-")))
+    try {
+      const clone = (name: string, url: string): string => {
+        const dir = join(root, name)
+        spawnSync("git", ["init", "-q", dir])
+        spawnSync("git", ["-C", dir, "remote", "add", "origin", url])
+        return dir
+      }
+      const ssh = clone("a", "git@github.com:Acme/Widgets.git")
+      const https = clone("b", "https://github.com/acme/widgets")
+      const excluded = clone("c", "https://github.com/acme/widgets.git")
+      const other = clone("d", "https://github.com/acme/gadgets.git")
+      const found = await localClonesOf(
+        { maintain: { workspaces: false, discover: false, repos: [ssh, https, excluded, other], exclude: [excluded] } },
+        "acme/widgets",
+      )
+      expect(found.sort()).toEqual([ssh, https])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("parseGcBodyLists", () => {
   it("refuses a malformed onlyBranches instead of widening the run", () => {
     expect(parseGcBodyLists({})).toEqual({})
     expect(parseGcBodyLists({ onlyBranches: [], noisePaths: ["a", 1] })).toEqual({ onlyBranches: [], noisePaths: ["a"] })
     expect(() => parseGcBodyLists({ onlyBranches: "feat" })).toThrow(/array/)
+    expect(() => parseGcBodyLists({ onlyBranches: null })).toThrow(/array/)
     expect(() => parseGcBodyLists({ onlyBranches: [1] })).toThrow(/array/)
   })
 })
