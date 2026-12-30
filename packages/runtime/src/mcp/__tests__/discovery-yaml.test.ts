@@ -113,6 +113,21 @@ next: value
     }
   })
 
+  it("reads inline JSON flow arrays and objects, including empty ones", () => {
+    const doc = parseSimpleYaml(`
+args: ["-y", "x"]
+emptyArgs: []
+headers: {"X-Test": "1"}
+emptyHeaders: {}
+`)
+    expect(doc).toEqual({
+      args: ["-y", "x"],
+      emptyArgs: [],
+      headers: { "X-Test": "1" },
+      emptyHeaders: {},
+    })
+  })
+
   it("returns an empty object for empty or comment-only input", () => {
     expect(parseSimpleYaml("")).toEqual({})
     expect(parseSimpleYaml("# just a comment\n\n")).toEqual({})

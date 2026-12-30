@@ -83,11 +83,23 @@ function parseQuoted(value: string, lineNumber: number): string {
   return value.slice(1, -1).replaceAll("''", "'")
 }
 
+function parseInlineCollection(value: string, lineNumber: number): YamlValue {
+  try {
+    const parsed = JSON.parse(value) as unknown
+    if (Array.isArray(parsed) || (parsed !== null && typeof parsed === "object")) return parsed as YamlValue
+  } catch {
+    // fall through
+  }
+  throw new YamlError(lineNumber, "unsupported inline collection")
+}
+
 function parseScalar(text: string, lineNumber = 0): YamlValue {
   const value = text.trim()
   if (value.startsWith('"') || value.startsWith("'")) {
     return parseQuoted(value, lineNumber)
   }
+  if (value === "[" || value === "{") return parseInlineCollection(value, lineNumber)
+  if (value.startsWith("[") || value.startsWith("{")) return parseInlineCollection(value, lineNumber)
   if (value === "true") return true
   if (value === "false") return false
   if (value === "null" || value === "~" || value === "") return null
