@@ -7,7 +7,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { readdir } from "node:fs/promises"
+import { readdir, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -16,10 +16,12 @@ import {
   coldSessionDescriptor,
   coldSessionRows,
   isForgottenSession,
+  listSessionHistory,
   resetColdSessionCache,
   sessionDescriptorFromIndexEntry,
 } from "../cold-list.js"
 import { readAllSessionIndexes, type SessionIndexEntry } from "../index-store.js"
+import type { SessionDescriptor } from "../types.js"
 
 vi.mock("node:fs/promises", { spy: true })
 
@@ -47,6 +49,7 @@ afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.mocked(readdir).mockClear()
+  vi.mocked(readFile).mockClear()
   rmSync(baseDir, { recursive: true, force: true })
 })
 
@@ -274,5 +277,43 @@ describe("coldSessionDescriptor — the single-id rescue", () => {
     for (const evil of ["../outside", "a/b", "..", ".", "a\\b", "", "a".repeat(201)]) {
       expect(coldSessionDescriptor(evil, baseDir)).toBeUndefined()
     }
+  })
+})
+
+describe("listSessionHistory with ids", () => {
+  const registry = (held: SessionDescriptor[] = []) => ({
+    transcriptBaseDir: baseDir,
+    list: () => held,
+    get: () => undefined,
+    hasSessionForHistory: async () => true,
+  })
+
+  it("reads only the named sessions, never the store", async () => {
+    for (let i = 0; i < 50; i++) writeSidecar(`sess_other${i}`, entry())
+    writeSidecar("sess_cold1", entry({ label: "wanted" }))
+    writeEvents("sess_bare", [{ t: "2026-05-01T10:00:00.000Z", kind: "text-delta", text: "hi" }])
+
+    const rows = await listSessionHistory(registry(), ["sess_cold1", "sess_bare", "sess_absent", "../sess_other1"])
+
+    expect(rows.map(r => r.id)).toEqual(["sess_cold1", "sess_bare"])
+    expect(rows[0]).toMatchObject({ label: "wanted", cold: true, alive: false })
+    expect(readdir).not.toHaveBeenCalled()
+    expect(readFile).toHaveBeenCalledTimes(3)
+  })
+
+  it("keeps the registry's own row and reads nothing for it", async () => {
+    const live = { ...sessionDescriptorFromIndexEntry(entry()), label: "from the registry" }
+    writeSidecar("sess_cold1", entry({ label: "from disk" }))
+    const rows = await listSessionHistory(registry([live]), ["sess_cold1"])
+    expect(rows).toEqual([live])
+    expect(readFile).not.toHaveBeenCalled()
+  })
+
+  it("leaves out forgotten sessions and those the registry can no longer open", async () => {
+    writeSidecar("sess_cold1", entry())
+    writeFileSync(join(baseDir, "sess_cold1", ".forgotten"), "")
+    writeSidecar("sess_closed", entry({ id: "sess_closed" }))
+    const reg = { ...registry(), hasSessionForHistory: async (id: string) => id !== "sess_closed" }
+    expect(await listSessionHistory(reg, ["sess_cold1", "sess_closed"])).toEqual([])
   })
 })

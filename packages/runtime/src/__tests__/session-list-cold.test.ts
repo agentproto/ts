@@ -185,6 +185,19 @@ describe("session_list — cold history", () => {
     reg.shutdown()
   })
 
+  it("an id the registry does not hold is read from disk, next to the live ones", async () => {
+    const { client, reg, close } = await build()
+    reg.spawnAgent({ id: "sess_live", workspaceSlug: "default", cwd: tmp, adapterSlug: "claude-code", agentSession: makeAgent(), label: "live one" })
+    writeSidecar(coldEntry("sess_wanted"))
+    writeSidecar(coldEntry("sess_unasked"))
+    const body = json(
+      await client.callTool({ name: "session_list", arguments: { ids: ["sess_live", "sess_wanted", "sess_nowhere"] } }),
+    )
+    expect(idsOf(body)).toEqual(["sess_live", "sess_wanted"])
+    await close()
+    reg.shutdown()
+  })
+
   it("cold rows honour the same filters — archived history stays hidden", async () => {
     const { client, reg, close } = await build()
     writeSidecar(coldEntry("sess_arch", { archived: true, label: "review:pr-9" }))
