@@ -22,7 +22,7 @@ import { telegramChannelAdapter } from "../../messaging/telegram-channel-adapter
 import { proofIdentity, type verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
 import { BUTTON_MAX_TTL_SECONDS, checkButtonValue, mintButtonValue } from "./button-value.js"
 import { doorSwitchOfFile, readDoorState, type DoorAudit, type DoorReaders, type DoorState, type DoorSwitch } from "./access-door.js"
-import { evaluateOwnerEntry, type AccessRefusal, type OwnerOpeningRegistry, type ToolAccess, type Verdict } from "./entry.js"
+import { evaluateOwnerEntry, type AccessRefusal, type OwnerOpeningRegistry, type ToolAccess, type ToolCheck, type Verdict } from "./entry.js"
 import { loadConfigStrictWithRaw } from "../../config/config-strict.js"
 import { DurableProofBindings } from "./proof-bindings.js"
 import { readOwnerOpeningSetting, type ImportedOpenGrant, type LauncherSetting, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
@@ -177,7 +177,7 @@ export interface OwnerOpening {
   /** Re-reads the access of the key a bound token names, now, and drops the key when it is withdrawn. */
   linkRefSettle(ref: string): Promise<void>
   /** The same withdrawal checks for ANOTHER app the key's holder reaches through `ui.crossApp`: switch, listed id and bot, installed, not closed by the owner, `access.remote`, not isolated, and the access registry when its door is on. */
-  checkTargetApp(key: string, appId: string, checkTools?: boolean): Promise<{ ok: true; appId: string; toolAccess?: ToolAccess } | { ok: false; access?: DoorAudit }>
+  checkTargetApp(key: string, appId: string, checkTools?: ToolCheck): Promise<{ ok: true; appId: string; toolAccess?: ToolAccess } | { ok: false; access?: DoorAudit }>
   /** Synchronous: may a bound session token minted for `tokenAppId` be used on the route of `appId`? Only when that route serves exactly that installed app. */
   linkRefServes(tokenAppId: string, appId: string): boolean
   /** The owner's agreement for this app's imported tools (`apps.ownerOpening.importedOpen`), read afresh. Undefined when there is none, the opening is off or the setting is invalid. */
@@ -286,12 +286,13 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   }
 
   /** The checks that can withdraw access, in one place: used at opening, at the swap of the code and on every call. Synchronous once `readLive` answered. */
-  function evaluate({ policy, ...live }: { setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }, identity: { telegramUserId: string; botId: string }, appIdIn: string, checkTools = false): Verdict {
+  function evaluate({ policy, ...live }: { setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }, identity: { telegramUserId: string; botId: string }, appIdIn: string, checkTools: ToolCheck = false): Verdict {
     const verdict = evaluateOwnerEntry(live, identity, appIdIn, deps.registry, () => deps.isolation?.(), now, checkTools)
     if (!verdict.ok) return verdict
     // The host's link policy comes last: it only ever refuses what every other check allowed, and what it accepts keeps what the records said (`toolAccess`).
     const { appId, access } = verdict
-    const message = telegramPolicyRefusal(policy, appId, deps.registry.getApp(appId)?.ui?.linkRoute, isSameApp)
+    // The policy says what is opened in a messaging client: an app the page only manages (`"manage"`) is not judged by it.
+    const message = checkTools === "manage" ? undefined : telegramPolicyRefusal(policy, appId, deps.registry.getApp(appId)?.ui?.linkRoute, isSameApp)
     if (!message) return verdict
     return { ok: false, refusal: "access_refused", message, linkPolicyRefusal: policy.state === "invalid" ? "invalid" : "on", ...(access ? { access } : {}) }
   }
@@ -312,14 +313,15 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const sameLauncher = (a: LauncherSetting, b: LauncherSetting): boolean =>
     a.appId === b.appId && a.origin === b.origin && a.credentialFile === b.credentialFile
 
-  function launcherAccess(live: { setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }, grant: LauncherGrant, appId: string, checkTools = false): Verdict {
+  function launcherAccess(live: { setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }, grant: LauncherGrant, appId: string, checkTools: ToolCheck = false): Verdict {
     const { setting } = live
     if (setting.state !== "on" || !setting.launcher || !sameLauncher(setting.launcher, grant.launcher)) return { ok: false, refusal: "switch_off" }
     const own = evaluate(live, grant, grant.appId)
     if (!own.ok) return own
     const target = evaluate(live, grant, appId, checkTools)
     if (!target.ok) return target
-    return setting.launcher.allowedApps.some(id => isSameApp(id, target.appId)) ? target : { ok: false, refusal: "app_closed" }
+    // The launcher's list says what is opened through it, like the closed list: an app the page only manages is not held to it.
+    return checkTools === "manage" || setting.launcher.allowedApps.some(id => isSameApp(id, target.appId)) ? target : { ok: false, refusal: "app_closed" }
   }
 
   function launcherRefusal(route: string, error: string, ip: string | undefined, appId?: string, telegramUserId?: string, refused?: Verdict): LauncherError {

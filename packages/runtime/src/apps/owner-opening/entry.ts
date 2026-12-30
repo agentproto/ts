@@ -11,6 +11,11 @@ export interface OwnerOpeningRegistry {
   getApp(appId: string): { access?: { remote?: boolean }; ui?: { linkRoute?: unknown } } | undefined
 }
 
+/** How far an entry check goes: the screen only, the page tools too (`true`), or the page tools of an app the page manages (`"manage"`). Managing an app asks the
+ *  records about it and nothing else: the owner's closed list, `access.remote` and isolation decide what is OPENED to a messaging client, not what the
+ *  App Store page installs, updates or removes. */
+export type ToolCheck = boolean | "manage"
+
 /** What the records allow once inside: every page tool of the owner, or the screen only. */
 export type ToolAccess = "owner" | "screen"
 
@@ -26,7 +31,7 @@ export function evaluateOwnerEntry(
   registry: OwnerOpeningRegistry,
   isolation: (() => IsolationInput | undefined) | undefined,
   now: () => number,
-  checkTools = false,
+  checkTools: ToolCheck = false,
 ): Verdict {
   if (setting.state !== "on" || setting.telegramIds.length === 0 || setting.telegramBotIds.length === 0) return { ok: false, refusal: "switch_off" }
   if (!setting.telegramIds.includes(telegramUserId)) return { ok: false, refusal: "not_listed" }
@@ -41,13 +46,14 @@ export function evaluateOwnerEntry(
   const app = appId === undefined ? undefined : registry.getApp(appId)
   if (appId === undefined || app === undefined) return { ok: false, refusal: "app_unknown" }
   // An isolated app is served on this machine only; a setting that cannot be read closes every app.
-  const isolated = isolatedTargetOf(isolation?.(), appId) !== undefined
-  const remoteDenied = app.access?.remote === false
+  const managing = checkTools === "manage"
+  const isolated = !managing && isolatedTargetOf(isolation?.(), appId) !== undefined
+  const remoteDenied = !managing && app.access?.remote === false
   // The registry is one more condition, never a replacement: an account must pass the checks of this function AND be allowed by its records.
   // It is asked before the closed checks below so that the audit line of those also says what it answered.
-  const allowed = judgeDoor(door, { subject: telegramUserId, appId, closedApps: setting.closedApps, remoteDenied, isolated, now: now() }, checkTools)
+  const allowed = judgeDoor(door, { subject: telegramUserId, appId, closedApps: managing ? [] : setting.closedApps, remoteDenied, isolated, now: now() }, checkTools !== false)
   const access = allowed.audit ? { access: allowed.audit } : {}
-  if (setting.closedApps.some(closed => isSameApp(closed, appId))) return { ok: false, refusal: "app_closed", ...access }
+  if (!managing && setting.closedApps.some(closed => isSameApp(closed, appId))) return { ok: false, refusal: "app_closed", ...access }
   if (remoteDenied) return { ok: false, refusal: "remote_denied", ...access }
   if (isolated) return { ok: false, refusal: "app_isolated", ...access }
   // Anything but a plain yes refuses.

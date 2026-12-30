@@ -7,7 +7,8 @@ import type { GateCall, GateDecision } from "./types.js"
 
 export type HoldEngine = HumanApprovalEngine & { consume(id: string, requester: ApprovalRequester, payload: unknown): unknown }
 
-const DEFAULT_TTL_MS = 10 * 60_000
+/** How long a card the host opens lives when its caller names no time. */
+export const DEFAULT_CARD_TTL_MS = 10 * 60_000
 
 export interface HoldOptions {
   timeoutMs?: number
@@ -28,7 +29,7 @@ export async function holdForApproval(
 ): Promise<HoldResult> {
   const label = call.target
   const requester: ApprovalRequester = call.sessionId ? { sessionId: call.sessionId } : call.unidentified ? { sessionId: call.unidentified } : { operator: true }
-  const ttl = opts.timeoutMs ?? DEFAULT_TTL_MS
+  const ttl = opts.timeoutMs ?? DEFAULT_CARD_TTL_MS
   const deadline = Date.now() + ttl + 1_000
   try {
     const outcome = await requestHumanApproval(engine, {

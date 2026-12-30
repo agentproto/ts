@@ -435,7 +435,7 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   if (outcome.kind === "busy") return json(res, 429, { ok: false, error: "too_many_calls", ...(checked.toolAccess === "owner" ? { message: ownerCallMessage("too_many_calls", undefined, french) } : {}) }, { "retry-after": "1" })
   if (outcome.kind === "closed") {
     const error = outcome.reason === "button_required" ? "owner_button_required" : "host_only"
-    const where = checked.toolAccess === undefined ? undefined : outcome.where ?? ownerPageClosedTool(outcome.tool)?.where ?? "paired-browser"
+    const where = checked.toolAccess !== "owner" ? undefined : outcome.where ?? ownerPageClosedTool(outcome.tool)?.where ?? "paired-browser"
     return refuse(403, error, checked.appId, { telegramUserId: checked.telegramUserId, reason: `${error}:${outcome.reason}`, tool: outcome.tool, ...outcome.access }, where ? ownerCallMessage(error, where, french) : undefined, where)
   }
   return json(res, outcome.status, outcome.body)

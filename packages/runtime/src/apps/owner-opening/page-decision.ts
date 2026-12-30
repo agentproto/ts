@@ -30,6 +30,15 @@ function importedName(tool: string, args: Record<string, unknown>): string | und
     ? `imported:${args.alias}/${args.toolName}` : undefined
 }
 
+/** A page names a gateway, never an address of its own. The value may arrive as JSON text. */
+function pageRouteOk(value: unknown): boolean {
+  let route = value
+  if (typeof route === "string") { try { route = JSON.parse(route) } catch { return false } }
+  if (route === undefined) return true
+  return route !== null && typeof route === "object" && !Array.isArray(route) &&
+    Object.keys(route).every(key => key === "gateway") && typeof (route as { gateway?: unknown }).gateway === "string"
+}
+
 const nativeReads: ReadonlySet<string> = new Set(READ_ONLY_NATIVE_TOOLS)
 // The in-process dispatcher forwards the object directly to the registration's
 // handler. Keep runner-only fields such as callerApp out of a page request.
@@ -78,14 +87,17 @@ export function decideOwnerPageTool(input: {
       if (access !== undefined && (access === null || typeof access !== "object" || Array.isArray(access) ||
           Object.keys(access).some(key => key !== "profileRef") ||
           typeof (access as { profileRef?: unknown }).profileRef !== "string")) return refuse("session_args")
-      // A page names a gateway, never an address of its own. The value may arrive as JSON text.
-      let route: unknown = args.route
-      if (typeof route === "string") { try { route = JSON.parse(route) } catch { return refuse("session_args") } }
-      if (route !== undefined && (route === null || typeof route !== "object" || Array.isArray(route) ||
-          Object.keys(route).some(key => key !== "gateway") || typeof (route as { gateway?: unknown }).gateway !== "string")) return refuse("session_args")
+      if (!pageRouteOk(args.route)) return refuse("session_args")
     } else if (args.asSessionId !== undefined || args.callerSessionId !== undefined || args.supervisorSessionId !== undefined || args.parentSessionId !== undefined ||
         (args.sessionId !== undefined && OWN_APP_READS[tool]?.field !== "sessionId") || args.idOrName !== undefined ||
         (args.slug !== undefined && /^(?:agent|session|transcript)_/.test(tool))) return refuse("session_named")
+    // A saved preset is applied by a later `agent_start`: the same rule holds for the route a page saves in one.
+    if (tool === "user_preset_save") {
+      const config = args.config
+      const addressed = (value: unknown): boolean => value !== null && typeof value === "object" && !Array.isArray(value) && ("base_url" in value || "baseUrl" in value)
+      if (addressed(args.options) || addressed((config as { options?: unknown } | undefined)?.options)) return refuse("session_args")
+      if (!pageRouteOk(args.route) || (config !== undefined && (config === null || typeof config !== "object" || Array.isArray(config) || !pageRouteOk((config as { route?: unknown }).route)))) return refuse("session_args")
+    }
     if ((tool === "mcp_imported_list" || tool === "mcp_discovered_list") && (args.full === true || args.compact === false)) {
       return refuse("connection_details")
     }

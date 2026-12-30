@@ -13,6 +13,7 @@ import { binding, identity, person, raw } from "../../../access/__tests__/fixtur
 import { INVALID_MESSAGE, MISSING_MESSAGE, accessRegistryPath } from "../../../access/read.js"
 import { agentprotoPath } from "../../../agentproto-home.js"
 import { readAccessRegistry } from "../../../access/read.js"
+import { encodeResource } from "../../../access/resource-path.js"
 import { loadConfigStrictWithRaw } from "../../../config/config-strict.js"
 import { newTestTelegramKeys, proofFields, signProof } from "../../../__tests__/helpers/telegram-ed25519-fixture.js"
 import { SWITCH_INVALID_MESSAGE } from "../access-door.js"
@@ -658,5 +659,67 @@ describe('switch "registry": what an unwelcome caller can make the host do or sa
     await writeConfig(undefined)
     expect(await exchangeOf(r)).toEqual({ ok: false, error: "no_access" })
     expect(r.audit.at(-1)).toMatchObject({ reason: "bot_not_listed" })
+  })
+})
+
+describe("managing an app the page is not opened to", () => {
+  const withPolicy = (overrides: Record<string, unknown> = {}) => writeFile(agentprotoPath("config.json"), JSON.stringify({
+    apps: { ownerOpening: { enabled: true, telegramIds: [OWNER], telegramBotIds: [BOT], launcher }, linkPolicy: { enabled: true, overrides } },
+    access: SWITCH_ON,
+  }))
+  const grantOn = (id: string, app: string) => binding(id, { permissions: ["app.screen.open", "app.tools.use"], on: encodeResource({ kind: "app", app }) })
+  /** The launcher's own app and the store, and nothing else. */
+  const storeOnly = [grantOn("launcher", LAUNCHER), grantOn("store", APP)]
+  async function launched(r: Rig): Promise<string> {
+    const start = await r.svc.startLauncher(r.proof(), launcher, undefined)
+    if (!start.ok) throw new Error(start.error)
+    const out = await r.svc.launch(start.grant, APP, launcher, undefined)
+    if (!out.ok) throw new Error(out.error)
+    const key = await r.svc.redeem(out.code, APP, undefined)
+    if (!key.ok) throw new Error(key.error)
+    return key.key
+  }
+
+  it("is not held to the launcher's list, and a call to that app still is", async () => {
+    await writeConfig(SWITCH_ON)
+    await writeRegistry(registry())
+    const r = rig()
+    const key = await launched(r)
+    expect(await r.svc.checkTargetApp(key, OTHER, "manage")).toMatchObject({ ok: true, toolAccess: "owner" })
+    expect(await r.svc.checkTargetApp(key, OTHER, true)).toEqual({ ok: false })
+  })
+
+  it("still asks the records: a grant on the store only is refused on the other app", async () => {
+    await writeConfig(SWITCH_ON)
+    await writeRegistry(registry({ bindings: storeOnly }))
+    const r = rig()
+    const key = await launched(r)
+    expect(await r.svc.checkTargetApp(key, OTHER, "manage")).toMatchObject({ ok: false })
+  })
+
+  it("is not held to the link policy, while the page's own app is, and a call to that app still is", async () => {
+    await writeConfig(SWITCH_ON)
+    await writeRegistry(registry())
+    const r = rig()
+    r.installed.set(APP, { ui: { linkRoute: "telegram-allowed" } } as never)
+    const key = await openKey(r)
+    await withPolicy()
+    expect(await r.svc.checkTargetApp(key, OTHER, "manage")).toMatchObject({ ok: true, toolAccess: "owner" })
+    expect(await r.svc.checkTargetApp(key, OTHER, true)).toMatchObject({ ok: false })
+    // The store itself is refused by the policy: nothing is run from it.
+    await withPolicy({ [APP]: "end-to-end-only" })
+    expect(await r.svc.checkKey(key, APP, true)).toMatchObject({ ok: false })
+    expect(await r.svc.checkTargetApp(key, OTHER, "manage")).toMatchObject({ ok: false })
+  })
+
+  it("keeps every check on the page's own app when it was opened from the launcher", async () => {
+    await writeConfig(SWITCH_ON)
+    await writeRegistry(registry())
+    const r = rig()
+    r.installed.set(LAUNCHER, { ui: { linkRoute: "telegram-allowed" } } as never)
+    const key = await launched(r)
+    expect(await r.svc.checkTargetApp(key, OTHER, "manage")).toMatchObject({ ok: true })
+    await withPolicy({ [LAUNCHER]: "end-to-end-only" })
+    expect(await r.svc.checkTargetApp(key, OTHER, "manage")).toMatchObject({ ok: false })
   })
 })

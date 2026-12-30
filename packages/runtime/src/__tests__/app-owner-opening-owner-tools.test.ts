@@ -12,6 +12,7 @@ import { z } from "zod"
 
 import { binding, identity, person, raw } from "../access/__tests__/fixtures.js"
 import { accessRegistryPath } from "../access/read.js"
+import { encodeResource } from "../access/resource-path.js"
 import { agentprotoPath } from "../agentproto-home.js"
 import { createCallGate } from "../approvals/call-gate/gate.js"
 import { installActionGate } from "../permissions/action-gate.js"
@@ -585,6 +586,46 @@ describe("registry owner tool calls", () => {
       })
     })
 
+    it("uses a yes given after a pending card when the page asks for the preview again", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        setTools(SC, ["app_install"])
+        const svc = ownerOpeningFor(host)!
+        const key = await openKey()
+        const engine = createApprovalsEngine({
+          homeDir: agentprotoPath(), sessionEvents: createSessionEventBus(), channels: [WEB_CLICK_CHANNEL],
+          owner: { channels: [WEB_CLICK_CHANNEL], isOwner: () => true }, operatorOfSession: () => undefined,
+        })
+        installCallGate(createCallGate({
+          loadRules: rules, chainOf: () => ({ agent: {}, launchers: [] }), attestedOperatorOf: () => undefined,
+          findApprovalForCall: q => engine.findApprovalForCall(q), engine,
+          consume: (id, sessionId, payload) => { engine.consume(id, { sessionId: sessionId! }, payload) },
+        }))
+        const run = (args: Record<string, unknown>) => runOwnerCall({
+          appRegistry: apps, deps: { ...host.appToolCallDeps, approvals: engine }, svc, appId: SC, telegramUserId: OWNER,
+          tool: "app_install", args, fromButton: true, toolAccess: "owner", key, crossApp: null, timeoutMs: 300,
+        })
+        try {
+          const first = nonceOf(await run(source))
+          expect(JSON.stringify(await run({ ...source, confirm: first }))).toContain("approval-card")
+          const [record] = engine.list({ status: "pending" })
+          expect(record).toBeDefined()
+          await engine.decideByChannel(record!.id, "approve", WEB_CLICK_CHANNEL, { actorId: "owner", ipAddress: "127.0.0.1", userAgent: "test" })
+          expect(dispatched).toEqual([])
+          // The first confirm is spent: the preview is asked for again, and its new confirm uses the yes without a new card.
+          expect(JSON.stringify(await run({ ...source, confirm: first }))).toContain("needsConfirmation")
+          const second = nonceOf(await run(source))
+          expect(second).not.toBe(first)
+          await run({ ...source, confirm: second })
+          expect(dispatched).toEqual(["app_install"])
+          expect(engine.list({ status: "pending" })).toEqual([])
+        } finally {
+          engine.dispose()
+        }
+      })
+    })
+
     it("dispatches nothing when the card is refused", async () => {
       const request = vi.fn(() => ({ id: "apr_install", status: "pending" as const }))
       gateWith({ request, wait: async () => ({ id: "apr_install", status: "denied" as const }), consume: () => undefined })
@@ -793,6 +834,241 @@ describe("registry owner tool calls", () => {
           installActionGate(undefined)
           engine.dispose()
         }
+      })
+    })
+  })
+
+  describe("tools that name another app", () => {
+    const onApp = (app: string) => binding("store", { permissions: ["app.screen.open", "app.tools.use"], on: encodeResource({ kind: "app", app }) })
+
+    it("lets role://owner manage another app from the App Store page, even one closed for opening", async () => {
+      await withServer(async () => {
+        await writeConfig(ON, [OTHER])
+        await writeRegistry()
+        setTools(SC, ["app_uninstall", "app_skill_get"])
+        const key = await openKey()
+        expect((await toolCall(key, "app_uninstall", { appId: OTHER })).status).toBe(200)
+        expect((await toolCall(key, "app_skill_get", { appId: OTHER })).status).toBe(200)
+        expect(dispatched).toEqual(["app_uninstall", "app_skill_get"])
+      })
+    })
+
+    it("refuses an account whose grant covers the App Store only, for managing and reading another app", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry({ bindings: [onApp(SC)] })
+        setTools(SC, ["app_uninstall", "app_skill_get", "app_resync"])
+        const key = await openKey()
+        for (const tool of ["app_uninstall", "app_skill_get", "app_resync"]) {
+          expect(await (await toolCall(key, tool, { appId: OTHER })).json(), tool).toMatchObject({ error: "host_only", where: "paired-browser" })
+        }
+        expect(dispatched).toEqual([])
+        // The route's own app is still its own.
+        expect((await toolCall(key, "app_skill_get", { appId: SC })).status).toBe(200)
+        expect(dispatched).toEqual(["app_skill_get"])
+      })
+    })
+
+    it("runs nothing when the other app's grant is withdrawn while the update card is pending", async () => {
+      let opened!: () => void
+      let approve!: (record: { id: string; status: ApprovalStatus }) => void
+      const pending = new Promise<void>(resolve => { opened = resolve })
+      const answer = new Promise<{ id: string; status: ApprovalStatus }>(resolve => { approve = resolve })
+      installCallGate(createCallGate({
+        loadRules: async () => ({ input: { sealed: parseRulesBlock({ defaults: { rules: {} } }), unsealed: { state: "absent" } }, sealMissing: false }),
+        chainOf: () => ({ agent: {}, launchers: [] }), attestedOperatorOf: () => undefined, findApprovalForCall: () => undefined,
+        engine: { request: () => ({ id: "apr_update", status: "pending" }), wait: () => { opened(); return answer }, consume: () => undefined },
+      }))
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        setTools(SC, ["app_resync"])
+        const key = await openKey()
+        const result = toolCall(key, "app_resync", { appId: OTHER })
+        await Promise.race([pending, result.then(response => { throw new Error(`Answered before opening a card: ${JSON.stringify(response.json())}`) })])
+        await writeRegistry({ bindings: [onApp(SC)] })
+        approve({ id: "apr_update", status: "approved" })
+        expect(JSON.stringify((await result).json())).toContain("access_withdrawn")
+        expect(dispatched).toEqual([])
+      })
+    })
+  })
+
+  describe("with the host's link policy on", () => {
+    const withPolicy = (overrides: Record<string, unknown> = {}) => writeFile(agentprotoPath("config.json"), JSON.stringify({
+      apps: { ownerOpening: { enabled: true, telegramIds: [OWNER], telegramBotIds: [BOT], closedApps: [] }, linkPolicy: { enabled: true, overrides } },
+      access: ON,
+    }))
+
+    it("refuses a page tool of an app the policy does not allow, also on a key opened before it was turned on", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        setTools(SC, ["task_update"])
+        const key = await openKey()
+        expect((await toolCall(key, "task_update")).status).toBe(200)
+        await withPolicy()
+        const refused = await toolCall(key, "task_update")
+        expect(refused.status).not.toBe(200)
+        expect(dispatched).toEqual(["task_update"])
+      })
+    })
+
+    it("keeps the page tools of an app the policy allows", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        const installed = apps.getApp(SC)!
+        apps.upsertApp({ ...installed, ui: { ...installed.ui!, tools: ["task_update"], linkRoute: "telegram-allowed" } } as never)
+        await withPolicy()
+        const key = await openKey()
+        expect((await toolCall(key, "task_update")).status).toBe(200)
+      })
+    })
+
+    it("runs nothing when the policy is turned on while a card is pending", async () => {
+      let opened!: () => void
+      let approve!: (record: { id: string; status: ApprovalStatus }) => void
+      const pending = new Promise<void>(resolve => { opened = resolve })
+      const answer = new Promise<{ id: string; status: ApprovalStatus }>(resolve => { approve = resolve })
+      installCallGate(createCallGate({
+        loadRules: async () => ({ input: { sealed: parseRulesBlock({ defaults: { rules: { "agentproto/task_update": "ask" } } }), unsealed: { state: "absent" } }, sealMissing: false }),
+        chainOf: () => ({ agent: {}, launchers: [] }), attestedOperatorOf: () => undefined, findApprovalForCall: () => undefined,
+        engine: { request: () => ({ id: "apr_policy", status: "pending" }), wait: () => { opened(); return answer }, consume: () => undefined },
+      }))
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        const installed = apps.getApp(SC)!
+        apps.upsertApp({ ...installed, ui: { ...installed.ui!, tools: ["task_update"], linkRoute: "telegram-allowed" } } as never)
+        const key = await openKey()
+        const result = toolCall(key, "task_update")
+        await Promise.race([pending, result.then(response => { throw new Error(`Answered before opening a card: ${JSON.stringify(response.json())}`) })])
+        await withPolicy({ [SC]: "end-to-end-only" })
+        approve({ id: "apr_policy", status: "approved" })
+        expect(JSON.stringify((await result).json())).toContain("access_withdrawn")
+        expect(dispatched).toEqual([])
+      })
+    })
+  })
+
+  describe("what the screen-only grant sees", () => {
+    it("answers a closed tool with exactly the old body", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry({ bindings: [binding("screen", { permissions: ["app.screen.open"] })] })
+        setTools(SC, [])
+        const key = await openKey()
+        const closed = await toolCall(key, "task_update")
+        expect(closed.status).toBe(403)
+        expect(closed.json()).toEqual({ ok: false, error: "host_only" })
+      })
+    })
+  })
+
+  describe("a preset saved from the page", () => {
+    it("never brings a gateway address back in, and keeps the gateway name", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        setTools(SC, ["user_preset_save", "agent_start", "session_restart"])
+        const key = await openKey()
+        const preset = { id: "favorite", label: "Favorite" }
+        expect((await toolCall(key, "user_preset_save", { ...preset, route: { gateway: "openrouter", baseUrl: "https://gw.example" } })).status).toBe(403)
+        expect((await toolCall(key, "user_preset_save", { ...preset, config: { route: { gateway: "openrouter", baseUrl: "https://gw.example" } } })).status).toBe(403)
+        for (const options of [{ base_url: "https://gw.example" }, { baseUrl: "https://gw.example" }]) {
+          expect((await toolCall(key, "user_preset_save", { ...preset, options })).status).toBe(403)
+          expect((await toolCall(key, "user_preset_save", { ...preset, config: { options } })).status).toBe(403)
+        }
+        // agent_start and session_restart take no `options` from a page at all.
+        expect((await toolCall(key, "agent_start", { harness: "claude", options: { baseUrl: "https://gw.example" } })).status).toBe(403)
+        expect((await toolCall(key, "session_restart", { sessionId: "sess_example", options: { baseUrl: "https://gw.example" } })).status).toBe(403)
+        expect((await toolCall(key, "user_preset_save", { ...preset, options: { theme: "dark" } })).status).toBe(200)
+        expect((await toolCall(key, "user_preset_save", { ...preset, route: { gateway: "openrouter" } })).status).toBe(200)
+        expect((await toolCall(key, "user_preset_save", preset)).status).toBe(200)
+        expect((await toolCall(key, "agent_start", { presetId: "favorite", harness: "claude" })).status).toBe(200)
+      })
+    })
+  })
+
+  describe("a card for an owner's page call, with the default times", () => {
+    async function scene(fn: (t: { run: () => ReturnType<typeof runOwnerCall>; engine: ReturnType<typeof createApprovalsEngine>; settle: (ms: number) => Promise<unknown> }) => Promise<void>) {
+      try {
+        await withServer(async () => {
+          await writeConfig(ON)
+          await writeRegistry()
+          await card("bundled_echo", "always")
+          setTools(SC, ["bundled_echo"])
+          // The clock below is a fake one: a read of the settings must not give up because it jumps.
+          host.ownerOpening!.readTimeoutMs = 24 * 60 * 60_000
+          const svc = ownerOpeningFor(host)!
+          const key = await openKey()
+          const engine = createApprovalsEngine({
+            homeDir: agentprotoPath(), sessionEvents: createSessionEventBus(), channels: [WEB_CLICK_CHANNEL],
+            owner: { channels: [WEB_CLICK_CHANNEL], isOwner: () => true }, operatorOfSession: () => undefined,
+          })
+          installCallGate(createCallGate({
+            loadRules: async () => ({ input: { sealed: parseRulesBlock({ defaults: { rules: {} } }), unsealed: { state: "absent" } }, sealMissing: false }),
+            chainOf: () => ({ agent: {}, launchers: [] }), attestedOperatorOf: () => undefined,
+            findApprovalForCall: q => engine.findApprovalForCall(q), engine,
+            consume: (id, sessionId, payload) => { engine.consume(id, { sessionId: sessionId! }, payload) },
+          }))
+          const run = () => runOwnerCall({
+            appRegistry: apps, deps: { ...host.appToolCallDeps, approvals: engine }, svc, appId: SC, telegramUserId: OWNER,
+            tool: "bundled_echo", args: {}, fromButton: true, toolAccess: "owner", key, crossApp: null,
+          })
+          vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+          try { await fn({ run, engine, settle: ms => vi.advanceTimersByTimeAsync(ms) }) } finally { engine.dispose() }
+        })
+      } finally { vi.useRealTimers() }
+    }
+    const yes = (engine: ReturnType<typeof createApprovalsEngine>, id: string) =>
+      engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, { actorId: "owner", ipAddress: "127.0.0.1", userAgent: "test" })
+    /** Lets a call do its real I/O and moves the fake clock a second at a time until it answers. */
+    const finish = async <T,>(result: Promise<T>, settle: (ms: number) => Promise<unknown>): Promise<T> => {
+      let done = false
+      void result.finally(() => { done = true }).catch(() => undefined)
+      for (let i = 0; i < 90 && !done; i++) {
+        await new Promise(resolve => setImmediate(resolve))
+        await settle(1_000)
+      }
+      return result
+    }
+    const asked = async (t: { run: () => ReturnType<typeof runOwnerCall>; settle: (ms: number) => Promise<unknown> }) => JSON.stringify(await finish(t.run(), t.settle))
+
+    it("keeps the card for a yes given at five minutes: the same call then runs once, and a third asks again", async () => {
+      await scene(async t => {
+        expect(await asked(t)).toContain("approval-card")
+        const [record] = t.engine.list({ status: "pending" })
+        expect(record).toBeDefined()
+        await t.settle(5 * 60_000)
+        await yes(t.engine, record!.id)
+        expect(JSON.stringify(await t.run())).toContain("done")
+        expect(await asked(t)).toContain("approval-card")
+        expect(t.engine.list({ status: "pending" })).toHaveLength(1)
+      })
+    })
+
+    it("runs nothing on a yes given after ten minutes", async () => {
+      await scene(async t => {
+        expect(await asked(t)).toContain("approval-card")
+        const [record] = t.engine.list({ status: "pending" })
+        await t.settle(11 * 60_000)
+        await yes(t.engine, record!.id).catch(() => undefined)
+        const again = await asked(t)
+        expect(again).toContain("approval-card")
+        expect(again).not.toContain("done")
+      })
+    })
+
+    it("answers as the cross-app path does when a named time ends before the call's limit", async () => {
+      await scene(async t => {
+        const named = (host.appToolCallDeps as { approvalTimeoutMs?: number })
+        named.approvalTimeoutMs = 5_000
+        const body = JSON.stringify(await finish(t.run(), t.settle))
+        expect(body).toContain("approval-card")
+        expect(body).toContain("will not run this call")
+        expect(body).not.toContain("paired-browser")
       })
     })
   })

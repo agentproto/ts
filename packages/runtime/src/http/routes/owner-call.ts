@@ -15,7 +15,7 @@ import { cardSaysRead, decideOwnerCrossAppTool, decideOwnerTool, type OwnerAppFa
 import { importAliasOwner, ownerAppFacts } from "../../apps/owner-opening/facts.js"
 import { projectOwnerPageResult, projectOwnerResult, scrubUrlsIn } from "../../apps/owner-opening/project.js"
 import { redactOwnerResult } from "../../apps/owner-opening/redact.js"
-import { OWNER_DATA_PLANE_TOOLS, type OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
+import { OWNER_DATA_PLANE_TOOLS, OWNER_PAGE_APP_ID_TOOLS, type OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
 import { ownAppProblem } from "../../apps/owner-opening/own-app.js"
 import { authorizeOwnerPageHostTool, ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
 import { decideOwnerPageTool, ownerInnerName, type OwnerPageDecision } from "../../apps/owner-opening/page-decision.js"
@@ -93,6 +93,16 @@ async function decidePage(call: OwnerCall): Promise<PageRun | Extract<OwnerCallO
       journalCrossAppCall({ originRouteApp: call.appId, targetApp: targetId, tool: decision.tool, result: `refused:${decision.reason.slice("cross_app_".length)}` })
     }
     return { kind: "closed", reason: decision.reason, tool: decision.tool, where: decision.where ?? "paired-browser" }
+  }
+  // A host tool that names another installed app is judged for that app too, as a cross-app call is. The app's own closed list, `access.remote` and isolation
+  // say what is opened to a messaging client, not what the App Store page manages, so only the records are asked.
+  if (decision.runner === "host" && OWNER_PAGE_APP_ID_TOOLS.has(decision.tool)) {
+    const named = decision.args.appId
+    const resolved = typeof named === "string" ? resolveInstalledAppId(call.appRegistry, named) : undefined
+    if (resolved !== undefined && !isSameApp(resolved, call.appId)) {
+      const managed = await call.svc.checkTargetApp(call.key, resolved, "manage")
+      if (!managed.ok || managed.toolAccess !== "owner") return { ...refuse("app_target_refused"), ...(managed.ok ? {} : managed.access ? { access: managed.access } : {}) }
+    }
   }
   return { targetId, decision }
 }

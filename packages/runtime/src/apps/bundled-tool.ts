@@ -64,7 +64,7 @@ export async function runBundledAppTool(
     ...(linkSession !== undefined ? { linkSession, onHeld: (id: string) => { held = id } } : {}),
   })
   } catch (err) {
-    throw err instanceof ApprovalRefusal || err instanceof CallGateRefusal ? Object.assign(err, { errorCode: err instanceof ApprovalRefusal && err.pending ? "approval_pending" : "approval_required" }) : err
+    throw err instanceof ApprovalRefusal || err instanceof CallGateRefusal ? Object.assign(err, { errorCode: err instanceof ApprovalRefusal && err.pending ? "approval_pending" : err instanceof ApprovalRefusal && err.timedOut ? "approval_timed_out" : "approval_required" }) : err
   }
   // Held for this call and given back if the tool never starts; once it starts, the yes is the call's (or lost).
   let started = false

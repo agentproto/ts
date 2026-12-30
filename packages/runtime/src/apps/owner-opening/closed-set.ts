@@ -326,6 +326,11 @@ export const OWNER_PAGE_HOST_TOOLS: ReadonlySet<string> = new Set([
   "workflow_run_file", "workflow_status", "workspace_brain_ingest", "workspace_brain_query", "workspace_brain_status",
 ])
 
+/** Page host tools that name an installed app in `appId`: another app than the route's needs the registry's yes on that app too (`app.tools.use`), at the call and again before it runs. */
+export const OWNER_PAGE_APP_ID_TOOLS: ReadonlySet<string> = new Set([
+  "app_artifact_get", "app_skill_get", "app_modules", "app_uninstall", "app_resync", "app_setup_status", "app_updates", "app_install", "app_install_plan",
+])
+
 /**
  * Tools that install or update an app. From the page they always ask a person on an approval card: the page's own confirm step is the only other check,
  * and an update can change the app's source or widen its rights without that being known before it is written. `app_uninstall` is not here.

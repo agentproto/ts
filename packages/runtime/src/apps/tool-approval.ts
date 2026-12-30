@@ -18,6 +18,7 @@ import type { Grant } from "@agentproto/policy"
 import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { reachableNames } from "./reachable-names.js"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
+import { DEFAULT_CARD_TTL_MS } from "../approvals/call-gate/hold.js"
 import { requestHumanApproval, type HumanApprovalRequest } from "../approvals/human-approval.js"
 import { principalOfOrigin } from "../approvals/origin.js"
 import { installedActionGate, type ActionGate } from "../permissions/action-gate.js"
@@ -32,7 +33,7 @@ import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForAp
 
 /** The error `authorizeAppTool` throws when it stops a call: a rule, the call gate, a missing or refused yes, a timeout, a stop. Callers read the class, never the text. */
 export class ApprovalRefusal extends Error {
-  constructor(message: string, readonly pending = false) {
+  constructor(message: string, readonly pending = false, readonly timedOut = false) {
     super(message)
     this.name = "ApprovalRefusal"
   }
@@ -246,7 +247,8 @@ async function judgeAppTool(
     }
   }
   // Only a digest of the input is stored, never a copy of secret-bearing arguments (`payload`, above).
-  const timeoutMs = opts.timeoutMs === undefined ? 45_000 : opts.timeoutMs
+  // A card for an owner's page lives as long as the host's other cards unless a time was named; the wait on it ends at the call's own limit.
+  const timeoutMs = opts.timeoutMs === undefined ? opts.ownerApproval ? DEFAULT_CARD_TTL_MS : 45_000 : opts.timeoutMs
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new ApprovalRefusal("invalid approval timeout; tool was not executed")
   const deadline = Date.now() + timeoutMs
   // An owner's page call stops waiting a little before its own limit, whichever way the request came to be asked, and the card stays for its yes.
@@ -277,10 +279,11 @@ async function judgeAppTool(
     payload,
     expiresAt: new Date(deadline).toISOString(),
   }, requester, { deadline: detachWait ? retryable.waitUntil : deadline, signal: opts.signal, leavePending: detachWait })
-  if (outcome.outcome === "expired") throw new ApprovalRefusal("approval timed out; tool was not executed", outcome.pending === true)
+  if (outcome.outcome === "expired") throw new ApprovalRefusal("approval timed out; tool was not executed", outcome.pending === true, opts.ownerApproval !== undefined && outcome.pending !== true)
   if (outcome.outcome === "cancelled") throw new ApprovalRefusal("approval cancelled; tool was not executed")
   if (outcome.outcome === "disappeared") throw new ApprovalRefusal("approval disappeared; tool was not executed")
-  if (outcome.outcome === "decided" && outcome.status !== "approved") throw new ApprovalRefusal(`approval ${outcome.status}; tool was not executed`)
+  // A request that ended unanswered reads `expired`: for an owner's page that is the same timeout as above.
+  if (outcome.outcome === "decided" && outcome.status !== "approved") throw new ApprovalRefusal(`approval ${outcome.status}; tool was not executed`, false, opts.ownerApproval !== undefined && outcome.status === "expired")
   // Recompute the digest from the arguments about to be passed to the driver.
   if (opts.ownerApproval) await recheckBeforeRunning(opts.ownerApproval.recheck, opts.signal)
   opts.approvals.consume(outcome.id, requester, { ...payload, inputHash: payloadSha256(args) })
