@@ -254,9 +254,11 @@ export function createTranscriptToUiMapper(
       default: {
         // CONDITION 2 — NON-NEGOTIABLE: an unhandled kind is an explicit
         // error + a server-side log, never a silent `"other"` swallow.
+        // Every typed kind is handled above, so only a newer writer reaches this.
+        const { kind } = record as { kind: string }
         const chunks = closeOpen()
-        const label = `unhandled transcript record kind: ${record.kind}`
-        kindsLogger(record.kind, sessionId, record)
+        const label = `unhandled transcript record kind: ${kind}`
+        kindsLogger(kind, sessionId, record)
         chunks.push({ type: "error", errorText: label })
         return chunks
       }
