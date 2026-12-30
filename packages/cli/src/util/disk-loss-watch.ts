@@ -30,9 +30,15 @@ const DEAD = new Set(["EIO", "ENXIO", "ENODEV", "ESTALE", "EBADF"])
 const say = line => { try { fs.writeSync(2, new Date().toISOString() + " [disk-watch] " + line + "\\n") } catch {} }
 const byte = Buffer.alloc(1)
 const held = []
-for (const path of workerData.files) {
-  try { held.push({ path, fd: fs.openSync(path, "r"), misses: 0 }) } catch {}
+let missing = workerData.files
+// A file the daemon has not written yet joins the watch once it is there.
+const hold = () => {
+  missing = missing.filter(path => {
+    try { held.push({ path, fd: fs.openSync(path, "r"), misses: 0 }) } catch { return true }
+    return false
+  })
 }
+hold()
 let lostAt = 0
 setInterval(() => {
   // Signal 0 does nothing; it keeps the kill path loaded while the disk is there.
@@ -43,6 +49,7 @@ setInterval(() => {
     process.kill(process.pid, "SIGKILL")
     return
   }
+  hold()
   for (const file of held) {
     try {
       fs.readSync(file.fd, byte, 0, 1, 0)
@@ -59,7 +66,8 @@ setInterval(() => {
 `
 
 export interface DiskLossWatchOptions {
-  /** Regular files the daemon depends on, e.g. its entry and the node binary. */
+  /** Regular files the daemon depends on, e.g. its entry and the node binary.
+   *  One that does not exist yet is picked up when it appears. */
   files: readonly string[]
   /** Orderly shutdown. The process is killed if it outlives the grace period. */
   onLost: () => void

@@ -63,6 +63,15 @@ describe("startDiskLossWatch", () => {
     expect(run.output()).toContain("disk lost: EBADF")
   })
 
+  it("watches a file that is written after the start", async () => {
+    const file = join(tempDir(), "runtime.json")
+    const run = watcher(
+      file,
+      `const FILE = ${JSON.stringify(file)}\nsetTimeout(() => fs.writeFileSync(FILE, "{}"), 100)\n${LOSE}`,
+    )
+    expect(await run.ended).toEqual({ code: DISK_LOST_EXIT_CODE, signal: null })
+  })
+
   it("kills the process when its main thread is stuck", async () => {
     const file = join(tempDir(), "entry.mjs")
     writeFileSync(file, "x")
