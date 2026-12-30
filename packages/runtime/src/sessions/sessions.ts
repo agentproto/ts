@@ -3647,16 +3647,14 @@ export function createSessionsRegistry(opts?: {
         break
       }
       case "notice": {
-        // Daemon-synthesized banners are written straight to the transcript
-        // (`transcriptWriter.recordEvent`, never through `send()`), so no
-        // adapter reaches this case — the only producer is the sandbox proxy
-        // forwarding a HOST session's notice. Render it so a device spawn's
-        // surfaced host-side error line lands in `agent_output` too, not just
-        // `agent_export`. Not assistant text, so the empty-turn
-        // classification is unaffected.
+        // Producers: the ACP client (a harness message such as a hook's) and
+        // the sandbox proxy forwarding a HOST session's notice. Daemon banners
+        // go straight to the transcript and never reach here. Rendered so it
+        // lands in `agent_output` too, not just `agent_export`. Not assistant
+        // text, so the empty-turn classification is unaffected.
         if (evt.text) {
           for (const line of evt.text.split(/\r?\n/)) {
-            if (line.trim()) appendLine(rt, `\x1b[2m[notice] ${line}\x1b[0m`, "stderr")
+            if (line.trim()) appendLine(rt, `\x1b[${evt.severity === "error" ? 31 : evt.severity === "warning" ? 33 : 2}m[notice] ${line}\x1b[0m`, "stderr")
           }
         }
         break

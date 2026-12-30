@@ -270,6 +270,8 @@ export type StreamEvent =
     }
   | { kind: "tool-result"; sessionId: string; toolCallId: string; result: unknown; isError?: boolean }
   | { kind: "thought"; sessionId: string; text: string }
+  /** A message of the harness itself (hook output, model fallback). Never part of the reply. */
+  | { kind: "notice"; sessionId: string; text: string; severity?: "info" | "warning" | "error" }
   | {
       kind: "agent-prompt"
       sessionId: string

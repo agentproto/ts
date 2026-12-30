@@ -1080,3 +1080,20 @@ describe("typed agent-prompt", () => {
     expect(seg).toEqual(legacy)
   })
 })
+
+describe("notice", () => {
+  it("shows a harness notice as its own line, not as reply text", () => {
+    const records = [
+      rec({ kind: "text-delta", text: "All done." }),
+      rec({ kind: "notice", text: "Stop says: check the tests" }),
+    ]
+    const shown = presentConversation(reduceConversation("s1", records), {
+      renderMarkdown: t => t,
+      escapeHtml: t => t,
+    }).turns.flatMap(t => t.segments)
+    expect(shown.map(s => (s.kind === "notice" ? s.text : s.kind))).toEqual([
+      "assistant-text",
+      "Stop says: check the tests",
+    ])
+  })
+})

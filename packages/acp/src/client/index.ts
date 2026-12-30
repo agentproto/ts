@@ -1070,6 +1070,9 @@ function clientCapabilitiesFromOptions(
       writeTextFile: caps.fs?.writeTextFile ?? false,
     },
     terminal: caps.terminal ?? false,
+    // Without this an agent writes its notices (hook messages, model
+    // fallback) into the reply as `agent_message_chunk` text.
+    session: { notices: {} },
     // Form elicitation (a harness question, e.g. claude-code's
     // AskUserQuestion) is parked like a permission, so it is only advertised
     // when permission hold is on: without it nobody can answer, and the
@@ -2157,6 +2160,11 @@ function translateSessionUpdate(
         sessionId,
         text: extractText(update.content),
       }
+    case "notice": {
+      const text = [update.title, update.description].filter(Boolean).join(": ")
+      const severity = update.severity === "warning" || update.severity === "error" ? update.severity : "info"
+      return text ? { kind: "notice", sessionId, text, severity } : null
+    }
     case "agent_thought_chunk":
       return {
         kind: "thought",

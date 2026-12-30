@@ -324,6 +324,9 @@ function logToStderr(ev: StreamEvent): void {
     case "thought":
       process.stderr.write(`\x1b[2m[thought] ${ev.text}\x1b[0m\n`)
       break
+    case "notice":
+      process.stderr.write(`\x1b[${NOTICE_SGR[ev.severity ?? "info"]}m[notice] ${ev.text}\x1b[0m\n`)
+      break
     case "turn-end":
       process.stderr.write(`\x1b[2m[turn-end: ${ev.reason}]\x1b[0m\n`)
       break
@@ -334,6 +337,8 @@ function logToStderr(ev: StreamEvent): void {
       break
   }
 }
+
+const NOTICE_SGR = { info: 2, warning: 33, error: 31 } as const
 
 function printJson(ev: StreamEvent): void {
   process.stdout.write(`${JSON.stringify(ev)}\n`)
@@ -346,6 +351,9 @@ function printPretty(ev: StreamEvent): void {
       break
     case "thought":
       process.stderr.write(`\x1b[2m[thought] ${ev.text}\x1b[0m\n`)
+      break
+    case "notice":
+      process.stderr.write(`\x1b[${NOTICE_SGR[ev.severity ?? "info"]}m[notice] ${ev.text}\x1b[0m\n`)
       break
     case "tool-call":
       process.stderr.write(
