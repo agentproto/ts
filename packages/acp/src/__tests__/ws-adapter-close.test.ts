@@ -134,6 +134,22 @@ describe("wrapWebSocket early frames", () => {
     expect(after).toEqual(["a", "b"])
   })
 
+  it("does not deliver to a handler unsubscribed by an earlier handler on the same frame", async () => {
+    const ws = fakeSocket()
+    const sink = wrapWebSocket(ws)
+    const first: string[] = []
+    const second: string[] = []
+    sink.onFrame(f => {
+      first.push((f as { nonce: string }).nonce)
+      offSecond()
+    })
+    const offSecond = sink.onFrame(f => second.push((f as { nonce: string }).nonce))
+    ws.fire("message", message("a"))
+    await Promise.resolve()
+    expect(first).toEqual(["a"])
+    expect(second).toEqual([])
+  })
+
   it("hands held frame 2 to the next subscriber when the first leaves on frame 1", async () => {
     const ws = fakeSocket()
     const sink = wrapWebSocket(ws)
@@ -283,6 +299,19 @@ describe("wrapWebSocket early frames", () => {
     expect(bigGot).toEqual([])
     expect(big.closedWith).toBeUndefined()
     expect(bigSink.isOpen).toBe(true)
+
+    // Two frames each under the byte cap but together over it are discarded.
+    const sum = fakeSocket()
+    const sumSink = wrapWebSocket(sum)
+    sum.fire("message", { data: JSON.stringify({ t: "e2e", n: 1, d: "a".repeat(5 * 1024) }) })
+    sum.fire("message", { data: JSON.stringify({ t: "e2e", n: 2, d: "b".repeat(5 * 1024) }) })
+    const sumGot: number[] = []
+    sumSink.onFrame(f => {
+      if (f.t === "e2e") sumGot.push(f.n)
+    })
+    await Promise.resolve()
+    expect(sumGot).toEqual([])
+    expect(sumSink.isOpen).toBe(true)
   })
 
   it("runs connectSinkE2E and acceptSinkE2E normally with early legitimate frames", async () => {
