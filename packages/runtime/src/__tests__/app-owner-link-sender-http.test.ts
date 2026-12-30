@@ -59,7 +59,7 @@ describe("sender of a prompt sent through a session link", () => {
     resetAppLinkSigningKeyCacheForTests()
   })
 
-  async function withServer(fn: (ctx: { base: string; sessionId: string; source: () => Promise<unknown> }) => Promise<void>): Promise<void> {
+  async function withServer(fn: (ctx: { base: string; sessionId: string; registry: ReturnType<typeof createSessionsRegistry>; source: () => Promise<unknown> }) => Promise<void>): Promise<void> {
     dir = await mkdtemp(join(tmpdir(), "agentproto-link-sender-"))
     await mkdir(join(dir, "home"), { recursive: true })
     process.env.AGENTPROTO_HOME = join(dir, "home")
@@ -92,6 +92,7 @@ describe("sender of a prompt sent through a session link", () => {
       resolveAgentAdapter: (async () => { throw new Error("not used") }) as never,
       appRegistry: apps,
       appLinkKeyPath: join(dir, "app_link_hmac"),
+      approvalsHumanTelegramIds: [OWNER],
       ownerOpening: { telegramPublicKey: keys.publicKey, audit: () => {}, sessions: { get: () => ({ kind: "agent-cli" }) }, buttonKeyPath: join(dir, "button-key") },
     })
     const source = async () => {
@@ -104,7 +105,7 @@ describe("sender of a prompt sent through a session link", () => {
       return read()[0]!.source
     }
     try {
-      await fn({ base: `http://127.0.0.1:${port}`, sessionId, source })
+      await fn({ base: `http://127.0.0.1:${port}`, sessionId, registry: sessions, source })
     } finally {
       await http.stop()
       sessions.shutdown()
@@ -145,6 +146,62 @@ describe("sender of a prompt sent through a session link", () => {
       const { token } = mintAppLinkSessionToken({ appId: SC, claims: { sessionId, telegramUserId: OWNER }, ttlMs: 60_000, keyPath: join(dir, "app_link_hmac") })
       expect((await prompt(base, token, sessionId, { ownerKeyBound: "1", source: "user" })).status).toBe(200)
       expect(await source()).toBe("unknown")
+    })
+  })
+
+  it("is the owner's through a chat link whose verified Telegram account is in the owner list and an owner bot", async () => {
+    await withServer(async ({ base, sessionId, source }) => {
+      const { token } = mintAppLinkSessionToken({ appId: SC, claims: { sessionId, telegramUserId: OWNER, authBot: "default" }, ttlMs: 60_000, keyPath: join(dir, "app_link_hmac") })
+      expect((await prompt(base, token, sessionId)).status).toBe(200)
+      expect(await source()).toBeUndefined()
+    })
+  })
+
+  it("stays unknown for a chat link from another account or another bot", async () => {
+    await withServer(async ({ base, sessionId, source }) => {
+      const other = mintAppLinkSessionToken({ appId: SC, claims: { sessionId, telegramUserId: "99", authBot: "default" }, ttlMs: 60_000, keyPath: join(dir, "app_link_hmac") }).token
+      expect((await prompt(base, other, sessionId)).status).toBe(200)
+      expect(await source()).toBe("unknown")
+    })
+    await withServer(async ({ base, sessionId, source }) => {
+      const wrongBot = mintAppLinkSessionToken({ appId: SC, claims: { sessionId, telegramUserId: OWNER, authBot: "other" }, ttlMs: 60_000, keyPath: join(dir, "app_link_hmac") }).token
+      expect((await prompt(base, wrongBot, sessionId)).status).toBe(200)
+      expect(await source()).toBe("unknown")
+    })
+  })
+
+  it("lets the owner's chat link answer a parked context question on a reserved session, not someone else's", async () => {
+    await withServer(async ({ base, sessionId, registry }) => {
+      const desc = registry.get(sessionId)!
+      desc.contextContinuity = { mode: "manual", compactRequiresOperator: true } as never
+      const park = () => {
+        desc.awaitingInput = true
+        desc.awaitingQuestion = {
+          source: "structured",
+          text: "Context is at 80%. Continue fresh to avoid losing continuity?",
+          options: ["continue-fresh", "keep-going"],
+        }
+      }
+      const owner = mintAppLinkSessionToken({ appId: SC, claims: { sessionId, telegramUserId: OWNER, authBot: "default" }, ttlMs: 60_000, keyPath: join(dir, "app_link_hmac") }).token
+      park()
+      const ownerRes = await fetch(`${base}/apps/${APP}/tool-call`, {
+        method: "POST",
+        headers: { ...FORWARDED, "content-type": "application/json", authorization: `Bearer ${owner}` },
+        body: JSON.stringify({ tool: "agent_prompt", args: { sessionId, prompt: "keep-going" } }),
+      })
+      expect(ownerRes.status).toBe(200)
+      expect(desc.awaitingInput).toBeFalsy()
+
+      park()
+      const other = mintAppLinkSessionToken({ appId: SC, claims: { sessionId, telegramUserId: "99", authBot: "default" }, ttlMs: 60_000, keyPath: join(dir, "app_link_hmac") }).token
+      const otherRes = await fetch(`${base}/apps/${APP}/tool-call`, {
+        method: "POST",
+        headers: { ...FORWARDED, "content-type": "application/json", authorization: `Bearer ${other}` },
+        body: JSON.stringify({ tool: "agent_prompt", args: { sessionId, prompt: "keep-going" } }),
+      })
+      expect(otherRes.status).toBe(200)
+      expect(await otherRes.text()).toContain("reserves compaction to the operator")
+      expect(desc.awaitingInput).toBe(true)
     })
   })
 })

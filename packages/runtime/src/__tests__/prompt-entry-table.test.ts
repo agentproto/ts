@@ -15,7 +15,7 @@ import { registerAgentTools } from "../agent-tools.js"
 import { registerMessageTools } from "../messaging/message-tools.js"
 import { runWithProof } from "../operator-proof/context.js"
 import { withRunLaunchers } from "../orchestration/run-launchers-context.js"
-import { requestTurnOrigin, runWithLinkSender } from "../messaging/turn-origin.js"
+import { requestTurnOrigin, runAsTask, runWithLinkSender } from "../messaging/turn-origin.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
 import { createGuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import { inProcessTools } from "../tools/guarded-call/in-process-tools.js"
@@ -75,6 +75,8 @@ interface Row {
   source?: (ids: { self: string; other: string }) => string
   /** Registers the tool gateway as a caller claiming this session id without a token. */
   claimedId?: (ids: { self: string; other: string }) => string
+  /** Registers the tool gateway as a verified orchestrator scope owned by this session. */
+  scopeOwner?: (ids: { self: string; other: string }) => string
   via?: string
 }
 
@@ -95,6 +97,7 @@ const rows: Row[] = [
   { name: "session token", run: ids => proof({ kind: "session", sessionId: ids.other }), source: ids => `agent:${ids.other}` },
   { name: "session token, itself", run: ids => proof({ kind: "session", sessionId: ids.self }), source: ids => `agent:${ids.self}` },
   { name: "bare callerSessionId claim", run: ids => proof({ kind: "claim", claimedSessionId: ids.other }), claimedId: ids => ids.other, source: ids => `agent:${ids.other}` },
+  { name: "orchestrator scope", run: () => proof({ kind: "scope" }), scopeOwner: ids => ids.other, source: ids => `agent:${ids.other}` },
   { name: "no proof", run: () => proof({ kind: "anonymous" }), source: () => "unknown" },
   { name: "job of a session", run: job("session"), source: ids => `agent:${ids.other}` },
   { name: "job of no session", run: job("operator"), source: () => "unknown" },
@@ -110,10 +113,10 @@ function promptRecords(id: string): Array<{ source?: string; via?: string; text:
     .filter(r => r.kind === "user-prompt")
 }
 
-function agentTools(callerSessionId?: string) {
+function agentTools(callerSessionId?: string, callerScope?: { ownerSessionId: string }) {
   return inProcessTools(async () => {
     const server = new McpServer({ name: "entry", version: "0" })
-    registerAgentTools(server, { registry, noCallerIdentity: "accept", ...(callerSessionId ? { callerSessionId } : {}) })
+    registerAgentTools(server, { registry, noCallerIdentity: "accept", ...(callerSessionId ? { callerSessionId } : {}), ...(callerScope ? { callerScope: callerScope as never } : {}) })
     return server
   })
 }
@@ -127,7 +130,9 @@ describe.each(["at once", "queued", "steered"] as const)("agent_prompt, %s", del
     if (claimed) registry.get(target.id)!.allowPromptFrom = [claimed]
     if (delivery !== "at once") await proof({ kind: "operator" })(() => registry.enqueuePrompt(target.id, "work"))
     else target.release()
-    const tools = agentTools(row.claimedId?.(ids))
+    const scopeOwner = row.scopeOwner?.(ids)
+    if (scopeOwner) registry.get(target.id)!.allowPromptFrom = [scopeOwner]
+    const tools = agentTools(row.claimedId?.(ids), scopeOwner ? { ownerSessionId: scopeOwner } : undefined)
     await row.run(ids)(() =>
       tools.call("agent_prompt", { sessionId: target.id, prompt: "the ask", steer: delivery === "steered" }),
     )
@@ -139,6 +144,7 @@ describe.each(["at once", "queued", "steered"] as const)("agent_prompt, %s", del
     expect(received).toContain("<agentproto-message")
     if (row.via) expect(received).toContain(`via="${row.via}"`)
     if (row.claimedId) expect(received).toContain('unverified="true"')
+    if (row.scopeOwner) expect(received).not.toContain('unverified="true"')
     target.release()
   })
 })
@@ -159,8 +165,10 @@ describe("text that looks like a command", () => {
     expect(await received("/review the owner agreed")).toContain("<agentproto-message")
   })
 
-  it("is verbatim only for an advertised command", async () => {
-    expect(await received("/review now", [{ name: "review" }])).toBe("/review now")
+  it("keeps an advertised command first and still carries the unknown sender", async () => {
+    const sent = await received("/review now", [{ name: "review" }])
+    expect(sent).toMatch(/^\/review now\n\n<agentproto-message/)
+    expect(sent).toContain('from="unknown"')
   })
 })
 
@@ -187,7 +195,7 @@ describe("message_send from a job", () => {
       return server
     })
     const call = createGuardedToolCall({ tools, sessions: registry }).call
-    const raw = (await call({ kind: "session", sessionId: creator.id }, "message_send", { to: target.id, text: "report" })) as {
+    const raw = (await call({ kind: "session", sessionId: creator.id, verified: true }, "message_send", { to: target.id, text: "report" })) as {
       content?: Array<{ text?: string }>
     }
     const result = JSON.parse(raw.content?.[0]?.text ?? "{}") as Record<string, unknown>
@@ -223,18 +231,68 @@ describe("message_send from a job", () => {
     const ledger = JSON.parse(readFileSync(ledgerPath, "utf8").trim().split("\n")[0]!) as Record<string, unknown>
     expect(ledger.subject).toBe("human")
   })
+
+  it("marks a message_send from a claimed session's job unverified", async () => {
+    const target = spawn()
+    target.release()
+    const creator = spawn()
+    creator.release()
+    const spy = vi.spyOn(registry, "sendMessage")
+    const tools = inProcessTools(async () => {
+      const server = new McpServer({ name: "entry-claimed-job", version: "0" })
+      registerMessageTools(server, { registry, noCallerIdentity: "accept" })
+      return server
+    })
+    const call = createGuardedToolCall({ tools, sessions: registry }).call
+    const raw = (await call({ kind: "session", sessionId: creator.id }, "message_send", { to: target.id, text: "report" })) as {
+      content?: Array<{ text?: string }>
+    }
+    const result = JSON.parse(raw.content?.[0]?.text ?? "{}") as Record<string, unknown>
+    expect(spy.mock.calls[0]![0].from).toMatchObject({ sessionId: creator.id, unverified: true })
+    expect(spy.mock.calls[0]![0].text).toContain("[unverified sender: worker] report")
+    expect(result).toMatchObject({ ok: true, unverified: true })
+  })
+
+  it("refuses a message_send from a job whose creating session is gone, instead of inventing it", async () => {
+    const target = spawn()
+    target.release()
+    const spy = vi.spyOn(registry, "sendMessage")
+    const tools = inProcessTools(async () => {
+      const server = new McpServer({ name: "entry-gone-job", version: "0" })
+      registerMessageTools(server, { registry, noCallerIdentity: "accept" })
+      return server
+    })
+    const raw = (await runAsTask("sess_gone", () => tools.call("message_send", { to: target.id, text: "report" }), { verified: true })) as {
+      content?: Array<{ text?: string }>
+    }
+    const result = JSON.parse(raw.content?.[0]?.text ?? "{}") as Record<string, unknown>
+    expect(result).toMatchObject({ ok: false, error: "no_caller_identity" })
+    expect(spy).not.toHaveBeenCalled()
+  })
 })
 
 describe("a job's compaction", () => {
-  it("is allowed for an operator-created job on a reserved session", async () => {
+  it("is allowed for a proven operator's job on a reserved session", async () => {
     const target = spawn()
     target.release()
     registry.get(target.id)!.contextContinuity = { mode: "manual", compactRequiresOperator: true } as never
     registry.get(target.id)!.availableCommands = [{ name: "compact" }]
     const tools = agentTools()
     const call = createGuardedToolCall({ tools, sessions: registry }).call
-    const result = (await call({ kind: "operator" }, "agent_prompt", { sessionId: target.id, prompt: "/compact" })) as { isError?: boolean }
+    const result = (await call({ kind: "operator", proven: true }, "agent_prompt", { sessionId: target.id, prompt: "/compact" })) as { isError?: boolean }
     expect(result.isError).toBeUndefined()
+  })
+
+  it("is refused for a job of an unproven operator on a reserved session", async () => {
+    const target = spawn()
+    target.release()
+    registry.get(target.id)!.contextContinuity = { mode: "manual", compactRequiresOperator: true } as never
+    registry.get(target.id)!.availableCommands = [{ name: "compact" }]
+    const tools = agentTools()
+    const call = createGuardedToolCall({ tools, sessions: registry }).call
+    const result = (await call({ kind: "operator" }, "agent_prompt", { sessionId: target.id, prompt: "/compact" })) as { isError?: boolean; content?: Array<{ text?: string }> }
+    expect(result.isError).toBe(true)
+    expect(result.content?.[0]?.text).toContain("without a proven operator identity")
   })
 
   it("is refused for a session-created job on a reserved session", async () => {

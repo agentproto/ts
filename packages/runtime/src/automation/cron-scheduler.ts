@@ -46,7 +46,7 @@ import { runAsTask } from "../messaging/turn-origin.js"
  * session_events_poll / session_monitor — no separate notification path.
  */
 
-import { assertCreatorMayCall, principalOfCreator } from "../tools/guarded-call/principal.js"; import { admitFire, appOfCreator, appOfJob, assertAppJob } from "../apps/session-refusals/cron.js"; import type { AppBoundary } from "../apps/boundary.js"; import { withInheritedBoundary } from "../apps/session-refusals/lookup.js"; import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
+import { assertCreatorMayCall, principalOfCreator, taskProofOfCreator } from "../tools/guarded-call/principal.js"; import { admitFire, appOfCreator, appOfJob, assertAppJob } from "../apps/session-refusals/cron.js"; import type { AppBoundary } from "../apps/boundary.js"; import { withInheritedBoundary } from "../apps/session-refusals/lookup.js"; import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { fireByHand } from "../operator-proof/context.js"
 import { planMissedFire } from "../cron/missed-fire.js"
@@ -751,7 +751,7 @@ export function createCronScheduler(opts: {
       return { ok: true, summary }
     }
 
-    if (action.kind === "prompt-session") return await runAsTask(job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined, () => promptSession.run(job, action))
+    if (action.kind === "prompt-session") return await runAsTask(job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined, () => promptSession.run(job, action), taskProofOfCreator(job.createdBy))
 
     if (action.kind === "tool") {
       if (!dispatchTool) {

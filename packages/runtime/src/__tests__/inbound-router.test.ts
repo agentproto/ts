@@ -585,3 +585,58 @@ describe("routeInboundMessage — archived bound session", () => {
     registry.shutdown()
   })
 })
+
+
+describe("routeInboundMessage — a bound person's channel answers a parked question", () => {
+  it("lets telegram/slack/whatsapp answer when the session is not reserved, and refuses on a reserved session", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const sent: string[] = []
+    const parent = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: process.cwd(),
+      agentSession: {
+        sessionId: "acp_bound",
+        async *send(message) {
+          sent.push(String(message))
+          yield { kind: "turn-end", reason: "completed" }
+        },
+        async cancel() {},
+        async close() {},
+      },
+      adapterSlug: "fake",
+    })
+    const desc = registry.get(parent.id)!
+    const park = () => {
+      desc.awaitingInput = true
+      desc.awaitingQuestion = {
+        source: "structured",
+        text: "Context is at 80%. Continue fresh to avoid losing continuity?",
+        options: ["continue-fresh", "keep-going"],
+      }
+    }
+    const { store } = makeBindingStore({
+      alias: "default",
+      source: "contact",
+      contactRef: "contact",
+      sessionId: parent.id,
+      mode: "route",
+      lastSeenTs: 100,
+    })
+    const deps = makeDeps({ bindings: store, enqueuePrompt: registry.enqueuePrompt, isSessionAlive: () => true })
+    try {
+      for (const surface of ["telegram", "slack", "whatsapp"]) {
+        park()
+        await routeInboundMessage(deps, makeMsg({ alias: "default", source: "contact", contactRef: "contact", surface, text: "keep-going" }), "route")
+        expect(desc.awaitingInput).toBeFalsy()
+        expect(sent).toEqual([])
+      }
+      park()
+      desc.contextContinuity = { mode: "manual", compactRequiresOperator: true } as never
+      await expect(routeInboundMessage(deps, makeMsg({ alias: "default", source: "contact", contactRef: "contact", surface: "telegram", text: "keep-going" }), "route")).rejects.toThrow(/reserves compaction to the operator/)
+      expect(sent).toEqual([])
+      expect(desc.awaitingInput).toBe(true)
+    } finally {
+      registry.shutdown()
+    }
+  })
+})

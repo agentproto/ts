@@ -5299,7 +5299,7 @@ export async function startHttpServer(
             }
             const { callerId: toolCallerId, toolLists, anonymousOperator } = resolveAppUiCaller(req, routeAppId, isLoopback(req), sessionRunning,
               !!linkAuth || deviceAuth.kind === "ok", resolveCallerSessionId, parseToolListQuery, id => opts.sessions?.get(id)?.toolRestrictions, credentialSessionOf(req), () => opts.appRegistry?.listApps() ?? [])
-            const toolCallerDesc = toolCallerId ? opts.sessions?.get(toolCallerId) : undefined; const apps = opts.appRegistry
+            const toolCallerDesc = toolCallerId ? opts.sessions?.get(toolCallerId) : undefined; const apps = opts.appRegistry; const chatOwner = linkAuth !== undefined && appLinkChatOwnerRefusal(linkAuth, opts.approvalsHumanTelegramIds ?? opts.appToolCallDeps?.linkOwner?.telegramIds ?? [], await currentApprovalPageApp(), opts.appToolCallDeps?.linkOwner?.botAliases ?? ["default"]) === undefined
             await runWithLinkSender(linkAuth?.claims, async () => handleAppUiToolCall(
               req,
               res,
@@ -5326,7 +5326,7 @@ export async function startHttpServer(
                 toolLists,
               },
               linkAuth?.claims, anonymousOperator, deviceAuth.kind === "ok", crossCall, opts.workflowRunner,
-            ))
+            ), { owner: chatOwner })
             return
           }
           // AIP-53 link-token scoping: exchange a Telegram-gated link token
@@ -8837,7 +8837,7 @@ import { handleNativeInbound, handleProviderInbound, journaledInbound } from "..
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"
-import { prepareOwnerLauncher } from "./routes/owner-launcher.js"; import { guardBoundSessionRead, settleOwnerBoundToken } from "../apps/link-gate.js"
+import { prepareOwnerLauncher } from "./routes/owner-launcher.js"; import { appLinkChatOwnerRefusal, currentApprovalPageApp, guardBoundSessionRead, settleOwnerBoundToken } from "../apps/link-gate.js"
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { linkProofUseFor, disposeOwnerOpening, handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
 import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"

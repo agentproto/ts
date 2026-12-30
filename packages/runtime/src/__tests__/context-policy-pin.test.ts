@@ -60,6 +60,9 @@ function harness(used: number, size: number, usedAfterCompact = 1_000): Harness 
 
 const isCompact = (p: string): boolean => p.startsWith("/compact")
 
+/** The operator, on a proven request. Without one a prompt is of unknown origin. */
+const asOperator = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "operator" as const }) }, fn)
+
 describe("context behaviour pinned before the rework (Orchestrator profile)", () => {
   let tmp: string
   let reg: SessionsRegistry
@@ -110,12 +113,13 @@ describe("context behaviour pinned before the rework (Orchestrator profile)", ()
     const id = spawn(h, { mode: "auto", compactRequiresOperator: true })
     const asSession = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId: id }) }, fn)
     await expect(asSession(() => reg.sendPrompt(id, "/compact"))).rejects.toThrow(/requires the operator/)
-    // A source written into the request decides nothing by itself.
-    await expect(reg.sendPrompt(id, "/compact", { source: "agent:" + id })).resolves.toBeUndefined()
-    await expect(reg.sendPrompt(id, "/compact", { source: "unknown" })).resolves.toBeUndefined()
+    // A source written into a proven call decides nothing by itself.
+    await expect(asOperator(() => reg.sendPrompt(id, "/compact", { source: "agent:" + id }))).resolves.toBeUndefined()
+    await expect(asOperator(() => reg.sendPrompt(id, "/compact", { source: "unknown" }))).resolves.toBeUndefined()
     const linked = { id: "m", to: id, from: { relation: "human" as const, via: "telegram" as const }, text: "/compact", verbatim: true as const }
-    // `via` is for display: a device or link prompt is decided as it was without it.
-    await reg.sendPrompt(id, "/compact", { promptEnvelope: linked as never })
+    // `via` alone decides nothing: without a proof this is refused.
+    await expect(reg.sendPrompt(id, "/compact", { promptEnvelope: linked as never })).rejects.toThrow(/no proven origin/)
+    await asOperator(() => reg.sendPrompt(id, "/compact"))
     expect(h.prompts.some(isCompact)).toBe(true)
   })
 

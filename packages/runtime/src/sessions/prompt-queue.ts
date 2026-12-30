@@ -9,6 +9,7 @@ import type { ClaudeSocketWakeOutcome } from "../claude-socket-wake.js"
 import type { CodexDesktopWakeOutcome } from "../codex-desktop-wake.js"
 import type { MessageDeliveryVia, MessageUrgency, SessionMessage } from "../messaging/session-message.js"
 import type { SessionDescriptor } from "./types.js"
+import { PromptRefusedError } from "./errors.js"
 
 /** One event in a coalesced follow digest, as plain JSON. Everything
  *  `formatFollowDigest` needs is captured at classification time:
@@ -61,10 +62,14 @@ export interface QueuedPrompt {
   /** Same as `enqueuePrompt`'s `opts.source` — carried through to the
    *  turn this item eventually becomes (transcript provenance). */
   source?: string
-  /** True when this item was admitted on a PROVEN human request. Only such
-   *  prompts may answer a parked structured question (the drain runs outside
-   *  the request's proof scope, so the admission verdict is recorded here). */
+  /** Who this prompt was admitted for (the drain runs outside the request's
+   *  proof scope): a proven human, a session/job (or session-sourced prompt),
+   *  or an unproven caller. Gates a parked structured-question answer. */
+  answerCaller?: StructuredAnswerCaller
+  /** Legacy flag of items queued before `answerCaller`: only `true` counts, and never with a source. */
   human?: boolean
+  /** Reserved compaction was admitted at admission, so the drain may run it. */
+  compactionAllowed?: true
   /** System slice carried by a blocking sendPrompt. */
   system?: string
   /** Who/what queued this, for the AFTER-THE-FACT queue UI — DISTINCT
@@ -172,7 +177,7 @@ export type PromptTicketEvent =
       type: "dropped"
       sessionId: string
       promptId: string
-      cause: "removed" | "cancelled" | "answered-question" | "dispatch-failed" | "superseded"
+      cause: "removed" | "cancelled" | "answered-question" | "refused-question" | "refused-compaction" | "dispatch-failed" | "superseded"
     }
 
 /** Where a prompt ticket stands right now. `unknown` = never seen, already ended or dropped. */
@@ -256,13 +261,83 @@ export function isChildPromptSource(source: string | undefined): boolean {
   return source?.startsWith("child:") === true || source?.startsWith("tool-job:") === true
 }
 
-/** True only for a prompt a PROVEN human sent: every non-human origin (a
- *  session, an unproven or anonymous caller, the daemon's own sends) is
- *  stamped with a `source` at admission, so a source-less prompt is the
- *  human's. Only the human answers a parked structured question — never
- *  `unknown`, `agent:`, `child:`, `tool-job:` or a daemon source. */
-export function isHumanPromptSource(source: string | undefined): boolean {
-  return source === undefined
+/** A person channel's attributed text carries a `[Name · surface] ` prefix; strip it for a structured-answer match only. */
+const PERSON_CHANNEL_SOURCES: ReadonlySet<string> = new Set(["telegram", "whatsapp", "slack"])
+export function structuredAnswerText(message: unknown, source: string | undefined): unknown {
+  if (typeof message !== "string" || !source || !PERSON_CHANNEL_SOURCES.has(source)) return message
+  return message.replace(/^\[[^\]]*\]\s+/, "")
+}
+
+/** Who a prompt is attributed to for the parked structured-question gate. */
+export type StructuredAnswerCaller = "human" | "session" | "unproven"
+
+/** Classify a prompt from its proof origin and recorded source: a session or one of its tasks never answers; a proven human does; anything else is unproven. */
+export function structuredAnswerCallerOf(origin: { kind: string } | undefined, source: string | undefined): StructuredAnswerCaller {
+  if (origin?.kind === "session" || source?.startsWith("agent:") || isChildPromptSource(source)) return "session"
+  if (origin?.kind === "human" && (source === undefined || source === "user" || source === "http:chat")) return "human"
+  return "unproven"
+}
+
+/** Today's rule for an unproven caller is kept, except on a session that reserves its compaction. */
+export function structuredAnswerAllowed(caller: StructuredAnswerCaller, compactRequiresOperator: boolean | undefined): boolean {
+  return caller === "human" || (caller === "unproven" && compactRequiresOperator !== true)
+}
+
+/** Clear refusal for a structured-question answer that may not be given. */
+export function structuredAnswerRefusalText(caller: StructuredAnswerCaller, sessionId: string): string {
+  return caller === "session"
+    ? `Refused: session "${sessionId}" does not accept an answer to its parked question from a session or one of its tasks; a person must answer it.`
+    : `Refused: session "${sessionId}" reserves compaction to the operator, so an unverified caller may not answer its parked question; present the operator credential (or a paired device) to answer it.`
+}
+
+/** Why a compaction prompt is refused for this origin. */
+export function compactionRefusalReason(origin: { kind: string; job?: true; operatorProven?: true; sessionId?: string } | undefined): string {
+  if (origin?.kind === "session") return `a compaction prompt from ${origin.sessionId} is refused`
+  if (origin?.kind === "unknown" && origin.job === true) return "a job created without a proven operator identity is refused; recreate it from the operator session or present the operator credential"
+  if (origin?.kind === "unknown") return "an unverified caller is refused; present the operator credential (or a paired device) to compact it"
+  return "a prompt with no proven origin is refused; present the operator credential (or a paired device) to compact it"
+}
+
+/** Throw the 403 refusal when a compaction prompt is not admitted for this origin. */
+export function assertCompactionAdmitted(
+  desc: { id: string; contextContinuity?: { compactRequiresOperator?: boolean } },
+  message: unknown,
+  caller: string,
+  origin: { kind: string; job?: true; operatorProven?: true; sessionId?: string } | undefined,
+): void {
+  if (!desc.contextContinuity?.compactRequiresOperator || !isCompactPrompt(message)) return
+  if (origin?.kind === "human" || origin?.kind === "daemon" || (origin?.kind === "unknown" && origin.job === true && origin.operatorProven === true)) return
+  throw new PromptRefusedError("compaction_requires_operator", `${caller}: session "${desc.id}" requires the operator's agreement to compact its context — ${compactionRefusalReason(origin)}`)
+}
+
+/** Throw the 403 refusal when a matched structured-answer word may not be answered by this caller. */
+export function assertStructuredAnswerAdmitted(
+  desc: { id: string; contextContinuity?: { compactRequiresOperator?: boolean } },
+  matched: boolean,
+  caller: StructuredAnswerCaller,
+): void {
+  if (matched && !structuredAnswerAllowed(caller, desc.contextContinuity?.compactRequiresOperator)) {
+    throw new PromptRefusedError("structured_answer_not_allowed", structuredAnswerRefusalText(caller, desc.id))
+  }
+}
+
+/** Drain verdict for a queued item: run a turn, answer a parked question, or refuse it (never sending the word to the agent). */
+export function queuedPromptGate(
+  desc: { id: string; contextContinuity?: { compactRequiresOperator?: boolean } },
+  item: QueuedPrompt,
+  structuredMatch: boolean,
+  compact: boolean,
+): "run" | "answer" | { refuse: string; cause: "refused-question" | "refused-compaction" } {
+  const answerCaller = item.answerCaller ?? (item.human === true && item.source === undefined ? "human" : structuredAnswerCallerOf(undefined, item.source))
+  if (compact && desc.contextContinuity?.compactRequiresOperator) {
+    const allowed = item.compactionAllowed === true || item.answerCaller === "human" || (item.human === true && item.source === undefined)
+    if (!allowed) return { refuse: `[error] Refused: session "${desc.id}" requires the operator's agreement to compact its context — a queued compaction prompt was not admitted with a proven operator identity.`, cause: "refused-compaction" }
+  }
+  if (structuredMatch) {
+    if (!structuredAnswerAllowed(answerCaller, desc.contextContinuity?.compactRequiresOperator)) return { refuse: `[error] ${structuredAnswerRefusalText(answerCaller, desc.id)}`, cause: "refused-question" }
+    return "answer"
+  }
+  return "run"
 }
 
 /**
@@ -585,12 +660,13 @@ export class BlockingPrompts {
     reject: (error: Error) => void
   }>()
 
-  park(desc: SessionDescriptor, message: unknown, opts?: { source?: string; system?: string; promptEnvelope?: SessionMessage }, human = false): Promise<void> {
+  park(desc: SessionDescriptor, message: unknown, opts?: { source?: string; system?: string; promptEnvelope?: SessionMessage }, answerCaller?: StructuredAnswerCaller, compactionAllowed = false): Promise<void> {
     const id = `q_${randomUUID()}`
     const item: QueuedPrompt = {
       id, message, queuedAt: new Date().toISOString(),
       ...(opts?.source ? { source: opts.source } : {}),
-      ...(human ? { human: true as const } : {}),
+      ...(answerCaller ? { answerCaller } : {}),
+      ...(compactionAllowed ? { compactionAllowed: true as const } : {}),
       ...(opts?.system ? { system: opts.system } : {}),
       ...(opts?.promptEnvelope ? { promptEnvelope: opts.promptEnvelope } : {}),
     }

@@ -158,6 +158,7 @@ import {
 import { cdContractLine } from "../agents-md.js"
 import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
+import { runWithProof } from "../operator-proof/context.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import { CALLER_SESSION_ID_HEADER, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
@@ -9459,5 +9460,47 @@ describe("spawnAgentSession: opt-in memory guard (host capacity)", () => {
 
   it("HTTP status of a deferral is 503", () => {
     expect(spawnFailureStatus("capacity_deferred")).toBe(503)
+  })
+})
+
+
+describe("spawnAgentSession — wait mode attribution", () => {
+  it("carries a proven paired human's sender envelope and via on the opening prompt", async () => {
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const { registry, deps } = baseDeps({ resolveAgentAdapter: makeResolver(startSession) })
+    const sendPrompt = vi.spyOn(registry, "sendPrompt").mockResolvedValue(undefined)
+    const result = await runWithProof(
+      { current: () => ({ kind: "paired" as const, origin: "paired:01234567" }) },
+      () => spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", prompt: "from my phone", wait: true }),
+    )
+    expect(result.ok).toBe(true)
+    expect(sendPrompt).toHaveBeenCalledTimes(1)
+    const opts = sendPrompt.mock.calls[0]?.[2]
+    expect(opts?.source).toBeUndefined()
+    expect(opts?.promptEnvelope?.from).toMatchObject({ relation: "human", via: "paired" })
+  })
+
+  it("carries a verified orchestrator scope caller's sender envelope on the opening prompt", async () => {
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const { registry, deps } = baseDeps({ resolveAgentAdapter: makeResolver(startSession) })
+    const caller = registry.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: fakeAgentSession(), adapterSlug: "mock" })
+    const scope: OrchestratorScope = {
+      token: "tok",
+      tools: new Set(["agent_start"]),
+      ownerSessionId: caller.id,
+      depth: 0,
+      maxDepth: 3,
+      maxChildren: 8,
+      role: "supervisor",
+    }
+    const sendPrompt = vi.spyOn(registry, "sendPrompt").mockResolvedValue(undefined)
+    const result = await runWithProof({ current: () => ({ kind: "scope" as const }) }, () =>
+      spawnAgentSession({ ...deps, callerScope: scope }, { adapter: "mock", cwd: "/tmp", prompt: "from the parent", wait: true }),
+    )
+    expect(result.ok).toBe(true)
+    const opts = sendPrompt.mock.calls[0]?.[2]
+    expect(opts?.source).toBe(`agent:${caller.id}`)
+    expect(opts?.promptEnvelope?.from).toMatchObject({ sessionId: caller.id, relation: "parent" })
+    expect(opts?.promptEnvelope?.from.unverified).toBeUndefined()
   })
 })
