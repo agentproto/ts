@@ -116,13 +116,65 @@ const ORDERED_PAIRS: ReadonlyArray<[keyof HostHealthThresholds, keyof HostHealth
   ["warnDiskFreeGb", "critDiskFreeGb", "below"],
 ]
 
-/** Merge `--warn-*`/`--crit-*` flag values over the defaults. Returns an error
- *  string for a non-numeric / negative value or a warn limit that is on the
- *  wrong side of its crit limit. */
+export type HostHealthThresholdOverrides = Partial<Record<keyof HostHealthThresholds, number>>
+
+/**
+ * Read threshold overrides from a config block (the value of `hostGuard.health`).
+ * Invalid values are reported via `onWarning` and ignored (never silently applied).
+ */
+export function readThresholdOverridesFromConfig(
+  config: unknown,
+  onWarning: (msg: string) => void = () => {},
+): HostHealthThresholdOverrides {
+  if (config === undefined || config === null) return {}
+  if (typeof config !== "object" || Array.isArray(config)) {
+    onWarning(`hostGuard.health: expected an object, got ${Array.isArray(config) ? "array" : typeof config} (ignored)`)
+    return {}
+  }
+  const raw = config as Record<string, unknown>
+  const out: HostHealthThresholdOverrides = {}
+  for (const key of Object.keys(DEFAULT_HEALTH_THRESHOLDS) as (keyof HostHealthThresholds)[]) {
+    if (!(key in raw)) continue
+    const v = raw[key]
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) {
+      onWarning(`hostGuard.health.${String(key)}: expected a number >= 0, got ${JSON.stringify(v)} (ignored)`)
+      continue
+    }
+    out[key] = v
+  }
+  return out
+}
+
+/** Merge config (`hostGuard.health`) then `--warn-*`/`--crit-*` flags over defaults.
+ *  Precedence: flag > config > default. Invalid config values are reported and ignored;
+ *  invalid flag values return an error. */
 export function resolveThresholds(
   raw: Readonly<Record<string, string | undefined>>,
+  opts?: { config?: unknown; onWarning?: (msg: string) => void },
 ): { thresholds: HostHealthThresholds } | { error: string } {
   const thresholds: HostHealthThresholds = { ...DEFAULT_HEALTH_THRESHOLDS }
+  const warn = opts?.onWarning ?? (() => {})
+
+  // Config overrides defaults (validated per value, never silently applied).
+  if (opts?.config !== undefined) {
+    const overrides = readThresholdOverridesFromConfig(opts.config, warn)
+    for (const [k, v] of Object.entries(overrides) as [keyof HostHealthThresholds, number][]) {
+      thresholds[k] = v
+    }
+    // Validate ordering after config merge; revert config-sourced values that break a pair.
+    for (const [warnKey, critKey, dir] of ORDERED_PAIRS) {
+      const ok = dir === "above" ? thresholds[warnKey] <= thresholds[critKey] : thresholds[warnKey] >= thresholds[critKey]
+      if (!ok) {
+        const wFlag = THRESHOLD_FLAGS.find(f => f.key === warnKey)!.flag
+        const cFlag = THRESHOLD_FLAGS.find(f => f.key === critKey)!.flag
+        warn(`hostGuard.health: ${String(warnKey)}/${String(critKey)} ordering is invalid (${thresholds[warnKey]} vs ${thresholds[critKey]}); config values for --${wFlag}/--${cFlag} ignored`)
+        if (warnKey in overrides) thresholds[warnKey] = DEFAULT_HEALTH_THRESHOLDS[warnKey]
+        if (critKey in overrides) thresholds[critKey] = DEFAULT_HEALTH_THRESHOLDS[critKey]
+      }
+    }
+  }
+
+  // Flags override config.
   for (const { flag, key } of THRESHOLD_FLAGS) {
     const v = raw[flag]
     if (v === undefined) continue
@@ -130,11 +182,11 @@ export function resolveThresholds(
     if (v.trim() === "" || !Number.isFinite(n) || n < 0) return { error: `--${flag} expects a number >= 0, got "${v}"` }
     thresholds[key] = n
   }
-  for (const [warn, crit, dir] of ORDERED_PAIRS) {
-    const ok = dir === "above" ? thresholds[warn] <= thresholds[crit] : thresholds[warn] >= thresholds[crit]
+  for (const [warnKey, critKey, dir] of ORDERED_PAIRS) {
+    const ok = dir === "above" ? thresholds[warnKey] <= thresholds[critKey] : thresholds[warnKey] >= thresholds[critKey]
     if (!ok) {
       const flagOf = (k: keyof HostHealthThresholds): string => `--${THRESHOLD_FLAGS.find(f => f.key === k)!.flag}`
-      return { error: `${flagOf(warn)} (${thresholds[warn]}) must be ${dir === "above" ? "<=" : ">="} ${flagOf(crit)} (${thresholds[crit]})` }
+      return { error: `${flagOf(warnKey)} (${thresholds[warnKey]}) must be ${dir === "above" ? "<=" : ">="} ${flagOf(critKey)} (${thresholds[critKey]})` }
     }
   }
   return { thresholds }
@@ -294,12 +346,14 @@ export function computeHostHealth(input: HostHealthInput, th: HostHealthThreshol
     checks.push(skipped("swap", "swap", "%", "swap usage unavailable"))
   }
 
+  let memoryPressureCrit = false
   if (total > 0 && report.swap) {
     const availPct = (report.memory.availableBytes / total) * 100
     // A host with no swap has no cushion at all: the swap leg of the rule is met (the shim's rule agrees),
     // otherwise memory-pressure could never reach CRIT there.
     const swapPct = report.swap.totalBytes > 0 ? report.swap.percent : 100
     const exhausted = swapPct >= th.critSwapPercent && availPct <= th.critMemAvailablePercent
+    memoryPressureCrit = exhausted
     checks.push({
       id: "memory-pressure",
       label: "mem pressure",
@@ -368,8 +422,28 @@ export function computeHostHealth(input: HostHealthInput, th: HostHealthThreshol
     const { alive, busy } = input.sessions
     checks.push(
       counted("sessions", "sessions", alive, `${alive} live`, th.warnSessions, th.critSessions, () => `${alive} live sessions`),
-      counted("busy", "busy", busy, `${busy} busy`, th.warnBusySessions, th.critBusySessions, () => `${busy} sessions mid-turn`),
     )
+    // A high busy count alone means sessions are waiting on a remote model, not
+    // that the host is under pressure. It reaches WARN at most on its own, and
+    // reaches CRIT only together with a real resource signal (load at its
+    // critical limit, or the combined memory-pressure check) — same capping
+    // style as the swap/RAM checks.
+    const busyBase = grade(busy, th.warnBusySessions, th.critBusySessions, "above")
+    const resourceCrit = loadStatus === "CRIT" || memoryPressureCrit
+    const busyStatus = busyBase === "CRIT" && !resourceCrit ? "WARN" : busyBase
+    checks.push({
+      id: "busy",
+      label: "busy",
+      status: busyStatus,
+      value: busy,
+      unit: "",
+      display: `${busy} busy`,
+      threshold: { warn: th.warnBusySessions, crit: th.critBusySessions, direction: "above" },
+      detail:
+        busyStatus === "CRIT"
+          ? `${busy} sessions mid-turn while the host is under real resource pressure`
+          : `${busy} sessions mid-turn`,
+    })
   }
 
   const procs =

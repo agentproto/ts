@@ -230,12 +230,58 @@ describe("computeHostHealth", () => {
     expect(at(60)).toBe("CRIT")
   })
 
-  it("busy: WARN at 8 mid-turn, CRIT at 16", () => {
+  it("busy: WARN at 8 mid-turn, capped at WARN at 16 without real resource pressure", () => {
     const at = (busy: number) => check(computeHostHealth(input({ sessions: { alive: busy, busy } })), "busy").status
     expect(at(7)).toBe("OK")
     expect(at(8)).toBe("WARN")
     expect(at(15)).toBe("WARN")
-    expect(at(16)).toBe("CRIT")
+    expect(at(16)).toBe("WARN")
+  })
+
+  it("20 busy sessions + 57% free memory + normal load => WARN, no marker, workflow allowed", () => {
+    const h = computeHostHealth(
+      input({
+        report: {
+          ...HEALTHY,
+          loadAvg: [2, 0, 0],
+          memory: { totalBytes: 100, freeBytes: 57, availableBytes: 57, usedBytes: 43 },
+          swap: { totalBytes: 10, usedBytes: 1, freeBytes: 9, percent: 10 },
+        },
+        sessions: { alive: 20, busy: 20 },
+      }),
+    )
+    expect(check(h, "busy").status).toBe("WARN")
+    expect(h.verdict).toBe("WARN")
+    expect(h.exitCode).toBe(1)
+    // No CRIT marker is written on WARN; workflow starts are not blocked.
+    expect(h.verdict).not.toBe("CRIT")
+  })
+
+  it("20 busy sessions + critical load => CRIT", () => {
+    const h = computeHostHealth(
+      input({
+        report: { ...HEALTHY, loadAvg: [40, 0, 0] }, // 4.0x per core = critical limit
+        sessions: { alive: 20, busy: 20 },
+      }),
+    )
+    expect(check(h, "busy").status).toBe("CRIT")
+    expect(check(h, "load").status).toBe("CRIT")
+    expect(h.verdict).toBe("CRIT")
+  })
+
+  it("combined memory critical alone => CRIT", () => {
+    const h = computeHostHealth(
+      input({
+        report: {
+          ...HEALTHY,
+          memory: { totalBytes: 100, freeBytes: 2, availableBytes: 2, usedBytes: 98 },
+          swap: { totalBytes: 100, usedBytes: 96, freeBytes: 4, percent: 96 },
+        },
+        sessions: { alive: 1, busy: 0 },
+      }),
+    )
+    expect(check(h, "memory-pressure").status).toBe("CRIT")
+    expect(h.verdict).toBe("CRIT")
   })
 
   it("orphans: counts owner=orphan processes, WARN at 10, CRIT at 30", () => {
@@ -323,6 +369,43 @@ describe("resolveThresholds", () => {
     expect(resolveThresholds({ "warn-load": "5" })).toEqual({ error: "--warn-load (5) must be <= --crit-load (4)" })
     expect(resolveThresholds({ "warn-mem": "2" })).toHaveProperty("error") // below crit 5
     expect(resolveThresholds({ "warn-load": "5", "crit-load": "9" })).toHaveProperty("thresholds")
+  })
+
+  it("config overrides default; flag overrides config; invalid config ignored with a message", () => {
+    const warnings: string[] = []
+    const warn = (m: string) => warnings.push(m)
+
+    // config overrides default
+    const fromConfig = resolveThresholds({}, { config: { warnBusySessions: 99, critBusySessions: 200 }, onWarning: warn })
+    expect("error" in fromConfig).toBe(false)
+    if ("thresholds" in fromConfig) {
+      expect(fromConfig.thresholds.warnBusySessions).toBe(99)
+      expect(fromConfig.thresholds.critBusySessions).toBe(200)
+    }
+    expect(warnings).toEqual([])
+
+    // flag overrides config
+    const flagWins = resolveThresholds({ "warn-busy": "5" }, { config: { warnBusySessions: 99, critBusySessions: 200 }, onWarning: warn })
+    expect("error" in flagWins).toBe(false)
+    if ("thresholds" in flagWins) {
+      expect(flagWins.thresholds.warnBusySessions).toBe(5)
+      expect(flagWins.thresholds.critBusySessions).toBe(200)
+    }
+    expect(warnings).toEqual([])
+
+    // invalid config ignored with a message (never silently applied)
+    const bad = resolveThresholds(
+      {},
+      { config: { warnBusySessions: "lots", critLoadPerCore: -1, warnLoadPerCore: 3 }, onWarning: warn },
+    )
+    expect("error" in bad).toBe(false)
+    if ("thresholds" in bad) {
+      expect(bad.thresholds.warnBusySessions).toBe(DEFAULT_HEALTH_THRESHOLDS.warnBusySessions)
+      expect(bad.thresholds.critLoadPerCore).toBe(DEFAULT_HEALTH_THRESHOLDS.critLoadPerCore)
+      expect(bad.thresholds.warnLoadPerCore).toBe(3) // valid config value still applies
+    }
+    expect(warnings.some((m) => m.includes("warnBusySessions") && m.includes("ignored"))).toBe(true)
+    expect(warnings.some((m) => m.includes("critLoadPerCore") && m.includes("ignored"))).toBe(true)
   })
 })
 

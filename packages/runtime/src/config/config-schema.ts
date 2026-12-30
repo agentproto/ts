@@ -59,6 +59,8 @@ import type {
   WorktreesConfig,
   MaintainConfig,
   MaintainNotifyConfig,
+  HostGuardConfig,
+  HostGuardHealthConfig,
 } from "./config.js"
 import type {
   DefaultsAdapterAuthConfig, DefaultsAdapterConfig, McpDefaultsConfig, SpawnDefaultsConfig,
@@ -549,6 +551,35 @@ export const maintainConfigSchema: z.ZodType<MaintainConfig> = z
   })
   .passthrough()
 
+
+const hostGuardHealthConfigSchema: z.ZodType<HostGuardHealthConfig> = z
+  .object({
+    warnLoadPerCore: z.number().nonnegative().optional(),
+    critLoadPerCore: z.number().nonnegative().optional(),
+    warnSwapPercent: z.number().nonnegative().optional(),
+    critSwapPercent: z.number().nonnegative().optional(),
+    warnMemAvailablePercent: z.number().nonnegative().optional(),
+    critMemAvailablePercent: z.number().nonnegative().optional(),
+    warnDaemonUptimeSec: z.number().nonnegative().optional(),
+    warnDaemonMemGb: z.number().nonnegative().optional(),
+    warnSessions: z.number().nonnegative().optional(),
+    critSessions: z.number().nonnegative().optional(),
+    warnBusySessions: z.number().nonnegative().optional(),
+    critBusySessions: z.number().nonnegative().optional(),
+    warnOrphans: z.number().nonnegative().optional(),
+    critOrphans: z.number().nonnegative().optional(),
+    warnBusyOrphans: z.number().nonnegative().optional(),
+    critBusyOrphans: z.number().nonnegative().optional(),
+    warnDiskFreeGb: z.number().nonnegative().optional(),
+    critDiskFreeGb: z.number().nonnegative().optional(),
+  })
+  .passthrough()
+
+const hostGuardConfigSchema: z.ZodType<HostGuardConfig> = z
+  .object({
+    health: hostGuardHealthConfigSchema.optional(),
+  })
+  .passthrough()
 const spawnConfigSchema: z.ZodType<SpawnConfig> = z
   .object({
     attach: z.enum(["always", "on-request"]).optional(),
@@ -796,6 +827,7 @@ export const agentprotoConfigSchema = z
     pairing: pairingConfigSchema.optional(),
     worktrees: worktreesConfigSchema.optional(),
     maintain: maintainConfigSchema.optional(),
+    hostGuard: hostGuardConfigSchema.optional(),
     spawn: spawnConfigSchema.optional(),
     sessions: sessionsConfigSchema.optional(),
     provenance: provenanceConfigSchema.optional(),

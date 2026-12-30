@@ -29,6 +29,7 @@ import {
   type GuardState,
 } from "../commands/host-guard.js"
 import type { HealthVerdict } from "../commands/host-health.js"
+import { computeHostHealth } from "../commands/host-health.js"
 
 // The default memory/marker paths live under the home directory, resolved
 // when the module loads: point HOME at a throwaway directory first so no

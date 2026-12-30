@@ -520,6 +520,36 @@ export interface MaintainNotifyConfig {
  * realpath of each repo's main toplevel. Explicit `--repo` / `repos` inputs
  * are added on top and are not filtered by `exclude`.
  */
+/** `hostGuard.health` thresholds (used by `agentproto host health` and `host guard`).
+ *  Same keys as the `--warn-*` / `--crit-*` flags. Precedence: flag > config > default. */
+export interface HostGuardHealthConfig {
+  warnLoadPerCore?: number
+  critLoadPerCore?: number
+  warnSwapPercent?: number
+  critSwapPercent?: number
+  warnMemAvailablePercent?: number
+  critMemAvailablePercent?: number
+  warnDaemonUptimeSec?: number
+  warnDaemonMemGb?: number
+  warnSessions?: number
+  critSessions?: number
+  warnBusySessions?: number
+  critBusySessions?: number
+  warnOrphans?: number
+  critOrphans?: number
+  warnBusyOrphans?: number
+  critBusyOrphans?: number
+  warnDiskFreeGb?: number
+  critDiskFreeGb?: number
+  [unknown: string]: unknown
+}
+
+/** `hostGuard` block in config.json. */
+export interface HostGuardConfig {
+  health?: HostGuardHealthConfig
+  [unknown: string]: unknown
+}
+
 export interface MaintainConfig {
   /** Include every workspace registered in `~/.agentproto/workspaces.json`
    *  (`agentproto workspace add`) that is not app-owned (`ownerApp`) and
@@ -1164,6 +1194,8 @@ export interface AgentprotoConfig {
   /** Repo-maintenance repo set + run defaults (`maintain --all`,
    *  `maintain_run`). See {@link MaintainConfig}. */
   maintain?: MaintainConfig
+  /** Host health/guard thresholds. See {@link HostGuardConfig}. */
+  hostGuard?: HostGuardConfig
   /** Spawn-time policy (`agent_start`). See {@link SpawnConfig}. */
   spawn?: SpawnConfig
   /** Session-presence policy for the dashboard. See {@link SessionsConfig}. */

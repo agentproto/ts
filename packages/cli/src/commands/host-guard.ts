@@ -77,6 +77,7 @@ import { gatherHealthInput } from "./host.js"
 import {
   DEFAULT_HEALTH_THRESHOLDS,
   computeHostHealth,
+  resolveThresholds,
   daemonMemoryOf,
   type HealthCheck,
   type HealthVerdict,
@@ -130,6 +131,20 @@ export interface GuardPolicy {
   critMinIdleSec: number
 }
 
+
+async function loadHealthThresholds(): Promise<HostHealthThresholds> {
+  try {
+    const { loadConfig } = await import("@agentproto/runtime/config")
+    const cfg = await loadConfig().catch(() => undefined)
+    const resolved = resolveThresholds({}, {
+      config: (cfg as { hostGuard?: { health?: unknown } } | undefined)?.hostGuard?.health,
+      onWarning: (msg) => process.stderr.write(`agentproto host guard: ${msg}\n`),
+    })
+    return "thresholds" in resolved ? resolved.thresholds : DEFAULT_HEALTH_THRESHOLDS
+  } catch {
+    return DEFAULT_HEALTH_THRESHOLDS
+  }
+}
 export const DEFAULT_GUARD_POLICY: GuardPolicy = {
   warnMaxClose: 3,
   critMaxClose: 10,
@@ -1177,6 +1192,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
     return 2
   }
 
+  const thresholds = await loadHealthThresholds()
   let health: ReturnType<typeof computeHostHealth>
   let sessions: SessionDescriptor[]
   let scans: GuardScan[] = []
@@ -1186,7 +1202,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
       local: false,
       ...(flags.budgetMs !== undefined ? { budgetMs: flags.budgetMs } : {}),
     })
-    health = computeHostHealth(input, DEFAULT_HEALTH_THRESHOLDS)
+    health = computeHostHealth(input, thresholds)
     scans = input.report ? filesystemScansOf(input.report) : []
     daemonMemory = daemonMemoryOf(input)
     sessions = await fetchSessions(found.url)
@@ -1289,7 +1305,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
         local: false,
         ...(flags.budgetMs !== undefined ? { budgetMs: flags.budgetMs } : {}),
       })
-      const post = computeHostHealth(input, DEFAULT_HEALTH_THRESHOLDS)
+      const post = computeHostHealth(input, thresholds)
       after = { verdict: post.verdict, reasons: post.reasons }
       sessions = await fetchSessions(found.url)
       remaining = summarizeRemaining(sessions)
@@ -1322,7 +1338,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
   })
   // A whole-disk scan is escalated at once, whatever the level, once per pid.
   const scanMemory = freshScans(scans, previousLevel)
-  const limitGb = DEFAULT_HEALTH_THRESHOLDS.warnDaemonMemGb
+  const limitGb = thresholds.warnDaemonMemGb
   const daemonOverLimit = daemonMemory && daemonMemory.bytes >= limitGb * 1024 ** 3 ? daemonMemory : null
   const alertDaemonMemory = decideDaemonMemoryAlert({
     daemon: daemonMemory,

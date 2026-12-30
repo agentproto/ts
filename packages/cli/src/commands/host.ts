@@ -426,8 +426,14 @@ async function runHealth(args: readonly string[]): Promise<number> {
   const watchSec = flagNum(values.watch, "--watch", 1)
   const budgetMs = flagNum(values.budget, "--budget", 300)
   if (watchSec === "bad" || budgetMs === "bad") return EXIT_USAGE
+  const { loadConfig } = await import("@agentproto/runtime/config")
+  const cfg = await loadConfig().catch(() => undefined)
   const resolved = resolveThresholds(
     Object.fromEntries(THRESHOLD_FLAGS.map(({ flag }) => [flag, typeof values[flag] === "string" ? (values[flag] as string) : undefined])),
+    {
+      config: (cfg as { hostGuard?: { health?: unknown } } | undefined)?.hostGuard?.health,
+      onWarning: (msg) => process.stderr.write(`agentproto host health: ${msg}\n`),
+    },
   )
   if ("error" in resolved) {
     process.stderr.write(`agentproto host health: ${resolved.error}\n`)
