@@ -4073,7 +4073,7 @@ export async function startHttpServer(
                 ? 403
                 : result.error === "stale_revision"
                   ? 409
-                  : 400
+                  : result.error === "write_failed" ? 503 : 400
             res.writeHead(status, { "content-type": "application/json" })
             res.end(JSON.stringify(result))
             return

@@ -24,6 +24,9 @@ import {
   loadConfig,
   loadConfigStrict,
   ConfigUnreadableError,
+  ConfigLockError,
+  ConfigChangedError,
+  updateConfig,
   saveConfig,
   getConfigKey,
   setConfigKey,
@@ -53,7 +56,7 @@ export async function runConfig(args: readonly string[]): Promise<number> {
     return await runConfigInner(args)
   } catch (err) {
     // A config.json that exists but cannot be read is never rewritten from `{}`: say so, change nothing.
-    if (err instanceof ConfigUnreadableError) {
+    if (err instanceof ConfigUnreadableError || err instanceof ConfigLockError || err instanceof ConfigChangedError) {
       process.stderr.write(`agentproto config: ${err.message}\n`)
       return 1
     }
@@ -162,9 +165,7 @@ async function runSet(args: readonly string[]): Promise<number> {
     )
   }
 
-  const cfg = await loadConfigStrict()
-  const next = setConfigKey(cfg, key, parsed)
-  await saveConfig(next)
+  await updateConfig(cfg => ({ config: setConfigKey(cfg, key, parsed), value: undefined }))
   process.stdout.write(
     `agentproto config: set ${key} = ${JSON.stringify(parsed)}\n` +
       `  (${CONFIG_FILE_PATH()})\n`,
@@ -187,13 +188,11 @@ async function runUnset(args: readonly string[]): Promise<number> {
     process.stderr.write(`agentproto config unset: note: "${key}" is a secret field.\n`)
   }
 
-  const cfg = await loadConfigStrict()
-  if (getConfigKey(cfg, key) === undefined) {
+  const wasSet = await updateConfig(cfg => (getConfigKey(cfg, key) === undefined ? { value: false } : { config: setConfigKey(cfg, key, undefined), value: true }))
+  if (!wasSet) {
     process.stderr.write(`agentproto config unset: "${key}" not set\n`)
     return 0
   }
-  const next = setConfigKey(cfg, key, undefined)
-  await saveConfig(next)
   process.stdout.write(`agentproto config: unset ${key}\n`)
   return 0
 }
