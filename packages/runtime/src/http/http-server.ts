@@ -161,6 +161,7 @@ import {
 import { configGet, configSet } from "../config/config-tools.js"
 import type { ConfigKeySection } from "../config/config-schema.js"
 import { discoverMcps } from "../mcp/discovery.js"
+import { redactDiscoveredMcps, redactImportedMcp } from "../mcp/discovery/redact.js"
 
 import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
 
@@ -4133,7 +4134,7 @@ export async function startHttpServer(
         if (path === "/mcps/imports" && req.method === "GET") {
           const config = await loadImportedMcps()
           res.writeHead(200, { "content-type": "application/json" })
-          res.end(JSON.stringify(config))
+          res.end(JSON.stringify({ ...config, imports: redactImportedMcps(config.imports) }))
           return
         }
         if (path === "/mcps/imports" && req.method === "POST") {
@@ -4191,7 +4192,7 @@ export async function startHttpServer(
           // (a loader, a path, a launcher setting).
           //
           res.end(
-            JSON.stringify({ ...added.entry, ...envNotes(snapshot.env), ...(added.warnings.length > 0 ? { warnings: added.warnings } : {}) })
+            JSON.stringify({ ...redactImportedMcp(added.entry), ...envNotes(snapshot.env), ...(added.warnings.length > 0 ? { warnings: added.warnings } : {}) })
           )
           return
         }
@@ -4232,7 +4233,7 @@ export async function startHttpServer(
           try {
             const mcps = await discoverMcps()
             res.writeHead(200, { "content-type": "application/json" })
-            res.end(JSON.stringify({ mcps }))
+            res.end(JSON.stringify({ mcps: redactDiscoveredMcps(mcps) }))
           } catch (err) {
             res.writeHead(500, { "content-type": "application/json" })
             res.end(

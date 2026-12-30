@@ -4,6 +4,7 @@ import type { SessionDescriptor } from "../sessions/types.js"
 import { collectSubtree } from "../agent-tools.js"
 import { discoverMcps } from "../mcp/discovery.js"
 import type { DiscoveredMcp } from "../mcp/discovery.js"
+import { redactDiscoveredMcps, redactImportedMcps } from "../mcp/discovery/redact.js"
 import { loadImportedMcps, type ImportedMcpEntry } from "../mcp/imports.js"
 import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
 import { buildCapabilitiesCatalog } from "../catalog/builder.js"
@@ -307,7 +308,7 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
     schema: mcpDiscoveredListSchema,
     body: async () => {
       const mcps = await discoverMcps()
-      return mcps
+      return redactDiscoveredMcps(mcps)
     },
     project: compactDiscoveredMcp,
     keyOf: m => m.id,
@@ -332,7 +333,7 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
     schema: mcpImportedListSchema,
     body: async () => {
       const config = await loadImportedMcps()
-      return config.imports
+      return redactImportedMcps(config.imports)
     },
     project: compactImportedMcpEntry,
     keyOf: e => e.id,
