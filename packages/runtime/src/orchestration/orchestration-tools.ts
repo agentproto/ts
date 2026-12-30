@@ -8,6 +8,7 @@
  * and external-client retrigger without burning polling tokens.
  */
 
+import { handleInboundEndpointWrite } from "./inbound-endpoint-write.js"
 import type { DelegatedAnswerDeps } from "../approvals/delegated.js"
 import { registerPermissionsRespondTool } from "../approvals/answer-tools.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -1830,6 +1831,8 @@ export function registerOrchestrationTools(
         source: z.string().optional().describe("Force the binding source; default = provider channel."),
         mode: inboundModeSchema.describe('Routing mode; default "route-or-spawn".'),
         secret: z.string().optional().describe("Webhook signing secret. Omit to auto-generate one."),
+        stage_approval_webhook_secret: z.boolean().optional()
+          .describe("Save the supplied secret for a carried-over Telegram approval webhook renewal. Requires owner proof."),
         enabled: z.boolean().optional().describe("Whether the endpoint is active; default true."),
         insecure: z
           .boolean()
@@ -1841,23 +1844,8 @@ export function registerOrchestrationTools(
       },
       async input => {
         const existing = endpointStore.get(input.slug)
-        if (input.insecure && input.secret) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: "pass either a secret or insecure: true, not both" }],
-          }
-        }
-        if (input.insecure && input.provider !== "native" && isPublicEntry?.()) {
-          return {
-            isError: true,
-            content: [
-              {
-                type: "text",
-                text: "insecure endpoints are refused while a public entry is active: set a secret instead",
-              },
-            ],
-          }
-        }
+        const early = handleInboundEndpointWrite(input, endpointStore, isPublicEntry)
+        if (early) return early
         const generatedSecret =
           input.insecure || (input.secret === undefined && existing?.secret)
             ? undefined

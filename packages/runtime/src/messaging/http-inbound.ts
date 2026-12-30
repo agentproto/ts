@@ -201,13 +201,19 @@ function inboundRequestHeaders(req: IncomingMessage): Record<string, string | st
   return out
 }
 
-/** True when the entry was set with the owner's proof; else a button press is said in the log, with how to set the entry again. */
-function markedForAnswers(endpoint: { slug: string; ownerProof?: true }, update: unknown): boolean {
-  if (endpoint.ownerProof) return true
+const carriedOverWarnings = new WeakMap<InboundEndpointStore, number>()
+function markedForAnswers(store: InboundEndpointStore, endpoint: { slug: string; ownerProof?: true; approvalWebhook?: string }, update: unknown): boolean {
+  if (endpoint.ownerProof === true || endpoint.approvalWebhook === "renewed-v1") return true
+  const carried = endpoint.approvalWebhook === "carried-over-v1"
   if (typeof update === "object" && update !== null && "callback_query" in update) {
-    console.warn(`[inbound-endpoints] a button press on "${endpoint.slug}" was not taken as an answer: the entry was set without the owner's proof. ${HOW_TO_SET_ENTRY}`)
+    if (!carried) {
+      console.warn(`[inbound-endpoints] a button press on "${endpoint.slug}" was refused because the entry lacks approval webhook authorization. ${HOW_TO_SET_ENTRY}`)
+    } else if (Date.now() >= (carriedOverWarnings.get(store) ?? 0)) {
+      carriedOverWarnings.set(store, Date.now() + 15 * 60_000)
+      console.warn("[inbound-endpoints] accepting approval callbacks from a carried-over Telegram webhook while renewal is pending")
+    }
   }
-  return false
+  return carried
 }
 
 export async function handleProviderInbound(
@@ -263,13 +269,17 @@ export async function handleProviderInbound(
   const rawBody = rawResult.raw
 
   if (endpoint.secret) {
-    const verified = verifyInboundSignature(endpoint.provider, {
+    const verify = (secret: string) => verifyInboundSignature(endpoint.provider, {
       rawBody,
       headers: inboundRequestHeaders(req),
-      secret: endpoint.secret,
+      secret,
       nowMs: Date.now(),
     })
-    if (!verified.ok) {
+    const verified = verify(endpoint.secret)
+    const pending = endpoint.provider === "telegram" && endpoint.approvalWebhook === "carried-over-v1" &&
+      typeof endpoint.pendingWebhookSecret === "string" && /^[a-f0-9]{64}$/.test(endpoint.pendingWebhookSecret)
+      ? verify(endpoint.pendingWebhookSecret).ok : false
+    if (!verified.ok && !pending) {
       res.writeHead(401, { "content-type": "application/json" })
       res.end(JSON.stringify({ error: "bad_signature", reason: verified.reason }))
       return
@@ -304,7 +314,7 @@ export async function handleProviderInbound(
     endpoint.provider === "telegram" &&
     endpoint.secret &&
     endpoint.alias === deps.permissionCallbacks.alias &&
-    markedForAnswers(endpoint, parsed)
+    markedForAnswers(deps.endpointStore, endpoint, parsed)
   ) {
     const outcome = await deps.permissionCallbacks.handleUpdate(parsed)
     if (outcome.handled) {
@@ -381,10 +391,9 @@ export async function handleProviderInbound(
   }
 
   const result = await deps.routeInboundMessage(normalized.msg, mode)
-  deps.endpointStore.upsert({
-    ...endpoint,
-    lastSeenTs: Date.now(),
-  })
+  if (deps.endpointStore.get(slug) === endpoint) {
+    deps.endpointStore.upsert({ ...endpoint, lastSeenTs: Date.now() })
+  }
   res.writeHead(200, { "content-type": "application/json" })
   res.end(JSON.stringify(result))
 }

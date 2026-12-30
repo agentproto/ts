@@ -4,9 +4,8 @@
  * The approval bridge takes a button press from a `telegram` entry of the
  * approval bot, signed with the entry's secret. So creating or changing such an
  * entry, or pointing that bot's webhook somewhere, takes the owner's proof (the
- * operator or a paired device), and the bridge only reads an entry marked as
- * set with it. An entry that existed without the mark is taken over with a new
- * secret only: who knows the old one is not known.
+ * operator or a paired device). Pre-upgrade approval entries can keep answering
+ * during their managed secret renewal.
  */
 
 import { currentCallerProof } from "./context.js"
@@ -29,7 +28,7 @@ const proven = (): boolean => {
 
 const answers = (e: EntryDefinition, config: string): boolean => e.provider === "telegram" && isApprovalBot(e.alias, config)
 
-const changes = (prev: EntryDefinition, next: EntryDefinition): boolean =>
+export const entryDefinitionChanged = (prev: EntryDefinition, next: EntryDefinition): boolean =>
   prev.provider !== next.provider ||
   prev.alias !== next.alias ||
   prev.source !== next.source ||
@@ -46,7 +45,7 @@ export const HOW_TO_SET_ENTRY =
 /** Judge one write of an entry: throws when it needs the owner's proof, else says whether the result is marked. */
 export function judgeEntryWrite(prev: (EntryDefinition & { ownerProof?: boolean }) | undefined, next: EntryDefinition, config: string): boolean {
   const owner = proven()
-  const changed = prev === undefined || changes(prev, next)
+  const changed = prev === undefined || entryDefinitionChanged(prev, next)
   if (!owner && changed && (answers(next, config) || (prev !== undefined && answers(prev, config)))) {
     throw new Error(`the Telegram entry of a bot that answers approvals takes the owner's proof to create or change. ${HOW_TO_SET_ENTRY}`)
   }

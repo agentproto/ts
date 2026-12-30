@@ -19,7 +19,7 @@ export const channelsToolDoc = defineToolFamilyDoc({
   workflow: [
     "Telegram only: `telegram_bot_token_set`, check with `telegram_bot_token_status`, then `telegram_bot_set_webhook` with a public https URL (see `tunnels`).",
     "Receiving: `inbound_endpoint_create` (webhook; keep the generated `secret`) or `inbound_watcher_start` (polling; keep the `watcherId`).",
-    "For a bot that answers approvals (the approval bot, `default` unless named, or `approvals.linkAnswerBots`), creating, changing or deleting its `telegram` entry and `telegram_bot_set_webhook` take the owner's proof: an agent session is refused. The owner takes over an existing entry with `agentproto approvals secure-webhook`.",
+    "For a bot that answers approvals (the approval bot, `default` unless named, or `approvals.linkAnswerBots`), creating, changing or deleting its `telegram` entry and `telegram_bot_set_webhook` take the owner's proof: an agent session is refused. Existing approval webhooks renew in the background. The owner can also renew one with `agentproto approvals secure-webhook`.",
     "Sending: `transmit_message` with a `sessionId` binds the contact to that session, so their replies route into it. The `alias` must match the one the endpoint was created with.",
     "Clean up with `inbound_endpoint_delete` and `inbound_watcher_stop`; `inbound_endpoint_list` and `inbound_watcher_list` show what is live.",
   ],
@@ -60,6 +60,7 @@ export const channelsToolDoc = defineToolFamilyDoc({
       returns: "`slug` (the path of `POST /inbound/<slug>`) and `secret` (once).",
       pitfalls: [
         "It creates or updates by `slug`; an update keeps the existing secret unless you pass one.",
+        "The owner can stage a secret for a carried-over approval webhook with `stage_approval_webhook_secret: true`. The current secret remains in use during staging.",
         "`alias` must match what `transmit_message` used, or replies will not find their binding.",
         "Modes: `spawn` always starts a fresh agent, `route` only delivers to a bound session, `route-or-spawn` (default) does both.",
         "The URL must be reachable from outside (see `tunnels`); the secret is shown once, so store it.",

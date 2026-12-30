@@ -11,11 +11,13 @@
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
+import { writeFileDurableSync } from "../durable-file.js"
 import { join, resolve, dirname } from "node:path"
-import { readFileSync, mkdirSync, writeFileSync, appendFileSync, renameSync, chmodSync, promises as fsp } from "node:fs"
+import { readFileSync, mkdirSync, writeFileSync, appendFileSync, renameSync, chmodSync } from "node:fs"
+import { readApprovalBotAliases } from "../operator-proof/owner-keys.js"
 import type { InboundProvider } from "./inbound-adapters.js"
 import type { InboundRouteMode } from "./inbound-router.js"
-import { judgeEntryRemoval, judgeEntryWrite } from "../operator-proof/telegram-entry.js"
+import { entryDefinitionChanged, judgeEntryRemoval, judgeEntryWrite } from "../operator-proof/telegram-entry.js"
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -39,8 +41,10 @@ export interface InboundEndpoint {
   enabled: boolean
   createdTs: number
   lastSeenTs?: number
-  /** Set with the owner's proof: the approval bridge reads only such a `telegram` entry. */
+  /** Set through an owner-proven write. */
   ownerProof?: true
+  approvalWebhook?: "carried-over-v1" | "renewed-v1" | "written-v1"
+  pendingWebhookSecret?: string
 }
 
 export interface InboundEndpointUpsert {
@@ -65,6 +69,8 @@ export interface InboundEndpointStore {
   markSeen(slug: string, providerMessageId: string): boolean
   /** Synchronous flush for shutdown paths. */
   flushSync(): void
+  saveWebhookRenewal?(expected: InboundEndpoint, next: InboundEndpoint): boolean
+  stageApprovalWebhook?(slug: string, secret: string): boolean
 }
 
 /** Dialects whose requests are signed (every provider except `native`). */
@@ -110,6 +116,7 @@ export function createInboundEndpointStore(
   const debounceMs = opts?.debounceMs ?? PERSIST_DEBOUNCE_MS
   const persist = opts?.persist ?? opts?.filePath !== undefined
 
+  let loadFailed = false
   let persistTimer: ReturnType<typeof setTimeout> | null = null
 
   // ── Load-on-construct ────────────────────────────────────────────────
@@ -129,6 +136,7 @@ export function createInboundEndpointStore(
       raw = readFileSync(filePath, "utf8")
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        loadFailed = true
         console.warn(
           `[inbound-endpoints] read failed, starting empty: ${err instanceof Error ? err.message : String(err)}`,
         )
@@ -139,12 +147,19 @@ export function createInboundEndpointStore(
     try {
       const parsed = JSON.parse(raw) as Record<string, InboundEndpoint>
       for (const [key, endpoint] of Object.entries(parsed)) {
-        out.set(key, endpoint)
+        if (!endpoint || typeof endpoint !== "object") continue
+        if (endpoint.pendingWebhookSecret !== undefined &&
+            (endpoint.approvalWebhook !== "carried-over-v1" ||
+             typeof endpoint.pendingWebhookSecret !== "string" ||
+             !/^[a-f0-9]{64}$/.test(endpoint.pendingWebhookSecret))) {
+          out.set(key, { ...endpoint, pendingWebhookSecret: undefined })
+        } else {
+          out.set(key, endpoint)
+        }
       }
-    } catch (err) {
-      console.warn(
-        `[inbound-endpoints] corrupt file, starting empty: ${err instanceof Error ? err.message : String(err)}`,
-      )
+    } catch {
+      loadFailed = true
+      console.warn("[inbound-endpoints] corrupt file, starting empty")
     }
     return out
   }
@@ -225,55 +240,96 @@ export function createInboundEndpointStore(
     return out
   }
 
+  const writeAtomic = (path: string, value: unknown): void =>
+    writeFileDurableSync(path, JSON.stringify(value, null, 2) + "\n")
+
+  const writeEntries = (): void => writeAtomic(filePath, snapshot())
+  const flushSync = (): void => {
+    if (!persist) return
+    if (persistTimer) clearTimeout(persistTimer)
+    persistTimer = null
+    try {
+      writeEntries()
+    } catch {
+      console.warn("[inbound-endpoints] could not save entries")
+    }
+  }
+
   const schedulePersist = (): void => {
     if (!persist) return
     if (persistTimer) clearTimeout(persistTimer)
-    persistTimer = setTimeout(() => {
-      void (async () => {
-        try {
-          const snap = snapshot()
-          await fsp.mkdir(dirname(filePath), { recursive: true })
-          // mode 0600 -- each endpoint's webhook secret is stored in
-          // plaintext here (same tradeoff as transmitter-bindings.json),
-          // matching every other credential-bearing file in this runtime
-          // (telegram-bot-creds, pairing-registry, user-presets, ...). The
-          // mode option only applies on file CREATION, so chmod explicitly
-          // too -- an already-existing file (e.g. from before this fix)
-          // would otherwise keep whatever permissions it already had.
-          await fsp.writeFile(filePath, JSON.stringify(snap, null, 2) + "\n", { mode: 0o600 })
-          await fsp.chmod(filePath, 0o600)
-        } catch (err) {
-          console.warn(
-            `[inbound-endpoints] persist failed: ${err instanceof Error ? err.message : String(err)}`,
-          )
-        }
-      })()
-    }, debounceMs)
+    persistTimer = setTimeout(flushSync, debounceMs)
   }
 
-  const flushSync = (): void => {
-    if (!persist) return
-    // A pending debounced write would otherwise still fire up to
-    // debounceMs later, keeping the event loop alive past shutdown.
-    if (persistTimer) {
-      clearTimeout(persistTimer)
-      persistTimer = null
-    }
+  const configPath = join(dirname(filePath), "config.json")
+  if (persist && !loadFailed) {
+    const migrationPath = `${filePath}.approval-migration`
+    let marker: string | undefined
     try {
-      const snap = snapshot()
-      mkdirSync(dirname(filePath), { recursive: true })
-      writeFileSync(filePath, JSON.stringify(snap, null, 2) + "\n", { mode: 0o600 })
-      chmodSync(filePath, 0o600)
+      marker = readFileSync(migrationPath, "utf8")
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") marker = ""
+    }
+    const original = new Map(endpoints)
+    try {
+      if (marker === undefined) {
+        const bots = readApprovalBotAliases(configPath)
+        if (!bots) {
+          console.warn("[inbound-endpoints] approval webhook migration deferred until the approval configuration can be read")
+          for (const [slug, entry] of endpoints) {
+            if (entry.approvalWebhook !== undefined) {
+              endpoints.set(slug, { ...entry, approvalWebhook: "written-v1", pendingWebhookSecret: undefined })
+            }
+          }
+        } else {
+          for (const [slug, entry] of endpoints) {
+            if (entry.approvalWebhook !== undefined) continue
+            const carried = entry.provider === "telegram" && !entry.ownerProof &&
+              entry.secret && bots.includes(entry.alias.toLowerCase())
+            endpoints.set(slug, { ...entry, approvalWebhook: carried ? "carried-over-v1" : "written-v1", pendingWebhookSecret: undefined })
+          }
+          writeEntries()
+          writeAtomic(migrationPath, 1)
+        }
+      } else if (marker !== "1\n") {
+        for (const [slug, entry] of endpoints) {
+          endpoints.set(slug, { ...entry, approvalWebhook: "written-v1", pendingWebhookSecret: undefined })
+        }
+      }
     } catch {
-      // best-effort — never throw in shutdown path
+      for (const [slug, entry] of original) {
+        endpoints.set(slug, { ...entry, approvalWebhook: entry.approvalWebhook === undefined ? undefined : "written-v1", pendingWebhookSecret: undefined })
+      }
+      console.warn("[inbound-endpoints] could not save approval webhook migration")
     }
   }
 
-  // ── Public interface ────────────────────────────────────────────────
+  const saveWebhookRenewal = (expected: InboundEndpoint, next: InboundEndpoint): boolean => {
+    if (!persist || endpoints.get(expected.slug) !== expected) return false
+    endpoints.set(expected.slug, next)
+    try {
+      writeEntries()
+      return true
+    } catch {
+      endpoints.set(expected.slug, expected)
+      return false
+    }
+  }
 
   return {
     get(slug: string): InboundEndpoint | undefined {
       return endpoints.get(slug)
+    },
+
+    saveWebhookRenewal,
+
+    stageApprovalWebhook(slug, secret): boolean {
+      const entry = endpoints.get(slug)
+      if (entry?.provider !== "telegram" || entry.approvalWebhook !== "carried-over-v1" ||
+          !/^[a-f0-9]{64}$/.test(secret) || secret === entry.secret ||
+          !judgeEntryWrite(entry, { ...entry, secret }, configPath)) return false
+      if (entry.pendingWebhookSecret) return entry.pendingWebhookSecret === secret
+      return saveWebhookRenewal(entry, { ...entry, pendingWebhookSecret: secret })
     },
 
     upsert(e: InboundEndpointUpsert): InboundEndpoint {
@@ -288,7 +344,13 @@ export function createInboundEndpointStore(
             "(or an explicit insecure: true, never accepted on the public entry)",
         )
       }
-      const ownerProof = judgeEntryWrite(endpoints.get(e.slug), e, join(dirname(filePath), "config.json"))
+      const previous = endpoints.get(e.slug)
+      const ownerProof = judgeEntryWrite(previous, e, configPath)
+      const changed = !previous || entryDefinitionChanged(previous, e)
+      if (previous?.pendingWebhookSecret && changed &&
+          !(ownerProof && previous.pendingWebhookSecret === e.secret)) {
+        throw new Error("approval webhook renewal is pending")
+      }
       const createdTs = e.createdTs ?? nowMs()
       const endpoint: InboundEndpoint = {
         slug: e.slug,
@@ -302,6 +364,8 @@ export function createInboundEndpointStore(
         createdTs,
         lastSeenTs: e.lastSeenTs,
         ...(ownerProof ? { ownerProof } : {}),
+        ...(persist ? { approvalWebhook: changed ? "written-v1" : previous?.approvalWebhook } as const : {}),
+        ...(!changed && previous?.pendingWebhookSecret ? { pendingWebhookSecret: previous.pendingWebhookSecret } : {}),
       }
       endpoints.set(e.slug, endpoint)
       schedulePersist()
@@ -309,7 +373,8 @@ export function createInboundEndpointStore(
     },
 
     remove(slug: string): boolean {
-      judgeEntryRemoval(endpoints.get(slug), join(dirname(filePath), "config.json"))
+      judgeEntryRemoval(endpoints.get(slug), configPath)
+      if (endpoints.get(slug)?.pendingWebhookSecret) throw new Error("approval webhook renewal is pending")
       const existed = endpoints.delete(slug)
       // Always forget the slug's seen ids, on disk too, so a re-created slug
       // does not inherit stale duplicates after a restart.

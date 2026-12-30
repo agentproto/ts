@@ -163,7 +163,7 @@ import { discoverMcps } from "../mcp/discovery.js"
 
 import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
 
-import { INGRESS_PROBE_PATH } from "../ingress-guard.js"
+import { INGRESS_PROBE_PATH, handleWebhookProcessChallenge } from "../ingress-guard.js"
 
 import {
   setLiveBrowserInstance,
@@ -2797,9 +2797,9 @@ export async function startHttpServer(
           res.end(JSON.stringify(body))
           return
         }
-
         const inboundSlugMatch = path.match(/^\/inbound\/([^/]+)$/)
         if (inboundSlugMatch && req.method === "POST") {
+          if (handleWebhookProcessChallenge(req, res, opts.ingressProbe)) return
           await journaledInbound(opts.inboundJournal, req, res, `/inbound/${inboundSlugMatch[1] ?? ""}`, trace =>
           handleProviderInbound(req, res, decodeURIComponent(inboundSlugMatch[1] ?? ""), {
             ...(opts.sentinels?.runtime
