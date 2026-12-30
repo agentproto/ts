@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Readable } from "node:stream"
@@ -207,6 +207,140 @@ describe("approval webhook upgrade compatibility", () => {
     asOwner(() => store.remove("approval"))
     expect(state().accepted).toEqual([])
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({})
+  })
+
+  it("skips malformed entries with one warning without blocking a valid callback", async () => {
+    writeFileSync(file, JSON.stringify({
+      approval: entry, badNull: null, badString: "fixture-value", badNumber: 42, badArray: [],
+      badObject: { slug: "bad", provider: "telegram" },
+    }))
+    const store = load()
+    expect(store.list().map(value => value.slug)).toEqual(["approval"])
+    const warnings = vi.mocked(console.warn).mock.calls
+    expect(warnings).toEqual([["[inbound-endpoints] skipped invalid entries"]])
+    expect(await press(store)).toBe(true)
+  })
+
+  it.each([1, 2, 3])("accepts the on-disk entry when proven write step %s fails", async failAt => {
+    writeFileSync(file, JSON.stringify({ approval: { ...entry, ownerProof: true } }))
+    const store = load()
+    const realWrite = durable.writeFileDurableSync
+    let step = 0
+    const writer = vi.spyOn(durable, "writeFileDurableSync").mockImplementation((path, data, mode) => {
+      if (++step === failAt) throw new Error("fixture write failure")
+      realWrite(path, data, mode)
+    })
+    asOwner(() => store.upsert({ ...entry, secret: "new-proven" }))
+    writer.mockRestore()
+    expect(step).toBe(failAt)
+    const diskSecret = JSON.parse(readFileSync(file, "utf8")).approval.secret
+    expect(diskSecret).toBe(failAt < 3 ? secret : "new-proven")
+    if (failAt !== 1) expect(state().previous?.state).toBe("owner-proven")
+    expect(await press(load(), diskSecret)).toBe(true)
+    expect(state().accepted).toHaveLength(1)
+    expect(state().previous).toBeUndefined()
+  })
+
+  it.each([1, 2])("preserves proven removal order when step %s fails", async failAt => {
+    writeFileSync(file, JSON.stringify({ approval: { ...entry, ownerProof: true } }))
+    const store = load()
+    const realWrite = durable.writeFileDurableSync
+    let step = 0
+    const writer = vi.spyOn(durable, "writeFileDurableSync").mockImplementation((path, data, mode) => {
+      if (++step === failAt) throw new Error("fixture write failure")
+      realWrite(path, data, mode)
+    })
+    asOwner(() => store.remove("approval"))
+    writer.mockRestore()
+    expect(state().accepted).toHaveLength(1)
+    const restarted = load()
+    expect(await press(restarted)).toBe(failAt === 1)
+    expect(state().accepted).toHaveLength(failAt === 1 ? 1 : 0)
+  })
+
+  it("preserves the prior proven entry if saving an owner-authorized provider change fails", async () => {
+    writeFileSync(file, JSON.stringify({ approval: { ...entry, ownerProof: true } }))
+    const store = load()
+    vi.spyOn(durable, "writeFileDurableSync").mockImplementationOnce(() => { throw new Error("fixture write failure") })
+    asOwner(() => store.upsert({ ...entry, provider: "native" }))
+    expect(store.get("approval")?.provider).toBe("telegram")
+    expect(await press(load())).toBe(true)
+  })
+
+  it.each([1, 2])("withdraws acceptance before saving an unproven change, even if step %s fails", async failAt => {
+    writeFileSync(file, JSON.stringify({ approval: { ...entry, ownerProof: true } }))
+    writeFileSync(config, "{}")
+    const store = load()
+    const realWrite = durable.writeFileDurableSync
+    let step = 0
+    const writer = vi.spyOn(durable, "writeFileDurableSync").mockImplementation((path, data, mode) => {
+      if (++step === failAt) throw new Error("fixture write failure")
+      realWrite(path, data, mode)
+    })
+    store.upsert({ ...entry, mode: "route" })
+    writer.mockRestore()
+    expect(JSON.parse(readFileSync(file, "utf8")).approval.mode).toBe(entry.mode)
+    expect(state().accepted).toHaveLength(failAt === 1 ? 1 : 0)
+    expect(await press(load())).toBe(failAt === 1)
+  })
+
+  it("preserves a damaged side file and records only the newly proven endpoint", async () => {
+    writeFileSync(file, JSON.stringify({ approval: entry, other: { ...entry, slug: "other", ownerProof: true } }))
+    writeFileSync(side, "damaged")
+    const store = load()
+    unlinkSync(config)
+    asOwner(() => store.upsert({ ...entry, secret: "new-proven" }))
+    const preserved = readdirSync(directory).filter(name => name.startsWith("entries.json.approval-migration.damaged-"))
+    expect(preserved).toHaveLength(1)
+    expect(readFileSync(join(directory, preserved[0]!), "utf8")).toBe("damaged")
+    expect(state()).toMatchObject({ complete: true, candidates: [], accepted: [{ slug: "approval", state: "owner-proven" }] })
+    const restarted = load()
+    expect(await press(restarted, "new-proven")).toBe(true)
+    expect(restarted.get("other")?.ownerProof).toBeUndefined()
+    expect(restarted.get("other")?.carriedOverApproval).toBeUndefined()
+  })
+
+  it("does not replace damaged state if it cannot be preserved", () => {
+    mkdirSync(side)
+    const store = load()
+    expect(() => asOwner(() => store.upsert({ ...entry, secret: "new-proven" })))
+      .toThrow("could not preserve approval webhook state")
+    expect(statSync(side).isDirectory()).toBe(true)
+    expect(store.get("approval")?.secret).toBe(secret)
+  })
+
+  it("finishes a staged write before starting another definition change", async () => {
+    writeFileSync(file, JSON.stringify({ approval: { ...entry, ownerProof: true } }))
+    const store = load()
+    const realWrite = durable.writeFileDurableSync
+    const writer = vi.spyOn(durable, "writeFileDurableSync").mockImplementation((path, data, mode) => {
+      if (path === file) throw new Error("fixture write failure")
+      realWrite(path, data, mode)
+    })
+    asOwner(() => store.upsert({ ...entry, secret: "first" }))
+    expect(() => asOwner(() => store.upsert({ ...entry, secret: "second" })))
+      .toThrow("could not finish saving the previous endpoint change")
+    writer.mockRestore()
+    expect(await press(load())).toBe(true)
+  })
+
+  it("leaves a damaged side file untouched through an unproven write", async () => {
+    writeFileSync(config, "{}")
+    writeFileSync(side, "damaged")
+    load().upsert({ ...entry, secret: "unproven" })
+    expect(readFileSync(side, "utf8")).toBe("damaged")
+    expect(readdirSync(directory).some(name => name.includes(".damaged-"))).toBe(false)
+    expect(await press(load(), "unproven")).toBe(false)
+  })
+
+  it("treats a transition without a distinct proven replacement as damaged", async () => {
+    load()
+    const data = state()
+    data.previous = data.accepted[0]
+    const malformed = JSON.stringify(data)
+    writeFileSync(side, malformed)
+    expect(await press(load())).toBe(false)
+    expect(readFileSync(side, "utf8")).toBe(malformed)
   })
 
   it("omits a health note for a disabled carried-over entry", () => {

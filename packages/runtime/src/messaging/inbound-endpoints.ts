@@ -16,7 +16,7 @@ import type { InboundProvider } from "./inbound-adapters.js"
 import type { InboundRouteMode } from "./inbound-router.js"
 import { writeFileDurableSync } from "../durable-file.js"
 import { loadApprovalWebhookCompatibility } from "./approval-webhook-compat.js"
-import { entryDefinitionChanged, judgeEntryRemoval, judgeEntryWrite } from "../operator-proof/telegram-entry.js"
+import { entryDefinitionChanged, hasOwnerEntryProof, judgeEntryRemoval, judgeEntryWrite } from "../operator-proof/telegram-entry.js"
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -114,6 +114,7 @@ export function createInboundEndpointStore(
   const persist = opts?.persist ?? opts?.filePath !== undefined
 
   let loadFailed = false
+  let authorizationPending = false
   let persistTimer: ReturnType<typeof setTimeout> | null = null
 
   // ── Load-on-construct ────────────────────────────────────────────────
@@ -143,9 +144,17 @@ export function createInboundEndpointStore(
 
     try {
       const parsed = JSON.parse(raw) as Record<string, InboundEndpoint>
+      let invalid = false
       for (const [key, endpoint] of Object.entries(parsed)) {
+        if (!endpoint || typeof endpoint !== "object" || Array.isArray(endpoint) ||
+            typeof endpoint.slug !== "string" || typeof endpoint.provider !== "string" ||
+            typeof endpoint.alias !== "string") {
+          invalid = true
+          continue
+        }
         out.set(key, endpoint)
       }
+      if (invalid) console.warn("[inbound-endpoints] skipped invalid entries")
     } catch {
       loadFailed = true
       console.warn("[inbound-endpoints] corrupt file, starting empty")
@@ -233,16 +242,23 @@ export function createInboundEndpointStore(
     return out
   }
 
-  const flushSync = (): void => {
-    if (!persist) return
+  const flushSync = (): boolean => {
+    if (!persist) {
+      authorizationPending = false
+      return true
+    }
     if (persistTimer) clearTimeout(persistTimer)
     persistTimer = null
-    if (compatibility?.flush() === false) return
+    if (compatibility?.flush() === false) return false
     try {
       writeFileDurableSync(filePath, JSON.stringify(snapshot(), null, 2) + "\n")
     } catch {
       console.warn("[inbound-endpoints] could not save entries")
+      return false
     }
+    authorizationPending = false
+    compatibility?.finish()
+    return true
   }
 
   const schedulePersist = (): void => {
@@ -291,11 +307,27 @@ export function createInboundEndpointStore(
         ...(e.provider === "telegram" && (changed || previous?.approvalWriteVersion === 1)
           ? { approvalWriteVersion: 1 } : {}),
       }
-      endpoints.set(e.slug, endpoint)
       if (authorizationChanged) {
-        compatibility?.update(e.slug, endpoint)
-        flushSync()
+        if (authorizationPending && !flushSync()) throw new Error("could not finish saving the previous endpoint change")
+        const withdrawAfterSave = hasOwnerEntryProof() && previous !== undefined &&
+          (!ownerProof || endpoint.provider !== "telegram" || !endpoint.secret)
+        if (!withdrawAfterSave && compatibility?.update(e.slug, endpoint) === false) {
+          throw new Error("could not preserve approval webhook state")
+        }
+        endpoints.set(e.slug, endpoint)
+        if (withdrawAfterSave) {
+          if (flushSync()) {
+            compatibility?.update(e.slug)
+            compatibility?.flush()
+          } else {
+            endpoints.set(e.slug, previous)
+          }
+        } else {
+          authorizationPending = true
+          flushSync()
+        }
       } else {
+        endpoints.set(e.slug, endpoint)
         compatibility?.flush()
         schedulePersist()
       }
@@ -303,18 +335,31 @@ export function createInboundEndpointStore(
     },
 
     remove(slug: string): boolean {
-      judgeEntryRemoval(endpoints.get(slug), configPath)
+      const entry = endpoints.get(slug)
+      judgeEntryRemoval(entry, configPath)
+      if (authorizationPending && !flushSync()) throw new Error("could not finish saving the previous endpoint change")
+      const owner = hasOwnerEntryProof()
       const existed = endpoints.delete(slug)
+      if (existed) {
+        if (!owner) {
+          compatibility?.update(slug)
+          authorizationPending = true
+        }
+        if (!flushSync() && owner && entry) {
+          endpoints.set(slug, entry)
+          return false
+        }
+        if (owner) {
+          compatibility?.update(slug)
+          compatibility?.flush()
+        }
+      }
       // Always forget the slug's seen ids, on disk too, so a re-created slug
       // does not inherit stale duplicates after a restart.
       if (seen.has(slug)) {
         totalSeen -= seen.get(slug)?.length ?? 0
         seen.delete(slug)
         writeSeenFile()
-      }
-      if (existed) {
-        compatibility?.update(slug)
-        flushSync()
       }
       return existed
     },

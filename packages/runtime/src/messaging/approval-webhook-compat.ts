@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { createHash, randomUUID } from "node:crypto"
+import { linkSync, readFileSync } from "node:fs"
 import { writeFileDurableSync } from "../durable-file.js"
 import { readApprovalBotAliases } from "../operator-proof/owner-keys.js"
 import type { InboundEndpoint, InboundEndpointStore } from "./inbound-endpoints.js"
@@ -19,6 +19,7 @@ interface Migration {
   complete: boolean
   accepted: AcceptedEntry[]
   candidates: AcceptedEntry[]
+  previous?: AcceptedEntry
 }
 
 const optionalCommand = "To secure this webhook, run agentproto approvals secure-webhook."
@@ -39,6 +40,15 @@ function validRecord(entry: AcceptedEntry | null): boolean {
     /^[a-f0-9]{64}$/.test(entry.secretHash) && (entry.state === "owner-proven" || entry.state === "carried-over")
 }
 
+function validTransition(data: Migration): boolean {
+  const previous = data.previous
+  if (previous === undefined) return true
+  if (!validRecord(previous)) return false
+  const next = data.accepted.find(entry => entry.slug === previous.slug)
+  return next?.state === "owner-proven" &&
+    (previous.alias !== next.alias || previous.secretHash !== next.secretHash)
+}
+
 export function loadApprovalWebhookCompatibility(
   path: string,
   config: string,
@@ -54,7 +64,7 @@ export function loadApprovalWebhookCompatibility(
         !Array.isArray(data.accepted) || !data.accepted.every(validRecord) ||
         new Set(data.accepted.map(entry => entry.slug)).size !== data.accepted.length ||
         !Array.isArray(data.candidates) || !data.candidates.every(entry => validRecord(entry) && entry.state === "carried-over") ||
-        new Set(data.candidates.map(entry => entry.slug)).size !== data.candidates.length) {
+        new Set(data.candidates.map(entry => entry.slug)).size !== data.candidates.length || !validTransition(data)) {
       throw new Error("invalid approval webhook state")
     }
     persisted = data
@@ -67,6 +77,7 @@ export function loadApprovalWebhookCompatibility(
 
   let complete = persisted?.complete ?? false
   const accepted = new Map((persisted?.accepted ?? []).map(entry => [entry.slug, entry]))
+  let previous: AcceptedEntry | undefined
   const candidates = new Map((persisted?.candidates ?? []).map(entry => [entry.slug, entry]))
 
   function matches(saved: AcceptedEntry, slug: string, entry: InboundEndpoint): boolean {
@@ -113,7 +124,7 @@ export function loadApprovalWebhookCompatibility(
   function flush(): boolean {
     if (unreadable || !dirty) return true
     const data: Migration = {
-      version: 1, complete, accepted: [...accepted.values()], candidates: [...candidates.values()],
+      version: 1, complete, accepted: [...accepted.values()], candidates: [...candidates.values()], previous,
     }
     try {
       writeFileDurableSync(path, JSON.stringify(data, null, 2) + "\n")
@@ -146,17 +157,51 @@ export function loadApprovalWebhookCompatibility(
     apply()
   }
 
+  // A staged write can leave either definition on disk. Keep only the matching one.
+  if (persisted?.previous) {
+    const saved = persisted.previous
+    const entry = endpoints.get(saved.slug)
+    if (entry && matches(saved, saved.slug, entry)) accepted.set(saved.slug, saved)
+    dirty = true
+  }
+
   apply()
   migrate()
   flush()
   return {
-    /** Record authorization changes before a corresponding endpoint snapshot can reach disk. */
-    update(slug: string, entry?: InboundEndpoint): void {
+    /** Stage a definition change before saving the entries file. */
+    update(slug: string, entry?: InboundEndpoint): boolean {
       const next = entry?.ownerProof === true ? record(entry, "owner-proven") : undefined
+      if (unreadable) {
+        if (!next) return true
+        try {
+          // Keep the damaged inode under an exclusive name. The durable write
+          // replaces the original path only once the new state is ready.
+          linkSync(path, `${path}.damaged-${randomUUID()}`)
+        } catch {
+          console.warn("[inbound-endpoints] could not preserve the damaged approval webhook state.")
+          return false
+        }
+        unreadable = false
+        complete = true
+        accepted.clear()
+        candidates.clear()
+      }
+      const current = accepted.get(slug)
+      if (next && current && (current.alias !== next.alias || current.secretHash !== next.secretHash)) {
+        previous = current
+      }
       if (next) accepted.set(slug, next)
       else accepted.delete(slug)
       candidates.delete(slug)
       dirty = true
+      return true
+    },
+    finish(): void {
+      if (!previous) return
+      previous = undefined
+      dirty = true
+      flush()
     },
     flush(): boolean {
       migrate()

@@ -21,7 +21,7 @@ export interface EntryDefinition {
   enabled?: boolean
 }
 
-const proven = (): boolean => {
+export const hasOwnerEntryProof = (): boolean => {
   const kind = currentCallerProof()?.kind
   return kind === "operator" || kind === "paired"
 }
@@ -44,7 +44,7 @@ export const HOW_TO_SET_ENTRY =
 
 /** Judge one write of an entry: throws when it needs the owner's proof, else says whether the result is marked. */
 export function judgeEntryWrite(prev: (EntryDefinition & { ownerProof?: boolean }) | undefined, next: EntryDefinition, config: string): boolean {
-  const owner = proven()
+  const owner = hasOwnerEntryProof()
   const changed = prev === undefined || entryDefinitionChanged(prev, next)
   if (!owner && changed && (answers(next, config) || (prev !== undefined && answers(prev, config)))) {
     throw new Error(`the Telegram entry of a bot that answers approvals takes the owner's proof to create or change. ${HOW_TO_SET_ENTRY}`)
@@ -59,7 +59,7 @@ export function judgeEntryWrite(prev: (EntryDefinition & { ownerProof?: boolean 
 
 /** Deleting an entry of an approval bot takes the same proof: without it the owner's buttons stop working. */
 export function judgeEntryRemoval(prev: EntryDefinition | undefined, config: string): void {
-  if (prev !== undefined && !proven() && answers(prev, config)) {
+  if (prev !== undefined && !hasOwnerEntryProof() && answers(prev, config)) {
     throw new Error(`the Telegram entry of a bot that answers approvals takes the owner's proof to delete. ${HOW_TO_SET_ENTRY}`)
   }
 }
@@ -67,7 +67,7 @@ export function judgeEntryRemoval(prev: EntryDefinition | undefined, config: str
 /** Why this call may not point the webhook of bot `alias`, or undefined. */
 export function webhookRefusal(alias: string, config: string): string | undefined {
   assertBotAlias(alias)
-  if (proven() || !isApprovalBot(alias, config)) return undefined
+  if (hasOwnerEntryProof() || !isApprovalBot(alias, config)) return undefined
   return (
     `bot "${alias}" answers approvals: pointing its webhook takes the owner's proof. In a terminal on the machine that runs the daemon: ` +
     `\`agentproto call telegram_bot_set_webhook --input @hook.json\`, hook.json holding {"alias": "${alias}", "url": "...", "secret_token": "..."}.`
