@@ -479,6 +479,33 @@ describe("GET /transcripts/turns and transcript_read({ label })", () => {
     expect(body.turns.map(t => [t.text, t.harness])).toEqual([["from a cold one", "codex"]])
   })
 
+  it("misses no turn of a session copied or restored with an old file date", async () => {
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+    const old = new Date("2020-01-01T00:00:00Z")
+    for (const id of ["restored", "plain"]) {
+      writeSession(id, [prompt(`${id} before`, at(300)), prompt(`${id} inside`, at(10))], { label: "L", startedAt: at(301), ...(id === "restored" ? { mtime: old } : {}) })
+      writeFileSync(join(tmp, id, "index.json"), JSON.stringify({ id, kind: "agent-cli", status: "exited", alive: false, startedAt: at(301), label: "L" }))
+    }
+    utimesSync(join(tmp, "restored", "index.json"), old, old)
+    const texts = async (q: Record<string, string>) =>
+      ((await route({ label: "L", ...q })).body as { turns: Array<{ text: string }> }).turns.map(t => t.text).sort()
+    expect(await texts({ since: "1h" })).toEqual(["plain inside", "restored inside"])
+    expect(await texts({ since: "6h" })).toEqual(["plain before", "plain inside", "restored before", "restored inside"])
+  })
+
+  it("keeps the whole lineage of a session when a window is given", async () => {
+    const at = new Date().toISOString()
+    for (const [id, from] of [["g1", undefined], ["g2", "g1"], ["g3", "g2"]] as const) {
+      writeSession(id, [prompt(id, at)], { startedAt: at })
+      // `g2` holds the link to `g1`; its transcript is gone.
+      if (id === "g2") rmSync(join(tmp, id, "events.jsonl"))
+      writeFileSync(join(tmp, id, "index.json"), JSON.stringify({ id, kind: "agent-cli", status: "exited", alive: false, startedAt: at, ...(from ? { resumedFrom: from } : {}) }))
+    }
+    const windowed = (await route({ sessionId: "g3", since: "1h" })).body as { sessions: string[] }
+    const full = (await route({ sessionId: "g3" })).body as { sessions: string[] }
+    expect(windowed.sessions).toEqual(full.sessions)
+  })
+
   it("lists sessions in the order turns are emitted (start, id), route and tool alike", async () => {
     for (const [id, at] of [["z-first", "2026-12-01T10:00:00Z"], ["a-third", "2026-12-03T10:00:00Z"], ["m-second", "2026-12-02T10:00:00Z"]] as const) {
       writeSession(id, [prompt(id, at)], { label: "L", startedAt: at })

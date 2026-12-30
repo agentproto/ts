@@ -18,7 +18,9 @@ import type { SessionsRegistry } from "../sessions/types.js"
  *
  * Query: `label` | `sessionId` (exactly one), `since` / `until` (ISO date or an
  * age such as `72h`), `roles` (`user`, `assistant` or `user,assistant`),
- * `cursor` (a previous `nextCursor`), `limit` (1 to 500, default 50).
+ * `cursor` (a previous `nextCursor`), `limit` (1 to 500, default 50). With
+ * `label` and `since`, `sessions` leaves out ended sessions that are only on
+ * disk and were not written since then.
  *
  * `hasMore` is true only when more CLOSED turns can be read now. A turn still
  * running is returned last (`open: true`) on the page that ends the read, if
@@ -76,7 +78,7 @@ export async function handleConversationTurns(
     limit = Number(limitRaw)
   }
 
-  const rows = await conversationRows(registry)
+  const rows = await conversationRows(registry, label !== undefined ? sinceMs : undefined)
   const baseDir = registry.transcriptBaseDir
   if (sessionId !== undefined && !rows.some(r => r.id === sessionId)) {
     return { status: 404, body: { error: "session_not_found", message: `session "${sessionId}" not found`, sessionId } }
