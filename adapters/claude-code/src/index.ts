@@ -94,11 +94,11 @@ export const claudeCode: AgentCliHandle = defineHarness({
   // still negotiates `initialize` down to v1 for a v1 client. Verified with
   // `agentproto harness check claude-code` (initialize + session/new, no
   // tokens spent) before relying on a real spawn.
-  bin_args: ["-y", "@agentclientprotocol/claude-agent-acp@0.119.2"],
+  bin_args: ["-y", "@agentclientprotocol/claude-agent-acp@0.120.1"],
   install: [
     {
       method: "npm",
-      package: "@agentclientprotocol/claude-agent-acp@0.119.2",
+      package: "@agentclientprotocol/claude-agent-acp@0.120.1",
       global: true,
     },
   ],
@@ -114,7 +114,7 @@ export const claudeCode: AgentCliHandle = defineHarness({
     parse: "(\\d+\\.\\d+\\.\\d+)",
     // Exact guard on the spawn pin (like codex), so the weekly pin bump moves
     // it with the pin and a stale global install reads as out of range.
-    range: "=0.119.2",
+    range: "=0.120.1",
     timeout_ms: 15_000,
   },
   auth: {
@@ -303,7 +303,7 @@ export const claudeCode: AgentCliHandle = defineHarness({
     // changing the pin above means proving it again before changing it here.
     nativeToolsOff: {
       via: "claude-options",
-      provenOn: { "@agentclientprotocol/claude-agent-acp": "0.119.2" },
+      provenOn: { "@agentclientprotocol/claude-agent-acp": "0.120.1" },
       binaryEnv: ["CLAUDE_CODE_EXECUTABLE"],
     },
     // AIP-72 section 9: the driver projects in-force memory into the
