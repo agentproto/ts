@@ -38,6 +38,8 @@ import type { ImportedMcpEntry } from "./imports.js"
 import { createDaemonOAuthProvider, type McpOAuthConfig, type McpOAuthSecretIO } from "./oauth.js"
 import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 import { createContentKeyedSchemaValidator } from "./schema-validator-cache.js"
+import { DAEMON_PID_ENV } from "../operator-proof/client.js"
+import { SESSION_ID_ENV } from "../sessions/env.js"
 
 /** The connection-relevant slice of a server config — what a transport
  *  needs, nothing about where it was found. `DiscoveredMcp` (and so an
@@ -158,6 +160,16 @@ export async function safeClose(client: Client | null): Promise<void> {
   }
 }
 
+/** This process's marker and session id, when it has them: a server's own env never replaces them. */
+function ownIdentityEnv(): Record<string, string> {
+  return Object.fromEntries(
+    [DAEMON_PID_ENV, SESSION_ID_ENV].flatMap(key => {
+      const value = process.env[key]
+      return value ? [[key, value]] : []
+    }),
+  )
+}
+
 /** What the daemon checks before it starts or reaches a server (`launch-guard.ts`). A process without one (the CLI) checks nothing. */
 export interface LaunchGuard {
   /** Before a stdio command is spawned: throws unless the daemon may start it. */
@@ -219,7 +231,7 @@ export async function openMcpClient(
       command: config.command,
       args: config.args ?? [],
       cwd: config.cwd,
-      env: { ...process.env, ...expandedEnv } as Record<string, string>,
+      env: { ...process.env, ...expandedEnv, ...ownIdentityEnv() } as Record<string, string>,
       // Pipe stderr so we can include it in the error message instead of
       // surfacing the opaque "Connection closed" MCP error code.
       stderr: "pipe",
