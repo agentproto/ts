@@ -35,6 +35,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { RuntimeEvents } from "../events.js"
+import { fireByHand, outsideProof } from "../operator-proof/context.js"
 
 export interface HeartbeatAgent {
   generate(prompt: string): Promise<{ text: string }>
@@ -207,9 +208,8 @@ export function startHeartbeat(opts: HeartbeatRunnerOptions): HeartbeatRunner {
   function reschedule(everyMs: number): void {
     if (timer) clearInterval(timer)
     currentEveryMs = everyMs
-    timer = setInterval(() => {
-      void tick()
-    }, everyMs)
+    // A manual tick can get here: the timer outlives that request, so it takes nothing from it.
+    timer = outsideProof(() => setInterval(() => void tick(), everyMs))
   }
 
   return {
@@ -230,7 +230,7 @@ export function startHeartbeat(opts: HeartbeatRunnerOptions): HeartbeatRunner {
       }
     },
     async fireNow() {
-      await tick()
+      await fireByHand(() => tick())
     },
   }
 }

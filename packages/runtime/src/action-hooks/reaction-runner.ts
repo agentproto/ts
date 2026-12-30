@@ -19,6 +19,7 @@ import {
   ReceiptTransitionError,
   buildReactionReceiptKey,
 } from "./receipt-store.js"
+import { fireByHand } from "../operator-proof/context.js"
 import { runInReactionContext } from "./reaction-context.js"
 
 /** Session segment of the receipt key of an event that has no session (AIP-71, app events). */
@@ -547,7 +548,8 @@ export function createReactionRunner(opts: ReactionRunnerOptions): ReactionRunne
       try {
         const occurrenceId = binding.occurrenceIdOf(event)
         if (occurrenceId === undefined) continue
-        void runBinding(binding, event, occurrenceId)
+        // The bus is often emitted inside a request: the reaction has its own rights, not the emitter's (`fireByHand`).
+        void fireByHand(() => runBinding(binding, event, occurrenceId))
       } catch (err) {
         logLine(`occurrenceIdOf ${binding.bindingId} failed: ${messageOf(err)}`)
       }
