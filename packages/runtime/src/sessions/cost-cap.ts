@@ -8,8 +8,10 @@
  * included. After a cost-cap stop, an explicit restart therefore grants the
  * same cap again, counted from the cost at the restart: without that baseline
  * the session would be stopped again at its first turn-end. Every other resume
- * (daemon restart, crash, automated prompt) keeps counting from where it was,
- * so nothing but an explicit restart renews the allowance.
+ * (daemon restart, crash, automated prompt) keeps counting from where it was.
+ *
+ * Limit: the cap can only count what the adapter reports. An adapter whose meter
+ * starts again from zero in the resumed process counts from zero there too.
  */
 
 export interface CostCapFields {
