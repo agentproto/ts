@@ -270,7 +270,7 @@ import type { WorktreeProvisioner } from "../git/isolation.js"
 import { contextContinuityInputSchema } from "../spawn/field-schemas.js"
 
 import { resolveWorktreeQueryRoot, sessionWorktreeScope } from "../git/status.js"
-import { livingSessionCwds, parseExpectedPlan } from "../git/gc.js"
+import { livingSessionCwds, parseExpectedPlan, parseGcBodyLists } from "../git/gc.js"
 import { withBranchGcApplySummary, type BranchGcKind } from "../git/branch-gc.js"
 
 import { defaultProfileProvisionDeps } from "../accounts/profile-tools.js"
@@ -3458,14 +3458,15 @@ export async function startHttpServer(
                   Number.isFinite(Number(rawActiveMinutes))
                 ? Number(rawActiveMinutes)
                 : undefined
-          let expectedPlan: ReturnType<typeof parseExpectedPlan>
+          let expectedPlan: ReturnType<typeof parseExpectedPlan>, lists: ReturnType<typeof parseGcBodyLists>
           try {
+            lists = parseGcBodyLists(obj)
             expectedPlan = parseExpectedPlan("expectedPlan" in obj ? obj.expectedPlan : undefined)
           } catch (err) {
             res.writeHead(400, { "content-type": "application/json" })
             res.end(
               JSON.stringify({
-                error: "invalid_expected_plan",
+                error: String(err).includes("onlyBranches") ? "invalid_only_branches" : "invalid_expected_plan",
                 message: err instanceof Error ? err.message : String(err),
               })
             )
@@ -3491,17 +3492,9 @@ export async function startHttpServer(
               // route is only reachable when a SessionsRegistry is wired
               // (`opts.sessions`, e.g. the /sessions family above).
               protectedPaths: opts.sessions ? livingSessionCwds(opts.sessions) : undefined,
-              ...("noisePaths" in obj && Array.isArray(obj.noisePaths)
-                ? { noisePaths: obj.noisePaths.filter((p): p is string => typeof p === "string") }
-                : {}),
-              ...("ignoredArtifacts" in obj && Array.isArray(obj.ignoredArtifacts)
-                ? { ignoredArtifacts: obj.ignoredArtifacts.filter((p): p is string => typeof p === "string") }
-                : {}),
+              ...lists,
               ...(activeMinutes !== undefined ? { activeMinutes } : {}),
               ...(expectedPlan ? { expectedPlan } : {}),
-              ...("reviewedPaths" in obj && Array.isArray(obj.reviewedPaths)
-                ? { reviewedPaths: obj.reviewedPaths.filter((p): p is string => typeof p === "string") }
-                : {}),
               ...(report ? { onProgress: (done: number, total: number, path: string) => report({ done, total, current: path }) } : {}),
             })
             // `wait: false` ⇒ return a jobId at once (202) and let the caller

@@ -127,7 +127,7 @@ import {
   getActiveWorkspace,
 } from "./config/workspaces-config.js"
 import type { WorktreeStatusLister } from "./git/status.js"
-import type { WorktreeGcRunner } from "./git/gc.js"
+import type { WorktreeGcRunner } from "./git/gc.js"; import { createDaemonPrEndGc } from "./git/pr-end-gc.js"
 import type {
   BranchGcRunner,
   BranchGcVerdictRecorder,
@@ -570,7 +570,7 @@ export type {
   WorktreeGcReclaimReason,
   WorktreeGcPlanEntryView,
   WorktreeGcOutcomeView,
-} from "./git/gc.js"
+} from "./git/gc.js"; export { createPrEndGc, hasOpenFilesUnder, linkedWorktreesOnBranch, type PrEndGc, type PrEndGcDeps, type PrEndView } from "./git/pr-end-gc.js"
 export type {
   BranchGcRunner,
   BranchGcRunInput,
@@ -4486,7 +4486,7 @@ export async function createGateway(
     return cfg
   }
   void refreshDeliveryApply()
-  const sentinelRuntime = createSentinelRuntime({
+  const prEndGc = createDaemonPrEndGc(opts.runWorktreeGc, () => sessions), /* `worktrees.gcOnPrEnd` */ sentinelRuntime = createSentinelRuntime({
     store: sentinelStore,
     feeds: getSharedFeedRegistry(),
     // The feeds' shared fallback poller (AIP-60 feeds, plan §E7): one
@@ -4495,7 +4495,7 @@ export async function createGateway(
     // able to snapshot a repository scope.
     feedPoller: { snapshotProviderSlug: LOCAL_GH_SLUG },
     apply: () => deliveryApply.current,
-    registry: { sendMessage: sessions.sendMessage },
+    registry: { sendMessage: sessions.sendMessage }, onEvent: prEndGc.onEvent,
     resolveProvider: resolveSentinelProviderResolved,
     webhookStamp: (id, event) => {
       try {
@@ -6852,7 +6852,7 @@ export async function createGateway(
       // Stop the sentinel poll loop and flush its store before sessions shut
       // down — same ordering reason as inboundWatcher above (delivery reads
       // `sessions`).
-      sentinelRuntime.stop()
+      sentinelRuntime.stop(); prEndGc.stop()
       ingressGuard?.stop()
       clearSentinelUrlSources()
       deliverySupervision.stop()

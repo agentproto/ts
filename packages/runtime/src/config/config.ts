@@ -439,6 +439,13 @@ export interface WorktreesConfig {
    */
   sharedCheckout?: SharedCheckoutPolicy
   /**
+   * When a watched pull request is merged or closed, remove the local worktree
+   * checked out on its branch, under every `worktree gc` guard plus an open-file
+   * check, and only after a 2 h idle window. Default false. See
+   * `git/pr-end-gc.ts`.
+   */
+  gcOnPrEnd?: boolean
+  /**
    * Max worktree provisionings running their HEAVY phases (`cloneGlobs`,
    * `depsCmd`, `copyGlobs`, the `worktree.setup` hooks) at once, daemon-wide.
    * A burst of `agent_start({worktree})` spawns otherwise runs that many

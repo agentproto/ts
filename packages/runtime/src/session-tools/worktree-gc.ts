@@ -219,6 +219,14 @@ export function registerWorktreeGcTools(ctx: SessionToolsContext): void {
             "open PR, and the branch verdict store holds an agreeing verdict for the exact " +
             "tip. Otherwise `skipped-stale` with the reason."
         ),
+      onlyBranches: z
+        .array(z.string().min(1))
+        .optional()
+        .describe(
+          "Restrict the run to the worktrees checked out on one of these branches: " +
+            "every other worktree of the repo is left out of the plan and untouched. " +
+            "`[]` matches nothing. Omit for every worktree. Not read with `leftovers`."
+        ),
       leftovers: z
         .array(
           z.discriminatedUnion("action", [
@@ -309,6 +317,7 @@ export function registerWorktreeGcTools(ctx: SessionToolsContext): void {
             ...(typeof input.activeMinutes === "number" ? { activeMinutes: input.activeMinutes } : {}),
             ...(expectedPlan ? { expectedPlan } : {}),
             ...(input.reviewedPaths?.length ? { reviewedPaths: input.reviewedPaths } : {}),
+            ...(input.onlyBranches ? { onlyBranches: input.onlyBranches } : {}),
             ...(input.leftovers ? { leftovers: input.leftovers } : {}),
             ...(typeof input.maxNewPrs === "number" ? { maxNewPrs: input.maxNewPrs } : {}),
             onProgress: (done, total, path) => report({ done, total, current: path }),
