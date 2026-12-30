@@ -44,13 +44,14 @@ const IDENTITY_WAIT_MS = 200
 /**
  * The identity of a process that was just started. On Linux its command line reads as empty until the kernel is done
  * loading the program, and the spawn returns a little before that: the process runs, and has no identity yet. So it is
- * read again until it has one.
+ * read again until it has one. Always at least twice: elsewhere a system command answers (PowerShell on Windows), and
+ * it may time out once.
  */
 function identityOfNew(pid: number): string | null {
   const end = performance.now() + IDENTITY_WAIT_MS
-  for (;;) {
+  for (let reads = 1; ; reads++) {
     const identity = fingerprintProcess(pid)
-    if (identity !== null || performance.now() >= end) return identity
+    if (identity !== null || (reads > 1 && performance.now() >= end)) return identity
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1) // 1 ms; the caller needs the record before anything else runs
   }
 }
@@ -58,15 +59,20 @@ function identityOfNew(pid: number): string | null {
 /**
  * Writes the record of a connector that was just started, and removes it when the connector exits. Throws when a
  * connector that runs cannot be recorded: the one who started it then stops it at once, since no later start could.
+ *
+ * One exception: where the daemon cannot read even its own identity, no process has one. The door still opens there,
+ * without a record, and says so.
  */
 export function recordConnector(workspace: string, proc: SupervisedProcess): void {
   const { pid } = proc
   if (pid === null || !isPidAlive(pid)) return // nothing runs, so nothing to stop later
-  const identity = identityOfNew(pid)
-  const owner = fingerprintProcess(process.pid)
-  if (identity === null || owner === null) {
-    throw new Error(`phone-connect: the connector is stopped, it could not be recorded (the identity of ${identity === null ? "the connector" : "the daemon"} cannot be read)`)
+  const owner = identityOfNew(process.pid)
+  if (owner === null) {
+    console.error("phone-connect: this machine does not let the daemon identify a process; if the daemon is killed, the connector has to be stopped by hand")
+    return
   }
+  const identity = identityOfNew(pid)
+  if (identity === null) throw new Error("phone-connect: the connector is stopped, it could not be recorded (its identity cannot be read)")
   const path = connectorRecordPath(workspace)
   mkdirSync(dirname(path), { recursive: true })
   const record: ConnectorRecord = { pid, identity, owner: { pid: process.pid, identity: owner } }
