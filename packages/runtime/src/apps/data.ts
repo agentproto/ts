@@ -70,6 +70,7 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } fr
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { refuseProtectedPath } from "../access/protected-files.js"
 import type { AppRegistry, AppRegistryIssue, InstalledApp } from "./registry.js"
 import {
   appDataPlanDir,
@@ -730,6 +731,7 @@ function errorResult(text: string): {
 }
 
 async function atomicWrite(filePath: string, data: string): Promise<void> {
+  refuseProtectedPath(filePath)
   await mkdir(dirname(filePath), { recursive: true })
   // An unpredictable name, created exclusively: a link left at a guessable name is never followed.
   const tmp = `${filePath}.tmp.${randomBytes(8).toString("hex")}`
@@ -992,6 +994,7 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
         // A link may have appeared since the path was located: check again
         // before anything is created, and once more after the folders exist.
         await assertRealInside(targetRoot, target)
+        refuseProtectedPath(target)
         await mkdir(dirname(target), { recursive: true })
         await assertRealInside(targetRoot, target)
         await atomicWrite(target, payload)

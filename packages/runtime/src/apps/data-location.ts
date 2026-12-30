@@ -2,7 +2,7 @@
  * AIP-53 forbidden locations — the single location control every app data
  * dir placement goes through. A resolved dir is refused, whatever level of
  * the data plan produced it, when — after symbolic links are resolved — it
- * is inside the app's code dir, inside a git working tree (a `.git` file
+ * holds or contains the host's access records or configuration, or is inside the app's code dir, inside a git working tree (a `.git` file
  * or directory at an ancestor), or inside a temporary directory. The same
  * control applies to the global data root, the state root and any state
  * dir.
@@ -23,11 +23,12 @@ import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { existsSync } from "node:fs"
 import { realpath } from "node:fs/promises"
+import { ProtectedPathError, refuseProtectedPath } from "../access/protected-files.js"
 import { appDataPlanRoot, configuredAppDataDirs, configuredAppStateRoot } from "./data-plan.js"
 import type { AppRegistry, AppRegistryIssue } from "./registry.js"
 
 /** The rule a forbidden location violated, as the refusal names it. */
-export type DataLocationRule = "app-code-dir" | "git-worktree" | "temp-dir"
+export type DataLocationRule = "access-records" | "app-code-dir" | "git-worktree" | "temp-dir"
 
 /** What {@link checkDataLocation} says about one path. */
 export type DataLocationCheck =
@@ -116,6 +117,13 @@ export async function checkDataLocation(
   opts?: { appDir?: string; what?: string },
 ): Promise<DataLocationCheck> {
   const what = opts?.what ?? `data dir "${path}"`
+  try {
+    // The app writes everything below its dir, so a dir that contains them is refused too.
+    refuseProtectedPath(path, { subtree: true })
+  } catch (err) {
+    if (!(err instanceof ProtectedPathError)) throw err
+    return { ok: false, rule: "access-records", message: `${what} is in a forbidden location: ${err.message}.` }
+  }
   const real = await realpathBestEffort(path)
   if (opts?.appDir !== undefined) {
     const realAppDir = await realpathBestEffort(opts.appDir)

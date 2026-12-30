@@ -182,6 +182,7 @@ export const reviewToolDoc = defineToolFamilyDoc({
       ],
       returns: "`path` of the written file, `runId` and `verdict`.",
       pitfalls: [
+        "`outPath` is refused on the host's access records and `config.json`.",
         "Pass `runId`, or `repoRemote` together with `rangeSha`; several matches are an error until `binding` or a `runId` narrows them.",
         "A relative `outPath` needs `cwd`, or the reviewed repo root when the ledger knows it; an existing file is overwritten.",
         "A run that has not finished has no attestation to export.",

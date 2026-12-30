@@ -38,6 +38,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { homedir } from "node:os"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { refuseProtectedPath } from "../access/protected-files.js"
 import type { AppRegistry, InstalledApp } from "./registry.js"
 import { defaultAppStateDir } from "./registry.js"
 import {
@@ -1066,6 +1067,7 @@ export async function purgeAppData(deps: PurgeDeps, input: PurgeInput): Promise<
     }
   }
 
+  refuseProtectedPath(target, { subtree: true })
   rmSync(target, { recursive: true, force: true })
   if (owner !== undefined) {
     delete journal.relocations[owner.appId]
