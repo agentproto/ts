@@ -5,7 +5,7 @@
  */
 
 import { spawn } from "node:child_process"
-import { openSync, promises as fs } from "node:fs"
+import { closeSync, openSync, promises as fs } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
@@ -23,7 +23,6 @@ import {
   guardInstalledSystemdNode,
   humaniseUptime,
   indent,
-  pathNeedsRefresh,
   paths,
   printLifecycleInfo,
   REATTACH_WAIT_DEFAULT_MS,
@@ -37,6 +36,7 @@ import {
   type NodeGuardFn,
   type StopStatsFn,
 } from "../daemon.js"
+import { daemonServiceEnv, filterDaemonEnv, previewDaemonEnv } from "./environment.js"
 import { resolveDaemonPort } from "../../daemon-target.js"
 
 // ---------------------------------------------------------------------------
@@ -79,16 +79,17 @@ export function linuxPidfilePath(home: string = homedir()): string {
  *  Pure — unit-tested without systemd. */
 export function systemdQuote(arg: string): string {
   if (arg === "") return '""'
-  if (/[\s"\\%]/.test(arg)) {
+  if (/[\s"'\\%]/.test(arg)) {
     return `"${arg.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%")}"`
   }
   return arg
 }
 
 function systemdEnvLine(key: string, value: string): string {
-  return /[\s"\\]/.test(value)
-    ? `Environment="${key}=${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
-    : `Environment=${key}=${value}`
+  if (/[\r\n]/.test(value)) throw new Error(`The systemd environment variable ${key} cannot contain a newline.`)
+  if (value.includes("\0")) throw new Error(`The systemd environment variable ${key} cannot contain a NUL character.`)
+  // Environment= expands percent specifiers but treats dollar signs literally.
+  return `Environment=${systemdQuote(`${key}=${value}`)}`
 }
 
 interface LinuxUnitOpts {
@@ -98,6 +99,7 @@ interface LinuxUnitOpts {
   /** `Environment=PATH=` to bake in — same snapshot rules as the plist. */
   path: string
   home: string
+  env?: Record<string, string>
   /** `WorkingDirectory=` — the configured workspace, else the home dir
    *  (never leave it to default to `/`: the daemon must be able to write
    *  under a writable directory). */
@@ -109,6 +111,7 @@ interface LinuxUnitOpts {
  *  KeepAlive — a clean exit-0 stays settled, a crash relaunches) and both
  *  stdout+stderr appended to `~/.agentproto/daemon.log`. */
 export function renderSystemdUnit(opts: LinuxUnitOpts): string {
+  const env = Object.entries(filterDaemonEnv(opts.env)).map(([key, value]) => systemdEnvLine(key, value) + "\n").join("")
   return `[Unit]
 Description=agentproto daemon
 After=default.target
@@ -118,7 +121,7 @@ Type=simple
 WorkingDirectory=${opts.workingDir ?? opts.home}
 ${systemdEnvLine("PATH", opts.path)}
 ${systemdEnvLine("HOME", opts.home)}
-ExecStart=${opts.fullArgv.map(systemdQuote).join(" ")}
+${env}ExecStart=${opts.fullArgv.map(systemdQuote).join(" ")}
 # Crash-only, mirroring launchd's SuccessfulExit=false KeepAlive: relaunch on
 # a non-zero exit, leave a clean exit-0 alone (a redundant serve exits 0
 # when a healthy daemon already owns the port and must not be respawned).
@@ -136,8 +139,9 @@ WantedBy=default.target
  *  rendered unit — `null` when absent. The counterpart of
  *  {@link extractPlistPathValue}. */
 export function extractUnitPathValue(unit: string): string | null {
-  const m = unit.match(/^Environment=(?:")?PATH=([^"\n]*?)(?:")?\s*$/m)
-  return m && m[1] !== undefined ? m[1] : null
+  const m = unit.match(/^Environment=(?:"PATH=((?:\\.|[^"\\\n])*)"|PATH=([^\n]*))$/m)
+  if (m?.[1] !== undefined) return m[1].replace(/\\(["\\])/g, "$1").replace(/%%/g, "%")
+  return m?.[2] ?? null
 }
 
 /** Shape shared by every external command the Linux branch runs and by the
@@ -346,9 +350,10 @@ export type ServeSpawnFn = (opts: {
    *  unit's `Environment=PATH=`. Omitted ⇒ the child inherits this CLI's
    *  PATH. */
   path?: string
+  env?: Record<string, string>
 }) => Promise<number | null>
 
-export function spawnDetachedServe(opts: { fullArgv: string[]; cwd: string; logPath: string; path?: string }): Promise<number | null> {
+export const spawnDetachedServe: ServeSpawnFn = opts => {
   return new Promise(resolve => {
     const [cmd, ...rest] = opts.fullArgv
     if (!cmd) {
@@ -369,21 +374,36 @@ export function spawnDetachedServe(opts: { fullArgv: string[]; cwd: string; logP
         stdio: ["ignore", fd ?? "ignore", fd ?? "ignore"],
         // The self-heal for the fallback: the daemon sees the login shell's
         // PATH, not the minimal one this CLI may have been started with.
-        env: opts.path ? { ...process.env, PATH: opts.path } : process.env,
+        env: { ...process.env, ...opts.env, ...(opts.path ? { PATH: opts.path } : {}) },
       })
     } catch {
       resolve(null)
       return
+    } finally {
+      if (fd !== undefined) closeSync(fd)
     }
+    child.on("error", () => resolve(null))
     child.unref()
     resolve(typeof child.pid === "number" ? child.pid : null)
   })
 }
 
+/** Publish the new unit only after the owner-only file is fully written. */
+async function writePrivateUnit(path: string, data: string): Promise<void> {
+  const tempDir = await fs.mkdtemp(join(dirname(path), ".agentproto-unit-"))
+  try {
+    const tempFile = join(tempDir, SYSTEMD_UNIT_NAME)
+    await fs.writeFile(tempFile, data, { encoding: "utf8", mode: 0o600 })
+    await fs.rename(tempFile, path)
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true })
+  }
+}
+
 /** Core gating + action for the unit's PATH self-heal — the Linux twin of
  *  {@link refreshPlistPathIfNeeded}. Rewrites the unit (via
- *  {@link renderSystemdUnit}) and `daemon-reload`s ONLY when the PATH
- *  actually changed. Returns whether it rewrote. */
+ *  {@link renderSystemdUnit}) and reloads systemd when the definition changes.
+ *  Returns whether it rewrote. */
 export async function refreshUnitPathIfNeeded(opts: {
   unitPath: string
   currentUnit: string | null
@@ -392,6 +412,7 @@ export async function refreshUnitPathIfNeeded(opts: {
   home: string
   workingDir?: string
   freshPath: string
+  env?: Record<string, string>
   run: SystemdFn
   writeFile?: (path: string, data: string) => Promise<void>
   /** Sink for the one-line Node mismatch notice; defaults to stdout. */
@@ -411,8 +432,6 @@ export async function refreshUnitPathIfNeeded(opts: {
     )
   }
 
-  const currentPath = extractUnitPathValue(opts.currentUnit)
-  if (!pathNeedsRefresh(currentPath, opts.freshPath)) return false
   const fullArgv =
     installedNode && installedNode !== opts.fullArgv[0]
       ? [installedNode, ...opts.fullArgv.slice(1)]
@@ -424,44 +443,46 @@ export async function refreshUnitPathIfNeeded(opts: {
     path: opts.freshPath,
     home: opts.home,
     workingDir: opts.workingDir,
+    env: opts.env,
   })
-  const writeFile = opts.writeFile ?? (async (path, data) => fs.writeFile(path, data, "utf8"))
+  if (unit === opts.currentUnit) return false
+  const writeFile = opts.writeFile ?? writePrivateUnit
   await writeFile(opts.unitPath, unit)
   // The running service definition is in memory — daemon-reload makes the
   // manager pick up the rewritten unit (start/restart then load the new
   // argv/env, like the launchd branch's bootout+bootstrap).
-  await opts.run(["daemon-reload"])
+  const reload = await opts.run(["daemon-reload"])
+  if (reload.code !== 0) throw new Error(`systemctl daemon-reload failed (exit ${reload.code})`)
   return true
 }
 
-/** Real wiring for {@link refreshUnitPathIfNeeded}: read the unit off disk,
- *  probe a real login shell, reload config for the argv. Best-effort —
- *  never blocks a `start`/`restart`. */
-async function selfHealLinuxUnitPath(run: SystemdFn, home: string): Promise<boolean> {
+async function readInstalledUnit(unitPath: string): Promise<string | null> {
   try {
-    const unitPath = systemdUnitPath(home)
-    let currentUnit: string | null
-    try {
-      currentUnit = await fs.readFile(unitPath, "utf8")
-    } catch {
-      currentUnit = null
-    }
-    if (currentUnit === null) return false
-    const p = paths(home)
-    const [freshPath, cfg] = await Promise.all([computeFreshDaemonPath(), loadConfig()])
-    return await refreshUnitPathIfNeeded({
-      unitPath,
-      currentUnit,
-      fullArgv: [...p.argv, ...buildServeArgv(cfg)],
-      logPath: p.log,
-      home,
-      workingDir: cfg.daemon?.workspace ?? home,
-      freshPath,
-      run,
-    })
-  } catch {
-    return false
+    return await fs.readFile(unitPath, "utf8")
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw err
   }
+}
+
+/** Real wiring for {@link refreshUnitPathIfNeeded}. */
+async function selfHealLinuxUnitPath(run: SystemdFn, home: string): Promise<boolean> {
+  const unitPath = systemdUnitPath(home)
+  const currentUnit = await readInstalledUnit(unitPath)
+  if (currentUnit === null) return false
+  const p = paths(home)
+  const [freshPath, cfg] = await Promise.all([computeFreshDaemonPath(), loadConfig()])
+  return refreshUnitPathIfNeeded({
+    unitPath,
+    currentUnit,
+    fullArgv: [...p.argv, ...buildServeArgv(cfg)],
+    logPath: p.log,
+    home,
+    workingDir: cfg.daemon?.workspace ?? home,
+    freshPath,
+    env: daemonServiceEnv(cfg),
+    run,
+  })
 }
 
 /** The pidfile-fallback `start`: idempotent like the launchd kickstart
@@ -498,6 +519,7 @@ async function startPidfileDaemon(
     cwd: cfg.daemon?.workspace ?? home,
     logPath: p.log,
     ...(freshPath ? { path: freshPath } : {}),
+    env: daemonServiceEnv(cfg),
   })
   if (pid === null) {
     process.stderr.write(
@@ -576,20 +598,26 @@ export async function runLinuxInstall(
   const cfg = await loadConfig()
   const p = paths(home)
   const unitPath = systemdUnitPath(home)
-  const unit = renderSystemdUnit({
+  const env = daemonServiceEnv(cfg)
+  const unitOpts = {
     fullArgv: [...p.argv, ...buildServeArgv(cfg)],
     logPath: p.log,
     path: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     home,
     workingDir: cfg.daemon?.workspace ?? home,
-  })
+  }
+  const unit = mode === "systemd" ? renderSystemdUnit({ ...unitOpts, env }) : null
+  const previous = unit === null ? null : await readInstalledUnit(unitPath)
+  const changed = previous !== null && previous !== unit
+  const enable = changed ? ["enable"] : ["enable", "--now"]
   const linger = mode === "systemd" ? await detectSystemdLinger(exec) : null
 
   if (values["dry-run"]) {
     process.stdout.write(
       `# Would install a systemd --user unit running:\n${renderServiceTarget(p.argv[0], process.argv[1] ?? null, "linux")}\n` +
-        `# Would write ${unitPath}:\n\n${unit}\n` +
-        `# systemctl --user daemon-reload\n# systemctl --user enable --now ${SYSTEMD_UNIT_NAME}\n` +
+        `# Would write ${unitPath}:\n\n${renderSystemdUnit({ ...unitOpts, env: previewDaemonEnv(env) })}\n` +
+        `# systemctl --user daemon-reload\n# systemctl --user ${enable.join(" ")} ${SYSTEMD_UNIT_NAME}\n` +
+        (changed ? `# systemctl --user restart ${SYSTEMD_UNIT_NAME}\n` : "") +
         (mode === "pidfile"
           ? `# NOTE: no usable systemd user session on this machine — install would fall back to a detached serve (pidfile ${linuxPidfilePath(home)})\n`
           : ""),
@@ -598,7 +626,7 @@ export async function runLinuxInstall(
     return 0
   }
 
-  if (mode === "pidfile") {
+  if (unit === null) {
     process.stdout.write(
       `agentproto daemon: no usable systemd user session on this machine ` +
         `(containers, minimal VMs and sandboxes often lack one)\n` +
@@ -609,7 +637,7 @@ export async function runLinuxInstall(
 
   await fs.mkdir(dirname(unitPath), { recursive: true })
   await fs.mkdir(dirname(p.log), { recursive: true })
-  await fs.writeFile(unitPath, unit, "utf8")
+  await writePrivateUnit(unitPath, unit)
   process.stdout.write(`agentproto daemon: wrote ${unitPath}\n`)
   process.stdout.write(
     `agentproto daemon: service will run:\n${renderServiceTarget(p.argv[0], process.argv[1] ?? null, "linux")}`,
@@ -618,19 +646,27 @@ export async function runLinuxInstall(
   const reload = await systemctl(["daemon-reload"])
   if (reload.code !== 0) {
     process.stderr.write(
-      `agentproto daemon install: systemctl daemon-reload failed (exit ${reload.code})\n${reload.stderr}\n`,
+      `agentproto daemon install: systemctl daemon-reload failed (exit ${reload.code})\n`,
     )
     return 1
   }
-  const enabled = await systemctl(["enable", "--now", SYSTEMD_UNIT_NAME])
+  const enabled = await systemctl([...enable, SYSTEMD_UNIT_NAME])
   if (enabled.code !== 0) {
     process.stderr.write(
-      `agentproto daemon install: systemctl enable --now failed (exit ${enabled.code})\n${enabled.stderr}\n`,
+      `agentproto daemon install: systemctl ${enable.join(" ")} failed (exit ${enabled.code})\n`,
     )
     return 1
   }
+  if (changed) {
+    process.stdout.write("agentproto daemon: service definition changed. Restarting the service.\n")
+    const restarted = await systemctl(["restart", SYSTEMD_UNIT_NAME])
+    if (restarted.code !== 0) {
+      process.stderr.write(`agentproto daemon install: systemctl restart failed (exit ${restarted.code})\n`)
+      return 1
+    }
+  }
   process.stdout.write(
-    `agentproto daemon: registered as a systemd --user service and started. Tail logs: agentproto daemon logs\n`,
+    `agentproto daemon: registered as a systemd --user service. Start request succeeded. Tail logs: agentproto daemon logs\n`,
   )
   process.stdout.write(renderLingerNote(linger))
   return 0
@@ -703,11 +739,18 @@ export async function runLinuxStart(
   if (mode === "pidfile") {
     return startPidfileDaemon(deps, probeAttempts, "started")
   }
-  await selfHealLinuxUnitPath(systemctl, home).catch(() => false)
+  const changed = await selfHealLinuxUnitPath(systemctl, home)
+  if (changed) {
+    const active = await systemctl(["is-active", SYSTEMD_UNIT_NAME])
+    if (active.code === 0) {
+      process.stdout.write("agentproto daemon: service definition updated. Run `agentproto daemon restart` to apply it to the running daemon.\n")
+      return 0
+    }
+  }
   const out = await systemctl(["start", SYSTEMD_UNIT_NAME])
   if (out.code !== 0) {
     process.stderr.write(
-      `agentproto daemon start: ${out.stderr || "systemctl exited " + out.code}\n` +
+      `agentproto daemon start: systemctl exited ${out.code}\n` +
         `  Run \`agentproto daemon install\` first.\n`,
     )
     return out.code
@@ -747,11 +790,11 @@ export async function runLinuxRestart(
     return startPidfileDaemon(deps, probeAttempts, "restarted")
   }
 
-  await selfHealLinuxUnitPath(systemctl, home).catch(() => false)
+  await selfHealLinuxUnitPath(systemctl, home)
   const out = await systemctl(["restart", SYSTEMD_UNIT_NAME])
   if (out.code !== 0) {
     process.stderr.write(
-      `agentproto daemon restart: ${out.stderr || "systemctl exited " + out.code}\n` +
+      `agentproto daemon restart: systemctl exited ${out.code}\n` +
         `  Run \`agentproto daemon install\` first.\n`,
     )
     return out.code

@@ -18,6 +18,7 @@
 
 import { promises as fs } from "node:fs"
 import { dirname, join } from "node:path"
+import type { DaemonEnvStatus } from "./environment.js"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 
 /** Bump when a field of the status document changes meaning or is removed. */
@@ -141,6 +142,7 @@ export interface DaemonStatusDocument {
   platform: NodeJS.Platform
   state: DaemonState
   version: string | null
+  daemonEnv?: DaemonEnvStatus
   pid: number | null
   port: number
   bind: string
@@ -159,6 +161,7 @@ export interface StatusDeps {
   platform: NodeJS.Platform
   config: () => Promise<{ port: number; bind: string }>
   health: () => Promise<{ version?: string | null; pid?: number } | null>
+  daemonEnv?: (url: string) => Promise<DaemonEnvStatus | undefined>
   probeService: () => Promise<ServiceProbe>
   /** Live pid recorded by the daemon itself (`runtime.json`), or null. */
   runtimePid: () => Promise<number | null>
@@ -187,12 +190,14 @@ export async function collectDaemonStatus(deps: StatusDeps): Promise<DaemonStatu
   else if (service.installed) state = "stopped"
   else state = "not-installed"
   const pid = health?.pid ?? livePid
+  const daemonEnv = health ? await deps.daemonEnv?.(url) : undefined
   return {
     schema: 1,
     contract: DAEMON_CONTRACT_VERSION,
     platform: deps.platform,
     state,
     version: health?.version ?? null,
+    ...(daemonEnv ? { daemonEnv } : {}),
     pid: typeof pid === "number" ? pid : null,
     port: cfg.port,
     bind: cfg.bind,

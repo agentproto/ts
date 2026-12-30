@@ -6,9 +6,8 @@ import type { ConfigKeyEntry } from "./config-schema.js"
 export interface DaemonServiceConfig {
   /** Server label sent in tunnel hello frames. */
   label?: string
-  /** Extra environment variables for the daemon process, written into the
-   *  launchd service definition by `daemon install|start|restart` (macOS).
-   *  `PATH` and `HOME` are ignored: the service manages them. */
+  /** Extra daemon environment variables. Foreground serve keeps existing
+   *  variables. Launchers manage PATH and HOME. */
   env?: Record<string, string>
   /** Bearer token gating the gateway at boot (`AuthOptions` with
    *  `mode: "bearer"`). Unlike `remote_enable`'s ephemeral quick-tunnel
@@ -37,7 +36,7 @@ export const DAEMON_SERVICE_KEYS: readonly ConfigKeyEntry[] = [
     writable: false,
     section: "daemon",
     label: "Service environment",
-    help: "Extra environment variables for the daemon process, written into the launchd service definition by `agentproto daemon install`, `start` and `restart` (macOS only). PATH and HOME are ignored. Owner-only: a variable such as NODE_OPTIONS runs code in the daemon.",
+    help: "Extra environment variables for the daemon process. Service launchers apply configured values. Foreground serve keeps existing environment variables. PATH and HOME are ignored. Owner-only: a variable such as NODE_OPTIONS runs code in the daemon.",
   },
   {
     path: "daemon.authToken",

@@ -7,10 +7,10 @@
  * systemctl argv and the unit-file construction, not systemd's behaviour.
  */
 
-import { mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { describe, it, expect, vi, afterEach } from "vitest"
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest"
 import {
   SYSTEMD_UNIT_NAME,
   detectLinuxDaemonMode,
@@ -26,6 +26,7 @@ import {
   runLinuxStatus,
   runLinuxStop,
   runLinuxUninstall,
+  spawnDetachedServe,
   systemdQuote,
   systemdUnitPath,
   type DaemonHealthInfo,
@@ -34,9 +35,20 @@ import {
   type SystemdFn,
 } from "../commands/daemon.js"
 
+let configHome: string
+beforeEach(() => {
+  configHome = tempHome()
+  vi.stubEnv("AGENTPROTO_HOME", configHome)
+})
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  rmSync(configHome, { recursive: true, force: true })
 })
+
+function setDaemonEnv(env: Record<string, string>): void {
+  writeFileSync(join(configHome, "config.json"), JSON.stringify({ version: 1, daemon: { env } }))
+}
 
 /** Each test gets its own throwaway HOME so no real unit/pidfile/log is
  *  ever written under the developer's home. */
@@ -111,6 +123,24 @@ describe("renderSystemdUnit", () => {
     expect(unit).toContain("WorkingDirectory=/work/space")
     expect(unit).toContain("WantedBy=default.target")
   })
+
+  it("quotes environment assignments and keeps dollar signs literal", () => {
+    const rendered = renderSystemdUnit({
+      fullArgv: ["node", "cli.mjs", "serve"],
+      logPath: "/tmp/daemon.log",
+      path: "/bin",
+      home: "/home/u",
+      env: { EXAMPLE_FLAG: String.raw`a "quoted" \path %h $HOME 'ok'`, PATH: "ignored", HOME: "ignored" },
+    })
+    expect(rendered).toContain(String.raw`Environment="EXAMPLE_FLAG=a \"quoted\" \\path %%h $HOME 'ok'"`)
+    expect(rendered).not.toContain("ignored")
+  })
+
+  it("rejects multiline environment values without printing them", () => {
+    const opts = { fullArgv: ["node"], logPath: "/tmp/log", path: "/bin", home: "/home/u" }
+    expect(() => renderSystemdUnit({ ...opts, env: { EXAMPLE_FLAG: "first\nsecond" } }))
+      .toThrow(/^The systemd environment variable EXAMPLE_FLAG cannot contain a newline\.$/)
+  })
 })
 
 describe("systemdQuote", () => {
@@ -151,7 +181,7 @@ describe("refreshUnitPathIfNeeded", () => {
     freshPath: "/fresh:/bin",
   }
 
-  it("rewrites + daemon-reloads only when the PATH changed", async () => {
+  it("rewrites + daemon-reloads when the PATH changed", async () => {
     const current = renderSystemdUnit({
       fullArgv: base.fullArgv,
       logPath: base.logPath,
@@ -175,6 +205,16 @@ describe("refreshUnitPathIfNeeded", () => {
     expect(written).toHaveLength(1)
     expect(written[0]).toContain("Environment=PATH=/fresh:/bin")
     expect(runs).toEqual([["daemon-reload"]])
+  })
+
+  it("reloads environment changes even with the same PATH", async () => {
+    const currentUnit = renderSystemdUnit({ ...base, path: base.freshPath, env: { OLD_FLAG: "old" } })
+    const writeFile = vi.fn(async () => {})
+    const run = vi.fn(async () => OK)
+    expect(await refreshUnitPathIfNeeded({ ...base, currentUnit, env: { NEW_FLAG: "new" }, writeFile, run })).toBe(true)
+    expect(writeFile).toHaveBeenCalledWith(base.unitPath, expect.stringContaining("Environment=NEW_FLAG=new"))
+    expect(writeFile).not.toHaveBeenCalledWith(base.unitPath, expect.stringContaining("OLD_FLAG"))
+    expect(run).toHaveBeenCalledWith(["daemon-reload"])
   })
 
   it("no rewrite when unchanged, and never for a missing unit", async () => {
@@ -231,6 +271,7 @@ describe("detectLinuxDaemonMode / detectSystemdLinger", () => {
 
 describe("runLinuxInstall", () => {
   it("--dry-run prints the unit and the systemctl commands, touches nothing", async () => {
+    setDaemonEnv({ EXAMPLE_FLAG: "private-fixture-value" })
     const home = tempHome()
     try {
       const calls: string[][] = []
@@ -247,6 +288,8 @@ describe("runLinuxInstall", () => {
       const text = out.chunks.join("")
       expect(text).toContain(systemdUnitPath(home))
       expect(text).toContain(`ExecStart=`)
+      expect(text).toContain("EXAMPLE_FLAG=[redacted]")
+      expect(text).not.toContain("private-fixture-value")
       expect(text).toContain(`# systemctl --user enable --now ${SYSTEMD_UNIT_NAME}`)
       // Nothing was written under the throwaway HOME.
       const { existsSync } = await import("node:fs")
@@ -277,6 +320,32 @@ describe("runLinuxInstall", () => {
       expect(unit).toContain("serve")
       expect(out.chunks.join("")).toContain(`wrote ${systemdUnitPath(home)}`)
     } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("restarts when an existing unit changes and restricts access before writing values", async () => {
+    const home = tempHome()
+    const systemctl = vi.fn<SystemdFn>().mockResolvedValue(OK)
+    const out = captureStdout()
+    try {
+      const deps = { home, systemctl, exec: sessionExec() }
+      expect(await runLinuxInstall([], deps)).toBe(0)
+      const unitPath = systemdUnitPath(home)
+      chmodSync(unitPath, 0o644)
+      setDaemonEnv({ EXAMPLE_FLAG: "private-fixture-value" })
+      systemctl.mockClear()
+
+      expect(await runLinuxInstall([], deps)).toBe(0)
+      expect(systemctl.mock.calls.map(([args]) => args)).toEqual([
+        ["daemon-reload"], ["enable", SYSTEMD_UNIT_NAME], ["restart", SYSTEMD_UNIT_NAME],
+      ])
+      expect(statSync(unitPath).mode & 0o777).toBe(0o600)
+      expect(readFileSync(unitPath, "utf8")).toContain("Environment=EXAMPLE_FLAG=private-fixture-value")
+      expect(out.chunks.join("")).toContain("Restarting the service")
+      expect(out.chunks.join("")).not.toContain("private-fixture-value")
+    } finally {
+      out.restore()
       rmSync(home, { recursive: true, force: true })
     }
   })
@@ -319,21 +388,19 @@ describe("runLinuxInstall", () => {
   it("no systemd user session ⇒ detached pidfile fallback (no unit written)", async () => {
     const home = tempHome()
     try {
-      let spawned: { fullArgv: string[] } | null = null
+      setDaemonEnv({ EXAMPLE_FLAG: "configured", PATH: "ignored" })
+      const spawnServe = vi.fn(async () => 4242)
       const out = captureStdout()
       const code = await runLinuxInstall([], {
         home,
         exec: noSessionExec,
         health: async () => ({ url: "http://127.0.0.1:18790", version: "0.31.0", pid: 4242 }),
-        spawnServe: async opts => {
-          spawned = opts
-          return 4242
-        },
+        spawnServe,
       })
       out.restore()
 
       expect(code).toBe(0)
-      expect(spawned).not.toBeNull()
+      expect(spawnServe).toHaveBeenCalledWith(expect.objectContaining({ env: { EXAMPLE_FLAG: "configured" } }))
       const { readFileSync, existsSync } = await import("node:fs")
       expect(existsSync(systemdUnitPath(home))).toBe(false)
       expect(readFileSync(linuxPidfilePath(home), "utf8").trim()).toBe("4242")
@@ -343,6 +410,23 @@ describe("runLinuxInstall", () => {
       rmSync(home, { recursive: true, force: true })
     }
   })
+})
+
+it("passes the configured value over the caller's value in a real detached spawn", async () => {
+  const home = tempHome()
+  const logPath = join(home, "probe.log")
+  vi.stubEnv("EXAMPLE_FLAG", "caller")
+  try {
+    expect(await spawnDetachedServe({
+      fullArgv: [process.execPath, "-e", "process.stdout.write(process.env.EXAMPLE_FLAG)"],
+      cwd: home,
+      logPath,
+      env: { EXAMPLE_FLAG: "configured" },
+    })).toBeTypeOf("number")
+    await vi.waitFor(() => expect(readFileSync(logPath, "utf8")).toBe("configured"))
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 })
 
 describe("runLinuxUninstall", () => {

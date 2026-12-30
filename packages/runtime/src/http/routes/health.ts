@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { daemonRegistryHealth } from "../../agentproto-dir.js"
 import { agentprotoHome } from "../../agentproto-home.js"
+import { bearerFromHeader, bearerTokenMatches } from "../http-auth.js"
 import type { RuntimeHttpServerOptions } from "../http-server-options.js"
 
 /** Stable fields a handler is built with; the writer never mutates them. */
@@ -81,4 +82,24 @@ export function handleHealth(
 ): void {
   res.writeHead(200, { "content-type": "application/json" })
   res.end(JSON.stringify(detailed ? buildHealthBody(meta, ctx) : buildMinimalHealthBody(meta, ctx)))
+}
+
+
+/** Unlike the liveness probe, environment status always requires the
+ * per-boot daemon credential in the Authorization header. */
+export async function handleDaemonEnvStatus(
+  req: IncomingMessage,
+  res: ServerResponse,
+  token: string | undefined,
+  readStatus: NonNullable<RuntimeHttpServerOptions["daemonEnvStatus"]>,
+): Promise<void> {
+  const headers = { "content-type": "application/json", "cache-control": "no-store" }
+  if (!token || !bearerTokenMatches({ mode: "bearer", token }, bearerFromHeader(req.headers.authorization))) {
+    res.writeHead(401, headers)
+    res.end(JSON.stringify({ error: "operator_bearer_required" }))
+    return
+  }
+  const { applied, stale } = await readStatus()
+  res.writeHead(200, headers)
+  res.end(JSON.stringify({ applied, stale }))
 }

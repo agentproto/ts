@@ -78,7 +78,8 @@ import { reconcileReactionsAtBoot } from "./serve-boot-reactions.js"
 import { resolveServeFrameAncestors } from "./serve-frame-ancestors.js"
 import { systemPromptCapsFor } from "./system-prompt-caps.js"
 import { guardDaemonNode } from "../node-version-guard.js"
-import { loadConfig } from "@agentproto/runtime/config"
+import { CONFIG_FILE_PATH, loadConfig } from "@agentproto/runtime/config"
+import { applyServeEnv, compareDaemonEnv } from "./daemon/environment.js"
 import {
   loadWorkspacesConfig,
   findWorkspaceByPath,
@@ -303,7 +304,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // every knob below. Order: CLI flag → env var → config.json →
   // hardcoded default. Errors during read are non-fatal — the file
   // is optional. Resolves to an empty object when missing.
-  const cfg = await loadConfig()
+  const configPath = CONFIG_FILE_PATH()
+  const cfg = await loadConfig(configPath)
 
   // ── Profile resolution ─────────────────────────────────────────
   // `--profile <name>` (or `activeProfile` in config.json) picks a
@@ -339,6 +341,11 @@ export async function runServe(args: readonly string[]): Promise<number> {
       `agentproto serve: using profile "${profileName}"\n`
     )
   }
+
+  // A service launcher supplies its configured values before exec. A
+  // foreground invocation fills only the gaps in the caller's environment.
+  applyServeEnv(cfg)
+  dropDesktopCommandGuardEnv()
 
   // Arguments, config and profile are valid: this serve is going to run. A
   // daemon that boots is not "stopped on purpose" any more, and a GUI shell
@@ -1014,6 +1021,9 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // The projected native hook must not depend on the PATH of a launchd daemon:
   // run the CLI that serves this daemon, by absolute path.
   setServingCli(servingCliCommand(process.execPath, resolveCliEntry(process.argv[1]) ?? undefined))
+  const daemonDiagnostics = {
+    daemonEnvStatus: async () => compareDaemonEnv(await loadConfig(configPath), process.env),
+  }
   const bootOutcome = await bootGatewayIdempotent({
     healthUrl,
     probe: probeHealthyDaemon,
@@ -1023,6 +1033,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         hostRegistry,
         joinTokens: joinTokenRegistry,
         workspace: opts.workspace,
+        ...daemonDiagnostics,
         port: opts.port,
         bind: opts.bind,
         specs: [driverSpec],

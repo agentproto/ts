@@ -139,6 +139,7 @@ import type { SandboxCheckpointGcRunner } from "./sandbox/checkpoint-gc.js"
 import { startHeartbeat, type BuildHeartbeatAgent } from "./automation/heartbeat.js"
 import {
   startHttpServer,
+  type RuntimeHttpServerOptions,
   type AuthOptions,
   type AgentAdapterResolver,
   type AgentAdapterLister,
@@ -2108,12 +2109,10 @@ export interface CreateGatewayOptions {
    *  the resolved `persist` switch (`~/.agentproto/app-services.json` in
    *  the daemon, in memory when persistence is off). */
   appServiceStore?: AppServiceStore
-  /** Override the per-boot bearer token. Default: `randomUUID()`.
-   *  Tests can pin a known value; production should always let
-   *  the gateway generate fresh. The token is written into
-   *  the daemon's registry entry (mode 0600) and required
-   *  on mutating `/sessions/*` routes + the PTY WS upgrade. */
+  /** Per-boot bearer token override for tests. Defaults to `randomUUID()`.
+   *  The gateway stores it in the owner-only daemon registry entry. */
   token?: string
+  daemonEnvStatus?: RuntimeHttpServerOptions["daemonEnvStatus"]
   /** Trusted browser origins allowed to drive mutating routes
    *  without a bearer token. See `RuntimeHttpServerOptions.allowedOrigins`
    *  for match semantics. Default: localhost on any port. */
@@ -6087,6 +6086,7 @@ export async function createGateway(
     bind: opts.bind,
     reachConnect,
     mcpObservations,
+    ...(opts.daemonEnvStatus ? { daemonEnvStatus: opts.daemonEnvStatus } : {}),
     heapDiagnostics: { report: () => heapMonitor.report(), snapshot: () => writeHeapSnapshotGuarded() },
     // Auth is read on every request via this getter. `opts.auth`
     // (when provided) is the startup default and represents the
