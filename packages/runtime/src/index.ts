@@ -249,6 +249,7 @@ import { hasNativeConversation } from "./lifecycle/resume-strategies.js"
 import { cloudMetaOf } from "@agentproto/cloud-agent"
 import { createTransmitterBindingStore } from "./messaging/transmitter-bindings.js"
 import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./messaging/inbound-endpoints.js"
+import { approvalWebhookWarnings } from "./messaging/approval-webhook-compat.js"
 import { createInboundJournal } from "./messaging/inbound-journal.js"
 import { routeInboundMessage } from "./messaging/inbound-router.js"
 import { createSentinelStore } from "@agentproto/sentinel"
@@ -4405,8 +4406,7 @@ export async function createGateway(
   // Keyed off the SAME `persist` switch every sibling store uses (see its
   // definition above) -- an endpoint registered via inbound_endpoint_create
   // must survive a daemon restart in production, or every provider webhook
-  // already pointed at it (e.g. a live Telegram bot's setWebhook) starts
-  // 404ing as unknown_inbound_endpoint with no signal to the remote caller.
+  // already pointed at it starts receiving 404s.
   // Hardcoding persist:true here (an earlier version of this fix) ignored
   // opts.persist entirely -- a test gateway created with `persist: false`
   // would still flushSync on stop() and overwrite the developer's real
@@ -4956,7 +4956,7 @@ export async function createGateway(
       crashDetectIntervalMs,
       restartSweepIntervalMs,
       turnStallAfterMs,
-      warnings: () => sessions.wakeWarnings(),
+      warnings: () => [...sessions.wakeWarnings(), ...approvalWebhookWarnings(inboundEndpointStore)],
       appRegistryIssues: () => appRegistry.listIssues(),
       appRegistryRepairs: () => appRegistry.listRepairs(), appIsolation: () => isolationSetting.state === "ok" ? { setting: "ok", ids: isolatedIdsOf(isolationInput) } : { setting: "invalid", reason: isolationSetting.reason, ids: isolatedIdsOf(isolationInput) },
       ingressHealth: () => deliverySupervision.health(),
@@ -6300,7 +6300,7 @@ export async function createGateway(
       crashDetectIntervalMs,
       restartSweepIntervalMs,
       turnStallAfterMs,
-      warnings: () => sessions.wakeWarnings(),
+      warnings: () => [...sessions.wakeWarnings(), ...approvalWebhookWarnings(inboundEndpointStore)],
       appRegistryIssues: () => appRegistry.listIssues(),
       appRegistryRepairs: () => appRegistry.listRepairs(),
       ingressHealth: () => deliverySupervision.health(),

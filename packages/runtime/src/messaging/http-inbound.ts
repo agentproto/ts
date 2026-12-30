@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { handleSentinelInbound } from "@agentproto/sentinel"
 import type { InboundMessage, InboundRouteMode } from "./inbound-router.js"
 import { normalizeInbound, verifyInboundSignature } from "./inbound-adapters.js"
-import type { InboundEndpointStore } from "./inbound-endpoints.js"
+import type { InboundEndpoint, InboundEndpointStore } from "./inbound-endpoints.js"
 import { deliveryIdFromHeaders, originForStatus, type InboundJournal } from "./inbound-journal.js"
 import { readJsonBody, readRawBody } from "../http/http-request-body.js"
 import type { RuntimeHttpServerOptions } from "../http/http-server-options.js"
@@ -201,13 +201,20 @@ function inboundRequestHeaders(req: IncomingMessage): Record<string, string | st
   return out
 }
 
-/** True when the entry was set with the owner's proof; else a button press is said in the log, with how to set the entry again. */
-function markedForAnswers(endpoint: { slug: string; ownerProof?: true }, update: unknown): boolean {
-  if (endpoint.ownerProof) return true
+const carriedOverWarnings = new WeakMap<InboundEndpointStore, number>()
+
+function markedForAnswers(store: InboundEndpointStore, endpoint: InboundEndpoint, update: unknown): boolean {
+  if (endpoint.ownerProof === true) return true
+  const carried = endpoint.carriedOverApproval === true
   if (typeof update === "object" && update !== null && "callback_query" in update) {
-    console.warn(`[inbound-endpoints] a button press on "${endpoint.slug}" was not taken as an answer: the entry was set without the owner's proof. ${HOW_TO_SET_ENTRY}`)
+    if (!carried) {
+      console.warn(`[inbound-endpoints] a button press on "${endpoint.slug}" was refused because the entry lacks the owner's proof. ${HOW_TO_SET_ENTRY}`)
+    } else if (Date.now() >= (carriedOverWarnings.get(store) ?? 0)) {
+      carriedOverWarnings.set(store, Date.now() + 15 * 60_000)
+      console.warn("[inbound-endpoints] accepting callbacks from an existing approval webhook. To secure it, run agentproto approvals secure-webhook.")
+    }
   }
-  return false
+  return carried
 }
 
 export async function handleProviderInbound(
@@ -304,7 +311,7 @@ export async function handleProviderInbound(
     endpoint.provider === "telegram" &&
     endpoint.secret &&
     endpoint.alias === deps.permissionCallbacks.alias &&
-    markedForAnswers(endpoint, parsed)
+    markedForAnswers(deps.endpointStore, endpoint, parsed)
   ) {
     const outcome = await deps.permissionCallbacks.handleUpdate(parsed)
     if (outcome.handled) {
@@ -381,10 +388,9 @@ export async function handleProviderInbound(
   }
 
   const result = await deps.routeInboundMessage(normalized.msg, mode)
-  deps.endpointStore.upsert({
-    ...endpoint,
-    lastSeenTs: Date.now(),
-  })
+  if (deps.endpointStore.get(slug) === endpoint) {
+    deps.endpointStore.updateLastSeen(slug, Date.now())
+  }
   res.writeHead(200, { "content-type": "application/json" })
   res.end(JSON.stringify(result))
 }

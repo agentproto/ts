@@ -73,6 +73,7 @@ export const SECRETS = [
   "identity.json",
   "imported-mcps.json",
   "inbound-endpoints.json",
+  "inbound-endpoints.json.approval-migration",
   "ingress-identity.json",
   "join-tokens.json",
   "keychain-dpapi",
@@ -198,7 +199,7 @@ function found(home: string, open: (name: string) => boolean): string[] {
     return readdirSync(home, { withFileTypes: true })
       .filter(entry => {
         const name = fold(entry.name)
-        if (name.includes("-creds")) return true
+        if (name.includes("-creds") || name.startsWith("inbound-endpoints.json.approval-migration.damaged-")) return true
         if (!entry.isSymbolicLink() || open(name)) return false
         try {
           return statSync(join(home, entry.name)).isFile()
