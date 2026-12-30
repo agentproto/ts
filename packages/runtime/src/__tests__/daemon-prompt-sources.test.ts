@@ -10,6 +10,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { runWithProof } from "../operator-proof/context.js"
+import { isAutomatedPromptSource } from "../automation/session-retirement.js"
+import { HUMAN_PROMPT_SOURCES } from "../approvals/refusal-reminder/installed.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
@@ -74,18 +76,32 @@ describe("a prompt that names no sender", () => {
     expect(await sourceOf(spawn({ initialPrompt: "review this" }))).toBe("unknown")
   })
 
-  it("is decided on the call's proof, never on a written source: only a session's request is refused", async () => {
+  it("is decided on the call's proof, never on a written source: a session or an unverified caller is refused", async () => {
     const id = spawn({ contextContinuity: { mode: "manual", compactRequiresOperator: true } })
     const asSession = <T>(sessionId: string, fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId }) }, fn)
     const asAnonymous = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "anonymous" as const }) }, fn)
+    const asPaired = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "paired" as const, origin: "paired:01234567" }) }, fn)
     await expect(asSession("sess_a", () => registry.sendPrompt(id, "/compact"))).rejects.toThrow(/operator's agreement/)
     // A source written into the request decides nothing by itself.
     await expect(registry.sendPrompt(id, "/compact", { source: "agent:sess_a" })).resolves.toBeUndefined()
-    // An unidentified caller is left as it was: not refused.
-    await expect(asAnonymous(() => registry.sendPrompt(id, "/compact"))).resolves.toBeUndefined()
+    await expect(asAnonymous(() => registry.sendPrompt(id, "/compact"))).rejects.toThrow(/unverified caller.*operator credential/)
     for (const opts of [undefined, { source: "daemon:nudge" }, { source: "inbound:webhook" }]) {
       await expect(registry.sendPrompt(id, "/compact", opts)).resolves.toBeUndefined()
     }
+    await asPaired(() => registry.sendPrompt(id, "/compact"))
     await asOperator(() => registry.sendPrompt(id, "/compact"))
+  })
+})
+
+describe("inbound prompt sources", () => {
+  it("treats a person's chat provider as human, and every other inbound source as automated", () => {
+    for (const source of ["telegram", "whatsapp", "slack"]) {
+      expect(HUMAN_PROMPT_SOURCES.has(source), source).toBe(true)
+      expect(isAutomatedPromptSource(source), source).toBe(false)
+    }
+    for (const source of ["inbound", "inbound:generic", "inbound:agentpush", "inbound:native"]) {
+      expect(HUMAN_PROMPT_SOURCES.has(source), source).toBe(false)
+      expect(isAutomatedPromptSource(source), source).toBe(true)
+    }
   })
 })

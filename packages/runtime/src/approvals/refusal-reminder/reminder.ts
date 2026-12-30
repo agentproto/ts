@@ -55,7 +55,7 @@ export interface RefusalReminder {
   turnEnded(ev: { sessionId: string; reason?: string | undefined; interrupted?: boolean | undefined }): Promise<void>
   /** A person or a parent wrote to the session: the reminders in a row start again from zero. */
   heardFromPerson(sessionId: string): void
-  /** A prompt was accepted for the session (`session:prompt`): `caller` is "operator" or the calling session. Only the operator and the session's own parent count. */
+  /** A prompt was accepted for the session (`session:prompt`): `caller` is "operator", "unknown" for an unproven call, or the calling session. Only the operator and the session's own parent count. */
   prompted(sessionId: string, caller: string): void
   /** The session is over, or was restarted. */
   forget(sessionId: string): void

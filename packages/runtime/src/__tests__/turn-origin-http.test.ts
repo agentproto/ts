@@ -260,6 +260,53 @@ describe("prompts that are not plain text", () => {
     expect(wrapped[0]!.text).toContain('from="unknown"')
     expect(wrapped[1]).toEqual({ type: "image", data: "x" })
   })
+
+  it("wraps an unadvertised slash from a paired human in its sender envelope", async () => {
+    const url = `${base}/sessions/${target.id}/prompt?wait=false`
+    const body = JSON.stringify({ prompt: "/model fast" })
+    const proof = operatorCredentialHeaders({ url, method: "POST", body, env: {}, origin: "paired:01234567" })
+    await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...proof }, body })
+    await promptRecord()
+    expect(target.sent[0]).toContain("<agentproto-message")
+    expect(target.sent[0]).toContain('from="human" via="paired"')
+    expect(target.sent[0]).not.toMatch(/^\/model fast/)
+  })
+
+  it("appends the sender after an advertised slash from a paired human", async () => {
+    registry.get(target.id)!.availableCommands = [{ name: "model" }]
+    const url = `${base}/sessions/${target.id}/prompt?wait=false`
+    const body = JSON.stringify({ prompt: "/model fast" })
+    const proof = operatorCredentialHeaders({ url, method: "POST", body, env: {}, origin: "paired:01234567" })
+    await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...proof }, body })
+    await promptRecord()
+    expect(target.sent[0]).toMatch(/^\/model fast\n\n<agentproto-message/)
+    expect(target.sent[0]).toContain('via="paired"')
+  })
+
+  it("keeps the operator's own slash command raw", async () => {
+    await post(`/sessions/${target.id}/prompt?wait=false`, { prompt: "/model fast" }, "human")
+    await promptRecord()
+    expect(target.sent[0]).toBe("/model fast")
+  })
+})
+
+describe("a spawn's opening prompt", () => {
+  it("carries and records the via of a proven paired human", async () => {
+    const agent = fakeAgent()
+    const desc = runWithProof(
+      { current: () => ({ kind: "paired" as const, origin: "paired:01234567" }) },
+      () => registry.spawnAgent({
+        workspaceSlug: "demo-app",
+        cwd: "/tmp",
+        agentSession: agent.session,
+        adapterSlug: "fake",
+        initialPrompt: "from my phone",
+      }),
+    )
+    await vi.waitFor(() => expect(records(desc.id, "user-prompt")).toHaveLength(1))
+    expect(records(desc.id, "user-prompt")[0]).toMatchObject({ text: "from my phone", via: "paired" })
+    expect(agent.sent[0]).toContain('from="human" via="paired"')
+  })
 })
 
 describe("a job's tool call", () => {
@@ -383,6 +430,14 @@ describe("POST /sessions/:id/messages", () => {
     const r = await send("anonymous")
     expect(r.from).toEqual({ relation: "unknown" })
     expect(r.body.relation).toBe("unknown")
+  })
+
+  it("marks a bare callerSessionId claim unverified", async () => {
+    const spy = vi.spyOn(registry, "sendMessage")
+    const res = await post(`/sessions/${target.id}/messages?callerSessionId=${agentId}`, { text: "report", kind: "done" }, "anonymous")
+    expect(res.status).toBe(200)
+    expect(spy.mock.calls[0]![0].from).toMatchObject({ sessionId: agentId, label: "reporter", unverified: true })
+    expect(spy.mock.calls[0]![0].text.startsWith("[unverified sender: reporter] ")).toBe(true)
   })
 })
 

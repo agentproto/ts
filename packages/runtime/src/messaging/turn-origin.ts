@@ -61,11 +61,14 @@ export function runWithLinkSender<T>(claims: Readonly<Record<string, string>> | 
 }
 
 /** A call the daemon makes for a job: the session that created the job, or nobody. */
-const task = new AsyncLocalStorage<{ sessionId: string | undefined }>()
+const task = new AsyncLocalStorage<{ sessionId: string | undefined; verified?: boolean }>()
 
-/** Run a job's tool call under its creator, over whatever request proof the job's timer may still hold. */
-export function runAsTask<T>(sessionId: string | undefined, run: () => T): T {
-  return task.run({ sessionId }, run)
+/**
+ * Run a job's tool call under its creator, over whatever request proof the job's timer may still hold.
+ * `verified: false` keeps a bare caller-session claim unverified inside the job.
+ */
+export function runAsTask<T>(sessionId: string | undefined, run: () => T, opts?: { verified?: boolean }): T {
+  return task.run({ sessionId, ...(opts?.verified !== undefined ? { verified: opts.verified } : {}) }, run)
 }
 
 export function turnOrigin(proof: CallerProof, claimedId?: string): TurnOrigin {
@@ -87,7 +90,7 @@ export function turnOrigin(proof: CallerProof, claimedId?: string): TurnOrigin {
  */
 export function requestTurnOrigin(claimedId?: string): TurnOrigin | undefined {
   const job = task.getStore()
-  if (job) return job.sessionId === undefined ? { kind: "unknown", job: true } : { kind: "session", sessionId: job.sessionId, verified: true, job: true }
+  if (job) return job.sessionId === undefined ? { kind: "unknown", job: true } : { kind: "session", sessionId: job.sessionId, verified: job.verified !== false, job: true }
   const proof = currentCallerProof()
   if (proof) return turnOrigin(proof, claimedId)
   return isInProcessDispatch() ? { kind: "unknown", job: true } : undefined
@@ -147,6 +150,17 @@ export function promptAttribution(input: {
   }
 }
 
+/** Envelope and verification of a session-caller prompt: a bare claim stays unverified and its envelope says so. */
+export function promptSenderFor(
+  origin: TurnOrigin | undefined,
+  buildEnvelope: () => SessionMessage | undefined,
+): { promptEnvelope?: SessionMessage; verified: boolean } {
+  const verified = origin?.kind === "session" && origin.verified !== false
+  const envelope = buildEnvelope()
+  const promptEnvelope = envelope && !verified ? { ...envelope, from: { ...envelope.from, unverified: true } } : envelope
+  return { ...(promptEnvelope ? { promptEnvelope } : {}), verified }
+}
+
 /**
  * Sender of `POST /sessions/:id/messages`. `callerId` is the session the
  * message is sent as (ACL and `from`); without one, `human` says whether the
@@ -155,13 +169,17 @@ export function promptAttribution(input: {
 export function messageRequestSender(claimedId: string | undefined): {
   callerId: string | undefined
   human: boolean
+  /** False when the caller is a session named only by a bare claim (no token):
+   *  the identity follows the message as `unverified`. */
+  verified: boolean
   /** The `from` block of a message sent as no session. */
   anonymousFrom: SessionMessageFrom | undefined
 } {
   const origin = requestTurnOrigin(claimedId)
   const callerId = origin?.kind === "session" ? origin.sessionId : origin ? undefined : claimedId
   const human = origin?.kind === "human"
-  return { callerId, human, anonymousFrom: callerId !== undefined ? undefined : humanOrUnknownFrom(origin) }
+  const verified = origin?.kind !== "session" || origin.verified !== false
+  return { callerId, human, verified, anonymousFrom: callerId !== undefined ? undefined : humanOrUnknownFrom(origin) }
 }
 
 /** `from` of a message that no session sent: the human with the proof used, or unknown. */
@@ -177,10 +195,12 @@ export function humanOrUnknownFrom(origin: TurnOrigin | undefined = requestTurnO
 export function noSessionFrom(registry: { get(id: string): SessionDescriptor | undefined }, recipient: SessionDescriptor): SessionMessageFrom {
   const origin = requestTurnOrigin()
   if (origin?.kind === "session" && origin.job) {
-    const creator = registry.get(origin.sessionId) ?? { id: origin.sessionId }
-    return messageFrom(creator, resolveRelation(creator, recipient) ?? "granted")
+    const creator = registry.get(origin.sessionId)
+    const relation = creator ? resolveRelation(creator, recipient) : undefined
+    if (creator && relation !== undefined) return messageFrom(creator, relation)
   }
-  return { ...humanOrUnknownFrom(origin), label: "claude-code", anonymous: true }
+  if (origin?.kind === "human") return humanOrUnknownFrom(origin)
+  return { relation: "unknown", label: "claude-code", anonymous: true }
 }
 
 /**
@@ -195,9 +215,18 @@ export function sourcedPrompt<T extends { source?: string; envelope?: unknown; p
   return { ...(opts as T), source: turnSourceOf(origin) ?? UNKNOWN_ORIGIN_SOURCE }
 }
 
-/** `promptSource` of a spawn's opening prompt: the parent, else the request's own origin, unknown without one. */
-export function initialPromptSource(parentSessionId: string | undefined): { promptSource?: string } {
+/** Attribution of a spawn's opening prompt: the parent, else the request's own origin (with the human's envelope and `via`), unknown without one. */
+export function initialPromptSource(
+  parentSessionId: string | undefined,
+  target?: SessionDescriptor,
+  prompt?: unknown,
+): { promptSource?: string; promptEnvelope?: SessionMessage } {
   if (parentSessionId) return { promptSource: `agent:${parentSessionId}` }
+  const origin = requestTurnOrigin()
+  if (origin?.kind === "human") {
+    const envelope = target ? buildPromptEnvelope(target, humanOrUnknownFrom(origin), prompt) : undefined
+    return envelope ? { promptEnvelope: envelope } : {}
+  }
   const source = sourcedPrompt<{ source?: string }>(undefined)?.source
   return source ? { promptSource: source } : {}
 }

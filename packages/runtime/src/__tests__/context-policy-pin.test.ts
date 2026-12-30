@@ -123,6 +123,27 @@ describe("context behaviour pinned before the rework (Orchestrator profile)", ()
     expect(h.prompts.some(isCompact)).toBe(true)
   })
 
+  it("T2b: auto-compaction on a reserved session still runs when a session request started the turn", async () => {
+    const h = harness(200_000, 1_000_000)
+    const id = spawn(h, { mode: "auto", autoCompactAtTokens: 150_000, compactRequiresOperator: true })
+    const asSession = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId: "sess_driver" }) }, fn)
+    await asSession(() => reg.sendPrompt(id, "work"))
+    await vi.waitFor(() => expect(h.prompts.filter(isCompact)).toHaveLength(1), { timeout: 5_000 })
+  })
+
+  it("T2c: refuses a session caller's spawn initialPrompt /compact on a reserved session", () => {
+    const asSession = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId: "sess_driver" }) }, fn)
+    const input = {
+      workspaceSlug: "default",
+      cwd: tmp,
+      agentSession: harness(40, 100),
+      adapterSlug: "fake",
+      initialPrompt: "/compact",
+      contextContinuity: { ...CONTEXT_CONTINUITY_DEFAULTS, mode: "manual" as const, compactRequiresOperator: true },
+    }
+    expect(() => asSession(() => reg.spawnAgent(input))).toThrow(/operator's agreement/)
+  })
+
   it("T3: the hard-stop floor compacts automatically in auto mode and the session keeps running", async () => {
     const h = harness(95, 100, 10)
     const id = spawn(h, { mode: "auto", compactRequiresOperator: true })

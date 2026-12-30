@@ -17,6 +17,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { AgentSessionLike } from "../sessions/sessions.js"
 
 import { registerSessionTools } from "../session-tools.js"
+import { runWithProof } from "../operator-proof/context.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { loadImportedMcps, saveImportedMcps } from "../mcp/imports.js"
 import type { DiscoveredMcp } from "../mcp/discovery.js"
@@ -199,11 +200,13 @@ describe("session_queue_list pagination (PR-8)", () => {
       agentSession: agent,
       adapterSlug: "fake",
     })
-    const firstPromise = registry.sendPrompt(desc.id, "first")
+    const asOperator = <T>(fn: () => T): T =>
+      runWithProof({ current: () => ({ kind: "operator" as const }) }, fn)
+    const firstPromise = asOperator(() => registry.sendPrompt(desc.id, "first"))
     await Promise.resolve()
-    await registry.enqueuePrompt(desc.id, "s1", { queue: true })
-    await registry.enqueuePrompt(desc.id, "s2", { queue: true })
-    await registry.enqueuePrompt(desc.id, "s3", { queue: true })
+    await asOperator(() => registry.enqueuePrompt(desc.id, "s1", { queue: true }))
+    await asOperator(() => registry.enqueuePrompt(desc.id, "s2", { queue: true }))
+    await asOperator(() => registry.enqueuePrompt(desc.id, "s3", { queue: true }))
     void firstPromise.catch(() => undefined)
 
     const { client, close } = await connect(server => registerSessionTools(server, { registry, workspace: process.cwd() }))

@@ -36,6 +36,8 @@ export interface SessionMessageFrom {
   agentSlug?: string
   adapter?: string
   relation: MessageRelation
+  /** Proof used to attribute a human sender: device, account link, or operator terminal. */
+  via?: "operator" | "paired" | "telegram"
 }
 
 export interface SessionMessage {

@@ -52,12 +52,11 @@ export { TranscriptTooLargeError, type TranscriptTooLargeReason } from "./transc
 // so existing dynamic imports of this file keep working.
 import { exportOpenCodeSession, discoverOpenCodeSessions } from "./opencode-export.js"
 export { exportOpenCodeSession, discoverOpenCodeSessions }
-
 // ── Common model ──────────────────────────────────────────────────────
-
+export type ExportedVia = "operator" | "paired" | "telegram"
 export interface ExportedMessage {
   role: "user" | "assistant" | "tool" | "system"
-  text?: string
+  text?: string; via?: ExportedVia
   /** Set on a `user`-role message that is a typed inter-session message
    *  (a `session-message` record) rather than the human: the daemon-attested
    *  sender. Absent for a human prompt. Only the session id, label, relation,
@@ -65,7 +64,7 @@ export interface ExportedMessage {
    *  on the live/stored envelope and are intentionally not exported. */
   from?: {
     sessionId?: string
-    label?: string
+    label?: string; via?: ExportedVia
     relation:
       | "child"
       | "parent"
@@ -96,7 +95,6 @@ export interface ExportedMessage {
    *  kind-less CommandLogEntry line) yields a message with no seq. */
   seq?: number
 }
-
 export interface ExportedSessionMeta {
   title?: string
   model?: string
@@ -829,7 +827,7 @@ interface TranscriptRecord {
   kind: string
   text?: string
   /** `user-prompt` records: turn provenance (e.g. `daemon:handoff`). */
-  source?: string
+  source?: string; via?: ExportedVia
   partial?: boolean
   toolCallId?: string
   toolName?: string
@@ -846,7 +844,7 @@ interface TranscriptRecord {
     id: string
     text?: string
     kind?: string
-    from?: { sessionId?: string; label?: string; relation?: string }
+    from?: { sessionId?: string; label?: string; relation?: string; via?: ExportedVia }
   }
   cost?: { amount: number; currency: string }
   /** `mode-changed` records (AIP-45). */
@@ -1053,6 +1051,7 @@ export async function exportDaemonEventsSession(
         messages.push({
           role: "user",
           text: rec.text ?? "",
+          ...(rec.via ? { via: rec.via } : {}),
           ...seqStamp,
           ...(tsOrUndefined !== undefined ? { ts: tsOrUndefined } : {}),
         })
@@ -1073,6 +1072,7 @@ export async function exportDaemonEventsSession(
           from: {
             ...(m.from?.sessionId ? { sessionId: m.from.sessionId } : {}),
             ...(m.from?.label ? { label: m.from.label } : {}),
+            ...(m.from?.via ? { via: m.from.via } : {}),
             relation,
             kind: m.kind ?? "report",
             messageId: m.id,

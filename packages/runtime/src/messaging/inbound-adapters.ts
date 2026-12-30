@@ -346,6 +346,7 @@ function normalizeWhatsapp(
           source: ctx.sourceOverride ?? from,
           contactRef: from,
           text,
+          surface: "whatsapp",
           providerMessageId,
         })
       }
@@ -412,6 +413,7 @@ function normalizeSlack(
     source,
     contactRef,
     text,
+    surface: "slack",
     providerMessageId,
   })
 }

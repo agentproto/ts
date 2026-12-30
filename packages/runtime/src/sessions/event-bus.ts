@@ -777,6 +777,8 @@ export interface SessionMessageEvent {
   sessionId: string
   messageId: string
   fromSessionId?: string
+  /** Proof used to attribute a human sender (device, account link, or operator terminal). */
+  via?: "operator" | "paired" | "telegram"
   relation:
     | "child"
     | "parent"
@@ -795,14 +797,15 @@ export interface SessionMessageEvent {
 /**
  * Emitted when a drive-tool prompt is ACCEPTED for `sessionId` (`MCP
  * agent_prompt`) — records WHO sent it: `caller` is the calling session's
- * id (the trusted `?callerSessionId=` / scoped-gateway identity) or the
- * literal `"operator"` for a call with no caller session (CLI/HTTP/UI).
+ * id (the trusted `?callerSessionId=` / scoped-gateway identity), the
+ * literal `"operator"` for a proven call with no caller session (CLI/HTTP/UI),
+ * or `"unknown"` when the call proved nothing.
  * Lets a session-level audit trail show whose prompts drive the session.
  */
 export interface SessionPromptEvent {
   type: "session:prompt"
   sessionId: string
-  /** `"operator"` when no caller session; otherwise the calling session id. */
+  /** `"operator"` or `"unknown"` when no caller session; otherwise the calling session id. */
   caller: string
   /** True when the prompt was parked behind an in-flight turn. */
   queued: boolean

@@ -79,11 +79,16 @@ async function toolsAs(registry: SessionsRegistry, callerSessionId?: string) {
   })
   const [ct, st] = InMemoryTransport.createLinkedPair()
   await server.connect(st)
-  const client = asOperator(new Client({ name: "sender-envelope-client", version: "0.0.0" }))
+  const client = new Client({ name: "sender-envelope-client", version: "0.0.0" })
   await client.connect(ct)
   return {
     call: async (name: string, args: Record<string, unknown>): Promise<Record<string, any>> => {
-      const r = (await client.callTool({ name, arguments: args })) as {
+      // The caller's request carries its own proof: a session token for a
+      // session caller, the operator credential for the operator.
+      const proof = callerSessionId
+        ? { current: () => ({ kind: "session" as const, sessionId: callerSessionId }) }
+        : { current: () => ({ kind: "operator" as const }) }
+      const r = (await runWithProof(proof, () => client.callTool({ name, arguments: args }))) as {
         content: Array<{ text: string }>
         isError?: boolean
       }
@@ -109,14 +114,6 @@ function records(tmp: string, id: string, kind: string): Array<Record<string, un
     .map(l => JSON.parse(l) as Record<string, unknown>)
     .filter(r => r.kind === kind)
 }
-
-/** These calls are the operator's: without a proof the daemon records them as of unknown origin. */
-function asOperator(client: Client): Client {
-  const call = client.callTool.bind(client)
-  client.callTool = (...args) => runWithProof({ current: () => ({ kind: "operator" }) }, () => call(...args))
-  return client
-}
-
 
 describe("agent_prompt from another session: attested sender + inbox digest order", () => {
   let tmp: string

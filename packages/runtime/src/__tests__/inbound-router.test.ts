@@ -149,6 +149,33 @@ describe("routeInboundMessage", () => {
     expect(refreshed?.provider).toBe("telegram")
   })
 
+  it("derives the prompt source from the surface: a person's provider, inbound:<surface>, or bare inbound", async () => {
+    const cases: Array<[string | undefined, string]> = [
+      ["whatsapp", "whatsapp"],
+      ["slack", "slack"],
+      ["generic", "inbound:generic"],
+      [undefined, "inbound"],
+    ]
+    for (const [surface, expected] of cases) {
+      const { store } = makeBindingStore({
+        alias: "agentpush",
+        source: "+33600000000",
+        contactRef: "alice",
+        sessionId: "sess_1",
+        mode: "route",
+        lastSeenTs: 100,
+      })
+      const enqueuePrompt = vi.fn()
+      const deps = makeDeps({ bindings: store, enqueuePrompt })
+      await routeInboundMessage(deps, makeMsg(surface ? { surface } : undefined), "route")
+      expect(enqueuePrompt, `surface=${String(surface)}`).toHaveBeenCalledWith(
+        "sess_1",
+        expect.any(String),
+        { queue: true, source: expected },
+      )
+    }
+  })
+
   it('mode "route" with a bound, dead session restarts then routes', async () => {
     const { store, upsert } = makeBindingStore({
       alias: "agentpush",

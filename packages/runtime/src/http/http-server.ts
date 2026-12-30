@@ -6916,7 +6916,7 @@ code { color: #9ad; }
       return true
     }
     const reqUrl = req.url ?? ""
-    const { callerId, human, anonymousFrom } = messageRequestSender(resolveCallerSessionIdFor
+    const { callerId, human, verified, anonymousFrom } = messageRequestSender(resolveCallerSessionIdFor
       ? resolveCallerSessionIdFor(req)
       : (new URLSearchParams(reqUrl.split("?")[1] ?? "").get("callerSessionId") ?? undefined))
     const sender = callerId ? registry.get(callerId) : undefined
@@ -6977,7 +6977,7 @@ code { color: #9ad; }
     // because the reply answers an unverified original: prefix the text;
     // `decide("session.message.interrupt")` already caps it.
     const unverifiedLabel =
-      sender !== undefined && decision.allow && (decision.rule === ANONYMOUS_SEND_RULE || replyToUnverified)
+      sender !== undefined && decision.allow && (!verified || decision.rule === ANONYMOUS_SEND_RULE || replyToUnverified)
     if (decision.allow && decision.relation === "granted" && decision.peerVerified === false) {
       warnPeerUnverified({
         senderId: sender?.id,
@@ -7003,7 +7003,9 @@ code { color: #9ad; }
     try {
       msg = createSessionMessage({
         to: id,
-        from: anonymousFrom ?? messageFrom(sender, relation),
+        from: anonymousFrom ?? (sender && !verified
+          ? { ...messageFrom(sender, relation), unverified: true }
+          : messageFrom(sender, relation)),
         text: unverifiedLabel
           ? (replyToUnverified
               ? replyToUnverifiedSenderPrefix(originalFrom?.label ?? originalFrom?.sessionId) + b.text
