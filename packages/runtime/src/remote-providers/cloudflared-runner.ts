@@ -28,6 +28,7 @@ import {
   ProcessSupervisor,
   type ProcessSpawner,
   type ProcessSupervisorOptions,
+  type SpawnRequest,
   type SupervisedProcess,
 } from "./process-supervisor.js"
 import type { TunnelHealth } from "./types.js"

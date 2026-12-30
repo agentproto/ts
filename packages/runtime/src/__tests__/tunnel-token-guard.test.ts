@@ -863,7 +863,9 @@ describe("cloudflare-token in TunnelRegistry", () => {
         releaseStart = resolve
       })
       const starting = as(operator, () => registry.start(desc.id))
-      await new Promise(r => setTimeout(r, 0))
+      for (let i = 0; i < 100 && first.calls.starts < 2; i++) {
+        await new Promise(r => setTimeout(r, 5))
+      }
       expect(first.calls.starts).toBe(2)
       const stopping = registry.stop(desc.id)
       const disk = JSON.parse(readFileSync(persistPath, "utf8")).tunnels as TunnelDescriptor[]
@@ -1092,12 +1094,12 @@ describe("cloudflare-token in TunnelRegistry", () => {
     }
   })
 
-  it("2: an unconfirmed stop keeps its promise and pid and refuses a restart until exit", async () => {
+  it("2: a settled unconfirmed stop is retried by a new stop and never returns true while alive", async () => {
     const alive = new Set<number>([900001])
     let hangStop = true
     const never = new Promise<void>(() => {})
     const { Reg, calls } = mockRegistry({
-      transitionTimeoutMs: 25,
+      transitionTimeoutMs: 60,
       onStop: () => (hangStop ? never : Promise.resolve()),
       isProcessAlive: pid => alive.has(pid),
       readProcessFingerprint: pid => (pid === 900001 ? "fp-900001" : null),
@@ -1109,6 +1111,7 @@ describe("cloudflare-token in TunnelRegistry", () => {
       )
       expect(desc).toMatchObject({ pid: 900001, pidIdentity: "fp-900001" })
 
+      // First stop fails (provider.stop never settles); pid/fingerprint kept.
       await expect(registry.stop(desc.id)).rejects.toThrow(/not confirmed/)
       expect(calls.stops).toBe(1)
       expect(registry.get(desc.id)).toMatchObject({
@@ -1117,10 +1120,11 @@ describe("cloudflare-token in TunnelRegistry", () => {
         pidIdentity: "fp-900001",
       })
 
-      // Second stop while the process lives: same rejected promise, same pid,
-      // provider.stop is not called again.
+      // Second stop launches a real new attempt (provider.stop called again)
+      // but still refuses to succeed while the process lives.
+      hangStop = false
       await expect(registry.stop(desc.id)).rejects.toThrow(/not confirmed/)
-      expect(calls.stops).toBe(1)
+      expect(calls.stops).toBe(2)
       expect(registry.get(desc.id)).toMatchObject({ pid: 900001, pidIdentity: "fp-900001" })
       const disk = JSON.parse(readFileSync(join(home, "tunnels.json"), "utf8")).tunnels as TunnelDescriptor[]
       expect(disk.find(t => t.id === desc.id)).toMatchObject({
@@ -1135,11 +1139,10 @@ describe("cloudflare-token in TunnelRegistry", () => {
       expect(calls.starts).toBe(1)
       expect(registry.get(desc.id)?.stoppedByOwner).toBe(true)
 
-      // Exit confirmed: a new stop succeeds and clears the pid.
-      alive.delete(900001)
-      hangStop = false
+      // A third stop waits for the confirmed exit, then succeeds and clears pid.
+      setTimeout(() => alive.delete(900001), 10)
       await expect(registry.stop(desc.id)).resolves.toBe(true)
-      expect(calls.stops).toBe(2)
+      expect(calls.stops).toBe(3)
       expect(registry.get(desc.id)).toMatchObject({ status: "stopped", pid: null })
     } finally {
       hangStop = false

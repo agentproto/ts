@@ -385,14 +385,11 @@ export class TunnelRegistry {
   /** One transition queue per cloudflare-token tunnel (start, stop, shutdown). */
   private readonly tokenTransitions = new Map<string, Promise<unknown>>()
   /**
-   * In-flight cloudflare-token stops: a second stop shares the first promise.
-   * An unconfirmed stop stays here while its process is alive, keeping the
-   * same promise and pid until the exit is confirmed.
+   * In-flight cloudflare-token stops: a simultaneous second stop shares the
+   * first promise. Once that attempt settles (even rejected as unconfirmed),
+   * a later stop launches a fresh attempt in the same queue.
    */
-  private readonly tokenStops = new Map<
-    string,
-    { promise: Promise<boolean>; unconfirmed: boolean }
-  >()
+  private readonly tokenStops = new Map<string, Promise<boolean>>()
   private readonly transitionTimeoutMs: number
   private readonly startTimeoutMs: number
   private readonly bootRetry: BootRetryManager<TunnelEntry>
@@ -1185,15 +1182,6 @@ export class TunnelRegistry {
   }
 
   /**
-   * Reuse a still-running cloudflared left by a previous daemon process
-   * instead of spawning a second connector for the same tunnel. The
-   * persisted process id is only trusted when it belonged to an
-   * active/starting descriptor and still answers a liveness probe. Private
-   * tunnels cannot be adopted: their in-process access guard died with the
-   * previous daemon, so the old connector is stopped and a fresh one starts
-   * behind a new guard. The same holds for an unknown access mode.
-   */
-  /**
    * cloudflare-token only, before adoption: when a connector from a previous
    * run is still alive, re-check the stored config and the token file
    * (widened, deleted, moved or hard-linked means the orphan must not stay
@@ -1222,6 +1210,10 @@ export class TunnelRegistry {
           if (!(await this.waitUntilProcessDead(pid, this.transitionTimeoutMs))) {
             throw new Error(`old connector process ${pid} is still alive after stop`)
           }
+        } else if (identity === undefined && !this.isConnectorProcess && this.isProcessAlive(pid)) {
+          entry.unidentifiedLivePid = pid
+          this.onLog?.(unidentifiedPidWarning(desc.id, pid))
+          throw new Error(`old connector process ${pid} cannot be identified and may still be up`)
         }
         entry.orphanPid = undefined
         entry.orphanIdentity = undefined
@@ -1230,6 +1222,15 @@ export class TunnelRegistry {
     })()
   }
 
+  /**
+   * Reuse a still-running cloudflared left by a previous daemon process
+   * instead of spawning a second connector for the same tunnel. The
+   * persisted process id is only trusted when it belonged to an
+   * active/starting descriptor and still answers a liveness probe. Private
+   * tunnels cannot be adopted: their in-process access guard died with the
+   * previous daemon, so the old connector is stopped and a fresh one starts
+   * behind a new guard. The same holds for an unknown access mode.
+   */
   private adoptExistingProcess(entry: TunnelEntry): boolean {
     const pid = entry.orphanPid
     const identity = entry.orphanIdentity
@@ -1399,13 +1400,7 @@ export class TunnelRegistry {
     if (!entry) return false
     if (!this.isTokenProvider(entry.desc.provider)) return this.stopTunnel(entry)
     const existing = this.tokenStops.get(entry.desc.id)
-    if (existing) {
-      if (!existing.unconfirmed) return existing.promise
-      // An unconfirmed stop stays tracked with the same promise and pid until
-      // the old process is confirmed gone.
-      if (this.liveTokenProcessPid(entry) !== undefined) return existing.promise
-      this.tokenStops.delete(entry.desc.id)
-    }
+    if (existing) return existing
     // Owner stop request: record it and invalidate any in-flight start NOW,
     // before waiting in the transition queue, so an abrupt daemon exit during
     // the wait still leaves the tunnel stopped. Orphan pid/fingerprint stays
@@ -1420,29 +1415,12 @@ export class TunnelRegistry {
     } catch (err) {
       persistError = err instanceof Error ? err : new Error(String(err))
     }
-    const record: { promise: Promise<boolean>; unconfirmed: boolean } = {
-      promise: Promise.resolve(true),
-      unconfirmed: false,
-    }
     const run = this.runTokenTransition(entry, () => this.stopTokenEntry(entry, persistError))
-    const tracked = run.then(
-      value => {
-        if (this.tokenStops.get(entry.desc.id) === record) this.tokenStops.delete(entry.desc.id)
-        return value
-      },
-      err => {
-        record.unconfirmed = true
-        if (
-          this.tokenStops.get(entry.desc.id) === record &&
-          this.liveTokenProcessPid(entry) === undefined
-        ) {
-          this.tokenStops.delete(entry.desc.id)
-        }
-        throw err
-      },
-    )
-    record.promise = tracked
-    this.tokenStops.set(entry.desc.id, record)
+    let tracked!: Promise<boolean>
+    tracked = run.finally(() => {
+      if (this.tokenStops.get(entry.desc.id) === tracked) this.tokenStops.delete(entry.desc.id)
+    })
+    this.tokenStops.set(entry.desc.id, tracked)
     return tracked
   }
 
@@ -1612,7 +1590,7 @@ export class TunnelRegistry {
     entry: TunnelEntry,
     provider: RemoteProvider,
     generation: number,
-    latePid: number | undefined,
+    latePid: number | null | undefined,
   ): Promise<void> {
     let confirmed = false
     try {
@@ -1626,7 +1604,8 @@ export class TunnelRegistry {
       confirmed = false
     }
     if (!this.ownsAttempt(entry, generation)) return
-    const pid = latePid !== undefined && latePid > 0 ? latePid : entry.desc.pid ?? undefined
+    const pid =
+      typeof latePid === "number" && latePid > 0 ? latePid : entry.desc.pid ?? undefined
     if (confirmed) {
       this.schedulePersist()
       const live = this.liveTokenProcessPid(entry)

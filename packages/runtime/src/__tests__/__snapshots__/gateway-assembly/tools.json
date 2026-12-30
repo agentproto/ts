@@ -15852,23 +15852,20 @@
           "description": "Adapter slug to configure"
         },
         "apiKey": {
-          "type": "string",
-          "description": "agentpush workspace API key (Bearer). Stored 0600, never returned. SENSITIVE — never logged and never echoed back in tool results."
+          "description": "agentpush workspace API key (Bearer). Stored 0600, never returned. SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         },
         "baseUrl": {
-          "type": "string",
-          "description": "agentpush API base URL. Default https://api.agentpush.io."
+          "description": "agentpush API base URL. Default https://api.agentpush.io.",
+          "type": "string"
         },
         "delivery": {
-          "type": "string",
-          "description": "`poll` (default, no public URL needed) or `push` (agentpush calls back into this daemon; needs a public https daemon URL, else polls)."
+          "description": "`poll` (default, no public URL needed) or `push` (agentpush calls back into this daemon; needs a public https daemon URL, else polls).",
+          "type": "string"
         }
       },
       "required": [
-        "slug",
-        "apiKey",
-        "baseUrl",
-        "delivery"
+        "slug"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
