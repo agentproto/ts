@@ -118,6 +118,22 @@ describe("planStatusTargets", () => {
     expect(consumeResume(confirmed, A, NOW + 1_000)).toBe(DEEP)
   })
 
+  it("clears the remembered app when the missing-credential target is explicitly the Control Center", () => {
+    const center = controlCenterUrl(A)
+    const plan = planStatusTargets(A, {
+      pathname: `/d/${A}`,
+      search: `?state=not_paired&next=${encodeURIComponent(center)}`,
+      deep: false,
+      origin: ORIGIN,
+    })
+    expect(plan.explicitTarget).toBe(true)
+    expect(plan.requestedDeep).toBe(false)
+    const storage = memoryStorage()
+    rememberResume(storage, A, DEEP, NOW)
+    expect(rememberMissingTarget(A, plan, true, storage, NOW)).toBe(false)
+    expect(consumeResume(storage, A, NOW + 1_000)).toBeNull()
+  })
+
   it("goes through the status page after pairing so the storage warning still shows", () => {
     const storage = memoryStorage()
     rememberResume(storage, A, DEEP, NOW)
@@ -197,10 +213,11 @@ describe("resolveNext", () => {
     }
   })
 
-  it("ignores encoded # or ? followed by dots in the query string", () => {
+  it("ignores encoded # or ? followed by dots and backslashes in the query string", () => {
     for (const path of [
       `/d/${A}/apps/x/ui/?p=%23/../b`,
       `/d/${A}/apps/x/ui/?p=%3F/%2e%2e/%2e%2e/pair`,
+      `/d/${A}/apps/x/ui/?p=a\\b`,
     ]) {
       expect(resolveNext(A, path, null, ORIGIN), path).toBe(path)
     }

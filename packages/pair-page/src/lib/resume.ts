@@ -104,8 +104,8 @@ export function safePairingPath(
 ): string | null {
   if (typeof candidate !== "string" || !isPairingId(id)) return null
   if (!candidate.startsWith("/") || candidate.startsWith("//")) return null
-  if (candidate.includes("\\")) return null
   const pathPart = candidate.split(/[?#]/, 1)[0] ?? ""
+  if (pathPart.includes("\\")) return null
   if (encodedSeparatorBeforeDots(pathPart)) return null
   const scope = pairingScope(id)
   let base: URL

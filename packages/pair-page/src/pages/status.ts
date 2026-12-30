@@ -84,7 +84,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
 
   /** Remember the requested app only once a missing credential is confirmed. */
   const rememberMissingTarget = (): void => {
-    rememberTarget(id, { requestedDeep, resumePath }, true, resumeStorage, Date.now())
+    rememberTarget(id, { requestedDeep, explicitTarget, resumePath }, true, resumeStorage, Date.now())
   }
 
   // The worker answers every POLL_MS with the same state most of the time.

@@ -94,13 +94,16 @@ export function chooseOpenTarget(
  */
 export function rememberMissingTarget(
   id: string,
-  plan: Pick<StatusTargets, "requestedDeep" | "resumePath">,
+  plan: Pick<StatusTargets, "requestedDeep" | "explicitTarget" | "resumePath">,
   missingConfirmed: boolean,
   storage: ResumeStorage | undefined,
   now: number = Date.now(),
 ): boolean {
-  if (!missingConfirmed || !plan.requestedDeep || !plan.resumePath || !isPairingId(id)) return false
-  return rememberResume(storage, id, plan.resumePath, now)
+  if (!missingConfirmed || !isPairingId(id)) return false
+  if (plan.requestedDeep && plan.resumePath) return rememberResume(storage, id, plan.resumePath, now)
+  // An explicit Control Center target must not fall back to an older remembered app.
+  if (plan.explicitTarget) clearResume(storage, id)
+  return false
 }
 
 /**
