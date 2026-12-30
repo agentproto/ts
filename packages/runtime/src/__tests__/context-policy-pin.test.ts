@@ -104,13 +104,14 @@ describe("context behaviour pinned before the rework (Orchestrator profile)", ()
     expect(h.prompts.some(isCompact)).toBe(false)
   })
 
-  it("T2: compactRequiresOperator refuses an agent-sourced compaction, accepts the operator's", async () => {
+  it("T2: compactRequiresOperator refuses a compaction on a session's request, accepts the operator's", async () => {
     const h = harness(40, 100)
     const id = spawn(h, { mode: "auto", compactRequiresOperator: true })
-    await expect(reg.sendPrompt(id, "/compact", { source: "agent:" + id })).rejects.toThrow(
-      /requires the operator/,
-    )
-    await expect(reg.sendPrompt(id, "/compact", { source: "unknown" })).rejects.toThrow(/requires the operator/)
+    const asSession = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId: id }) }, fn)
+    await expect(asSession(() => reg.sendPrompt(id, "/compact"))).rejects.toThrow(/requires the operator/)
+    // A source written into the request decides nothing by itself.
+    await expect(reg.sendPrompt(id, "/compact", { source: "agent:" + id })).resolves.toBeUndefined()
+    await expect(reg.sendPrompt(id, "/compact", { source: "unknown" })).resolves.toBeUndefined()
     const linked = { id: "m", to: id, from: { relation: "human" as const, via: "telegram" as const }, text: "/compact", verbatim: true as const }
     // `via` is for display: a device or link prompt is decided as it was without it.
     await reg.sendPrompt(id, "/compact", { promptEnvelope: linked as never })

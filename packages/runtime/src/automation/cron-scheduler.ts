@@ -1,3 +1,4 @@
+import { runAsTask } from "../messaging/turn-origin.js"
 /**
  * Daemon-native cron scheduler — persisted, survives restarts,
  * fires shell-command, agent-spawn, or session-reprompt jobs on a
@@ -750,7 +751,7 @@ export function createCronScheduler(opts: {
       return { ok: true, summary }
     }
 
-    if (action.kind === "prompt-session") return await promptSession.run(job, action)
+    if (action.kind === "prompt-session") return await runAsTask(job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined, () => promptSession.run(job, action))
 
     if (action.kind === "tool") {
       if (!dispatchTool) {

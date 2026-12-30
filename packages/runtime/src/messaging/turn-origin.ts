@@ -69,7 +69,7 @@ export function runAsTask<T>(sessionId: string | undefined, run: () => T): T {
 }
 
 export function turnOrigin(proof: CallerProof, claimedId?: string): TurnOrigin {
-  if (proof.kind === "session") return { kind: "session", sessionId: proof.sessionId, verified: true }
+  if (proof.kind === "session" || proof.kind === "app") return { kind: "session", sessionId: proof.sessionId, verified: true }
   // A token or proof that was presented and failed supports no identity at all.
   if (proof.kind === "invalid") return { kind: "unknown" }
   const claim = claimedId ?? (proof.kind === "claim" ? proof.claimedSessionId : undefined)
@@ -143,7 +143,7 @@ export function promptAttribution(input: {
   }
   return {
     ...(source ? { source, origin: origin.kind === "session" ? "agent" : UNKNOWN_ORIGIN_SOURCE } : {}),
-    ...(envelope ? { promptEnvelope: origin.kind !== "human" && origin.job ? { ...envelope, fromJob: true } : envelope } : {}),
+    ...(envelope ? { promptEnvelope: envelope } : {}),
   }
 }
 
@@ -183,8 +183,21 @@ export function noSessionFrom(registry: { get(id: string): SessionDescriptor | u
   return { ...humanOrUnknownFrom(origin), label: "claude-code", anonymous: true }
 }
 
-/** `promptSource` of a spawn's opening prompt: the parent, else the request's own origin. */
+/**
+ * The admission rule of the registry: a prompt that names no sender is left
+ * without one only on a proven human request. A typed message or a sender
+ * envelope already says who it is from.
+ */
+export function sourcedPrompt<T extends { source?: string; envelope?: unknown; promptEnvelope?: unknown }>(opts: T | undefined): T | undefined {
+  if (opts?.source || opts?.envelope || opts?.promptEnvelope) return opts
+  const origin = requestTurnOrigin()
+  if (origin?.kind === "human") return opts
+  return { ...(opts as T), source: turnSourceOf(origin) ?? UNKNOWN_ORIGIN_SOURCE }
+}
+
+/** `promptSource` of a spawn's opening prompt: the parent, else the request's own origin, unknown without one. */
 export function initialPromptSource(parentSessionId: string | undefined): { promptSource?: string } {
-  const source = parentSessionId ? `agent:${parentSessionId}` : turnSourceOf(requestTurnOrigin())
+  if (parentSessionId) return { promptSource: `agent:${parentSessionId}` }
+  const source = sourcedPrompt<{ source?: string }>(undefined)?.source
   return source ? { promptSource: source } : {}
 }

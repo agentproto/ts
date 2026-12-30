@@ -39,6 +39,7 @@ import {
   type AgentSessionLike,
 } from "../sessions/sessions.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
+import { runWithProof } from "../operator-proof/context.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
@@ -48,6 +49,10 @@ import type { HeartbeatRunner } from "../automation/heartbeat.js"
 function wrapped(text: string): string {
   return JSON.stringify({ type: "text", text })
 }
+
+/** A prompt sent on a proven operator request: labelled "user". Without a
+ *  proof the registry records it as of unknown origin. */
+const asOperator = <T>(fn: () => T): T => runWithProof({ current: () => ({ kind: "operator" as const }) }, fn)
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -281,12 +286,12 @@ describe("interrupt vs. queue precedence", () => {
       adapterSlug: "fake",
     })
 
-    const firstPromise = reg.sendPrompt(desc.id, "first")
+    const firstPromise = asOperator(() => reg.sendPrompt(desc.id, "first"))
     await Promise.resolve()
 
     // `multiTurnAgentSession`'s cancel() releases the hung first turn
     // itself, so this settles without a separate release() call.
-    await reg.enqueuePrompt(desc.id, "second", { interrupt: true, queue: true })
+    await asOperator(() => reg.enqueuePrompt(desc.id, "second", { interrupt: true, queue: true }))
 
     expect(events).toEqual([
       `turn1-start:${wrapped("first")}`,
@@ -914,10 +919,10 @@ describe("promote vs deliver — two DISTINCT force operations", () => {
       adapterSlug: "fake",
     })
 
-    const firstPromise = reg.sendPrompt(desc.id, "first")
+    const firstPromise = asOperator(() => reg.sendPrompt(desc.id, "first"))
     await Promise.resolve()
-    await reg.enqueuePrompt(desc.id, "second", { queue: true })
-    await reg.enqueuePrompt(desc.id, "third", { queue: true })
+    await asOperator(() => reg.enqueuePrompt(desc.id, "second", { queue: true }))
+    await asOperator(() => reg.enqueuePrompt(desc.id, "third", { queue: true }))
 
     const third = reg.get(desc.id)!.promptQueue![1]!
     const res = await reg.deliverQueuedPrompt(desc.id, third.id)

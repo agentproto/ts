@@ -75,7 +75,15 @@ describe("agent_prompt (MCP): content-block prompt", () => {
     expect(result.isError).toBeUndefined()
     expect(JSON.parse(String(result.content?.[0]?.text)).ok).toBe(true)
     await vi_waitForOne(received)
-    expect(received).toEqual([blocks])
+    // The text block rides inside the operator's sender envelope; the image
+    // block is forwarded untouched.
+    const msg = received[0] as Array<{ type: string; text?: string }>
+    expect(msg).toHaveLength(2)
+    expect(msg[0]!.type).toBe("text")
+    expect(msg[0]!.text).toContain("<agentproto-message")
+    expect(msg[0]!.text).toContain('via="operator"')
+    expect(msg[0]!.text).toContain("what's wrong in this screenshot?")
+    expect(msg[1]).toEqual(blocks[1])
 
     client.close()
     registry.shutdown()
@@ -100,7 +108,13 @@ describe("agent_prompt (MCP): content-block prompt", () => {
 
     expect(result.isError).toBeUndefined()
     await vi_waitForOne(received)
-    expect(received).toEqual([block])
+    // A lone non-text block still carries the sender envelope as a leading
+    // text block; the image block itself is forwarded untouched.
+    const msg = received[0] as Array<{ type: string; text?: string }>
+    expect(msg[0]!.type).toBe("text")
+    expect(msg[0]!.text).toContain("<agentproto-message")
+    expect(msg[0]!.text).toContain('via="operator"')
+    expect(msg[1]).toEqual(block)
 
     client.close()
     registry.shutdown()

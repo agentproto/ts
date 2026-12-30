@@ -260,18 +260,22 @@ describe("context-losing paths checkpoint first", () => {
       await reg.sendPrompt(id, "Let's decide which database we use")
       const before = harness.prompts.length
 
-      for (const source of [`agent:${id}`, "agent:sess_other"]) {
-        await expect(reg.sendPrompt(id, "/compact", { source })).rejects.toThrow(/operator's agreement/)
-        await expect(reg.enqueuePrompt(id, "/compact", { source })).rejects.toThrow(/operator's agreement/)
+      for (const sessionId of [id, "sess_other"]) {
+        const asSession = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId }) }, fn)
+        await expect(asSession(() => reg.sendPrompt(id, "/compact"))).rejects.toThrow(/operator's agreement/)
+        await expect(asSession(() => reg.enqueuePrompt(id, "/compact"))).rejects.toThrow(/operator's agreement/)
         await expect(
-          reg.enqueuePrompt(id, "/compact focus on the db", { source, queue: true }),
+          asSession(() => reg.enqueuePrompt(id, "/compact focus on the db", { queue: true })),
         ).rejects.toThrow(/operator's agreement/)
       }
-
       expect(harness.prompts).toHaveLength(before)
       expect(readdirSync(dirOf(id))).not.toContain("checkpoints")
       expect(reg.get(id)?.status).toBe("running")
       expect(reg.get(id)?.promptQueue ?? []).toEqual([])
+
+      // A source written into the request decides nothing by itself.
+      await expect(reg.sendPrompt(id, "/compact", { source: "agent:sess_other" })).resolves.toBeUndefined()
+      expect(harness.checkpointsAtCompact).toHaveLength(1)
     })
 
     it("still accepts ordinary prompts from other sessions", async () => {

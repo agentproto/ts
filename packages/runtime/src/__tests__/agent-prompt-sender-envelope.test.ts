@@ -7,8 +7,9 @@
  * block — the target read the notice's sender (e.g. a `granted` peer) as the
  * author of the prompt and refused to act. Now the prompt is wrapped in the
  * same `<agentproto-message>` envelope `message_send` uses (sender id, label,
- * relation), the inbox notice is clearly separated AFTER the prompt, and an
- * operator prompt stays raw. Covers idle delivery, queued replay and steer.
+ * relation, and the operator's `via`), a real slash command leads with the
+ * command itself and the inbox notice is clearly separated AFTER the prompt.
+ * Covers idle delivery, queued replay and steer.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -213,7 +214,7 @@ describe("agent_prompt from another session: attested sender + inbox digest orde
     await asDriver.close()
   })
 
-  it("keeps an operator prompt raw text — no sender envelope", async () => {
+  it("shows the operator's proof on the prompt — the via dot", async () => {
     const target = spawn("worker")
     const operator = await toolsAs(registry)
     const res = await operator.call("agent_prompt", {
@@ -222,7 +223,9 @@ describe("agent_prompt from another session: attested sender + inbox digest orde
     })
     expect(res.isError).toBe(false)
     await until(() => target.a.sent.length === 1)
-    expect(target.a.sent[0]).toBe("operator typed this")
+    expect(target.a.sent[0]).toContain("<agentproto-message")
+    expect(target.a.sent[0]).toContain('from="human" via="operator"')
+    expect(target.a.sent[0]).toContain("operator typed this")
     target.a.finishTurn()
     await operator.close()
   })
@@ -245,7 +248,11 @@ describe("agent_prompt from another session: attested sender + inbox digest orde
     })
     expect(res.isError).toBe(false)
     await until(() => child.a.sent.length === 1)
-    expect(child.a.sent[0]).toBe("/model fast")
+    // The command leads (adapters dispatch on the leading `/`); the session's
+    // attested sender follows it.
+    expect(child.a.sent[0]!.startsWith("/model fast")).toBe(true)
+    expect(child.a.sent[0]).toContain("<agentproto-message")
+    expect(child.a.sent[0]).toContain(`session="${parent.desc.id}"`)
     // The digest still rides as a system slice.
     await until(() => records(tmp, child.desc.id, "system-prompt").length === 1)
     expect(records(tmp, child.desc.id, "system-prompt")[0]!.text).toContain("<agentproto-inbox")
