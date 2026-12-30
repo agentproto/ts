@@ -127,6 +127,7 @@ describe("a connector left by a daemon that was killed", () => {
     addresses.push(first)
     await first.open(target)
     const path = connectorRecordPath(w.workspace)
+    await until(() => existsSync(path))
     const saved = JSON.parse(readFileSync(path, "utf8")) as Saved
     const pid = children.at(-1)!.pid!
     expect(saved.pid).toBe(pid)
@@ -158,7 +159,7 @@ describe("a connector left by a daemon that was killed", () => {
     const a = createGateAddress(w.opts)
     await a.open(target)
     const path = connectorRecordPath(w.workspace)
-    expect(existsSync(path)).toBe(true)
+    await until(() => existsSync(path))
     await a.close("success")
     expect(existsSync(path)).toBe(false)
     writeFileSync(path, "{")
