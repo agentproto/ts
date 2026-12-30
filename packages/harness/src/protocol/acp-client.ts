@@ -83,8 +83,8 @@ export type AcpPermissionHandler = ((
  * pass their own `onPermissionRequest`.
  *
  * NOT safe to use as-is for a `mode: "plan"` session — see
- * `planModePermissionHandler` below. A claude-code session in `auto` mode never
- * reaches it: see `claudeCodeRefusesInMode`.
+ * `planModePermissionHandler` below. A claude-code session in `auto` mode
+ * reaches it only for the requests `claudeCodeAutoRefuses` lets through.
  */
 export const autoAllowPermissionHandler: AcpPermissionHandler = ({
   options,
@@ -191,17 +191,47 @@ export function createPlanModePermissionHandler(allow: readonly string[] | undef
   return Object.assign(handler, { observeUpdate: announcements.observeUpdate })
 }
 
-/** Claude Code's modes whose permission requests are answered by the handler. */
+/** Claude Code's modes whose permission requests are all answered by the handler. */
 const CLAUDE_CODE_ANSWERED_MODES: ReadonlySet<string> = new Set(["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"])
 
+/** The reasons of a request that stands in for the auto mode classifier, as Claude Code words them. */
+const CLASSIFIER_REASON = /^Reason: (?:\d+ (?:consecutive )?actions were blocked|Auto mode )/
+
+/** The explanation claude-agent-acp adds to a request for a client that declares the AIR extension. */
+function permissionReason(params: unknown): string | undefined {
+  const meta = (params as { _meta?: { jetbrains?: { air?: { permission?: { description?: unknown } } } } })._meta
+  const description = meta?.jetbrains?.air?.permission?.description
+  return typeof description === "string" ? description : undefined
+}
+
+/** Whether a line of `tools` (`*`, a name, a `prefix*`) reaches this tool. */
+function reachesTool(tools: readonly string[], tool: string): boolean {
+  return tools.some(t => t === tool || (t.endsWith("*") && tool.startsWith(t.slice(0, -1))))
+}
+
 /**
- * Claude Code in `auto` mode asks only after its own classifier has refused (three
- * calls in a row), or for an explicit `ask` rule: a yes from the daemon would undo
- * that, so the request is refused at once. An unknown or absent mode counts as
- * `auto`, which is what Claude Code starts in when no mode is configured.
+ * Claude Code in `auto` mode asks when its classifier hands a call over (three
+ * blocked in a row, or it cannot check), or for an `ask` rule: a yes from the
+ * daemon would undo the first and answer for the user in the second, so both are
+ * refused at once. An unknown or absent mode counts as `auto`, which is what
+ * Claude Code starts in when no mode is configured.
+ *
+ * One exception: `widened` holds the daemon's own `ask` lines on a whole tool,
+ * written where a rule could not be spelled more narrowly. They raise requests no
+ * rule speaks about, which keep their answer, unless the classifier raised them.
+ * A request does not say which `ask` rule matched, so the user's own `ask` on such
+ * a tool cannot be told apart.
  */
-function claudeCodeRefusesInMode(currentModeId: string | undefined): boolean {
-  return currentModeId === undefined || !CLAUDE_CODE_ANSWERED_MODES.has(currentModeId)
+function claudeCodeAutoRefuses(
+  params: unknown,
+  currentModeId: string | undefined,
+  widened: readonly string[],
+  tool: () => string | undefined,
+): boolean {
+  if (currentModeId !== undefined && CLAUDE_CODE_ANSWERED_MODES.has(currentModeId)) return false
+  if (CLASSIFIER_REASON.test(permissionReason(params) ?? "")) return true
+  const name = tool()
+  return name === undefined || !reachesTool(widened, name)
 }
 
 /** Picks the safe default permission handler for a requested AIP-45
@@ -251,8 +281,8 @@ export interface AcpProtocolOptions {
   cwd: string
   clientInfo?: { name: string; title?: string; version?: string }
   /** Called when the agent asks for permission to run a tool (Write,
-   *  Bash, ...). A claude-code session in `auto` (or an unknown) mode is refused
-   *  before this handler. Defaults to `autoAllowPermissionHandler`, or
+   *  Bash, ...). Most requests of a claude-code session in `auto` (or an unknown)
+   *  mode are refused before this handler. Defaults to `autoAllowPermissionHandler`, or
    *  `planModePermissionHandler` when `requestedMode === "plan"`. Pass a
    *  custom handler to plumb requests through a UI / governance
    *  policy. Throwing or returning a rejected promise bubbles to the
@@ -362,6 +392,9 @@ export function createAcpProtocolArm(
       )
       // The refusals the handler gave while the look was consulted, by request: handed back, not asked again.
       const refusals = new WeakMap<object, AcpPermissionOutcome>()
+      const isClaudeCode = options.clientInfo?.name === "claude-code"
+      // The `ask` lines sent to the session that name a whole tool (no command pattern); set once they are applied.
+      let widenedLines: string[] = []
       client = await createAcpClient({
         output,
         input,
@@ -375,7 +408,12 @@ export function createAcpProtocolArm(
         // instead of auto-answering them in-arm (see AcpProtocolOptions).
         ...(options.permissionHold ? { permissionHold: true } : {}),
         // Applies to the requests nothing holds; `rulesLook` above it keeps the ones a rule speaks about.
-        ...(options.clientInfo?.name === "claude-code" ? { refuseInMode: claudeCodeRefusesInMode } : {}),
+        ...(isClaudeCode
+          ? {
+              refusePermission: (params: unknown, mode: string | undefined) =>
+                claudeCodeAutoRefuses(params, mode, widenedLines, () => resolvePermissionToolName(params as AcpPermissionRequestParams, announced)),
+            }
+          : {}),
         ...(options.permissionHold && options.holdRelease
           ? {
               permissionRelease: async (params: unknown) => {
@@ -440,7 +478,7 @@ export function createAcpProtocolArm(
             if (given !== undefined) { refusals.delete(params); return given }
             return permissionHandler(params)
           },
-          ...(permissionHandler.observeUpdate || options.permissionHold || options.rulesLook
+          ...(permissionHandler.observeUpdate || options.permissionHold || options.rulesLook || isClaudeCode
             ? { sessionUpdate: async (params: unknown) => { announced.observeUpdate(params); permissionHandler.observeUpdate?.(params) } }
             : {}),
         },
@@ -471,6 +509,7 @@ export function createAcpProtocolArm(
         opts.nativeSettings,
       )
       const sessionMeta = opts.sessionMeta ? opts.sessionMeta(linesMeta) : linesMeta
+      if (linesApplied) widenedLines = (opts.nativeSettings?.permissions.ask ?? []).filter(line => !line.includes("("))
       if (!linesApplied) console.warn("[acp] the native permission lines were not applied: the session already carries its own `settings` in another shape")
       if (opts.resumeSessionId) {
         const connected = client

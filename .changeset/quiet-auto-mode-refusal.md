@@ -3,6 +3,6 @@
 "@agentproto/harness": patch
 ---
 
-A claude-code session in `auto` mode no longer gets an automatic "yes". Claude Code raises a permission request once its classifier has refused three calls in a row, and the daemon approved it, undoing the refusal. Such a request is now refused at once with the offered `reject_once` option (else `cancelled`), with no card and no wait. The mode is read when the request comes, and an unknown or absent mode counts as `auto`. Requests a permission rule speaks about, sessions that hold their requests, other modes and other adapters are unchanged.
+A claude-code session in `auto` mode no longer gets an automatic "yes". Claude Code hands a call over as a permission request once its classifier has refused three in a row, or when it cannot check it, and the daemon approved it, undoing the refusal. Such a request is now refused at once with the offered `reject_once` option (else `cancelled`), with no card and no wait, and so is a request raised by an `ask` setting of your own. The mode is read when the request comes, and an unknown or absent mode counts as `auto`.
 
-In `auto` mode this also refuses a request raised by an `ask` line that no daemon rule ends up speaking about, such as a native `ask` setting. `createAcpClient` takes a new `refuseInMode` option.
+Unchanged: requests a permission rule speaks about, sessions that hold their requests, other modes, other adapters, and the requests outside a rule on a tool for which the daemon had to write an `ask` line on the whole tool (unless the classifier raised them). `createAcpClient` takes a new `refusePermission` option.

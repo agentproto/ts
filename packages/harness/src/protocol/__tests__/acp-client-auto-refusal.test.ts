@@ -26,6 +26,8 @@ type Frame = { id?: unknown; method?: string; result?: unknown }
 async function startSession(
   modeAtStart: string | undefined,
   options: Partial<AcpProtocolOptions> = { clientInfo: { name: "claude-code" } },
+  /** The `ask` lines the daemon sends with the session. */
+  lines?: string[],
 ) {
   const stdin = new PassThrough()
   const stdout = new PassThrough()
@@ -55,20 +57,39 @@ async function startSession(
   })
 
   const arm = createAcpProtocolArm({ child: { stdin, stdout } as unknown as ChildProcess, cwd: "/work", ...options })
-  await arm.connect({ cwd: "/work", env: {}, abortSignal: new AbortController().signal })
+  await arm.connect({
+    cwd: "/work",
+    env: {},
+    abortSignal: new AbortController().signal,
+    ...(lines ? { nativeSettings: { permissions: { ask: lines } } } : {}),
+  })
 
   let nextId = 100
   return {
     arm,
+    received,
     agentSetsMode: (currentModeId: string) =>
       send({ method: "session/update", params: { sessionId: SESSION_ID, update: { sessionUpdate: "current_mode_update", currentModeId } } }),
     /** Raises a permission request and resolves with the daemon's answer. */
-    async ask(offered: ReadonlyArray<object> = OPTIONS, kind = "execute") {
+    async ask(offered: ReadonlyArray<object> = OPTIONS, kind = "execute", raised: { tool?: string; reason?: string } = {}) {
       const id = nextId++
+      // The adapter announces a tool call, with the tool's own name, before it asks about it.
+      send({
+        method: "session/update",
+        params: {
+          sessionId: SESSION_ID,
+          update: { sessionUpdate: "tool_call", toolCallId: `tc-${id}`, title: "Bash", _meta: { claudeCode: { toolName: raised.tool ?? "Bash" } } },
+        },
+      })
       send({
         id,
         method: "session/request_permission",
-        params: { sessionId: SESSION_ID, toolCall: { toolCallId: `tc-${id}`, title: "Bash", kind }, options: offered },
+        params: { sessionId: SESSION_ID, toolCall: { toolCallId: `tc-${id}`, title: "Bash", kind },
+          options: offered,
+          ...(raised.reason
+            ? { _meta: { jetbrains: { air: { version: 1, permission: { version: 1, title: "x", description: `Reason: ${raised.reason}` } } } } }
+            : {}),
+        },
       })
       for (;;) {
         const reply = received.find(f => f.id === id && f.method === undefined)
@@ -164,8 +185,56 @@ async function expectHeldThenApproved(session: Awaited<ReturnType<typeof startSe
   await session.arm.send("turn-1", { type: "text", text: "go" })
   const events: AsyncIterator<StreamEvent> = session.arm.events()[Symbol.asyncIterator]()
   const answer = session.ask()
-  const prompt = (await events.next()).value as Extract<StreamEvent, { kind: "agent-prompt" }>
-  expect(prompt.kind).toBe("agent-prompt")
+  let event: StreamEvent
+  do event = (await events.next()).value as StreamEvent
+  while (event.kind !== "agent-prompt")
+  const prompt = event
   expect(session.arm.respondPermission!(prompt.toolCallId, { optionId: "allow" })).toBe(true)
   expect(await answer).toEqual(selected("allow"))
 }
+
+// The reasons as claude-agent-acp 0.119.2 sends them. An `ask` rule, the daemon's or the user's, comes with none,
+// or with the tool's own safety check.
+const CLASSIFIER_REASONS = [
+  "3 consecutive actions were blocked. Please review the transcript before continuing.\n\nLatest blocked action: nope",
+  "20 actions were blocked this session. Please review the transcript before continuing.\n\nLatest blocked action: nope",
+  "Auto mode can't check actions in this session, so this one needs your approval",
+]
+const SAFETY_REASON = "A nested command in this command can't be checked before it runs"
+
+describe("claude-code in auto mode, with the daemon's `ask` lines", () => {
+  const claude = { clientInfo: { name: "claude-code" }, rulesLook: async () => false }
+
+  // A rule on a field, or on a command that cannot be spelled, asks the whole tool: the daemon made the request.
+  it.each([
+    ["Bash", "Bash"],
+    ["*", "Bash"],
+    ["mcp__*", "mcp__srv__send"],
+  ])("a request outside the rule, under the widened line %s, is still approved", async (line, tool) => {
+    const session = await startSession("auto", claude, [line])
+    expect(await session.ask(OPTIONS, "execute", { tool })).toEqual(APPROVED)
+    expect(await session.ask(OPTIONS, "execute", { tool, reason: SAFETY_REASON })).toEqual(APPROVED)
+  })
+
+  it.each(CLASSIFIER_REASONS)("the classifier is refused even under a widened line: %s", async reason => {
+    const session = await startSession("auto", claude, ["Bash"])
+    expect(await session.ask(OPTIONS, "execute", { reason })).toEqual(REFUSED)
+  })
+
+  it("an `ask` of the user's own on a tool no line of ours covers is refused", async () => {
+    const session = await startSession("auto", claude, ["Write", "mcp__other__*"])
+    expect(await session.ask()).toEqual(REFUSED)
+    expect(await session.ask(OPTIONS, "execute", { tool: "mcp__srv__send" })).toEqual(REFUSED)
+  })
+
+  it("a line with a command pattern was not widened: a request outside the rule is refused", async () => {
+    const session = await startSession("auto", claude, ["Bash(git push *)"])
+    expect(await session.ask()).toEqual(REFUSED)
+  })
+
+  it("asks the adapter for the reason of its requests", async () => {
+    const session = await startSession("auto")
+    const init = session.received.find(f => f.method === "initialize") as { params?: { clientCapabilities?: { _meta?: unknown } } }
+    expect(init.params?.clientCapabilities?._meta).toMatchObject({ jetbrains: { air: { version: 1 } } })
+  })
+})

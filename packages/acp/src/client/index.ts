@@ -227,12 +227,12 @@ export interface AcpClientOptions {
   /** Under `permissionHold`: `true` releases the request to the handler (answered as without the hold); `false` or a throw keeps it held. */
   permissionRelease?: (params: unknown) => Promise<boolean>
   /**
-   * The session modes in which a request that would go to `handlers.requestPermission` is refused at once, without
-   * reaching it: answered with the offered `reject_once` option, else `cancelled`. Called with the session's mode as it
-   * is when the request comes (`undefined`: not known), so a mode switched mid-session counts. A held request
+   * Says whether a request that would go to `handlers.requestPermission` is refused at once, without reaching it:
+   * answered with the offered `reject_once` option, else `cancelled`. Called with the request and the session's mode as
+   * it is when the request comes (`undefined`: not known), so a mode switched mid-session counts. A held request
    * (`permissionHold`, or `rulesLook` saying `true`) is not concerned, nor is one `permissionRelease` frees.
    */
-  refuseInMode?: (currentModeId: string | undefined) => boolean
+  refusePermission?: (params: unknown, currentModeId: string | undefined) => boolean
   /**
    * The tool's own name for a permission request (a title such as "Write new.txt" is not a name). It rides on the
    * held request's `agent-prompt` event as `resolvedToolName`; `undefined` (or no function): the event carries
@@ -783,7 +783,7 @@ export async function createAcpClient(
       permissionHold: options.permissionHold ?? false,
       ...(options.rulesLook ? { rulesLook: options.rulesLook } : {}),
       ...(options.permissionRelease ? { permissionRelease: options.permissionRelease } : {}),
-      ...(options.refuseInMode ? { refuseInMode: options.refuseInMode } : {}),
+      ...(options.refusePermission ? { refusePermission: options.refusePermission } : {}),
       ...(options.permissionToolName ? { permissionToolName: options.permissionToolName } : {}),
       ...(options.permissionDeclaredName ? { permissionDeclaredName: options.permissionDeclaredName } : {}),
       pendingPermissions,
@@ -1661,8 +1661,8 @@ interface PermissionHoldContext {
   rulesLook?: (params: unknown) => Promise<boolean>
   /** Under `permissionHold`: `true` releases the request to the handler (answered as without the hold); `false` or a throw keeps it held. */
   permissionRelease?: (params: unknown) => Promise<boolean>
-  /** See `AcpClientOptions.refuseInMode`. */
-  refuseInMode?: (currentModeId: string | undefined) => boolean
+  /** See `AcpClientOptions.refusePermission`. */
+  refusePermission?: (params: unknown, currentModeId: string | undefined) => boolean
   permissionToolName?: (params: unknown) => string | undefined
   permissionDeclaredName?: (params: unknown) => string | undefined
   pendingPermissions: Map<string, HeldPermission>
@@ -1967,9 +1967,9 @@ function buildClientHandlers(
       if (hold.rulesLook && (await hold.rulesLook(params).catch(() => true))) {
         return holdPermissionRequest(params, sessions, hold) as never
       }
-      // A mode that takes no yes from the client: read now, not at connect time.
+      // A request that takes no yes from the client. The mode is read now, not at connect time.
       const mode = sessions.get(params.sessionId)?.currentModeId
-      if (hold.refuseInMode?.(mode)) {
+      if (hold.refusePermission?.(params, mode)) {
         console.warn(`[acp] session ${params.sessionId}: permission request refused without asking (mode "${mode ?? "unknown"}")`)
         return refuseOnce(params.options)
       }
