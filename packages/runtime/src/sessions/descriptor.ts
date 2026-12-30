@@ -1440,9 +1440,9 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
    *  on the STORED descriptor (not just grafted onto the restart
    *  result's JSON, as it used to be) so it survives a `list()`/`get()`
    *  poll refresh and a daemon restart — see `resumeVia` for how the
-   *  continuity was (or wasn't) established, and the transcript panel's
-   *  chain-walk (vscode package) for the read side. */
-  resumedFrom?: string
+   *  continuity was (or wasn't) established. `restartOf` is the row a restart or
+   *  a fresh continuation replaced: set once (`restart-link.ts`), never by `agent_start`. */
+  resumedFrom?: string; restartOf?: string
   /** Human-readable resume path used to arrive at `resumedFrom` — e.g.
    *  "resumed via claude --resume" (provider-native PTY resume) or
    *  "resumed via ACP" (adapter-level resume), or `""` when no
