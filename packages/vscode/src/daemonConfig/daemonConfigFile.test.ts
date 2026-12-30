@@ -76,6 +76,19 @@ describe("strict read and write for the knobs the extension edits", () => {
     }
   })
 
+  it("writeConfigKey refuses a key written twice beside an access section, and leaves the file as it was", async () => {
+    const content = '{ "access": { "doors": { "telegram": "registry" } }, "access": {} }'
+    await fs.writeFile(path, content, "utf8")
+    await expect(writeConfigKey("daemon.idleReapMs", 5, path)).rejects.toThrow(/names a key twice/)
+    expect(await fs.readFile(path, "utf8")).toBe(content)
+  })
+
+  it("keeps the duplicate-key check identical to the runtime's", async () => {
+    const here = await fs.readFile(join(__dirname, "json-keys.ts"), "utf8")
+    const runtime = await fs.readFile(join(__dirname, "..", "..", "..", "runtime", "src", "access", "json-keys.ts"), "utf8")
+    expect(here).toBe(runtime)
+  })
+
   it("writeConfigKey creates an absent file and edits a good one", async () => {
     await writeConfigKey("daemon.idleReapMs", 5, path)
     expect(JSON.parse(await fs.readFile(path, "utf8")).daemon.idleReapMs).toBe(5)

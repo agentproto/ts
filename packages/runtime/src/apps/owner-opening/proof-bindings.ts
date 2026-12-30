@@ -6,7 +6,8 @@ import { MAX_PROOF_BINDINGS, type ProofBindingMode, type ProofBindingResult, typ
 
 /** One database per runtime home so processes using the same owner configuration agree on the first binding. */
 export class DurableProofBindings implements ProofBindingStore {
-  constructor(private readonly path: string, private readonly max = MAX_PROOF_BINDINGS) {}
+  /** `clock` is read again once the write lock is held: another process's cleanup may have run since the caller took `nowMs`. */
+  constructor(private readonly path: string, private readonly max = MAX_PROOF_BINDINGS, private readonly clock?: () => number) {}
 
   bind(hash: string, appId: string, expiresAtMs: number, nowMs: number, mode: ProofBindingMode = "app"): ProofBindingResult {
     if (expiresAtMs <= nowMs) return "expired"
@@ -34,7 +35,8 @@ export class DurableProofBindings implements ProofBindingStore {
           expires_at_ms INTEGER NOT NULL
         );
       `)
-      const result = this.bindInTransaction(db, hash, appId, expiresAtMs, nowMs, mode)
+      const heldAtMs = Math.max(nowMs, this.clock?.() ?? nowMs)
+      const result = expiresAtMs <= heldAtMs ? "expired" : this.bindInTransaction(db, hash, appId, expiresAtMs, heldAtMs, mode)
       db.exec("COMMIT")
       return result
     } catch {

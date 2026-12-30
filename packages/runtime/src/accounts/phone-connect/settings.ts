@@ -67,8 +67,9 @@ export type PhoneConnectReader = () => Promise<PhoneConnectSetting>
 
 export const readPhoneConnectFromConfig: PhoneConnectReader = async () => {
   try {
-    const { loadConfig } = await import("../../config/config.js")
-    return readPhoneConnectSetting((await loadConfig()).accounts)
+    // Read as the writers read it: a file the revoke command refuses to edit closes this door too. A missing file is still "off".
+    const { loadConfigStrict } = await import("../../config/config-strict.js")
+    return readPhoneConnectSetting((await loadConfigStrict()).accounts)
   } catch {
     return { state: "invalid", reason: "the configuration cannot be read" }
   }
