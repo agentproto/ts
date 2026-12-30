@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { effectiveCallerSessionId } from "../sessions/owner.js"
+import { mayRenewCostCap } from "../sessions/cost-cap.js"
 import { SELF_COMMAND_MAX_ARGS, planSelfCommand } from "../sessions/self-command.js"
 import { HANDOFF_CONTEXT_MODES, HandoffError, performSessionHandoff } from "../orchestration/session-handoff.js"
 import { checkDrive } from "../permissions/drive-gate.js"
@@ -241,6 +242,7 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
           ...(input.askSource !== undefined ? { askSource: input.askSource } : {}),
           sources: checkpointSources,
+          renewCostCap: mayRenewCostCap(freshCaller, desc),
         })
         return {
           content: [

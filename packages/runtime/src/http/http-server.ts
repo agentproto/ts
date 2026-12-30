@@ -7837,7 +7837,7 @@ code { color: #9ad; }
     }
     try {
       const restarted = await restartAgentSession(registry, resolveAgentAdapter, prev, {
-        forceAgentResume: true,
+        forceAgentResume: true, renewCostCap: true,
         overrides,
         ...(listCatalogModels ? { listCatalogModels } : {}),
         ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}), ...(daemonMcpUrl ? { daemonMcpUrl } : {}),

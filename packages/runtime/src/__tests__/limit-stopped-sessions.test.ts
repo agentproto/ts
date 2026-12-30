@@ -230,7 +230,7 @@ describe("the cost cap across a restart", () => {
   it("explicit restart under a new id: same cap, counted from the restart", async () => {
     const r = boot([row("sess_old", capped)])
     // The resumed conversation reports its cumulative cost, old spend included.
-    const { desc } = await restartAgentSession(r, resolverOf([31, 60.4, 60.6]), r.get("sess_old")!)
+    const { desc } = await restartAgentSession(r, resolverOf([31, 60.4, 60.6]), r.get("sess_old")!, { renewCostCap: true })
     expect(desc).toMatchObject({ maxCostUsd: 30, costCapBaseUsd: 30.5 })
     await r.sendPrompt(desc.id, "one")
     await r.sendPrompt(desc.id, "two")
@@ -244,6 +244,7 @@ describe("the cost cap across a restart", () => {
     const { sameId } = await restartPreferInPlace(r, resolverOf([]), r.get("sess_old")!, {
       forceAgentResume: true,
       allowDeliberateEnd: true,
+      renewCostCap: true,
     })
     expect(sameId).toBe(true)
     expect(r.get("sess_old")).toMatchObject({ status: "running", maxCostUsd: 30, costCapBaseUsd: 30.5 })

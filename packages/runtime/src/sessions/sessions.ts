@@ -4171,7 +4171,7 @@ export function createSessionsRegistry(opts?: {
   const maybeResumeAgent = async (
     rt: SessionRuntime,
     resumedFrom: "daemon-restart" | "restarted" = "daemon-restart",
-    intent: { source?: string; force?: boolean } = {},
+    intent: { source?: string; force?: boolean; renewCostCap?: boolean } = {},
   ): Promise<void> => {
     // A RETIRED dead row is never revived by an automated path, and never by
     // anyone once it has a successor (`session_superseded`) — unless the
@@ -4334,7 +4334,7 @@ export function createSessionsRegistry(opts?: {
           // An explicit revival lifts a deliberate retirement — otherwise the
           // row would read as retired while alive.
           delete rt.desc.retiredAt
-          resumeCostCapInPlace(rt.desc, intent.force === true || !isAutomatedPromptSource(intent.source))
+          resumeCostCapInPlace(rt.desc, intent.renewCostCap === true)
           if (rt.desc.endedReason && DELIBERATE_END_REASONS.has(rt.desc.endedReason)) {
             delete rt.desc.endedReason
           }
@@ -10357,7 +10357,7 @@ export function createSessionsRegistry(opts?: {
       try {
         await maybeResumeAgent(rt, "restarted", {
           source: "restart",
-          ...(opts?.force ? { force: true } : {}),
+          ...(opts?.force ? { force: true } : {}), ...(opts?.renewCostCap ? { renewCostCap: true } : {}),
         })
       } catch (err) {
         // Retired rows never revive: drop the landed schedule so the sweep

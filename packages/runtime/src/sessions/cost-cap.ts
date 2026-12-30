@@ -11,9 +11,13 @@
  * meter starts again from zero (seen as a total below `costResumedAtUsd`).
  *
  * After a cost-cap stop there are two ways on:
- *   - a plain explicit restart grants the same amount again, counted from there
- *     (`costCapBaseUsd`); an automated prompt or a schedule does not;
+ *   - a plain restart asked for by a person or the parent grants the same amount
+ *     again, counted from there (`costCapBaseUsd`);
  *   - a restart with a new `maxCostUsd` sets the ceiling for the chain total.
+ *
+ * Nothing else renews the amount: a daemon restart, a schedule, a follow, a
+ * restart after a crash or a prompt keeps the spend already made. Callers opt in
+ * with `renewCostCap`, so a new restart path is safe by default.
  */
 import type { SessionDescriptor } from "./types.js"
 
@@ -57,16 +61,22 @@ export function costCapRaiseProblem(prev: CappedRow, maxCostUsd: number | undefi
 }
 
 /** The ceiling and where it counts from, on the next hop of the chain. */
-function nextCeiling(prev: CappedRow, explicit: boolean, raisedTo?: number): CostCapFields {
+function nextCeiling(prev: CappedRow, renew: boolean, raisedTo?: number): CostCapFields {
   if (raisedTo !== undefined) return { maxCostUsd: raisedTo }
-  const base = explicit && prev.endedReason === "cost-cap-exceeded" ? chainCostUsd(prev) : prev.costCapBaseUsd
+  const base = renew && prev.endedReason === "cost-cap-exceeded" ? chainCostUsd(prev) : prev.costCapBaseUsd
   return costCapFields({ maxCostUsd: prev.maxCostUsd, costCapBaseUsd: base })
 }
 
-/** The cap when `prev`'s conversation is resumed. `explicit`: someone asked for
- *  it, as opposed to a schedule. `raisedTo`: the new ceiling they gave. */
-export function costCapOnResume(prev: CappedRow, explicit: boolean, raisedTo?: number): CostCapFields {
-  const next = nextCeiling(prev, explicit, raisedTo)
+/** Whether a restart called by session `callerId` may grant the amount again:
+ *  the operator (no calling session) or the parent. */
+export function mayRenewCostCap(callerId: string | undefined, prev: { parentSessionId?: string }): boolean {
+  return callerId === undefined || callerId === prev.parentSessionId
+}
+
+/** The cap when `prev`'s conversation is resumed. `renew`: grant the amount again
+ *  after a cost-cap stop. `raisedTo`: the new ceiling given with the restart. */
+export function costCapOnResume(prev: CappedRow, renew: boolean, raisedTo?: number): CostCapFields {
+  const next = nextCeiling(prev, renew, raisedTo)
   if (next.maxCostUsd === undefined) return {}
   const spent = chainCostUsd(prev)
   return {
@@ -79,16 +89,16 @@ export function costCapOnResume(prev: CappedRow, explicit: boolean, raisedTo?: n
 /** The cap when `prev` goes on in a new conversation, whose meter starts at zero.
  *  `requested`: the ceiling of the original spawn, for a row that predates the
  *  descriptor field. */
-export function costCapOnContinue(prev: CappedRow, requested?: number): CostCapFields {
-  const next = nextCeiling({ ...prev, maxCostUsd: prev.maxCostUsd ?? requested }, true)
+export function costCapOnContinue(prev: CappedRow, requested: number | undefined, renew: boolean): CostCapFields {
+  const next = nextCeiling({ ...prev, maxCostUsd: prev.maxCostUsd ?? requested }, renew)
   if (next.maxCostUsd === undefined) return {}
   const spent = chainCostUsd(prev)
   return { ...next, ...(spent > 0 ? { costCarriedUsd: spent } : {}) }
 }
 
 /** Same-id revival: set the cap in place and drop the spent end reason. */
-export function resumeCostCapInPlace(desc: CappedRow, explicit: boolean): void {
-  Object.assign(desc, costCapOnResume(desc, explicit))
+export function resumeCostCapInPlace(desc: CappedRow, renew: boolean): void {
+  Object.assign(desc, costCapOnResume(desc, renew))
   if (desc.endedReason === "cost-cap-exceeded") delete desc.endedReason
 }
 

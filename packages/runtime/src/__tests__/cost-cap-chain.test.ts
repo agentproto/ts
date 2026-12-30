@@ -7,7 +7,7 @@
 import "../sentinel-platform.js"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -20,6 +20,10 @@ import { wireSupervisorNotify } from "../orchestration/supervisor-notify.js"
 import { continueAgentSessionFresh, resetContinueFreshMemoForTests } from "../lifecycle/continue-fresh.js"
 import { resolveContextContinuityPolicy } from "../lifecycle/context-continuity.js"
 import { restartAgentSession, RestartOverrideError } from "../lifecycle/restart-core.js"
+import { runEagerResumePass } from "../lifecycle/eager-resume.js"
+import { runRestartSweepPass } from "../automation/restart-scheduler.js"
+import { cronRestartOptions } from "../automation/cron-restart-options.js"
+import { makeRestartForRouting } from "../index.js"
 import { registerSessionTools } from "../session-tools.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
@@ -203,4 +207,151 @@ describe("raising the cap", () => {
     expect(starts).toEqual([{ resumeSessionId: "acp_sess_a" }])
     await client.close()
   })
+})
+
+/** `spent` of a $30 cap is already used; the next turn brings the total to $31.
+ *  Every automatic way back must stop there. Run for both kinds of meter: one that
+ *  reports the whole conversation, one that starts again from zero. */
+describe.each([
+  ["a cumulative meter", 31],
+  ["a meter that starts again from zero", 11],
+])("an automatic restart keeps the spend already made, %s", (_name, nextCost) => {
+  const persistPath = () => join(tmp, "sessions.json")
+  let back: SessionsRegistry | undefined
+  afterEach(() => back?.shutdown())
+
+  const row = (extra: object = {}) => ({
+    id: "sess_a",
+    kind: "agent-cli",
+    workspaceSlug: "default",
+    command: "claude (agent)",
+    pid: null,
+    status: "killed",
+    startedAt: new Date().toISOString(),
+    lastActivityAt: new Date().toISOString(),
+    busy: false,
+    adapterSlug: "claude-code",
+    adapterSessionId: "acp_sess_a",
+    cwd: tmp,
+    maxCostUsd: 30,
+    costUsd: 20,
+    ...extra,
+  })
+  const boot = (rows?: object[]): SessionsRegistry => {
+    if (rows) writeFileSync(persistPath(), JSON.stringify({ savedAt: new Date().toISOString(), sessions: rows }))
+    back = createSessionsRegistry({ persistPath: persistPath(), resumeAgent: async () => metered("acp_sess_a", [nextCost]) })
+    return back
+  }
+  const stopsAtTheCap = async (r: SessionsRegistry, id: string) => {
+    expect(r.get(id)?.status).toBe("running")
+    await r.sendPrompt(id, "go on", { source: "workflow" })
+    expect(r.get(id)).toMatchObject({ status: "killed", endedReason: "cost-cap-exceeded" })
+  }
+
+  it("daemon restart", async () => {
+    const first = createSessionsRegistry({ persistPath: persistPath() })
+    first.spawnAgent({
+      id: "sess_a",
+      workspaceSlug: "default",
+      cwd: tmp,
+      adapterSlug: "claude-code",
+      agentSession: metered("acp_sess_a", [20]),
+      maxCostUsd: 30,
+    })
+    await first.sendPrompt("sess_a", "go")
+    first.shutdown()
+
+    const r = boot()
+    expect(r.get("sess_a")).toMatchObject({ endedReason: "daemon-restart", maxCostUsd: 30, costUsd: 20 })
+    const summary = await runEagerResumePass({ registry: r, policy: "all", concurrency: 1 } as never)
+    expect(summary.resumed).toBe(1)
+    await stopsAtTheCap(r, "sess_a")
+  })
+
+  it("schedule", async () => {
+    const r = boot([row({ status: "exited", endedReason: "idle-reaped" })])
+    const cronResolver: AgentAdapterResolver = async () => ({
+      startSession: (async () => metered("acp_sess_a", [nextCost])) as never,
+      commandPreview: "mock",
+    })
+    const { desc } = await restartAgentSession(r, cronResolver, r.get("sess_a")!, cronRestartOptions(undefined, undefined))
+    await stopsAtTheCap(r, desc.id)
+  })
+
+  it("follow", async () => {
+    const r = boot([row({ status: "exited", endedReason: "idle-reaped" })])
+    const restart = makeRestartForRouting({ sessions: r, resolveAgentAdapter: resolver }, { name: "follow", allowDeliberateEnd: false })
+    await stopsAtTheCap(r, await restart("sess_a"))
+  })
+
+  it("crash", async () => {
+    const r = boot([
+      row({
+        status: "error",
+        endedReason: "crashed",
+        restartPolicy: { on: ["crashed"], maxRetries: 3 },
+        nextRestartAt: new Date(Date.now() - 1000).toISOString(),
+      }),
+    ])
+    const summary = await runRestartSweepPass({ registry: r, restartSweepIntervalMs: 1000 })
+    expect(summary.resumed).toBe(1)
+    await stopsAtTheCap(r, "sess_a")
+  })
+})
+
+describe("after a cost-cap stop, who gets the amount again", () => {
+  const stopped = async () => {
+    spawn("sess_boss", [])
+    spawn("sess_peer", [])
+    spawn("sess_a", [31], { maxCostUsd: 30, parentSessionId: "sess_boss", allowPromptFrom: ["sess_peer"] })
+    await reg.sendPrompt("sess_a", "go")
+    reg.setPromptPolicy("sess_a", ["sess_peer"])
+  }
+  const restartAs = async (callerSessionId?: string) => {
+    const server = new McpServer({ name: "t", version: "0" })
+    registerSessionTools(server, { registry: reg, resolveAgentAdapter: resolver, ...(callerSessionId ? { callerSessionId } : {}) } as never)
+    const client = new Client({ name: "c", version: "0" })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await Promise.all([server.connect(a), client.connect(b)])
+    const res = (await client.callTool({ name: "session_restart", arguments: { sessionId: "sess_a" } })) as { content: Array<{ text: string }> }
+    await client.close()
+    return JSON.parse(res.content[0]!.text) as { id: string; maxCostUsd?: number; costCapBaseUsd?: number }
+  }
+
+  it.each([["the operator", undefined], ["the parent", "sess_boss"]])("%s does", async (_who, caller) => {
+    await stopped()
+    expect(await restartAs(caller)).toMatchObject({ maxCostUsd: 30, costCapBaseUsd: 31 })
+  })
+
+  it("another session allowed to drive it does not", async () => {
+    await stopped()
+    const desc = await restartAs("sess_peer")
+    expect(desc.maxCostUsd).toBe(30)
+    expect(desc.costCapBaseUsd).toBeUndefined()
+  })
+
+  it.each([["a prompt with no source", undefined], ["a finished background task", "background-task"], ["the parent's prompt", "agent:sess_boss"]])(
+    "%s does not",
+    async (_name, source) => {
+      const persistPath = join(tmp, "stopped.json")
+      writeFileSync(
+        persistPath,
+        JSON.stringify({
+          savedAt: new Date().toISOString(),
+          sessions: [
+            {
+              id: "sess_a", kind: "agent-cli", workspaceSlug: "default", command: "claude", pid: null, status: "killed",
+              startedAt: new Date().toISOString(), busy: false, adapterSlug: "claude-code", adapterSessionId: "acp_sess_a", cwd: tmp,
+              maxCostUsd: 30, costUsd: 31, endedReason: "cost-cap-exceeded",
+            },
+          ],
+        }),
+      )
+      const r = createSessionsRegistry({ persistPath, resumeAgent: async () => metered("acp_sess_a", [31.5]) })
+      await r.sendPrompt("sess_a", "hello", source ? { source } : {})
+      expect(r.get("sess_a")).toMatchObject({ status: "killed", endedReason: "cost-cap-exceeded" })
+      expect(r.get("sess_a")?.costCapBaseUsd).toBeUndefined()
+      r.shutdown()
+    },
+  )
 })

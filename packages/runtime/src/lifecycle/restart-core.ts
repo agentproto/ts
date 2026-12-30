@@ -695,8 +695,8 @@ export interface RestartAgentSessionOptions {
    *  no identity at all, and logs loudly so a caller that forgot to wire it
    *  shows up in the daemon's own log. */
   daemonMcpUrl?: string
-  /** A schedule asked, not a person: a spent cost cap is not renewed. */
-  automated?: boolean
+  /** A person or the parent asked: grant a spent cost cap again (`cost-cap.ts`). */
+  renewCostCap?: boolean
 }
 
 // ── In-place restart (same-id revival) ─────────────────────────────────
@@ -1624,7 +1624,7 @@ async function restartAgentSessionOnce(
           }
         : {}),
       // The restarted row takes over the predecessor's slug (no `x-2` drift).
-      replaces: prev.id, ...costCapOnResume(prev, opts.automated !== true, overrides.maxCostUsd),
+      replaces: prev.id, ...costCapOnResume(prev, opts.renewCostCap === true, overrides.maxCostUsd),
       resumedFrom: prev.id,
       resumeVia,
     })
@@ -2484,7 +2484,7 @@ async function restartAgentSessionOnce(
       ...(box.sandboxPorts ? { sandboxPorts: box.sandboxPorts } : {}),
       commandPreview: `sandbox:${box.provider} → ${adapterSlug}`,
       // The restarted row takes over the predecessor's slug (no `x-2` drift).
-      replaces: prev.id, ...costCapOnResume(prev, opts.automated !== true, overrides.maxCostUsd),
+      replaces: prev.id, ...costCapOnResume(prev, opts.renewCostCap === true, overrides.maxCostUsd),
       resumedFrom: prev.id,
       resumeVia: box.resumeVia ?? "",
     })

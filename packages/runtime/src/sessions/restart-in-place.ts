@@ -72,12 +72,12 @@ export function restartInProgress(registry: SessionsRegistry, id: string): boole
 export async function tryRestartInPlace(
   registry: SessionsRegistry,
   desc: SessionDescriptor,
-  opts: { overrides?: RestartOverrides; allowDeliberateEnd?: boolean } = {},
+  opts: { overrides?: RestartOverrides; allowDeliberateEnd?: boolean; renewCostCap?: boolean } = {},
 ): Promise<SessionDescriptor | undefined> {
   if (!restartInPlaceEligible(desc, opts) || restartInProgress(registry, desc.id) || liveRestart(registry, desc.id)) return undefined
   let resumed = false
   try {
-    resumed = await registry.triggerResume(desc.id, { force: opts.allowDeliberateEnd === true })
+    resumed = await registry.triggerResume(desc.id, { force: opts.allowDeliberateEnd === true, renewCostCap: opts.renewCostCap === true })
   } catch {
     resumed = false
   }

@@ -71,6 +71,8 @@ export class ContinueFreshSpawnError extends Error {
 }
 
 export interface ContinueAgentSessionFreshOptions {
+  /** A person or the parent asked: grant a spent cost cap again (`cost-cap.ts`). */
+  renewCostCap?: boolean
   /** Max consecutive rapid continuations (see {@link MAX_RAPID_CONTINUATIONS});
    *  the refusal is a {@link ContinueFreshSpawnError} with code
    *  `continuation_cap`. Tests / explicit operator overrides only. */
@@ -560,7 +562,7 @@ async function continueAgentSessionFreshOnce(
     // tool filters, budgets, restart policy, orchestrator.
     ...replayed,
     // The cap covers the whole chain: what was already spent counts.
-    ...costCapOnContinue(prev, replayed.maxCostUsd),
+    ...costCapOnContinue(prev, replayed.maxCostUsd, opts.renewCostCap === true),
     adapter,
     harness,
     cwd: prev.cwd,

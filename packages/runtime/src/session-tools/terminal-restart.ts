@@ -7,6 +7,7 @@ import { checkDrive } from "../permissions/drive-gate.js"
 import { decideRestartStrategy, augmentWithFsResume, describeResumePath, probeNativeTranscript, tokenizeCommand, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import { restartAgentSession, tryRestartInPlace, resolveResumeAuth, RestartOverrideError, SessionRestartError, sessionRestartErrorPayload, sessionRestartErrorStatus, type RestartOverrides } from "../lifecycle/restart-core.js"
 import { sessionRefSchema } from "../sessions/ref.js"
+import { mayRenewCostCap } from "../sessions/cost-cap.js"
 import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
 import type { SessionToolsContext } from "./context.js"
 import { ptyNotConfigured, resolveSessionDesc, sessionRefQuery } from "./helpers.js"
@@ -249,6 +250,8 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
         }
       }
 
+      const renewCostCap = mayRenewCostCap(restartCaller, prev)
+
       // ── Restart-with-override (step 6) ───────────────────────────
       // Fold the per-axis override inputs into the single overrides map — only
       // present fields. A restart carrying ANY override is a config change that
@@ -282,6 +285,7 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
         try {
           const restarted = await restartAgentSession(registry, resolveAgentAdapter, prev, {
             forceAgentResume: true,
+            renewCostCap,
             overrides,
             ...(listCatalogModels ? { listCatalogModels } : {}),
             ...(opts.resolveSandboxProvider ? { resolveSandboxProvider: opts.resolveSandboxProvider } : {}),
@@ -331,6 +335,7 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
       // path (the sentinel), not a human asking for this session back.
       const inPlace = await tryRestartInPlace(registry, prev, {
         allowDeliberateEnd: true,
+        renewCostCap,
       })
       if (inPlace) {
         return {
@@ -616,6 +621,7 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
         // see session-restart-core.ts. Overrides take the forced-agent path
         // handled earlier, so a restart reaching HERE never carries any.
         const restarted = await restartAgentSession(registry, resolveAgentAdapter, prev, {
+          renewCostCap,
           ...(opts.resolveSandboxProvider ? { resolveSandboxProvider: opts.resolveSandboxProvider } : {}),
           ...(opts.daemonMcpUrl ? { daemonMcpUrl: opts.daemonMcpUrl } : {}),
         })
