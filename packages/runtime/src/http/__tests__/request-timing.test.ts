@@ -10,6 +10,7 @@ import {
   createRequestTimingSampler,
   emitForwardedRequestDiagnostic,
   formatRequestTimingLine,
+  openRequestAges,
   openRequestCounts,
   readRequestTimingConfig,
   routeTemplate,
@@ -451,6 +452,27 @@ it("counts a request as open until its response closes", async () => {
     },
   )
   expect(during).toEqual({ "/sessions/:id": 1 })
+})
+
+it.each([
+  { contentType: "application/json", expected: { "/sessions/:id": 90 } },
+  { contentType: "text/event-stream", expected: {} },
+])("ages the oldest open request of a route, streams aside ($contentType)", async ({ contentType, expected }) => {
+  let during: Record<string, number> = {}
+  let now = 0
+  await withTimingServer(
+    { env: {}, nowMs: () => now, slowRequests: true },
+    (_req, res) => {
+      res.setHeader("Content-Type", contentType)
+      now = 60_000
+      during = openRequestAges(10, 90_000)
+      res.end()
+    },
+    async base => {
+      await (await fetch(`${base}/sessions/private-id?token=private`)).text()
+    },
+  )
+  expect(during).toEqual(expected)
 })
 
 it.each([
