@@ -25,9 +25,11 @@
  *      (continue-fresh, a new-id `session_restart`, or an explicit
  *      `agent_start.succeeds` declaration).
  *   2. EXPLICIT - the `session_adopt` MCP verb
- *      (`{ childIds, from }`), reserved to the human operator and to the
- *      DECLARED successor of `from`. The operator may also name the successor
- *      itself (`{ from, to, childIds }`) when none was declared.
+ *      (`{ childIds, from }`), reserved to the human operator, the DECLARED
+ *      successor of `from`, or an owner/ancestor of `from`. An authorized
+ *      caller may also name the successor itself (`{ from, to, childIds }`)
+ *      when none was declared; for a non-operator caller, `to` must be the
+ *      caller itself or one of its recorded descendants.
  *   3. SELF-HEALING - a child whose parent died calls `message_parent`; it is
  *      re-parented onto the live successor (or nearest live ancestor) found
  *      by `resolveLiveParent`.
@@ -238,25 +240,44 @@ function emitHandoverEvent(
   })
 }
 
+/** Is `candidateId` the owner (direct parent) or an ancestor of `session`? */
+export function isOwnerOrAncestorOf(
+  registry: Pick<SessionsRegistry, "get">,
+  candidateId: string,
+  session: Pick<SessionDescriptor, "parentSessionId">,
+): boolean {
+  const seen = new Set<string>()
+  let cursor = session.parentSessionId
+  while (cursor && !seen.has(cursor)) {
+    if (cursor === candidateId) return true
+    seen.add(cursor)
+    cursor = registry.get(cursor)?.parentSessionId
+  }
+  return false
+}
+
 /**
  * Who may declare that `to` succeeds `from`?
  *
  * The human operator always may. The replaced session itself may (a brain
  * handing over its own position), and so may the replaced session's OWNER
- * (the session that spawned it - the human operator's proxy in the tree).
- * A third party - notably one of the children being handed over - may NOT:
- * that would let any subtree seize a sibling's position.
+ * or an ANCESTOR (the session that spawned it, or a higher ancestor in the
+ * same tree). A third party - notably one of the children being handed over
+ * - may NOT: that would let any subtree seize a sibling's position.
  */
 export function checkSuccessorDeclaration(input: {
   /** The effective calling session id, or undefined for the operator. */
   callerSessionId: string | undefined
   /** The session being replaced. */
   from: SessionDescriptor
+  /** Registry, used to authorize an owner/ancestor of `from`. */
+  registry?: Pick<SessionsRegistry, "get">
 }): { ok: true } | { ok: false; message: string } {
-  const { callerSessionId, from } = input
+  const { callerSessionId, from, registry } = input
   if (callerSessionId === undefined) return { ok: true }
   if (callerSessionId === from.id) return { ok: true }
   if (from.parentSessionId && callerSessionId === from.parentSessionId) return { ok: true }
+  if (registry && isOwnerOrAncestorOf(registry, callerSessionId, from)) return { ok: true }
   // The operator already retired `from` in the caller's favor: only an
   // authorized retire writes `continuedTo`, so it is a declaration, not a
   // claim. Never granted by label equality.
@@ -264,8 +285,8 @@ export function checkSuccessorDeclaration(input: {
   return {
     ok: false,
     message:
-      `only the human operator, the replaced session itself ("${from.id}"), or the ` +
-      `session that owns it (${from.parentSessionId ?? "none - it is a root session"}) ` +
+      `only the human operator, the replaced session itself ("${from.id}"), or an ` +
+      `owner/ancestor session of it (${from.parentSessionId ?? "none - it is a root session"}) ` +
       `may declare a successor for it - this call came from session "${callerSessionId}".`,
   }
 }
@@ -275,8 +296,9 @@ export function checkSuccessorDeclaration(input: {
  *
  * The human operator always may. The DECLARED successor of `from` may -
  * i.e. the session recorded as `from.succeededBy` (the row that took over
- * `from`'s position). Nobody else: a child of `from` cannot adopt its
- * siblings, and an unrelated session cannot either.
+ * `from`'s position). An OWNER or ANCESTOR of `from` may also adopt (they
+ * can manage their own subtree). Nobody else: a child of `from` cannot
+ * adopt its siblings, and an unrelated session cannot either.
  */
 export function checkAdoptAuthority(input: {
   /** The effective calling session id, or undefined for the operator. */
@@ -285,14 +307,17 @@ export function checkAdoptAuthority(input: {
   from: SessionDescriptor
   /** The declared successor of `from` (if any). */
   successorId?: string
+  /** Registry, used to authorize an owner/ancestor of `from`. */
+  registry?: Pick<SessionsRegistry, "get">
 }): { ok: true } | { ok: false; message: string } {
-  const { callerSessionId, from, successorId } = input
+  const { callerSessionId, from, successorId, registry } = input
   if (callerSessionId === undefined) return { ok: true }
   if (successorId && callerSessionId === successorId) return { ok: true }
+  if (registry && isOwnerOrAncestorOf(registry, callerSessionId, from)) return { ok: true }
   return {
     ok: false,
     message:
-      `only the human operator or the DECLARED successor of "${from.id}" ` +
+      `only the human operator, an owner/ancestor of "${from.id}", or its DECLARED successor ` +
       `(${successorId ? `"${successorId}"` : "none declared"}) may adopt its children - ` +
       `this call came from session "${callerSessionId}".`,
   }

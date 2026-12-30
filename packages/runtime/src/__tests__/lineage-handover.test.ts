@@ -768,3 +768,186 @@ describe("lineage handover - the pure authority checks", () => {  const from = {
     expect(checkAdoptAuthority({ callerSessionId: "sess_next", from }).ok).toBe(false)
   })
 })
+
+describe("lineage handover - owner/ancestor can recover orphaned children after cost-cap stop", () => {
+  it("allows the owner (grandparent) to adopt a dead supervisor's live children onto a replacement, and refuses a stranger", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const grandparent = spawnNode(registry, undefined, "grandparent")
+    const supervisor = spawnNode(registry, grandparent.id, "supervisor")
+    const child = spawnNode(registry, supervisor.id, "worker")
+    // Supervisor is stopped (simulated cost-cap stop): no longer running.
+    registry.kill(supervisor.id, "SIGTERM")
+
+    // Grandparent starts a replacement supervisor (no succeeds declared).
+    const replacement = spawnNode(registry, grandparent.id, "supervisor-replacement")
+
+    // Before adoption, the replacement cannot drive the orphaned child.
+    const before = await agentHarness({ registry, callerSessionId: replacement.id })
+    try {
+      const refused = await before.client.callTool({
+        name: "agent_prompt",
+        arguments: { sessionId: child.id, prompt: "go" },
+      })
+      expect(isError(refused)).toBe(true)
+    } finally {
+      await before.close()
+    }
+
+    // A stranger session cannot adopt the dead supervisor's children.
+    const stranger = await lineageHarness({ registry, callerSessionId: "sess_stranger" })
+    try {
+      const denied = await stranger.client.callTool({
+        name: "session_adopt",
+        arguments: { from: supervisor.id, to: replacement.id, childIds: [child.id] },
+      })
+      expect(isError(denied)).toBe(true)
+      expect(registry.get(child.id)?.parentSessionId).toBe(supervisor.id)
+    } finally {
+      await stranger.close()
+    }
+
+    // The grandparent (owner/ancestor of the dead supervisor) can declare the
+    // replacement as successor and adopt the orphaned child.
+    const owner = await lineageHarness({ registry, callerSessionId: grandparent.id })
+    try {
+      const ok = await owner.client.callTool({
+        name: "session_adopt",
+        arguments: { from: supervisor.id, to: replacement.id, childIds: [child.id] },
+      })
+      expect(isError(ok)).toBeFalsy()
+      const body = JSON.parse(textOf(ok))
+      expect(body).toMatchObject({ ok: true, from: supervisor.id, to: replacement.id, adopted: [child.id] })
+    } finally {
+      await owner.close()
+    }
+
+    expect(registry.get(child.id)?.parentSessionId).toBe(replacement.id)
+    expect(registry.get(supervisor.id)?.succeededBy).toBe(replacement.id)
+    expect(registry.get(replacement.id)?.succeeds).toBe(supervisor.id)
+
+    // After adoption, the replacement can drive the child.
+    const after = await agentHarness({ registry, callerSessionId: replacement.id })
+    try {
+      const ok = await after.client.callTool({
+        name: "agent_prompt",
+        arguments: { sessionId: child.id, prompt: "go" },
+      })
+      expect(isError(ok)).toBeFalsy()
+    } finally {
+      await after.close()
+    }
+    registry.shutdown()
+  })
+
+  it("refuses an unrelated root session as `to` and leaves lineage unchanged", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const grandparent = spawnNode(registry, undefined, "grandparent")
+    const supervisor = spawnNode(registry, grandparent.id, "supervisor")
+    const child = spawnNode(registry, supervisor.id, "worker")
+    registry.kill(supervisor.id, "SIGTERM")
+    const unrelatedRoot = spawnNode(registry, undefined, "unrelated-root")
+
+    const owner = await lineageHarness({ registry, callerSessionId: grandparent.id })
+    try {
+      const denied = await owner.client.callTool({
+        name: "session_adopt",
+        arguments: { from: supervisor.id, to: unrelatedRoot.id, childIds: [child.id] },
+      })
+      expect(isError(denied)).toBe(true)
+      expect(textOf(denied)).toContain("recorded descendants")
+    } finally {
+      await owner.close()
+    }
+
+    expect(registry.get(child.id)?.parentSessionId).toBe(supervisor.id)
+    expect(registry.get(unrelatedRoot.id)?.parentSessionId).toBeUndefined()
+    expect(registry.get(supervisor.id)?.succeededBy).toBeUndefined()
+    expect(registry.get(unrelatedRoot.id)?.succeeds).toBeUndefined()
+    registry.shutdown()
+  })
+
+  it("refuses a session from a sibling branch as `to` and leaves lineage unchanged", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const root = spawnNode(registry, undefined, "root")
+    const grandparent = spawnNode(registry, root.id, "grandparent")
+    const supervisor = spawnNode(registry, grandparent.id, "supervisor")
+    const child = spawnNode(registry, supervisor.id, "worker")
+    registry.kill(supervisor.id, "SIGTERM")
+
+    const siblingBranch = spawnNode(registry, root.id, "sibling-branch")
+    const siblingReplacement = spawnNode(registry, siblingBranch.id, "sibling-replacement")
+
+    const owner = await lineageHarness({ registry, callerSessionId: grandparent.id })
+    try {
+      const denied = await owner.client.callTool({
+        name: "session_adopt",
+        arguments: { from: supervisor.id, to: siblingReplacement.id, childIds: [child.id] },
+      })
+      expect(isError(denied)).toBe(true)
+      expect(textOf(denied)).toContain("recorded descendants")
+    } finally {
+      await owner.close()
+    }
+
+    expect(registry.get(child.id)?.parentSessionId).toBe(supervisor.id)
+    expect(registry.get(siblingReplacement.id)?.parentSessionId).toBe(siblingBranch.id)
+    expect(registry.get(supervisor.id)?.succeededBy).toBeUndefined()
+    expect(registry.get(siblingReplacement.id)?.succeeds).toBeUndefined()
+    registry.shutdown()
+  })
+
+  it("allows a higher ancestor (not only the direct parent) to declare succession", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const root = spawnNode(registry, undefined, "root")
+    const grandparent = spawnNode(registry, root.id, "grandparent")
+    const supervisor = spawnNode(registry, grandparent.id, "supervisor")
+    const child = spawnNode(registry, supervisor.id, "worker")
+    registry.kill(supervisor.id, "SIGTERM")
+    const replacement = spawnNode(registry, grandparent.id, "supervisor-replacement")
+
+    // root is an ancestor (not direct parent) of supervisor.
+    const rootHarness = await lineageHarness({ registry, callerSessionId: root.id })
+    try {
+      const ok = await rootHarness.client.callTool({
+        name: "session_adopt",
+        arguments: { from: supervisor.id, to: replacement.id, childIds: [child.id] },
+      })
+      expect(isError(ok)).toBeFalsy()
+      expect(JSON.parse(textOf(ok))).toMatchObject({ ok: true, adopted: [child.id] })
+    } finally {
+      await rootHarness.close()
+    }
+    expect(registry.get(child.id)?.parentSessionId).toBe(replacement.id)
+    registry.shutdown()
+  })
+})
+
+describe("lineage handover - authority checks", () => {
+  it("allows an owner/ancestor and refuses an unrelated session", () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const grandparent = spawnNode(registry, undefined, "grandparent")
+    const supervisor = spawnNode(registry, grandparent.id, "supervisor")
+    spawnNode(registry, supervisor.id, "worker")
+
+    expect(
+      checkAdoptAuthority({ callerSessionId: grandparent.id, from: supervisor, registry }),
+    ).toEqual({ ok: true })
+    expect(
+      checkSuccessorDeclaration({ callerSessionId: grandparent.id, from: supervisor, registry }),
+    ).toEqual({ ok: true })
+
+    const strangerAdopt = checkAdoptAuthority({
+      callerSessionId: "sess_stranger",
+      from: supervisor,
+      registry,
+    })
+    expect(strangerAdopt.ok).toBe(false)
+    const strangerDecl = checkSuccessorDeclaration({
+      callerSessionId: "sess_stranger",
+      from: supervisor,
+      registry,
+    })
+    expect(strangerDecl.ok).toBe(false)
+    registry.shutdown()
+  })
+})
