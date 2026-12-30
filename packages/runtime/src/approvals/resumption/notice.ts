@@ -60,7 +60,7 @@ function authorOf(record: ApprovalRecord, facts: NoticeFacts): string | undefine
     return `a person, via ${quoteData(decision.channel)}`
   }
   if (record.status === "cancelled") {
-    if (record.cancelledBySuccessor) return "another session of the requesting operator"
+    if (record.cancelledBySuccessor) return "another session of the requesting operator or a declared successor of the requesting session"
     return record.cancelledBySession ? "the requesting session" : "the operator"
   }
   return undefined
