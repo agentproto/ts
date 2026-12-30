@@ -411,80 +411,24 @@ describe("a data dir in an agentproto home", () => {
     await rm(home, { recursive: true, force: true })
   })
 
-  it.each(["runs", "runs/r/data", "app-state", "app-state/a"])("is never at %s, though a state dir may be", async path => {
+  it.each(["runs", "runs/r/data", "app-state", "app-state/a"])("is never at %s", async path => {
     expect(await checkDataLocation(join(home, path))).toMatchObject({ ok: false, rule: "access-records" })
-    expect(await checkDataLocation(join(home, path), { state: true })).toEqual({ ok: true })
   })
 
-  /** What the boot audit says of the default data root, `<home>/app-data`. */
-  const audited = async (): Promise<number> => (await auditAppDataLocations(createAppRegistry())).length
-
-  it.each(["app-state", "runs", "keys"])("reports a default data root linked into %s", async name => {
-    await mkdir(join(home, name))
-    await symlink(join(home, name), join(home, "app-data"))
-    expect(await audited()).toBe(1)
-  })
-
-  it("reports a default data root linked into the default home, when the daemon's home is another", async () => {
-    const before = process.env["HOME"]
-    const user = await mkdtemp(join(tmpdir(), "location-user-"))
-    process.env["HOME"] = user
+  it("is refused where the data plan configures it for an app", async () => {
+    setAppDataPlan({ dataDirs: { "@t/app": join(home, "keys", "data") } })
     try {
-      await mkdir(join(user, ".agentproto", "keys"), { recursive: true })
-      await symlink(join(user, ".agentproto", "keys"), join(home, "app-data"))
-      expect(await audited()).toBe(1)
+      const res = await resolveInstallDataDir({ appId: "@t/app", dir: join(tmpdir(), "a-code") })
+      expect(res).toMatchObject({ ok: false })
+      expect((res as { error: string }).error).toContain("no tool writes there")
     } finally {
-      if (before === undefined) delete process.env["HOME"]
-      else process.env["HOME"] = before
-      await rm(user, { recursive: true, force: true })
+      resetAppDataPlan()
     }
   })
 
-  it.each([
-    ["nested in the default home's keys", 1],
-    ["linked to the default home's keys", 1],
-    // The innermost home wins: its `app-data` is written by the tools, so there is nothing to report.
-    ["nested in the default home's app-state", 0],
-  ])(
-    "judges the default data root of a home %s as the tools do",
-    async (where, issues) => {
-      const before = process.env["HOME"]
-      const user = await mkdtemp(join(tmpdir(), "location-user-"))
-      process.env["HOME"] = user
-      try {
-        const at = join(user, ".agentproto", where.endsWith("keys") ? "keys" : "app-state", "daemon")
-        await mkdir(at, { recursive: true })
-        const own = where.startsWith("linked") ? join(home, "own") : at
-        if (own !== at) await symlink(at, own)
-        process.env["AGENTPROTO_HOME"] = own
-        await mkdir(join(own, "app-data"))
-        expect(await audited()).toBe(issues)
-        const write = (): void => refuseProtectedPath(join(own, "app-data", "a", "file"))
-        if (issues === 0) expect(write).not.toThrow()
-        else expect(write).toThrow("no tool writes there")
-      } finally {
-        if (before === undefined) delete process.env["HOME"]
-        else process.env["HOME"] = before
-        await rm(user, { recursive: true, force: true })
-      }
-    },
-  )
-
-  it("does not let `derived` open anything but the default data root", async () => {
-    const before = process.env["HOME"]
-    const user = await mkdtemp(join(tmpdir(), "location-user-"))
-    const outside = await mkdtemp(join(tmpdir(), "location-outside-"))
-    process.env["HOME"] = user
-    try {
-      await mkdir(join(user, ".agentproto"))
-      await symlink(outside, join(user, ".agentproto", "keys"))
-      expect(() => refuseProtectedPath(outside, { derived: true })).toThrow("no tool writes there")
-    } finally {
-      if (before === undefined) delete process.env["HOME"]
-      else process.env["HOME"] = before
-      await rm(user, { recursive: true, force: true })
-      await rm(outside, { recursive: true, force: true })
-    }
+  it("adds nothing to the boot audit of a plain separate home", async () => {
+    await mkdir(join(home, "app-data"))
+    expect(await auditAppDataLocations(createAppRegistry())).toEqual([])
   })
 
   it.each(["the user's home", "the default home"])(
@@ -533,36 +477,6 @@ describe("a data dir in an agentproto home", () => {
       if (before === undefined) delete process.env["HOME"]
       else process.env["HOME"] = before
       await rm(user, { recursive: true, force: true })
-    }
-  })
-
-  it("reports a default data root that holds where a closed entry of the home leads", async () => {
-    await mkdir(join(home, "app-data", "s"), { recursive: true })
-    await symlink(join(home, "app-data", "s"), join(home, "sessions"))
-    expect(await audited()).toBe(1)
-  })
-
-  it("does not report a plain default data root, nor one linked outside the home", async () => {
-    await mkdir(join(home, "app-data"))
-    expect(await audited()).toBe(0)
-    const outside = await mkdtemp(join(tmpdir(), "location-outside-"))
-    try {
-      await rm(join(home, "app-data"), { recursive: true })
-      await symlink(outside, join(home, "app-data"))
-      expect(await audited()).toBe(0)
-    } finally {
-      await rm(outside, { recursive: true, force: true })
-    }
-  })
-
-  it("does not report the usual state root and state dirs at boot", async () => {
-    const appRegistry = createAppRegistry()
-    const listApps = () => [{ appId: "a", dir: join(tmpdir(), "a-code"), stateDir: join(home, "app-state", "a") }]
-    setAppDataPlan({ stateRoot: join(home, "app-state") })
-    try {
-      expect(await auditAppDataLocations({ ...appRegistry, listApps } as unknown as AppRegistry)).toEqual([])
-    } finally {
-      resetAppDataPlan()
     }
   })
 

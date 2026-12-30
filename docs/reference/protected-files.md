@@ -34,11 +34,7 @@ it is about each home's own folders, and the innermost home a path lies in
 decides. A daemon home placed inside another home's writable folder keeps its own
 `app-data`.
 
-When a daemon has its own home, the audit at boot of its default data dir does
-not report a default home or user home that is itself a link, nor a link of the
-default home leading into this daemon's `app-data`: for that check, the audit
-does not read the default home, unless `app-data` is a link or the daemon's home
-lies in the default one. Each write is still checked against both homes.
+The audit of app data locations at boot does not look at protected places yet.
 
 ## Reading and copying
 

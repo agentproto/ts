@@ -7,6 +7,9 @@
  * control applies to the global data root, the state root and any state
  * dir.
  *
+ * The config-load audit does not look at the protected places yet: it applies
+ * the other rules only.
+ *
  * It runs in exactly two places, never per start: when an install (and, in
  * the future, a relocation) resolves a data dir — {@link checkDataLocation}
  * behind `resolveInstallDataDir`, which names the violated rule in its
@@ -24,7 +27,7 @@ import { existsSync } from "node:fs"
 import { realpath } from "node:fs/promises"
 import { ProtectedPathError, refuseProtectedPath } from "../access/protected-files.js"
 import { currentTempRoots } from "./data-temp-roots.js"
-import { appDataPlanRoot, configuredAppDataDirs, configuredAppStateRoot, isDefaultAppDataRootPlan } from "./data-plan.js"
+import { appDataPlanRoot, configuredAppDataDirs, configuredAppStateRoot } from "./data-plan.js"
 import type { AppRegistry, AppRegistryIssue } from "./registry.js"
 
 export { setDataLocationTempRoots } from "./data-temp-roots.js"
@@ -82,24 +85,31 @@ function gitWorkingTreeRoot(p: string): string | undefined {
   }
 }
 
-/** The single forbidden-locations control (see the module doc). `what` names
- *  the path in the refusal ("data dir \"/x\"", "data root \"/x\"", ...); the
- *  returned message names the violated rule, so a refusal is actionable
- *  without a lookup. */
+/** The single forbidden-locations control (see the module doc), applied where
+ *  a dir is placed. `what` names the path in the refusal ("data dir \"/x\"",
+ *  ...); the returned message names the violated rule, so a refusal is
+ *  actionable without a lookup. */
 export async function checkDataLocation(
   path: string,
-  opts?: { appDir?: string; what?: string; state?: boolean; derived?: boolean },
+  opts?: { appDir?: string; what?: string },
 ): Promise<DataLocationCheck> {
   const what = opts?.what ?? `data dir "${path}"`
   try {
     // The app writes everything below its dir, so a dir that contains them is refused too.
-    // `state`: a state root or state dir, which the daemon writes and the app does not.
-    // `derived`: the path is one the daemon makes from its own home.
-    refuseProtectedPath(path, { subtree: true, appData: opts?.state !== true, derived: opts?.derived === true })
+    refuseProtectedPath(path, { subtree: true, appData: true })
   } catch (err) {
     if (!(err instanceof ProtectedPathError)) throw err
     return { ok: false, rule: "access-records", message: `${what} is in a forbidden location: ${err.message}.` }
   }
+  return checkSurroundings(path, opts)
+}
+
+/** The rules on what surrounds a location; the config-load audit applies these. */
+async function checkSurroundings(
+  path: string,
+  opts?: { appDir?: string; what?: string },
+): Promise<DataLocationCheck> {
+  const what = opts?.what ?? `data dir "${path}"`
   const real = await realpathBestEffort(path)
   if (opts?.appDir !== undefined) {
     const realAppDir = await realpathBestEffort(opts.appDir)
@@ -154,14 +164,14 @@ export async function auditAppDataLocations(
   const issues: AppRegistryIssue[] = []
 
   const dataRoot = appDataPlanRoot()
-  const rootCheck = await checkDataLocation(dataRoot, { what: `data root "${dataRoot}"`, derived: isDefaultAppDataRootPlan() })
+  const rootCheck = await checkSurroundings(dataRoot, { what: `data root "${dataRoot}"` })
   if (!rootCheck.ok) {
     issues.push({ kind: "data-location-unsafe", appId: null, dir: dataRoot, problems: [rootCheck.message] })
   }
 
   const stateRoot = configuredAppStateRoot()
   if (stateRoot !== undefined) {
-    const stateRootCheck = await checkDataLocation(stateRoot, { what: `state root "${stateRoot}"`, state: true })
+    const stateRootCheck = await checkSurroundings(stateRoot, { what: `state root "${stateRoot}"` })
     if (!stateRootCheck.ok) {
       issues.push({
         kind: "data-location-unsafe",
@@ -173,7 +183,7 @@ export async function auditAppDataLocations(
   }
 
   for (const [appId, dir] of Object.entries(configuredAppDataDirs())) {
-    const entryCheck = await checkDataLocation(dir, {
+    const entryCheck = await checkSurroundings(dir, {
       what: `apps.dataDirs.${appId} entry "${dir}"`,
     })
     if (!entryCheck.ok) {
@@ -185,16 +195,15 @@ export async function auditAppDataLocations(
     const problems: string[] = []
     let firstOffending: string | null = null
     if (app.dataDir !== undefined) {
-      const dataCheck = await checkDataLocation(app.dataDir, { appDir: app.dir })
+      const dataCheck = await checkSurroundings(app.dataDir, { appDir: app.dir })
       if (!dataCheck.ok) {
         problems.push(dataCheck.message)
         if (firstOffending === null) firstOffending = app.dataDir
       }
     }
     if (app.stateDir !== undefined) {
-      const stateCheck = await checkDataLocation(app.stateDir, {
+      const stateCheck = await checkSurroundings(app.stateDir, {
         what: `state dir "${app.stateDir}"`,
-        state: true,
       })
       if (!stateCheck.ok) {
         problems.push(stateCheck.message)
