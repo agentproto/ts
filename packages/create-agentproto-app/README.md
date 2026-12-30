@@ -47,9 +47,9 @@ my-app/
     ├── index.html
     └── src/
         ├── main.tsx
-        ├── router.tsx         # createHashHistory + two routes (dashboard, about)
+        ├── router.tsx         # createHashHistory + the question page
         ├── standalone-tools.ts
-        └── routes/{dashboard,about}.tsx
+        └── routes/dashboard.tsx
 ```
 
 `<slug>` is always derived from `<dir>`'s basename (lowercased, hyphenated) —

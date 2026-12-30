@@ -97,7 +97,7 @@ describe("scaffoldApp", () => {
       "ui/src/main.tsx",
       "ui/src/router.tsx",
       "ui/src/routes/dashboard.tsx",
-      "ui/src/routes/about.tsx",
+      "ui/src/styles.css",
       "ui/src/standalone-tools.ts",
     ]) {
       expect(files.has(expected), `missing ${expected}`).toBe(true)
@@ -416,15 +416,15 @@ describe("the scaffolded app on a machine with only a ChatGPT or Claude login", 
     expect((await scaffoldApp({ targetDir: target, id: "my-app" })).ok).toBe(true)
     const dashboard = await readFile(join(target, "ui", "src", "routes", "dashboard.tsx"), "utf8")
     expect(dashboard).toContain('useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")')
-    expect(dashboard).toContain('run.mutate({ appId: "my-app", prompt })')
+    expect(dashboard).toContain('run.mutate({ appId: "my-app", prompt },')
     expect(dashboard).toContain('"session_recap"')
     // The Reply area shows the final answer, not the session's raw log.
     expect(dashboard).toContain("lastOutputText")
     expect(dashboard).not.toContain("agent_output")
-    // Polling stops once the run is over, after one last read of the reply.
-    expect(dashboard).toContain("enabled: started?.appRunId !== undefined && !finished")
+    // Polling stops once the turn is over. The recap is read after success.
+    expect(dashboard).toContain("enabled: session !== undefined && !finished")
     expect(dashboard).toContain("refetchInterval: finished ? undefined : 2000")
-    expect(dashboard).toContain("void refetchReply()")
+    expect(dashboard).toContain("enabled: session !== undefined && turnFinished")
     // app_status takes an appRunId (never an appId); the app id goes to app_run only.
     expect(dashboard).toContain('"app_status",\n    { appRunId: started?.appRunId }')
     expect(dashboard).not.toMatch(/app_status", \{ appId/)
