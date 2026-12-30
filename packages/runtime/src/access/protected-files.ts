@@ -37,7 +37,7 @@ import { existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node
 import { copyFile, mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, parse, resolve } from "node:path"
-import { agentprotoHome } from "../agentproto-home.js"
+import { agentprotoHome, agentprotoHomeFor } from "../agentproto-home.js"
 
 const NOT_WRITTEN = "is, or contains, something this host keeps to itself: no tool writes there"
 const NOT_READ = "holds or contains a secret of this host: no tool reads or copies it"
@@ -187,7 +187,7 @@ function holdsJournal(real: string, rest: readonly string[]): boolean {
 }
 
 /** This daemon's home, and the default one: another daemon's secrets are no less secret. Read at each call. */
-const homes = (): string[] => [...new Set([agentprotoHome(), join(homedir(), ".agentproto")])]
+const homes = (): string[] => [...new Set([agentprotoHome(), agentprotoHomeFor({}, homedir())])]
 
 /**
  * The entries of a home its names do not list: the `<family>-creds` folders, and
