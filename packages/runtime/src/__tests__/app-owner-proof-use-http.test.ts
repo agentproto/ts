@@ -19,6 +19,9 @@ import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { mintAppLinkToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import { mintButtonValue } from "../apps/owner-opening/button-value.js"
+import { DurableProofBindings } from "../apps/owner-opening/proof-bindings.js"
+import { ProofBindings } from "../apps/owner-opening/stores.js"
+import { proofIdentity } from "../messaging/telegram-init-data-ed25519.js"
 import { readOwnerOpeningSetting, type OwnerOpeningSetting } from "../apps/owner-opening/settings.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
@@ -68,6 +71,10 @@ describe("AIP-53: one proof, one use", () => {
   let base = ""
   let stop: () => Promise<void>
   let on = true
+  let invalid = false
+  /** The owner opening's clock when set; the real one otherwise. */
+  let clock: number | undefined
+  const links = new Map<string, string>()
   let store = ""
   const launcherSecret = Buffer.alloc(32, 7).toString("base64url")
   const savedHome = process.env.AGENTPROTO_HOME
@@ -80,7 +87,7 @@ describe("AIP-53: one proof, one use", () => {
     const port = await freePort()
     const credentialFile = join(dir, "launcher.key")
     const setting = async (): Promise<OwnerOpeningSetting> =>
-      readOwnerOpeningSetting({ ownerOpening: { enabled: on, telegramIds: ["42"], telegramBotIds: [BOT], launcher: { appId: OTHER, origin: LAUNCHER_ORIGIN, credentialFile, allowedApps: [SC] } } })
+      invalid ? { state: "invalid", reason: "test" } : readOwnerOpeningSetting({ ownerOpening: { enabled: on, telegramIds: ["42"], telegramBotIds: [BOT], launcher: { appId: OTHER, origin: LAUNCHER_ORIGIN, credentialFile, allowedApps: [SC] } } })
     const opts: RuntimeHttpServerOptions = {
       port,
       auth: { mode: "bearer", token: "tunnel-bearer-secret" },
@@ -97,6 +104,7 @@ describe("AIP-53: one proof, one use", () => {
       telegramCreds: creds,
       ownerOpening: {
         readSetting: setting,
+        now: () => clock ?? Date.now(),
         telegramPublicKey: keys.publicKey,
         audit: () => {},
         proofBindingsPath: store,
@@ -119,6 +127,9 @@ describe("AIP-53: one proof, one use", () => {
     await writeFile(join(dir, "launcher.key"), launcherSecret)
     await chmod(join(dir, "launcher.key"), 0o600)
     on = true
+    invalid = false
+    clock = undefined
+    links.clear()
     store = join(dir, "bindings", "proofs.sqlite")
     await start()
   })
@@ -136,9 +147,14 @@ describe("AIP-53: one proof, one use", () => {
     const value = button ? mintButtonValue({ app, account: "42", bot: BOT, exp: Math.floor(Date.now() / 1000) + 600, epoch: 0 }, join(dir, "button-key")) : undefined
     return (await post(`/apps/${enc(app)}/open/telegram/exchange`, { initData, ...(value === undefined ? {} : { button: value }) })).status
   }
-  const link = async (initData: string, app = SC): Promise<number> => {
-    const { token } = mintAppLinkToken({ appId: app, claims: { telegramUserId: "42" }, ttlMs: 60_000, pendingTelegramAuth: true, keyPath: join(dir, "app_link_hmac") })
-    return (await post(`/apps/${enc(app)}/link-auth`, { linkToken: token, initData })).status
+  const mint = (app: string, claims: Record<string, string> = {}): string =>
+    mintAppLinkToken({ appId: app, claims: { telegramUserId: "42", ...claims }, ttlMs: 60_000, pendingTelegramAuth: true, keyPath: join(dir, "app_link_hmac") }).token
+  const open = async (token: string, initData: string, route: string): Promise<number> => (await post(`/apps/${enc(route)}/link-auth`, { linkToken: token, initData })).status
+  /** One link per app, kept: asking again sends the same link. */
+  const link = (initData: string, app = SC, route = app): Promise<number> => {
+    const token = links.get(app) ?? mint(app)
+    links.set(app, token)
+    return open(token, initData, route)
   }
   const launcher = async (initData: string): Promise<number> =>
     (await fetch(`${base}/owner-launcher/exchange`, { method: "POST", headers: { origin: LAUNCHER_ORIGIN, authorization: `Launcher ${launcherSecret}`, "content-type": "application/json" }, body: JSON.stringify({ proof: initData }) })).status
@@ -157,7 +173,7 @@ describe("AIP-53: one proof, one use", () => {
     expect(await uses[then]!(initData)).not.toBe(200)
   })
 
-  it("lets the same use of the same app come again, except the launcher's", async () => {
+  it("lets the same use come again, except the launcher's", async () => {
     for (const [name, use] of Object.entries(uses)) {
       const initData = proof()
       expect(await use(initData), name).toBe(200)
@@ -165,17 +181,71 @@ describe("AIP-53: one proof, one use", () => {
     }
   })
 
-  it("counts both names of a renamed app as one, and another app as another", async () => {
+  it("keeps a link-auth use to its one link: the same link passes, another of the same app is refused", async () => {
+    const initData = proof()
+    const token = mint(SC)
+    expect(await open(token, initData, SC)).toBe(200)
+    expect(await open(token, initData, SC)).toBe(200)
+    expect(await open(mint(SC, { sessionId: "s2" }), initData, SC)).toBe(403)
+    expect(await link(initData, OTHER)).toBe(403)
+    expect(await door(initData)).toBe(403)
+  })
+
+  it("takes both names of a renamed app for one link and for the door", async () => {
     const first = proof()
     expect(await link(first, OLD_SC)).toBe(200)
-    expect(await link(first, SC)).toBe(200)
-    expect(await link(first, OTHER)).toBe(403)
-    expect(await door(first, SC)).toBe(403)
-    expect(await door(first, OLD_SC)).toBe(403)
+    expect(await link(first, OLD_SC, SC)).toBe(200)
     const second = proof()
     expect(await door(second, OLD_SC)).toBe(200)
-    expect(await link(second, OLD_SC)).toBe(403)
+    expect(await door(second, SC)).toBe(200)
     expect(await link(second, SC)).toBe(403)
+  })
+
+  it("refuses a link sent to another app's route before its proof is recorded", async () => {
+    const initData = proof()
+    expect(await link(initData, SC, OTHER)).toBe(401)
+    await expect(stat(store)).rejects.toThrow()
+    expect(await door(initData, OTHER)).toBe(200)
+  })
+
+  it("records the use while the setting is invalid, and links keep opening", async () => {
+    invalid = true
+    const initData = proof()
+    expect(await link(initData, SC)).toBe(200)
+    expect(await link(initData, OTHER)).toBe(403)
+    invalid = false
+    expect(await door(initData)).toBe(403)
+  })
+
+  it("never records an expired proof again at link-auth", async () => {
+    const initData = proof()
+    const { expiresAtMs } = proofIdentity(initData, BOT)!
+    expect(await link(initData)).toBe(200)
+    clock = expiresAtMs - 1
+    expect(await link(initData)).toBe(200)
+    clock = expiresAtMs
+    expect(await link(initData)).toBe(403)
+    expect(await link(initData, OTHER)).toBe(403)
+  })
+
+  it("never takes an expired proof again at the door", async () => {
+    const initData = proof()
+    const { expiresAtMs } = proofIdentity(initData, BOT)!
+    expect(await door(initData)).toBe(200)
+    clock = expiresAtMs - 1
+    expect(await door(initData)).toBe(200)
+    clock = expiresAtMs
+    expect(await door(initData)).toBe(401)
+    expect(await door(initData, OTHER)).toBe(401)
+  })
+
+  it("answers expired from both stores, and records nothing", async () => {
+    for (const bindings of [new ProofBindings(), new DurableProofBindings(store)]) {
+      expect(bindings.bind("h", "a", 1000, 999)).toBe("bound")
+      expect(bindings.bind("h", "a", 1000, 1000)).toBe("expired")
+      expect(bindings.bind("h", "b", 1000, 1001)).toBe("expired")
+      expect(bindings.bind("fresh", "a", 1000, 1000)).toBe("expired")
+    }
   })
 
   it("takes two fresh proofs, one by link-auth and one by the door", async () => {

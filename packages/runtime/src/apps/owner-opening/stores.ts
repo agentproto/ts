@@ -13,12 +13,13 @@ export const newSecret = (prefix: string): string => `${prefix}${randomBytes(32)
 export const MAX_PROOF_BINDINGS = 4096
 /** The one use a proof is put to: the door without a button value, the door with one, the launcher, or `link-auth`. */
 export type ProofBindingMode = "app" | "button" | "launcher" | "link"
-export type ProofBindingResult = "bound" | "other_app" | "full" | "unavailable"
+/** `expired`: the proof is no longer valid at `nowMs`. It is never `bound`, and nothing is recorded. */
+export type ProofBindingResult = "bound" | "other_app" | "expired" | "full" | "unavailable"
 export interface ProofBindingStore {
   bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number, mode?: ProofBindingMode): ProofBindingResult
 }
 
-/** Proofs remembered until they expire: one proof, one use. The same use for the same app may come again, except the launcher's. */
+/** Proofs remembered until they expire: one proof, one use. The same use for the same app (for `link-auth`, the same link) may come again, except the launcher's. */
 export class ProofBindings implements ProofBindingStore {
   private readonly byProof = new Map<string, { appId: string; expiresAtMs: number; mode: ProofBindingMode }>()
   constructor(private readonly max = MAX_PROOF_BINDINGS) {}
@@ -28,10 +29,11 @@ export class ProofBindings implements ProofBindingStore {
   }
 
   /**
-   * Binds the proof to this use and `appId` unless it is bound to another. Never evicts a live binding to make room: forgetting one would let its
+   * Binds the proof to this use and `appId` (for `link`, the hash of the link) unless it is bound to another. Never evicts a live binding to make room: forgetting one would let its
    * proof open a second app, so a full table refuses a new proof instead (`full`).
    */
   bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number, mode: ProofBindingMode = "app"): ProofBindingResult {
+    if (expiresAtMs <= nowMs) return "expired"
     const have = this.byProof.get(proofHash)
     if (have && have.expiresAtMs > nowMs) return mode !== "launcher" && have.mode === mode && have.appId === appId ? "bound" : "other_app"
     if (this.byProof.size >= this.max) this.sweep(nowMs)

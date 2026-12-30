@@ -11,7 +11,7 @@
  * token or an operator bearer, and the one route that reads it is `POST /apps/:appId/tool-call`.
  */
 
-import { canonicalAppId, isSameApp, resolveInstalledAppId } from "@agentproto/apps"
+import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import type { KeyObject } from "node:crypto"
 
 import { isolatedTargetOf, type IsolationInput } from "../../http/edge.js"
@@ -66,7 +66,7 @@ export interface OwnerOpeningRegistry {
   getApp(appId: string): { access?: { remote?: boolean } } | undefined
 }
 
-/** What `link-auth` is told: go on, the proof already served another use, or the use cannot be recorded. */
+/** What `link-auth` is told: go on, the proof already served another use or has expired, or the use cannot be recorded. */
 export type LinkProofUse = "ok" | "used" | "unavailable"
 
 export interface OwnerOpeningDeps {
@@ -128,8 +128,8 @@ export interface OwnerOpening {
   launch(grant: string, appId: string, launcher: LauncherSetting, ip: string | undefined): Promise<Extract<ExchangeResult, { ok: true }> | LauncherError>
   /** `button` is what the host's button carried: absent, the code and its key are not marked; present and not valid, refused. */
   exchange(initData: string, appId: string, ip: string | undefined, button?: unknown): Promise<ExchangeResult>
-  /** `link-auth` about to use a proof it has checked: it is bound to that use while the opening is on; off, nothing is read or written. */
-  useLinkProof(initData: string, botId: string, appId: string): Promise<LinkProofUse>
+  /** `link-auth` about to use a proof it has checked: it is bound to that one link (by its signed payload) unless the opening is off. */
+  useLinkProof(initData: string, botId: string, signedPayload: string): Promise<LinkProofUse>
   /** Makes a button value for a listed account and bot and an open app. The caller must already have proved it is the operator. */
   mintButton(input: Record<string, unknown>, ip: string | undefined): Promise<MintButtonResult>
   /** Was this key opened from the host's own button, under the current epoch? Unknown reads as no. Required for everything that is more than a read. */
@@ -353,15 +353,15 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     auditLauncherIngressRefusal(route, reason) {
       if (launcherIngressAudit[reason].charge(now())) sink({ ok: false, route, reason })
     },
-    async useLinkProof(initData, botId, appId) {
-      const setting = await readSetting()
-      if (setting.state === "off") return "ok"
-      if (setting.state !== "on") return "unavailable"
+    async useLinkProof(initData, botId, signedPayload) {
+      // An invalid setting still records: the record does not need the setting, and signed links keep opening.
+      if ((await readSetting()).state === "off") return "ok"
       const proof = proofIdentity(initData, botId)
       if (proof === undefined) return "unavailable"
-      // One name for a renamed app, under whichever id the link was made.
-      const bound = bindings.bind(proof.proofHash, canonicalAppId(appId), proof.expiresAtMs, now(), "link")
-      return bound === "bound" ? "ok" : bound === "other_app" ? "used" : "unavailable"
+      // The use is this one link, not its app. The time is taken after the last await.
+      const bound = bindings.bind(proof.proofHash, sha256hex(signedPayload), proof.expiresAtMs, now(), "link")
+      if (bound === "bound") return "ok"
+      return bound === "other_app" || bound === "expired" ? "used" : "unavailable"
     },
     async launcherSetting() {
       const setting = await readSetting()

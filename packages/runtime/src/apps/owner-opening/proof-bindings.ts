@@ -9,6 +9,7 @@ export class DurableProofBindings implements ProofBindingStore {
   constructor(private readonly path: string, private readonly max = MAX_PROOF_BINDINGS) {}
 
   bind(hash: string, appId: string, expiresAtMs: number, nowMs: number, mode: ProofBindingMode = "app"): ProofBindingResult {
+    if (expiresAtMs <= nowMs) return "expired"
     let db: DatabaseSync | undefined
     try {
       const sqlite = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite") | undefined

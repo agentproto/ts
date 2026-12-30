@@ -121,7 +121,7 @@ function json(res: ServerResponse, status: number, body: unknown, extra: Record<
 /** `link-auth`'s side of "one proof, one use", on the same record as the door. Nothing without an app registry: there is no door. */
 export function linkProofUseFor(host: OwnerOpeningHost): OwnerOpening["useLinkProof"] | undefined {
   const svc = ownerOpeningFor(host)
-  return svc && ((initData, botId, appId) => svc.useLinkProof(initData, botId, appId))
+  return svc && ((initData, botId, signedPayload) => svc.useLinkProof(initData, botId, signedPayload))
 }
 
 /** A tool call carrying a session key that is live for the app the path names. Synchronous. */
@@ -220,7 +220,7 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
     opening: "Ouverture…",
     no_proof: "Ouvrez cette page depuis la discussion dans Telegram.",
     proof_invalid: "Cette ouverture n'a pas pu être vérifiée. Rouvrez l'app depuis la discussion.",
-    proof_bound: "Cette ouverture a déjà servi pour une autre app. Rouvrez cette app depuis la discussion.",
+    proof_bound: "Cette ouverture a déjà servi. Rouvrez depuis la discussion.",
     no_access: "Ce compte Telegram n'a pas accès à cette app.",
     app_unknown: "Cette app n'est pas installée sur l'hôte.",
     app_refused: "Cette app ne peut pas être ouverte depuis une discussion.",
@@ -231,7 +231,7 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
     opening: "Opening…",
     no_proof: "Open this page from the chat in Telegram.",
     proof_invalid: "This opening could not be verified. Open the app again from the chat.",
-    proof_bound: "This opening was already used for another app. Open this app again from the chat.",
+    proof_bound: "This opening was already used. Open this again from the chat.",
     no_access: "This Telegram account has no access to this app.",
     app_unknown: "This app is not installed on the host.",
     app_refused: "This app cannot be opened from a chat.",
