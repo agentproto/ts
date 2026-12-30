@@ -7,10 +7,11 @@
  * `message_parent` finds no parent).
  *
  * A restart resumes the same thread under a new session id and keeps the old
- * row, so both carry the thread. The claim then goes to the session that took
- * over, only when every other row is one it replaced, step by step, and none of
- * those still has its process: an old bridge would otherwise speak for the new
- * session. Any doubt leaves the claim external.
+ * row, so both carry the thread. The claim goes to the session that took over
+ * only when each step back to the oldest row is a resume that was also declared
+ * as a succession (`resumedFrom` one way, `succeededBy` the other), and no
+ * ended row, archived or not, still has its process: an old bridge would
+ * otherwise speak for the new session. Any doubt leaves the claim external.
  *
  * Like every bare claim this is an attribution, not a proof: the thread id says
  * nothing about which process sent it.
@@ -22,47 +23,41 @@ import { isPidAlive } from "./tunnels/process-identity.js"
 
 type ThreadRow = Pick<
   SessionDescriptor,
-  "id" | "adapterSessionId" | "harness" | "status" | "pid" | "resumedFrom" | "succeededBy" | "continuedTo"
+  "id" | "adapterSessionId" | "harness" | "status" | "pid" | "archived" | "resumedFrom" | "succeededBy"
 >
 
 const CODEX_CLAIM = /^codex:([A-Za-z0-9._:-]{1,122})$/
 
 export function resolveCodexThreadClaim(
   claim: string | undefined,
-  sessions: { list(): readonly ThreadRow[] } | undefined,
+  sessions: { list(opts?: { includeArchived?: boolean }): readonly ThreadRow[] } | undefined,
 ): string | undefined {
   if (!claim || !sessions) return claim
   const thread = CODEX_CLAIM.exec(claim)?.[1]
   if (!thread) return claim
-  const matches = sessions
-    .list()
+  const rows = sessions
+    .list({ includeArchived: true })
     .filter((s) => s.adapterSessionId === thread && s.harness === "codex")
-  if (matches.length === 1) return matches[0]!.id
-  return successorOf(matches)?.id ?? claim
+  const visible = rows.filter((s) => !s.archived)
+  // One session on the thread owns it; anything unclear stays external.
+  const owner = visible.length === 1 ? visible[0]! : successorOf(visible, rows)
+  if (!owner || rows.some((s) => s !== owner && processRemains(s))) return claim
+  return owner.id
 }
 
-/** The one live row, if all the others are gone and lead to it. */
-function successorOf(matches: readonly ThreadRow[]): ThreadRow | undefined {
-  const live = matches.filter(isLiveSession)
+/** The one live row, if every other visible row is one it replaced, step by step. */
+function successorOf(visible: readonly ThreadRow[], rows: readonly ThreadRow[]): ThreadRow | undefined {
+  const live = visible.filter(isLiveSession)
   if (live.length !== 1) return undefined
-  const current = live[0]!
-  // Ids the current session descends from. A deleted middle row still counts
-  // when the rows on both sides name it.
-  const line = new Set([current.id])
-  for (let grew = true; grew; ) {
-    const before = line.size
-    for (const row of matches) {
-      if (leadsTo(row, line)) line.add(row.id)
-      if (line.has(row.id) && row.resumedFrom) line.add(row.resumedFrom)
-    }
-    grew = line.size > before
+  const replaced = new Set<ThreadRow>()
+  let step: ThreadRow | undefined = live[0]!
+  while (step && !replaced.has(step)) {
+    replaced.add(step)
+    const { id, resumedFrom }: ThreadRow = step
+    step = rows.find((s) => s.id === resumedFrom && s.succeededBy === id)
   }
-  const replaced = matches.filter((row) => row !== current)
-  return replaced.every((row) => line.has(row.id) && !processRemains(row)) ? current : undefined
+  return visible.every((s) => replaced.has(s)) ? live[0] : undefined
 }
 
-const leadsTo = (row: ThreadRow, line: ReadonlySet<string>): boolean =>
-  [row.succeededBy, row.continuedTo].some((id) => id !== undefined && line.has(id))
-
-/** An ended row is marked before its process has stopped. */
+/** A row is marked ended before its process has stopped. */
 const processRemains = (row: ThreadRow): boolean => typeof row.pid === "number" && row.pid > 0 && isPidAlive(row.pid)

@@ -6,7 +6,9 @@ import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessi
 const THREAD = "01a2290b-623b-7f92-901f-4c0fe3d1a7ef"
 type Row = ReturnType<NonNullable<Parameters<typeof resolveCodexThreadClaim>[1]>["list"]>[number]
 const codex: Row = { id: "sess_child", adapterSessionId: THREAD, harness: "codex", status: "running", pid: null }
-const sessions = (rows: Row[]) => ({ list: () => rows })
+const sessions = (rows: Row[]) => ({
+  list: (opts?: { includeArchived?: boolean }) => rows.filter((r) => opts?.includeArchived || !r.archived),
+})
 
 describe("resolveCodexThreadClaim", () => {
   it("maps a codex thread claim to the daemon session that owns the thread", () => {
@@ -26,27 +28,41 @@ describe("resolveCodexThreadClaim", () => {
   const claimOver = (...rows: Row[]) => resolveCodexThreadClaim(`codex:${THREAD}`, sessions(rows))
   const EXTERNAL = `codex:${THREAD}`
   const a: Row = { ...codex, id: "sess_a", status: "killed", succeededBy: "sess_b" }
-  const b: Row = { ...codex, id: "sess_b", status: "exited", resumedFrom: "sess_a" }
+  const b: Row = { ...codex, id: "sess_b", status: "exited", resumedFrom: "sess_a", succeededBy: "sess_c" }
   const c: Row = { ...codex, id: "sess_c", resumedFrom: "sess_b" }
+  const alive = { pid: process.pid }
+  const gone = { pid: 2 ** 30 }
 
   it("follows a thread through several restarts to the session that holds it now", () => {
     expect(claimOver(a, b, c)).toBe("sess_c")
-    expect(claimOver(c, b, a)).toBe("sess_c")
-    // The middle row is gone, but both sides still name it.
-    expect(claimOver(a, c)).toBe("sess_c")
+    expect(claimOver(c, { ...b, ...gone }, { ...a, ...gone })).toBe("sess_c")
+    expect(claimOver(a, { ...b, archived: true }, c)).toBe("sess_c")
+    // The middle row is deleted: nothing shows how it ended.
+    expect(claimOver(a, c)).toBe(EXTERNAL)
   })
-  it("stays external while the replaced session's process is still there", () => {
-    expect(claimOver({ ...a, pid: process.pid }, { ...b, status: "running" })).toBe(EXTERNAL)
-    expect(claimOver({ ...a, pid: 2 ** 30 }, { ...b, status: "running" })).toBe("sess_b")
+  it("stays external while a replaced session's process is still there, archived or not", () => {
+    expect(claimOver(a, { ...b, ...alive }, c)).toBe(EXTERNAL)
+    expect(claimOver(a, { ...b, ...alive, archived: true }, c)).toBe(EXTERNAL)
+    expect(claimOver({ ...b, ...alive, archived: true }, c)).toBe(EXTERNAL)
+    expect(claimOver({ ...b, ...gone, archived: true }, c)).toBe("sess_c")
   })
   it("stays external when a thread has two successors, live or not", () => {
     const left: Row = { ...codex, id: "sess_left", resumedFrom: "sess_a" }
     const right: Row = { ...codex, id: "sess_right", resumedFrom: "sess_a" }
-    const from: Row = { ...a, succeededBy: "sess_left", continuedTo: "sess_right" }
+    const from: Row = { ...a, succeededBy: "sess_right" }
     expect(claimOver(from, left, right)).toBe(EXTERNAL)
     expect(claimOver(from, { ...left, status: "killed" }, right)).toBe(EXTERNAL)
-    // A link to some other session does not make the ended branch disappear.
-    expect(claimOver(from, { ...left, status: "killed", succeededBy: "sess_elsewhere" }, right)).toBe(EXTERNAL)
+    // Neither a link elsewhere nor one back to the shared source hides the ended branch.
+    for (const succeededBy of ["sess_elsewhere", "sess_a"]) {
+      expect(claimOver(from, { ...left, status: "killed", succeededBy }, right)).toBe(EXTERNAL)
+    }
+  })
+  it("stays external when a session resumed the thread without being declared the successor", () => {
+    const { succeededBy: _none, ...undeclared } = a
+    const next: Row = { ...codex, id: "sess_b", resumedFrom: "sess_a" }
+    expect(claimOver(undeclared, next)).toBe(EXTERNAL)
+    expect(claimOver({ ...a, succeededBy: "sess_other" }, next)).toBe(EXTERNAL)
+    expect(claimOver(a, next)).toBe("sess_b")
   })
   it("stays external when nothing links the rows, or none or both are live", () => {
     const next: Row = { ...codex, id: "sess_next" }
