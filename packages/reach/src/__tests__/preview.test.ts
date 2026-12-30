@@ -142,6 +142,22 @@ describe("readablePreview: a free-form preview read as text, never JSON", () => 
   it("empty and nullish previews say nothing", () => {
     for (const empty of [undefined, null, "", {}, []]) expect(readablePreview(empty).blocks).toEqual([])
   })
+
+  it("can keep list labels, nulls and empty values for a decision surface", () => {
+    const preview = { items: [{ product: "Notebook", note: null, sizes: [] }], extra: { presentation: "sheet" } }
+    const losses: number[] = []
+    const { blocks } = readablePreview(preview, () => { losses.push(1) })
+    expect(blocks).toEqual([
+      { title: "items:", fields: [] },
+      { title: "product: Notebook", fields: [
+        { label: "note", value: "null", multiline: false },
+        { label: "sizes", value: "(empty list)", multiline: false },
+      ] },
+      { title: "extra:", fields: [{ label: "presentation", value: "sheet", multiline: false }] },
+    ])
+    expect(losses).toEqual([])
+    expect(readablePreview(preview).blocks[0]!.title).toBe("Notebook")
+  })
 })
 
 describe("preview convention predicates", () => {

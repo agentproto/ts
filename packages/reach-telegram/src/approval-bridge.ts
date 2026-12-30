@@ -2,25 +2,19 @@
  * Telegram front-end for the approvals engine.
  *
  * Every `approval:requested` whose record lists the `telegram` channel is sent
- * to the configured chat as a card in one of three forms, chosen here at the
+ * to the configured chat as a card in one of two forms, chosen here at the
  * channel's rendering edge (the engine never sees a form):
  *
  *  - native: the whole request fits on the card, Approve / Refuse buttons;
- *  - native + Voir: the card text announces that part of the request lives on
- *    the approval page (a cut, more sections, links or details), so a Voir
- *    button is added next to Approve / Refuse;
- *  - page-only: the card cannot carry the substance of the request, so the
- *    single Voir button is the decision surface and the page's own
- *    Approve / Refuse decide through the same engine. The preview asks for it
- *    with `presentation: "webview"`, or names files (`preview.attachments`)
- *    the chat will not receive.
+ *  - page-only: a single Voir button when the card omits part of the request,
+ *    the preview asks for `presentation: "webview"`, or it names files the
+ *    chat will not receive.
  *
  * A card that points at the page is never sent without one: the page form
  * fails closed, and with no usable `uiBaseUrl` `announce()` REPLIes (the
  * receipt `approval-page-unavailable`): the whole request goes out as
- * successive messages and the last one carries the native Approve / Refuse,
- * so a request is never left without a decision path, and no "Voir" ever
- * points at a page that does not exist.
+ * successive messages. The last one offers native Approve / Refuse only
+ * when the whole preview reached the chat.
  *
  * A tap from an allowed user in that chat decides the approval in-process
  * through the engine's `telegram` channel, so the usual audit trail and the
@@ -73,7 +67,6 @@ import {
   pageRequiredNoticeHtml,
   escapeHtml,
   htmlToPlain,
-  promisesApprovalPage,
   type AttachmentLine,
   type FileNames,
 } from "./approval-card-text.js"
@@ -473,11 +466,8 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     if (now && now.status !== "pending") await finish(approvalId, outcomeLine(now))
   }
 
-  /** The REPLI of a card that needs the approval page when none is
-   *  configured: the whole request in successive messages, the last one
-   *  carrying the native Approve / Refuse. Same token, same allowed users,
-   *  same engine decision with its single consumption as any card: the
-   *  request is never left without a decision path. */
+  /** With no approval page, send successive messages and offer a decision
+   *  only when the entire request reached the chat. */
   async function announceByFullText(
     record: BridgeApprovalRecord,
     attachments: readonly AttachmentLine[],
@@ -485,14 +475,14 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     token: string,
     present: AnnounceOptions,
   ): Promise<ApprovalTelegramAnnounceResult> {
-    const { messages, hidden } = describeApprovalMessages(record, attachments, files)
+    const { messages, hidden, incomplete: lost } = describeApprovalMessages(record, attachments, files)
     if (present.preface) messages[0] = `${escapeHtml(present.preface)}\n\n${messages[0]}`
     // One body message failing must not leave the request without a way to
     // find it: the failure is reported and the rest still goes out. But a
     // decision is only offered when the whole request reached the chat: a
     // fragment that was capped away (`hidden`) or failed to send is a request
     // nobody has read in full.
-    let incomplete = hidden > 0
+    let incomplete = hidden > 0 || lost === true
     for (const body of messages.slice(0, -1)) {
       try {
         await sendCardMessage(body, [])
@@ -525,8 +515,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     //  - page-only when the substance is not on the card: the preview asks
     //    for the page (`presentation: "webview"`), or names files the chat
     //    will not receive (they can only be reviewed on the page);
-    //  - Voir added when the card text itself announces that part of the
-    //    request lives on the page (a cut, more sections, links or details);
+    //  - Voir alone when the renderer left something off the card;
     //  - a card that needs the page with none configured: the page form
     //    fails closed, the full text goes out in successive messages and
     //    the last one carries the native Approve / Refuse.
@@ -539,9 +528,8 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     const pageOnly = wantsFullPage(record.preview) || (listed?.claimed ?? false)
     const token = randomBytes(6).toString("hex")
     const attachments = opts.sendAttachments === true ? await sendAttachments(record) : []
-    const body = describeApproval(record, attachments, files)
-    // The sent text itself announces the page: the Voir button is mandatory.
-    const truncated = promisesApprovalPage(body)
+    let truncated = false
+    const body = describeApproval(record, attachments, files, () => { truncated = true })
     // A request that MUST be read on the page, with no page: never an Approve
     // button. A notice only; it stays pending and can be decided elsewhere.
     if (pageOnly && !pageUrl) {
@@ -563,9 +551,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       approvalId,
       token,
       text,
-      pageOnly
+      pageOnly || truncated
         ? [[{ text: "Voir", url: pageUrl }]]
-        : [...nativeKeyboard(token), ...(truncated ? [[{ text: "Voir", url: pageUrl }]] : [])],
+        : nativeKeyboard(token),
       present.ordinal ?? 1,
     )
     return { posted: true }

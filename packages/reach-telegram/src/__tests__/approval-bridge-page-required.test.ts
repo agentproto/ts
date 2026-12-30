@@ -65,6 +65,37 @@ const labels = (kb: Array<Array<{ text: string }>>) => kb.flat().map(b => b.text
 const decisionButtons = (all: Array<{ keyboard: Array<Array<{ text: string }>> }>) =>
   all.flatMap(m => labels(m.keyboard)).filter(t => t === "Approve" || t === "Refuse")
 
+describe("complete convention cards", () => {
+  const preview = (count: number) => ({
+    summary: "Review the sections",
+    sections: Array.from({ length: count }, (_, i) => ({
+      title: `Section ${i + 1}`,
+      text: String.fromCharCode(97 + i).repeat(600),
+    })),
+  })
+
+  it.each([undefined, "https://example.test/p/1"])("fits all five 600-character sections in one decision message (page %s)", async pageUrl => {
+    const input = preview(5)
+    const rec = record(input)
+    const { bridge, sent } = setup(rec, { pageUrl })
+    expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+    expect(sent).toHaveLength(1)
+    expect(labels(sent[0]!.keyboard)).toEqual(["Approve", "Refuse"])
+    expect(sent[0]!.text).toContain(input.summary)
+    for (const { title, text } of input.sections) expect(sent[0]!.text).toContain(`<b>${title}</b>\n${text}\n`)
+    expect(sent[0]!.text).not.toContain("[cut here:")
+  })
+
+  it("offers only Voir when twenty more sections put the preview over the message limit", async () => {
+    const rec = record(preview(25))
+    const { bridge, sent } = setup(rec, { pageUrl: "https://example.test/p/1" })
+    expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+    expect(sent).toHaveLength(1)
+    expect(labels(sent[0]!.keyboard)).toEqual(["Voir"])
+    expect(sent[0]!.text).toContain('20 more sections on the approval page ("Voir").')
+  })
+})
+
 describe("a page-required request with no page address", () => {
   it("webview: a notice only, no Approve or Refuse anywhere", async () => {
     const rec = record({ presentation: "webview", summary: "Short", sections: [{ title: "Mail", text: "Hello" }] })
@@ -121,5 +152,43 @@ describe("the full-text fallback (card cut, no page address)", () => {
     await bridge.announce(rec.id)
     expect(decisionButtons(sent)).toEqual([])
     expect(sent[sent.length - 1]!.text).toContain("Cannot be decided from Telegram")
+  })
+
+  it("offers only the page when the compact card cannot fit the whole preview", async () => {
+    const rec = record(longPreview("REVIEW", 6000))
+    const { bridge, sent } = setup(rec, { pageUrl: "https://example.test/p/1" })
+    await bridge.announce(rec.id)
+    expect(sent).toHaveLength(1)
+    expect(labels(sent[0]!.keyboard)).toEqual(["Voir"])
+    expect(sent[0]!.text).toContain("[cut here:")
+  })
+
+  it("keeps decision buttons when unexpected fields all fit on the card", async () => {
+    const rec = record({ sections: [{ title: "Order", body: "Ready", text: "Confirm", amount: 25 }], note: null })
+    const { bridge, sent } = setup(rec)
+    expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+    expect(sent).toHaveLength(1)
+    expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
+    expect(sent[0]!.text).toContain("Ready\ntext: Confirm\namount: 25")
+    expect(sent[0]!.text).toContain("note: null")
+  })
+
+  it("does not mistake preview text for the renderer's cut signal", async () => {
+    const rec = record({ summary: "Ready", note: "[cut here: an example]" })
+    const { bridge, sent } = setup(rec)
+    expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+    expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
+  })
+
+  it("offers only the page when a value cannot be shown, or no decision without a page", async () => {
+    const beyondLimit = Array.from({ length: 70 }).reduce<unknown>(value => ({ child: value }), "end")
+    const rec = record({ summary: "Ready", data: beyondLimit })
+    const page = setup(rec, { pageUrl: "https://example.test/p/1" })
+    await page.bridge.announce(rec.id)
+    expect(labels(page.sent[0]!.keyboard)).toEqual(["Voir"])
+    const chat = setup(rec)
+    await chat.bridge.announce(rec.id)
+    expect(decisionButtons(chat.sent)).toEqual([])
+    expect(chat.sent.at(-1)!.text).toContain("Cannot be decided from Telegram")
   })
 })

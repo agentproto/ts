@@ -205,13 +205,13 @@ describe("createApprovalTelegramBridge", () => {
     expect(keys[0]).toMatchObject({ url: `https://example.org/approvals?approval=${record.id}` })
   })
 
-  it("keeps Approve / Refuse and adds a Voir button on a truncated card", async () => {
+  it("offers only Voir on a truncated card", async () => {
     const bridge = makeBridge({ announceOnRequested: false })
     const record = request({ description: "long text ".repeat(600) })
     expect(await bridge.announce(record.id)).toEqual({ posted: true })
     expect(String(tg.calls[0]!.body.text)).toMatch(CUT)
-    expect(buttons(tg.calls[0]!).map(b => b.text)).toEqual(["Approve", "Refuse", "Voir"])
-    expect(buttons(tg.calls[0]!)[2]).toMatchObject({ url: `https://example.org/approvals?approval=${record.id}` })
+    expect(buttons(tg.calls[0]!).map(b => b.text)).toEqual(["Voir"])
+    expect(buttons(tg.calls[0]!)[0]).toMatchObject({ url: `https://example.org/approvals?approval=${record.id}` })
   })
 
   it("with no approval page, sends the full text in successive messages and the last one decides natively", async () => {
@@ -673,47 +673,48 @@ describe("createApprovalTelegramBridge", () => {
       expect(text).toContain(FOOTER_SESSION)
     })
 
-    it("clips the summary to 600 characters and leaves a long extra string off", async () => {
-      const text = plain(await cardFor({ summary: "s".repeat(1000), note: "n".repeat(1000) }))
+    it("clips the summary and omits the long extra when the full card is too large", async () => {
+      const text = plain(await cardFor({ summary: "s".repeat(1000), note: "n".repeat(3500) }))
       expect(text).toContain(`${"s".repeat(600)}\n[cut here: 400 more characters.`)
       expect(text).not.toContain("s".repeat(601))
       expect(text).not.toContain("note:")
       expect(text).toContain('+1 more details on the approval page ("Voir").')
     })
 
-    it("only prints a link whose url is https", async () => {
+    it("prints other link entries literally and gives HTTPS links an anchor", async () => {
       const text = await cardFor({
         summary: "links",
         links: [
-          { label: "Script", url: "javascript:alert(1)" },
+          { label: "Email", url: "mailto:review@example.test" },
           { label: "Plain", url: "http://acme.test/x" },
           { label: "Not a url", url: "nope" },
           { label: "Safe", url: "https://acme.test/safe" },
         ],
       })
       expect(text).toContain('<a href="https://acme.test/safe">Safe</a>')
-      expect(text).not.toContain("javascript:")
-      expect(text).not.toContain("http://acme.test")
-      expect(text).not.toContain("Not a url")
+      expect(text.match(/<a href=/g)).toHaveLength(1)
+      expect(text).toContain("label: Email\nurl: mailto:review@example.test")
+      expect(text).toContain("label: Plain\nurl: http://acme.test/x")
+      expect(text).toContain("label: Not a url\nurl: nope")
     })
 
-    it("caps sections and links at 20 and skips entries that are not well formed", async () => {
+    it("counts omitted sections and links and shows the malformed entries that fit", async () => {
       const sections = [
-        ...Array.from({ length: 25 }, (_, i) => ({ title: `Sec${i}`, text: `text${i}` })),
+        ...Array.from({ length: 25 }, (_, i) => ({ title: `Sec${i}`, text: `text${i}${"x".repeat(150)}` })),
       ]
       sections.splice(1, 0, { title: "NoText" } as never, { text: "NoTitle" } as never, "junk" as never)
       const links = Array.from({ length: 25 }, (_, i) => ({ label: `L${i}`, url: `https://acme.test/${i}` }))
       const html = await cardFor({ sections, links })
       const text = plain(html)
-      expect(text).toContain("Sec4\ntext4")
-      expect(text).not.toContain("Sec5")
-      expect(text).not.toContain("NoText")
-      expect(text).not.toContain("NoTitle")
-      expect(text).not.toContain("junk")
+      expect(text).toContain("Sec1\ntext1")
+      expect(text).not.toContain("Sec2")
+      expect(text).toContain("NoText")
+      expect(text).toContain("text: NoTitle")
+      expect(text).toContain("junk")
       expect(html).toContain('<a href="https://acme.test/19">L19</a>')
       expect(text).not.toContain("L20")
       // What is left off the card is counted, not dropped.
-      expect(text).toContain('20 more sections on the approval page ("Voir").')
+      expect(text).toContain('23 more sections on the approval page ("Voir").')
       expect(text).toContain('5 more links on the approval page ("Voir").')
       expect(text.length).toBeLessThanOrEqual(1800)
       expect(text).toContain(FOOTER_SESSION)
@@ -721,7 +722,7 @@ describe("createApprovalTelegramBridge", () => {
 
     it("keeps the footer when the links alone overflow the card", async () => {
       const links = Array.from({ length: 20 }, (_, i) => ({
-        label: "x".repeat(120),
+        label: "x".repeat(200),
         url: `https://acme.test/${i}/${"p".repeat(2000)}`,
       }))
       const text = plain(await cardFor({ summary: "many links", links }))
@@ -731,7 +732,7 @@ describe("createApprovalTelegramBridge", () => {
       expect(text).toContain("Expires:")
     })
 
-    it("does not repeat a long string value that is already inside the summary or a section", async () => {
+    it("keeps the name of a field whose value is repeated in a section", async () => {
       const text = plain(
         await cardFor({
           summary: "Write recipe linkedin v1.0.1",
@@ -742,8 +743,8 @@ describe("createApprovalTelegramBridge", () => {
           tool: "linkedin_react",
         }),
       )
-      expect(text.match(/React to the LinkedIn post 42 of Acme/g)).toHaveLength(1)
-      expect(text).not.toContain("preview:")
+      expect(text.match(/React to the LinkedIn post 42 of Acme/g)).toHaveLength(2)
+      expect(text).toContain("preview: React to the LinkedIn post 42 of Acme")
       expect(text).toContain("recipe: linkedin")
       expect(text).toContain("version: 1.0.1")
       expect(text).toContain("tool: linkedin_react")
@@ -755,7 +756,7 @@ describe("createApprovalTelegramBridge", () => {
       expect(text).toContain("action: submit")
     })
 
-    it("still dedupes a value of 20 characters or more contained in a section", async () => {
+    it("keeps the name of a field whose value occurs within longer text", async () => {
       const long = "Reply to the thread about the Q3 budget"
       const text = plain(
         await cardFor({
@@ -764,8 +765,8 @@ describe("createApprovalTelegramBridge", () => {
           tool: "mail_reply",
         }),
       )
-      expect(text.match(new RegExp(long, "g"))).toHaveLength(1)
-      expect(text).not.toContain("preview:")
+      expect(text.match(new RegExp(long, "g"))).toHaveLength(2)
+      expect(text).toContain(`preview: ${long}`)
       expect(text).toContain("tool: mail_reply")
     })
 
@@ -787,8 +788,10 @@ describe("createApprovalTelegramBridge", () => {
           "<b>tool</b>: linkedin_react",
           "<b>preview</b>: React to post 42",
           "",
-          "<b>counts</b>",
+          "<b>counts:</b>",
           "<b>likes</b>: 3",
+          "",
+          "<b>skipped</b>: null",
           "",
           FOOTER_SESSION,
           "Expires: X",
@@ -803,8 +806,10 @@ describe("createApprovalTelegramBridge", () => {
           "tool: linkedin_react",
           "preview: React to post 42",
           "",
-          "counts",
+          "counts:",
           "likes: 3",
+          "",
+          "skipped: null",
           "",
           FOOTER_SESSION,
           "Expires: X",
@@ -814,7 +819,7 @@ describe("createApprovalTelegramBridge", () => {
 
     it("treats a non-string summary as a readable key when no other convention key is present", async () => {
       const text = plain(await cardFor({ summary: { a: 1 }, tool: "t" }))
-      expect(text).toContain("summary\na: 1")
+      expect(text).toContain("summary: a: 1")
       expect(text).not.toContain('{"a":1}')
     })
   })
@@ -932,7 +937,7 @@ describe("createApprovalTelegramBridge", () => {
     }
 
     it("keeps a card shaped like a CRM app decision under 1800 characters", async () => {
-      const answers = `${"Answer line about the candidate and the role. ".repeat(60)}`.slice(0, 2400)
+      const answers = "Answer line about the candidate and the role. ".repeat(100)
       const html = await cardFor({
         summary: "Decide: acme/backend, round 2",
         sections: [{ title: "answers.md", text: answers }],
@@ -955,7 +960,7 @@ describe("createApprovalTelegramBridge", () => {
       const text = plain(
         await cardFor({
           summary: "Pay the invoice",
-          note: "n".repeat(100),
+          note: "n".repeat(4000),
           amount: 5,
           urgent: true,
           other: "o".repeat(100),
@@ -1120,14 +1125,14 @@ describe("createApprovalTelegramBridge", () => {
       bridge.stop()
     })
 
-    it("leaves a card without file names in attachments unchanged: nothing is uploaded", async () => {
+    it("shows mail attachment metadata as fields without uploading", async () => {
       const bridge = makeBridge({ sendAttachments: true, attachmentDir: () => dossier })
       bridge.start()
       request({ kind: "mail", subject: "Hello", attachments: [{ fileName: "cv.pdf", sizeBytes: 11 }] })
       await until(() => tg.calls.length > 0)
       expect(tg.calls.map(c => c.method)).toEqual(["sendMessage"])
       const text = plain(String(tg.calls[0]!.body.text))
-      expect(text).toContain("cv.pdf\nsizeBytes: 11")
+      expect(text).toMatch(/fileName: cv.pdf\n\s+sizeBytes: 11/)
       expect(text).not.toContain('[{"fileName"')
       expect(text).not.toContain("NOT attached")
       bridge.stop()
@@ -1172,14 +1177,14 @@ describe("createApprovalTelegramBridge", () => {
       bridge.stop()
     })
 
-    it("by default lists at most 10 names then counts the rest", async () => {
+    it("lists additional attachment names in the preview when they fit", async () => {
       const bridge = makeBridge({ attachmentDir: () => dossier })
       bridge.start()
       request(preview(Array.from({ length: 13 }, (_, i) => `f${i}.pdf`)))
       await until(() => tg.calls.some(c => c.method === "sendMessage"))
       const text = plain(String(card().body.text))
       expect(text).toContain("f9.pdf, +3 more (on the approval page)")
-      expect(text).not.toContain("f10.pdf")
+      expect(text).toContain("attachments:\n  - f10.pdf\n  - f11.pdf\n  - f12.pdf")
       bridge.stop()
     })
   })
