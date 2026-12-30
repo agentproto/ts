@@ -11,7 +11,7 @@ const TOKEN = "123:bot-token"
 const OLD = "old-secret"
 
 /** The Bot API as far as this goes: one webhook, and updates that stay until the webhook answers 2xx. */
-function world(over: { url?: string; failing?: "set" | "check" | "write"; lost?: number } = {}) {
+function world(over: { url?: string; failing?: "set" | "check" | "write"; lost?: number; refusedAfter?: boolean } = {}) {
   const entry: Entry = { slug: "owner", provider: "telegram", alias: "default", secret: OLD, mode: "route-or-spawn", enabled: true }
   const hook = { url: over.url ?? URL_OURS, secret: OLD }
   const pending: number[] = []
@@ -20,6 +20,7 @@ function world(over: { url?: string; failing?: "set" | "check" | "write"; lost?:
   let out = ""
   let next = 0
   let sets = 0
+  let writes = 0
   let lost = over.lost ?? 0
   const deliver = (): void => {
     for (let i = pending.length - 1; i >= 0; i--) if (hook.secret === entry.secret) delivered.push(...pending.splice(i, 1))
@@ -52,6 +53,7 @@ function world(over: { url?: string; failing?: "set" | "check" | "write"; lost?:
     discover: async () => ({ found: { url: "http://127.0.0.1:18791" } }) as never,
     writeEntry: async (_base, _token, args) => {
       message()
+      if (over.refusedAfter && writes++ > 0) return { ok: false, refused: true, message: "no" }
       if (over.failing === "write") return { ok: false, refused: true, message: `refused ${args.secret as string}` }
       entry.secret = args.secret as string
       entry.ownerProof = true
@@ -98,6 +100,15 @@ describe("approvals secure-webhook", () => {
   it("asks again with the same secret when the daemon's answer is lost", async () => {
     const w = world({ lost: 1 })
     expect(await runApprovalsSecureWebhook([], w.deps)).toBe(0)
+    expect(w.hook.secret).toBe(w.entry.secret)
+    everyMessageArrived(w)
+  })
+
+  it("does not say nothing changed when a lost answer is followed by a refusal", async () => {
+    const w = world({ lost: 1, refusedAfter: true })
+    expect(await runApprovalsSecureWebhook([], w.deps)).toBe(2)
+    expect(w.out()).toContain("may or may not have been rewritten")
+    expect(w.out()).not.toContain("nothing changed")
     expect(w.hook.secret).toBe(w.entry.secret)
     everyMessageArrived(w)
   })

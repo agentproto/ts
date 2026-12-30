@@ -216,8 +216,11 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
     secret,
   }
   let written = await deps.writeEntry(base.origin, endpoint.token, definition)
-  // No answer is not a no: ask once more with the same secret.
-  if (!written.ok && !written.refused) written = await deps.writeEntry(base.origin, endpoint.token, definition)
+  // No answer is not a no: ask once more with the same secret. A refusal of that second try does not tell what the first one did.
+  if (!written.ok && !written.refused) {
+    const again = await deps.writeEntry(base.origin, endpoint.token, definition)
+    if (again.ok) written = again
+  }
   const reason = (written.message ?? "no reason given").split(secret).join("<secret>")
   if (!written.ok && written.refused) return putBack(`The daemon did not rewrite the entry (${reason}).`)
   // Unknown: putting the old secret back could cut Telegram off from an entry already rewritten.
