@@ -67,13 +67,23 @@ A stdio server is a command the daemon runs on this machine. It starts one only
 when it has it on record, in `mcp-launch-approvals.json` in the agentproto home:
 
 - the first time, the stdio imports in place and the servers of your harness
-  configs under `$HOME` (workspace and project files excluded) are recorded
+  configs under `$HOME` (workspace and project files excluded, as are editor
+  configs such as Cursor's, which the daemon does not read at boot) are recorded
   without asking, and their names are logged for you to review;
 - an import through the daemon (`mcp_import`, `POST /mcps/imports`) made with
-  your own tools or from a paired device is recorded;
-- anything else, including a server added with `agentproto mcp add` or one
-  whose command, args, cwd or env changed, asks the owner once, on an approval
-  card that shows the command, the args, the cwd and the env names.
+  your own tools, outside a workflow step, is recorded;
+- anything else, including an import from a paired device or from a workflow
+  step, a server added with `agentproto mcp add` or one whose command, args, cwd
+  or env changed, asks the owner once, on an approval card.
+
+The card shows the whole start: the command and its args, the cwd, and the
+environment as `NAME=value`, a secret value marked `(hidden)`. A start too long
+to show whole is refused: import it from your own terminal. An environment that
+sets `NODE_OPTIONS`, `NODE_PATH`, `PATH`, `LD_*`, `DYLD_*`, `PYTHONPATH`,
+`PYTHONSTARTUP`, `PYTHONHOME`, `BASH_ENV`, `ENV`, `RUBYOPT`, `PERL5OPT`,
+`PERL5LIB` or `JAVA_TOOL_OPTIONS` (in any case) changes what runs, so only you
+start such a server: nobody else is offered a card for it. The card is the only
+way to say yes to a start: a rule that refuses it admits no exception.
 
 The operator bridge (`agentproto mcp-bridge`, recognised by its command line)
 is not taken from harness configs into that first record and cannot be imported
@@ -83,8 +93,14 @@ A yes given on a card is also bound to the content of the command file and of
 every file argument; a changed file asks again. It does not cover what those
 files load in turn, nor a native runtime found by name on the `PATH` (such as
 `node`), so that upgrading it asks nothing. If the record is deleted or cannot
-be read, every start asks again. A program of the same operating-system user
-that is not confined can write the record itself.
+be read, every start asks again. When the program's own file is not named on the
+command line (`node <folder>`, `python -m …`, a bare command), the card says
+that later changes of its files will not be asked again. A program of the same
+operating-system user that is not confined can write the record itself.
+
+An http or sse server the daemon opens that is the daemon itself, from an import
+or from a config file, answers only your own tools and paired devices. A
+session's own mount is not affected.
 
 ## `list` and `remove`
 

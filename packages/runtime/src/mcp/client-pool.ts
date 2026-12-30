@@ -177,30 +177,32 @@ export interface LaunchGuard {
   /** Before an import is written: throws unless the caller may set this command. */
   admitImport(entry: ImportedMcpEntry): Promise<void>
   /** The fetch of an imported http/sse server. */
-  guardImportedFetch(base: FetchLike): FetchLike
+  guardFetch(base: FetchLike): FetchLike
 }
 
-let launchGuard: LaunchGuard | undefined
-/** Configs that came from an import (`import-resolve.ts`). */
-const importedConfigs = new WeakSet<McpConnectionConfig>()
+/** The guards of the gateways of this process, the last installed one active: removing one never takes another's. */
+const launchGuards: LaunchGuard[] = []
+/** Configs that are a session's own mount (`app-resolve.ts`). */
+const ownMounts = new WeakSet<McpConnectionConfig>()
 
-export function installLaunchGuard(guard: LaunchGuard | undefined): void {
-  launchGuard = guard
+/** Returns what removes this guard again. */
+export function installLaunchGuard(guard: LaunchGuard): () => void {
+  launchGuards.push(guard)
+  return () => {
+    const at = launchGuards.indexOf(guard)
+    if (at !== -1) launchGuards.splice(at, 1)
+  }
 }
 
 export function installedLaunchGuard(): LaunchGuard | undefined {
-  return launchGuard
+  return launchGuards.at(-1)
 }
 
-export function markImportedConfig(config: McpConnectionConfig): void {
-  importedConfigs.add(config)
+/** A session's own mount: what the session was given to connect with, so it is not guarded as a server the daemon reaches for it. */
+export function markOwnMount(config: McpConnectionConfig): void {
+  ownMounts.add(config)
 }
 
-/**
- * Open a transport for a server config. stdio spawns the command;
- * http/sse open over the network. Returns a connected `Client` on
- * success; throws with a useful message on failure.
- */
 export async function openMcpClient(
   config: McpConnectionConfig,
   opts: OpenMcpClientOptions
@@ -225,7 +227,7 @@ export async function openMcpClient(
     // spawn time so live env changes work without a re-import, and
     // tokens like REPLICATE_API_TOKEN don't end up forwarded as the
     // literal string `${REPLICATE_API_TOKEN}`.
-    await launchGuard?.admitStart(config, opts.label)
+    await installedLaunchGuard()?.admitStart(config, opts.label)
     const expandedEnv = expandEnvPlaceholders(config.env ?? {})
     const transport = new StdioClientTransport({
       command: config.command,
@@ -264,7 +266,7 @@ export async function openMcpClient(
     ? expandEnvPlaceholders(config.headers ?? {})
     : (config.headers ?? {})
   const forward = opts.forwardCallHeaders ? callerForwardingFetch() : undefined
-  const guarded = importedConfigs.has(config) ? launchGuard?.guardImportedFetch(forward ?? fetch) : undefined
+  const guarded = ownMounts.has(config) ? undefined : installedLaunchGuard()?.guardFetch(forward ?? fetch)
   const ownFetch = guarded ?? forward
   if (config.type === "http") {
     if (!config.url) throw new Error(`${opts.label} has no url`)
@@ -667,7 +669,8 @@ export class McpClientPool {
   /** The pooled client for `config`, created on first use. `label` only
    *  names the server in config errors. */
   get(config: McpConnectionConfig, label: string): PooledMcpClient {
-    const key = mcpConfigKey(config)
+    // A connection opened for a session's own mount is never shared with another server of the same shape.
+    const key = `${mcpConfigKey(config)}${ownMounts.has(config) ? ":own" : ""}`
     let pooled = this.clients.get(key)
     if (!pooled) {
       pooled = new PooledMcpClient(key, config, label, this.opener, this.options)

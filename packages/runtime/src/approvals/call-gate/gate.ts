@@ -153,7 +153,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
   }
 
   const policyCallOf = (call: GateCall | AssessCall): PolicyCall => {
-    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, incomparable: _c, acceptApproval: _aa, ...rest } = call
+    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, incomparable: _c, acceptApproval: _aa, noException: _ne, ...rest } = call
     return rest
   }
 
@@ -241,7 +241,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
       }
       // Only a caller the daemon can recognise can be found again by its next call: no one else is offered an exception.
       const recognisable = call.sessionId !== undefined && demandeur.sessionId !== undefined
-      const exception = recognisable ? denial.exception : "none"
+      const exception = recognisable && call.noException !== true ? denial.exception : "none"
       const refusalId = !denial.final && exception !== "none" && call.peek !== true
         ? remember({ sessionId: call.sessionId, target: call.target, payload: call.payload, subjects, rule: denial.rule, ruleIds: denial.ruleIds, exception, operationId })
         : undefined

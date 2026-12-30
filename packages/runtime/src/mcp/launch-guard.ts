@@ -7,18 +7,25 @@
  *
  *   - once, the first time: the stdio imports in place and the servers of the
  *     owner's harness configs under `$HOME` (never a workspace or project
- *     file). Their names are logged;
- *   - by an import made with the operator's proof or from a paired device;
+ *     file, and no editor's own configuration, which the daemon does not read
+ *     at boot). Their names are logged;
+ *   - by an import made with the operator's proof, outside a workflow step;
  *   - by the owner's yes, asked through the call gate. Only the owner answers.
  *     That yes is also bound to the content of the command file and of every
  *     file argument: a changed file is asked again.
+ *
+ * The card shows the whole start: command, args, cwd, and the environment with
+ * secret values hidden. A start too long to show whole is refused. An
+ * environment that changes what runs ({@link LOADER_ENV_NAMES}) is the
+ * operator's to set: nobody else is offered a card for it.
  *
  * A record that is missing or unreadable admits nothing: the owner is asked.
  * A yes already given counts only when the daemon itself wrote the card for
  * that start, since that card shows the command.
  *
- * An imported http/sse server that points at this daemon is reached only for a
- * call that carries the operator's proof or comes from a paired device: the
+ * An http/sse server the daemon opens that points at the daemon itself (from an
+ * import or from a config file; a session's own mount apart) is reached only for
+ * a call that carries the operator's proof or comes from a paired device: the
  * daemon never gives a caller more than it has by calling itself.
  *
  * Limits: the content binding covers the files named on the command line, not
@@ -40,8 +47,11 @@ import { agentprotoHome } from "../agentproto-home.js"
 import type { CallGate } from "../approvals/call-gate/gate.js"
 import { defaultApprovalsHomeDir } from "../approvals/store.js"
 import type { GateCall } from "../approvals/call-gate/types.js"
+import { inRunStep } from "../orchestration/run-launchers-context.js"
 import { currentCallerProof } from "../operator-proof/context.js"
 import { nativeTarget } from "../permissions/target-id.js"
+import { isSensitiveKey } from "../approvals/masked-preview.js"
+import { maskSecrets } from "../approvals/mask-secrets.js"
 import { expandEnvPlaceholders, mcpConfigKey, type LaunchGuard, type McpConnectionConfig } from "./client-pool.js"
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { discoverMcps } from "./discovery.js"
@@ -52,6 +62,18 @@ export const LAUNCH_APPROVALS_FILE = "mcp-launch-approvals.json"
 const TARGET = "mcp_server_start"
 /** Marks the cards this guard writes: no caller can set the source of a request. */
 const CARD_SOURCE = { type: "host", id: "mcp-launch", verified: true } as const
+/** Variables that make a runtime load code, or change what the command resolves to. A trailing `*` is a prefix; case is ignored. */
+export const LOADER_ENV_NAMES: readonly string[] = [
+  "NODE_OPTIONS", "NODE_PATH", "PATH", "LD_*", "DYLD_*", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME",
+  "BASH_ENV", "ENV", "RUBYOPT", "PERL5OPT", "PERL5LIB", "JAVA_TOOL_OPTIONS",
+]
+const isLoaderEnv = (name: string): boolean => {
+  const n = name.toUpperCase()
+  return LOADER_ENV_NAMES.some(l => (l.endsWith("*") ? n.startsWith(l.slice(0, -1)) : n === l))
+}
+/** Each line of the card, and all of them together, stay under what the approval card keeps whole. */
+const CARD_LINE_CHARS = 480
+const CARD_TOTAL_CHARS = 1500
 
 interface LaunchFile {
   path: string
@@ -76,10 +98,44 @@ export interface LaunchGuardOptions {
   log?: (line: string) => void
 }
 
-/** Does the request being served come from the owner's own tools or a paired device? */
-export function callerIsOwnerSide(): boolean {
-  const kind = currentCallerProof()?.kind
-  return kind === "operator" || kind === "paired"
+/** Is this start the operator's own act? Never inside a workflow step, whoever launched the run. */
+const startsAsOperator = (): boolean => !inRunStep() && currentCallerProof()?.kind === "operator"
+
+/** May this call reach the daemon through a server that is the daemon itself? */
+const reachesAsOwner = (): boolean => !inRunStep() && ["operator", "paired"].includes(currentCallerProof()?.kind ?? "")
+
+/** Text as the card can show it: nothing invisible, nothing that reads as another line. */
+const visible = (text: string): string => text.replace(/[\p{C}\p{Z}]/gu, c => (c === " " ? c : `\\u{${c.codePointAt(0)!.toString(16)}}`))
+const word = (text: string): string => (/^[\w@%+=:,./-]+$/.test(text) ? text : visible(JSON.stringify(text)))
+
+/** Is a file of the program this start runs left out of what the yes is bound to? */
+function runsUnbound(c: McpConnectionConfig, files: readonly LaunchFile[]): boolean {
+  const args = c.args ?? []
+  const first = args.find(a => !a.startsWith("-"))
+  if (args.includes("-m")) return true
+  if (first === undefined) return !/[/\\]/.test(c.command ?? "")
+  const path = resolve(c.cwd ?? process.cwd(), first)
+  return !files.some(f => f.path === path)
+}
+
+/** What the card shows: the whole start, or nothing is asked. */
+function cardOf(config: McpConnectionConfig, label: string, files: readonly LaunchFile[]): Record<string, string> {
+  const env = Object.entries(config.env ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, value]) => `${word(name)}=${isSensitiveKey(name) || maskSecrets(value) !== value ? "(hidden)" : word(value)}`)
+  const card = {
+    server: visible(label),
+    command: [config.command ?? "", ...(config.args ?? [])].map(word).join(" "),
+    ...(config.cwd !== undefined ? { folder: word(config.cwd) } : {}),
+    ...(env.length ? { environment: env.join(" ") } : {}),
+  }
+  const lines = Object.values(card)
+  if (lines.some(t => t.length > CARD_LINE_CHARS) || lines.join("").length > CARD_TOTAL_CHARS) {
+    throw new Error(`${label}: this command is too long to show whole on an approval card; import it yourself from your own terminal.`)
+  }
+  return runsUnbound(config, files)
+    ? { ...card, laterChanges: "Later changes of the files this program runs or loads will not be asked again." }
+    : card
 }
 
 const digestOf = (c: McpConnectionConfig): string =>
@@ -158,7 +214,8 @@ const isOperatorBridge = (c: McpConnectionConfig): boolean =>
 async function launchesInPlace(): Promise<Array<{ label: string; config: McpConnectionConfig }>> {
   const imports = (await loadImportedMcps()).imports.filter(e => e.snapshot.type === "stdio")
   // A workspace file is one a session can write: it is never taken as accepted.
-  const own = (await discoverMcps())
+  const atBoot = () => discoverMcps({ editors: false })
+  const own = (await atBoot())
     .filter(m => m.type === "stdio" && m.source !== "workspace")
     .map(m => ({ id: m.id, alias: m.name, addedAt: "", snapshot: m }))
   const out: Array<{ label: string; config: McpConnectionConfig }> = []
@@ -169,7 +226,7 @@ async function launchesInPlace(): Promise<Array<{ label: string; config: McpConn
         const stored = await storedConnection(entry)
         if (kind === "harness config" && isOperatorBridge(stored)) continue
         out.push({ label: `${kind} "${entry.alias}"`, config: stored })
-        if (kind === "import") out.push({ label: `${kind} "${entry.alias}"`, config: (await resolveImportConnection(entry, getMcpCredentialDeps())).config })
+        if (kind === "import") out.push({ label: `${kind} "${entry.alias}"`, config: (await resolveImportConnection(entry, getMcpCredentialDeps(), entry.snapshot.source === "cursor" ? {} : { discover: atBoot })).config })
       } catch {
         // An entry that cannot be read now is asked about when it starts.
       }
@@ -212,6 +269,7 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
 
   async function askOwner(config: McpConnectionConfig, label: string): Promise<void> {
     const files = await launchFiles(config)
+    const card = cardOf(config, label, files)
     const shown = {
       server: label,
       command: config.command ?? "",
@@ -231,7 +289,8 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
       payload,
       declaredDefault: "auto",
       alwaysAsk: true,
-      input: shown,
+      input: card,
+      noException: true,
       acceptApproval: a => a.class === "ordinary" && a.control === "host" && a.source?.type === CARD_SOURCE.type && a.source.id === CARD_SOURCE.id,
       ...(sessionId !== undefined ? { sessionId } : { unidentified: claimed ?? "unproved-caller" }),
     }
@@ -250,6 +309,11 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
   }
 
   function ask(config: McpConnectionConfig, label: string): Promise<void> {
+    // Checked for each caller, so that joining a card already open grants nothing.
+    const loader = Object.keys(config.env ?? {}).find(isLoaderEnv)
+    if (loader !== undefined && !startsAsOperator()) {
+      return Promise.reject(new Error(`${label}: its environment sets ${loader}, which changes what runs, so only the operator starts it; nothing was run.`))
+    }
     const digest = digestOf(config)
     let pending = asking.get(digest)
     if (!pending) {
@@ -266,11 +330,10 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
     return record.files === undefined || sameFiles(record.files, await launchFiles(config))
   }
 
-  /** A binding to file content that still holds is kept: an import never loosens what an earlier yes bound. */
+  /** A launch once bound to file content keeps that binding: an import never loosens a yes, so a changed or missing file is asked at the next start. */
   async function recordAsWritten(config: McpConnectionConfig, label: string): Promise<void> {
     const digest = digestOf(config)
-    const bound = (await load()).find(a => a.digest === digest)?.files
-    const files = bound && sameFiles(bound, await launchFiles(config).catch(() => [])) ? bound : undefined
+    const files = (await load()).find(a => a.digest === digest)?.files
     await update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString(), ...(files ? { files } : {}) }])
   }
 
@@ -298,20 +361,20 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
       await seeded
       const config = await storedConnection(entry)
       const label = `import "${entry.alias}"`
-      if (callerIsOwnerSide()) return recordAsWritten(config, label)
-      if (isOperatorBridge(config)) throw new Error(`${label}: only the operator's own tools or a paired device import the operator bridge.`)
+      if (startsAsOperator()) return recordAsWritten(config, label)
+      if (isOperatorBridge(config)) throw new Error(`${label}: only the operator's own tools import the operator bridge.`)
       if (!(await onRecord(config))) await ask(config, label)
     },
 
-    guardImportedFetch(base) {
+    guardFetch(base) {
       const port = portOf(opts.daemonMcpUrl)
       if (port === undefined) return base
       // Redirects are the SDK's: it follows them within the origin only, calling this again for each hop.
       return async (url, init) => {
-        if (!callerIsOwnerSide() && (await pointsHere(new URL(url), port))) {
-          throw new Error("this imported server is the daemon itself: only the owner's own tools or a paired device reach it through an import")
+        if (!reachesAsOwner() && (await pointsHere(new URL(url), port))) {
+          throw new Error("this server is the daemon itself: only the owner's own tools or a paired device reach it this way")
         }
-        return base(url, { ...init, redirect: init?.redirect ?? "manual" })
+        return base(url, { ...init, redirect: "manual" })
       }
     },
   }
@@ -330,8 +393,11 @@ async function pointsHere(url: URL, port: string): Promise<boolean> {
   const own = new Set<string>(["0.0.0.0", "::", "::1"])
   for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) own.add(i.address.toLowerCase())
   const isOwn = (address: string): boolean => {
-    const a = address.toLowerCase().replace(/^::ffff:/, "")
-    return own.has(a) || a.startsWith("127.") || /^7f[0-9a-f]{2}:/.test(a)
+    const a = address
+      .toLowerCase()
+      .replace(/^::ffff:/, "")
+      .replace(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/, (_m, hi: string, lo: string) => [hi, lo].flatMap(g => [parseInt(g, 16) >> 8, parseInt(g, 16) & 255]).join("."))
+    return own.has(a) || a.startsWith("127.")
   }
   if (host === "localhost" || host.endsWith(".localhost") || host === hostname().toLowerCase() || isOwn(host)) return true
   const addresses = await lookup(host, { all: true }).catch(() => [])

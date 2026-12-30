@@ -46,6 +46,8 @@ export interface GateCall extends PolicyCall {
   operationId?: string
   /** Narrows which approval already given lets this call through, read on the stored record. One it rejects is neither used nor consumed. */
   acceptApproval?: (approval: { class: RequestClass; control?: ApprovalControl; source?: ApprovalSource }) => boolean
+  /** No exception could let this call through, so a refusal offers none. */
+  noException?: true
 }
 
 /** A look at a call that is not (or not yet) let through. */

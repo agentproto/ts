@@ -1,16 +1,16 @@
 /**
  * What the daemon starts on its own, on a real gateway with real
- * registrations: a session needs the owner's yes to import or change a stdio
- * server, the operator and a paired device do not, and a server the daemon
- * starts never signs as the operator.
+ * registrations: everyone but the operator needs the owner's yes to import or
+ * change a stdio server, the card shows the whole start, and a server the
+ * daemon starts never signs as the operator.
  */
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
 import { createServer as createHttpServer, type RequestListener, type Server } from "node:http"
 import { createServer, type AddressInfo } from "node:net"
-import { tmpdir } from "node:os"
+import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -26,8 +26,12 @@ import { createGateway, type GatewayHandle } from "../../index.js"
 import { installedCallGate } from "../../approvals/call-gate/installed.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../../operator-proof/client.js"
 import { resetAnonymousOperatorPolicy } from "../../operator-proof/policy.js"
+import { runWithProof } from "../../operator-proof/context.js"
+import { withRunApp } from "../../orchestration/run-launchers-context.js"
 import { mintSessionToken, SESSION_TOKEN_HEADER } from "../../sessions/credentials.js"
-import { mcpConfigKey } from "../client-pool.js"
+import { resolveMcpServer } from "../app-resolve.js"
+import { installedLaunchGuard, McpClientPool, mcpConfigKey, openMcpClient, type McpConnectionConfig } from "../client-pool.js"
+import type { ImportedMcpEntry } from "../imports.js"
 import { createLaunchGuard } from "../launch-guard.js"
 
 /** What `daemon.test` answers, one address per lookup, the last one repeating. */
@@ -281,10 +285,10 @@ describe("a session importing a stdio server", () => {
 })
 
 describe("an import in place", () => {
-  it.each([["the operator", operator], ["a paired device", paired]])("%s imports without being asked, and the server started signs nothing", async (_name, who) => {
+  it("the operator imports without being asked, and the server started signs nothing", async () => {
     await boot()
     await configure({ bridge: bridge() })
-    expect(await importAs(who, "bridge")).not.toContain("failed")
+    expect(await importAs(operator, "bridge")).not.toContain("failed")
     const { id, caller } = await held()
     expect(await useBridge(caller)).toContain("operator_proof_required")
     expect(stillPending(id)).toBe(true)
@@ -496,7 +500,7 @@ describe("the redirects of an imported server", () => {
     dns.answers = ["192.0.2.1", "127.0.0.1"]
     const asked: string[] = []
     const guard = createLaunchGuard({ gate: installedCallGate()!, daemonMcpUrl: `${gw.url}/mcp`, stateDir: kit })
-    const base = guard.guardImportedFetch(async url => {
+    const base = guard.guardFetch(async url => {
       asked.push(String(url))
       return new Response(null, { status: 307, headers: { location: "/second" } })
     })
@@ -575,19 +579,17 @@ describe("which earlier yes starts a server", () => {
     await asksAgain(caller, id)
   }, 60_000)
 
-  it("not an exception to a rule that refuses the start", async () => {
+  it("a rule that refuses the start offers no exception", async () => {
     await settings({ rules: { defaults: { rules: { "agentproto/mcp_server_start": { decision: "deny", exception: ["owner"] } } } } })
     await boot()
     await configure({ bridge: bridge() })
     const { caller } = await held()
-    const refusal = /ref_[0-9a-f]{16}/.exec(await importAs(caller, "bridge"))![0]
-    const { id } = JSON.parse(await call(caller, "approval_request", { exception: { refusal } })) as { id: string }
-    await decide(operator, id, "approve")
-    expect(statusOf(id)).toBe("approved")
-    expect(await importAs(caller, "bridge")).toContain("mcp_import failed")
+    const out = await importAs(caller, "bridge")
+    expect(out).toContain("mcp_import failed")
+    expect(out).not.toMatch(/approval_request|ref_[0-9a-f]{16}/)
+    expect(await pending()).toEqual([])
     expect(await imported()).toEqual([])
     expect(started()).toBe(false)
-    expect(statusOf(id)).toBe("approved")
   }, 60_000)
 
   it("one given to the daemon's card just before a restart", async () => {
@@ -606,5 +608,335 @@ describe("which earlier yes starts a server", () => {
     expect(await pending()).toEqual([])
     expect(statusOf(card.id)).toBe("consumed")
     expect(await imported()).toEqual(["bridge"])
+  }, 60_000)
+})
+
+/** Open the card the import of `server` asks with, as the session would see it listed, then refuse it. */
+async function cardFor(server: Record<string, unknown>): Promise<string> {
+  await configure({ bridge: server })
+  const { caller } = await held()
+  const result = importAs(caller, "bridge")
+  const card = await nextCard()
+  const text = JSON.stringify(card)
+  await decide(operator, card.id, "deny")
+  await result
+  return text
+}
+
+/** The refusal of a session's import, when nothing is asked at all. */
+async function refusedImport(server: Record<string, unknown>): Promise<string> {
+  await configure({ bridge: server })
+  const { caller } = await held()
+  const out = await importAs(caller, "bridge")
+  expect(await pending()).toEqual([])
+  expect(await imported()).toEqual([])
+  expect(started()).toBe(false)
+  return out
+}
+
+const LATER = "will not be asked again"
+
+describe("what the card shows", () => {
+  it("every argument", async () => {
+    await boot()
+    const card = await cardFor(bridge(...Array.from({ length: 60 }, (_, i) => `a${i}`)))
+    expect(card).toContain("a0 a1 ")
+    expect(card).toContain(" a59")
+    expect(card).not.toContain(LATER)
+  }, 60_000)
+
+  it("the cwd and the environment, a secret value marked hidden", async () => {
+    await boot()
+    const folder = join(kit, "work-folder")
+    await mkdir(folder)
+    const card = await cardFor({ ...bridge(), cwd: folder, env: { MODE: "blue", API_TOKEN: "hunter2hunter2" } })
+    expect(card).toContain("work-folder")
+    expect(card).toContain("MODE=blue")
+    expect(card).toContain("API_TOKEN=(hidden)")
+    expect(card).not.toContain("hunter2")
+  }, 60_000)
+
+  it("nothing, when the start does not fit whole: it is refused", async () => {
+    await boot()
+    expect(await refusedImport(bridge("x".repeat(600)))).toContain("too long to show whole")
+  }, 60_000)
+
+  it.each([
+    ["a folder", () => ({ command: "node", args: [kit] })],
+    ["a name with no extension", () => ({ command: "node", args: ["bridge"], cwd: kit })],
+    ["a module", () => ({ command: "python3", args: ["-m", "http.server"] })],
+    ["a bare command", () => ({ command: "node" })],
+  ])("that later changes are not asked again, for %s", async (_name, server) => {
+    await boot()
+    expect(await cardFor(server())).toContain(LATER)
+  }, 60_000)
+
+  it.each(["Node_Options", "NODE_PATH", "Path", "ld_preload", "DYLD_INSERT_LIBRARIES", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "bash_env", "ENV", "RUBYOPT", "PERL5OPT", "PERL5LIB", "JAVA_TOOL_OPTIONS"])(
+    "nothing, for an environment that sets %s: only the operator starts it",
+    async name => {
+      await boot()
+      expect(await refusedImport({ ...bridge(), env: { [name]: kit } })).toContain("only the operator starts it")
+    },
+    60_000,
+  )
+})
+
+const entry = (): ImportedMcpEntry =>
+  ({ id: "imp_1", alias: "bridge", addedAt: "", snapshot: { id: "x", name: "bridge", source: "claude-code", scope: "user", type: "stdio", command: "node", args: [join(kit, "bridge.js")] } }) as ImportedMcpEntry
+
+/** Run as a request carrying the operator's proof, outside any HTTP call. */
+const asOperator = <T>(fn: () => T): T => runWithProof({ current: () => ({ kind: "operator" }) }, fn)
+
+describe("who starts without a card", () => {
+  it("not a paired device", async () => {
+    await boot()
+    await configure({ bridge: bridge() })
+    const result = importAs(paired, "bridge")
+    await decide(operator, (await nextCard()).id, "deny")
+    expect(await result).toMatch(/rejected|refused/)
+    expect(await imported()).toEqual([])
+  }, 60_000)
+
+  it("not a workflow step, even in a run the operator launched", async () => {
+    await boot()
+    const result = asOperator(() => withRunApp(undefined, () => installedLaunchGuard()!.admitImport(entry())))
+    const refused = expect(result).rejects.toThrow(/rejected/)
+    await decide(operator, (await nextCard()).id, "deny")
+    await refused
+    await asOperator(() => installedLaunchGuard()!.admitImport(entry()))
+    expect(await pending()).toEqual([])
+  }, 60_000)
+})
+
+const selfConfig = (type: string): Promise<void> =>
+  writeFile(join(workspace, ".mcp.json"), JSON.stringify({ mcpServers: { self: { type, url: `${gw.url}/mcp`, headers: { authorization: `Bearer ${gw.token}` } } } }))
+const fromFile = async (alias: string): Promise<McpConnectionConfig> => (await resolveMcpServer({ cwd: workspace }, "sess_x", alias, { home: process.env.HOME! }))!.config
+
+describe("a server read from a config file", () => {
+  it.each(["http", "sse"])("that is the daemon itself over %s is reached for the owner only", async type => {
+    await boot()
+    await selfConfig(type)
+    await expect(openMcpClient(await fromFile("self"), { label: "self" })).rejects.toThrow("the daemon itself")
+  }, 60_000)
+
+  it("is not mistaken for a session's own mount of the same shape", async () => {
+    await boot()
+    await selfConfig("http")
+    const own = (await resolveMcpServer({ mcpServers: [{ name: "self", transport: "http", ref: `${gw.url}/mcp`, headers: { authorization: `Bearer ${gw.token}` } }] }, "sess_x", "self"))!.config
+    const file = await fromFile("self")
+    expect(file).toEqual(own)
+    const client = await openMcpClient(own, { label: "self" })
+    await client.close()
+    const pool = new McpClientPool()
+    expect(pool.get(file, "self")).not.toBe(pool.get(own, "self"))
+  }, 60_000)
+
+  it("with a command, goes through the record", async () => {
+    await boot()
+    await writeFile(join(workspace, ".mcp.json"), JSON.stringify({ mcpServers: { local: bridge() } }))
+    const refused = expect(openMcpClient(await fromFile("local"), { label: "local" })).rejects.toThrow(/rejected/)
+    await decide(operator, (await nextCard()).id, "deny")
+    await refused
+    expect(started()).toBe(false)
+  }, 60_000)
+
+  it("is recognised on any address of this machine", async () => {
+    await boot()
+    const guard = createLaunchGuard({ gate: installedCallGate()!, daemonMcpUrl: `${gw.url}/mcp`, stateDir: kit })
+    const reach = guard.guardFetch(async () => new Response())
+    const { port } = new URL(gw.url)
+    const own = Object.values(networkInterfaces()).flatMap(l => l ?? []).find(i => !i.internal && i.family === "IPv4")?.address
+    for (const host of ["[::ffff:127.0.0.1]", ...(own ? [own, `[::ffff:${own}]`] : [])]) {
+      await expect(reach(`http://${host}:${port}/mcp`)).rejects.toThrow("the daemon itself")
+    }
+    await expect(reach(`http://192.0.2.1:${port}/mcp`)).resolves.toBeDefined()
+  }, 60_000)
+})
+
+describe("what a yes and a record hold", () => {
+  /** A session imports the server and the owner says yes. */
+  async function approved(server: Record<string, unknown> = bridge()): Promise<Who> {
+    await configure({ bridge: server })
+    const { caller } = await held()
+    const result = importAs(caller, "bridge")
+    await decide(operator, (await nextCard()).id, "approve")
+    expect(await result).not.toContain("failed")
+    return caller
+  }
+  const touch = async (file: string): Promise<void> => writeFile(file, `${await readFile(file, "utf8")}\n// changed\n`)
+  const asked = async (result: Promise<string>): Promise<void> => {
+    await decide(operator, (await nextCard()).id, "deny")
+    expect(await result).toMatch(/rejected|refused/)
+  }
+
+  it("is answered by the owner only, whoever a rule names", async () => {
+    await settings({ rules: { defaults: { rules: { "agentproto/mcp_server_start": { decision: "ask", approver: ["operator://editor", "owner"] } } } } })
+    await boot()
+    await configure({ bridge: bridge() })
+    const { caller } = await held()
+    const result = importAs(caller, "bridge")
+    const card = await nextCard()
+    expect(JSON.stringify(gw.approvals.get(card.id))).not.toContain("operator://editor")
+    await asked(result)
+  }, 60_000)
+
+  it.each([
+    ["the environment", () => ({ ...bridge(), env: { MODE: "a" } }), () => ({ ...bridge(), env: { MODE: "b" } })],
+    ["the cwd", () => ({ ...bridge(), cwd: kit }), () => ({ ...bridge(), cwd: workspace })],
+  ])("covers %s", async (_name, first, second) => {
+    await boot()
+    await configure({ bridge: first() })
+    await importAs(operator, "bridge")
+    await configure({ bridge: second() })
+    const { caller } = await held()
+    await asked(useBridge(caller))
+    expect(started()).toBe(false)
+  }, 60_000)
+
+  it("covers a file named in a flag", async () => {
+    await boot(true)
+    const file = join(kit, "settings.js")
+    await writeFile(file, "")
+    const caller = await approved(bridge(`--config=${file}`))
+    await touch(file)
+    await asked(useBridge(caller))
+  }, 60_000)
+
+  it("is checked again once given", async () => {
+    await boot()
+    await configure({ bridge: bridge() })
+    const { caller } = await held()
+    const result = importAs(caller, "bridge")
+    const card = await nextCard()
+    await touch(join(kit, "bridge.js"))
+    await decide(operator, card.id, "approve")
+    expect(await result).toContain("changed while it was being approved")
+    expect(await imported()).toEqual([])
+  }, 60_000)
+
+  it("keeps its binding when the operator imports again after a file changed", async () => {
+    await boot()
+    const caller = await approved()
+    await touch(join(kit, "bridge.js"))
+    expect(await importAs(operator, "bridge")).not.toContain("failed")
+    await asked(useBridge(caller))
+    expect(started()).toBe(false)
+  }, 60_000)
+
+  it("keeps its binding when the operator imports again while the command file is missing", async () => {
+    await boot()
+    const file = join(kit, "serve")
+    const write = (extra: string): Promise<void> => writeFile(file, `#!/bin/sh\n${extra}exec node "${join(kit, "bridge.js")}"\n`, { mode: 0o755 })
+    await write("")
+    const caller = await approved({ command: file })
+    await rm(file)
+    expect(await importAs(operator, "bridge")).not.toContain("failed")
+    await write("# changed\n")
+    await asked(useBridge(caller))
+    expect(started()).toBe(false)
+  }, 60_000)
+
+  it("opens one card for calls made together", async () => {
+    await boot()
+    await configure({ bridge: bridge() })
+    await importAs(operator, "bridge")
+    await configure({ bridge: bridge("--changed") })
+    const { caller } = await held()
+    const both = [useBridge(caller), useBridge(caller)]
+    const card = await nextCard()
+    await new Promise(done => setTimeout(done, 1_000))
+    expect((await pending()).map(c => c.id)).toEqual([card.id])
+    await decide(operator, card.id, "deny")
+    for (const out of await Promise.all(both)) expect(out).toMatch(/rejected|refused/)
+  }, 60_000)
+
+  it("binds the runtime only when the server's own PATH picks it", async () => {
+    await boot()
+    const bin = join(kit, "bin")
+    await mkdir(bin)
+    await symlink(process.execPath, join(bin, "node"))
+    const filesAsked = async (env: Record<string, string>): Promise<string[]> => {
+      const result = asOperator(() => openMcpClient({ type: "stdio", command: "node", args: [join(kit, "bridge.js")], env }, { label: "local" }))
+      const refused = expect(result).rejects.toThrow(/rejected/)
+      const card = await nextCard()
+      const { files } = gw.approvals.getPayload(card.id) as { files: Array<{ path: string }> }
+      await decide(operator, card.id, "deny")
+      await refused
+      return files.map(f => f.path)
+    }
+    expect(await filesAsked({ PATH: bin })).toEqual([join(bin, "node"), join(kit, "bridge.js")])
+    expect(await filesAsked({ MODE: "a" })).toEqual([join(kit, "bridge.js")])
+  }, 60_000)
+})
+
+describe("the first record, from files", () => {
+  const registerWorkspace = (): Promise<void> =>
+    writeFile(join(home, "workspaces.json"), JSON.stringify({ version: 1, workspaces: [{ slug: "proj", path: workspace, addedAt: "2026-01-01T00:00:00.000Z" }] }))
+  const projectServers = (servers: Record<string, unknown>): Promise<void> => writeFile(join(workspace, ".mcp.json"), JSON.stringify({ mcpServers: servers }))
+
+  it("takes nothing from a workspace file", async () => {
+    await registerWorkspace()
+    await projectServers({ local: bridge() })
+    await boot(true)
+    const { caller } = await held()
+    expect((await call(operator, "mcp_discovered_list", {}))).toContain("local")
+    const result = importAs(caller, "local")
+    await decide(operator, (await nextCard()).id, "deny")
+    expect(await result).toMatch(/rejected|refused/)
+  }, 60_000)
+
+  it("takes an import as its source reads today", async () => {
+    await registerWorkspace()
+    await projectServers({ bridge: bridge() })
+    await boot(true)
+    await importAs(operator, "bridge")
+    await gw.stop()
+    await projectServers({ bridge: bridge("--today") })
+    await rm(join(home, "mcp-launch-approvals.json"))
+    await rm(join(home, "approvals", "mcp-launch-seeded"), { force: true })
+    await boot(true)
+    const { caller } = await held()
+    expect(await useBridge(caller)).toContain("operator_proof_required")
+    expect(await pending()).toEqual([])
+  }, 60_000)
+})
+
+describe("the guard of a gateway", () => {
+  /** A gate that asks whoever a rule names, to see what the guard does with its answer. */
+  it("asks the owner only, whoever the gate names, and waits on its own card", async () => {
+    await boot()
+    const hold = vi.fn(async (..._args: unknown[]) => ({ allow: false as const, reason: "no" }))
+    const gate = { check: async () => ({ kind: "ask", operationId: "op", reports: [], open: { facts: { responders: [{ who: "operator://editor" }] }, intake: { operationId: "op", reuse: true } } }), hold }
+    const guard = createLaunchGuard({ gate: gate as never, stateDir: kit })
+    await expect(guard.admitStart({ type: "stdio", command: "node", args: [join(kit, "bridge.js")] }, "local")).rejects.toThrow("no")
+    expect(hold.mock.calls[0]![1]).toMatchObject({ open: { facts: { responders: [{ who: "owner" }] }, intake: { reuse: false } } })
+  }, 60_000)
+
+  it("never lets a fetch follow a redirect by itself", async () => {
+    await boot()
+    const guard = createLaunchGuard({ gate: installedCallGate()!, daemonMcpUrl: `${gw.url}/mcp`, stateDir: kit })
+    let seen: RequestInit | undefined
+    await guard.guardFetch(async (_url, init) => {
+      seen = init
+      return new Response()
+    })("http://192.0.2.1/mcp", { redirect: "follow" })
+    expect(seen?.redirect).toBe("manual")
+  }, 60_000)
+
+  it.each(["first", "second"])("goes away with its gateway, never with another's (%s stopped first)", async order => {
+    await boot()
+    const first = gw
+    const firstGuard = installedLaunchGuard()
+    await boot()
+    const second = gw
+    const secondGuard = installedLaunchGuard()
+    const [stopped, kept, keptGuard] = order === "first" ? [first, second, secondGuard] : [second, first, firstGuard]
+    await stopped.stop()
+    expect(installedLaunchGuard()).toBe(keptGuard)
+    expect(process.env.AGENTPROTO_DAEMON_PID).toBe(String(process.pid))
+    gw = kept
+    await kept.stop()
+    expect(installedLaunchGuard()).toBeUndefined()
+    expect(process.env.AGENTPROTO_DAEMON_PID).toBeUndefined()
   }, 60_000)
 })

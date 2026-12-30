@@ -4169,6 +4169,8 @@ export async function startHttpServer(
             res.end(JSON.stringify({ error: "discovered_mcp_not_found", sourceMcpId: body.sourceMcpId }))
             return
           }
+          // Asked before anything is stored: a refused import leaves no entry
+          // and no secret behind.
           const refused = await installedLaunchGuard()?.admitImport(importPreview(snapshot, body.alias)).then(() => undefined, (err: Error) => err.message)
           if (refused !== undefined) return void res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: "launch_not_approved", message: refused }))
           const added = await withImportsLock(async () => {
