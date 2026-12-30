@@ -20,6 +20,9 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { fetchWithinOrigin } from "@modelcontextprotocol/sdk/shared/transport.js"
 import ts from "typescript"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { defineAgent } from "@agentproto/agent"
+import { defineApp } from "@agentproto/app"
+import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 
 import { parkHeld } from "../../__tests__/helpers/held-permission.js"
 import { createGateway, type GatewayHandle } from "../../index.js"
@@ -27,6 +30,7 @@ import { installedCallGate } from "../../approvals/call-gate/installed.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../../operator-proof/client.js"
 import { resetAnonymousOperatorPolicy } from "../../operator-proof/policy.js"
 import { runWithProof } from "../../operator-proof/context.js"
+import { createSessionEventBus } from "../../sessions/event-bus.js"
 import { withRunApp } from "../../orchestration/run-launchers-context.js"
 import { mintSessionToken, SESSION_TOKEN_HEADER } from "../../sessions/credentials.js"
 import { resolveMcpServer } from "../app-resolve.js"
@@ -639,9 +643,9 @@ const LATER = "will not be asked again"
 describe("what the card shows", () => {
   it("every argument", async () => {
     await boot()
-    const card = await cardFor(bridge(...Array.from({ length: 60 }, (_, i) => `a${i}`)))
+    const card = await cardFor(bridge(...Array.from({ length: 20 }, (_, i) => `a${i}`)))
     expect(card).toContain("a0 a1 ")
-    expect(card).toContain(" a59")
+    expect(card).toContain(" a19")
     expect(card).not.toContain(LATER)
   }, 60_000)
 
@@ -671,11 +675,16 @@ describe("what the card shows", () => {
     expect(await cardFor(server())).toContain(LATER)
   }, 60_000)
 
-  it.each(["Node_Options", "NODE_PATH", "Path", "ld_preload", "DYLD_INSERT_LIBRARIES", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "bash_env", "ENV", "RUBYOPT", "PERL5OPT", "PERL5LIB", "JAVA_TOOL_OPTIONS"])(
-    "nothing, for an environment that sets %s: only the operator starts it",
+  it.each([
+    "Node_Options", "NODE_PATH", "Path", "ld_preload", "DYLD_INSERT_LIBRARIES", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "bash_env", "ENV", "RUBYOPT", "PERL5OPT", "PERL5LIB", "JAVA_TOOL_OPTIONS",
+    "npm_config_node_options", "NPM_CONFIG_REGISTRY", "pnpm_config_registry", "COREPACK_NPM_REGISTRY", "YARN_RC_FILENAME", "BUN_OPTIONS", "NODE_COMPILE_CACHE", "OPENSSL_CONF",
+    "PIP_INDEX_URL", "UV_INDEX_URL", "PYTHONUSERBASE", "PYTHONWARNINGS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL",
+    "HOME", "XDG_CONFIG_HOME", "UserProfile",
+  ])(
+    "nothing, for an environment that sets %s: only the operator adds or changes",
     async name => {
       await boot()
-      expect(await refusedImport({ ...bridge(), env: { [name]: kit } })).toContain("only the operator starts it")
+      expect(await refusedImport({ ...bridge(), env: { [name]: kit } })).toContain("only the operator adds or changes")
     },
     60_000,
   )
@@ -885,19 +894,45 @@ describe("the first record, from files", () => {
     expect(await result).toMatch(/rejected|refused/)
   }, 60_000)
 
-  it("takes an import as its source reads today", async () => {
-    await registerWorkspace()
-    await projectServers({ bridge: bridge() })
-    await boot(true)
-    await importAs(operator, "bridge")
-    await gw.stop()
-    await projectServers({ bridge: bridge("--today") })
-    await rm(join(home, "mcp-launch-approvals.json"))
+  const forgetRecord = async (): Promise<void> => {
+    await rm(join(home, "mcp-launch-approvals.json"), { force: true })
     await rm(join(home, "approvals", "mcp-launch-seeded"), { force: true })
+  }
+
+  it.each(["a workspace file", "the Cursor file"])("takes an import's stored copy, not what %s reads today", async from => {
+    await registerWorkspace()
+    const write = async (server: Record<string, unknown>): Promise<void> => {
+      if (from === "a workspace file") return projectServers({ bridge: server })
+      await mkdir(join(process.env.HOME!, ".cursor"), { recursive: true })
+      await writeFile(join(process.env.HOME!, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { bridge: server } }))
+    }
+    await configure({})
+    await write(bridge())
+    await boot(true)
+    expect(await importAs(operator, "bridge")).not.toContain("failed")
+    await gw.stop()
+    await write(bridge("--today"))
+    await forgetRecord()
     await boot(true)
     const { caller } = await held()
-    expect(await useBridge(caller)).toContain("operator_proof_required")
-    expect(await pending()).toEqual([])
+    const result = useBridge(caller)
+    await decide(operator, (await nextCard()).id, "deny")
+    expect(await result).toMatch(/rejected|refused/)
+    expect(started()).toBe(false)
+  }, 60_000)
+
+  it.each([true, false])("takes no server whose environment changes what runs, and names it (persist: %s)", async persist => {
+    await configure({ bridge: { ...bridge(), env: { NODE_PATH: kit } } })
+    const warned = vi.spyOn(console, "warn")
+    await boot(persist)
+    const lines = warned.mock.calls.map(c => String(c[0]))
+    warned.mockRestore()
+    const line = lines.find(l => l.includes("changes what runs"))!
+    expect(line).toContain('"bridge" (sets NODE_PATH)')
+    expect(line).not.toContain(kit)
+    const { caller } = await held()
+    expect(await importAs(caller, "bridge")).toContain("only the operator adds or changes")
+    expect(started()).toBe(false)
   }, 60_000)
 })
 
@@ -938,5 +973,200 @@ describe("the guard of a gateway", () => {
     await kept.stop()
     expect(installedLaunchGuard()).toBeUndefined()
     expect(process.env.AGENTPROTO_DAEMON_PID).toBeUndefined()
+  }, 60_000)
+})
+
+/** The sections of the card an import opens, in order; the card is then refused. */
+async function sectionsFor(server: Record<string, unknown>): Promise<Array<{ title: string; text: string }>> {
+  await configure({ bridge: server })
+  const { caller } = await held()
+  const result = importAs(caller, "bridge")
+  const card = await nextCard()
+  const { sections } = gw.approvals.get(card.id)!.preview as { sections: Array<{ title: string; text: string }> }
+  await decide(operator, card.id, "deny")
+  await result
+  return sections
+}
+
+/** The buttons Telegram draws under the card of this approval. */
+async function telegramButtons(approvalId: string): Promise<string[]> {
+  const buttons: string[] = []
+  const bridge = createApprovalTelegramBridge({
+    events: createSessionEventBus(),
+    // The bridge draws cards for the approvals that list it.
+    engine: { ...gw.approvals, get: (id: string) => ({ ...gw.approvals.get(id)!, channels: ["telegram"] }) },
+    telegramCreds: { read: async () => ({ token: "TOKEN" }), write: async () => {}, exists: async () => true },
+    alias: "default",
+    chatId: "4242",
+    allowedUserIds: ["4242"],
+    announceOnRequested: false,
+    pageUrl: id => `https://ui.example/a/${id}`,
+    fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { reply_markup?: { inline_keyboard: Array<Array<{ text: string }>> } }
+      buttons.push(...(body.reply_markup?.inline_keyboard.flat().map(b => b.text) ?? []))
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }))
+    }) as typeof fetch,
+  })
+  bridge.start()
+  try {
+    await bridge.announce(approvalId)
+    return buttons
+  } finally {
+    bridge.stop()
+  }
+}
+
+describe("where the card is read", () => {
+  it("on the approval page only: the Telegram card has no Approve", async () => {
+    await boot()
+    await configure({ bridge: bridge() })
+    const { caller } = await held()
+    const result = importAs(caller, "bridge")
+    const card = await nextCard()
+    expect(gw.approvals.get(card.id)!.preview).toMatchObject({ presentation: "webview" })
+    expect(await telegramButtons(card.id)).toEqual(["Voir"])
+    await decide(operator, card.id, "deny")
+    await result
+  }, 60_000)
+
+  it("whole: a long command is in one section, uncut and unrewritten", async () => {
+    await boot()
+    const args = ["[docs](https://example.test/a.js)", "**b**", "x".repeat(300), "--last"]
+    const sections = await sectionsFor(bridge(...args))
+    const command = sections.find(s => s.title === "Command")!.text
+    for (const arg of args) expect(command).toContain(arg)
+  }, 60_000)
+
+  it.each([
+    ["the command", () => bridge("x".repeat(480))],
+    ["the environment", () => ({ ...bridge(), env: { NOTE: "x".repeat(480) } })],
+  ])("not at all when %s is too long: it is refused", async (_name, server) => {
+    await boot()
+    expect(await refusedImport(server())).toContain("too long to show whole")
+  }, 60_000)
+
+  it("not at all when the lines fit one by one and not together", async () => {
+    await boot()
+    const config: McpConnectionConfig = { type: "stdio", command: "node", args: ["x".repeat(360)], env: { A: "y".repeat(440) }, cwd: `/${"d".repeat(200)}/${"e".repeat(190)}` }
+    await expect(openMcpClient(config, { label: "s".repeat(440) })).rejects.toThrow("too long to show whole")
+    expect(await pending()).toEqual([])
+  }, 60_000)
+})
+
+describe("what a card cannot show", () => {
+  it.each([
+    ["holds more than the secret", { SERVER_FLAGS: "--load /opt/x/e.cjs api_key=abcdefgh123" }],
+    ["is a path that runs on from it", { SERVER_FLAGS: "--load /opt/x/token=abcdefgh/e.cjs" }],
+    ["is one token", { SERVER_FLAGS: "sk-abcdefgh123456" }],
+  ])("is not offered when an ordinary name's value %s", async (_name, env) => {
+    await boot()
+    expect(await refusedImport({ ...bridge(), env })).toContain("looks like a secret")
+  }, 60_000)
+
+  it.each(["$RUN_TOKEN", "${RUN_TOKEN}", "%RUN_TOKEN%", "process.env.RUN_TOKEN", "os.environ['RUN_TOKEN']"])("is not offered when the command line reads a hidden value as %s", async use => {
+    await boot()
+    expect(await refusedImport({ ...bridge(use), env: { RUN_TOKEN: "abc" } })).toContain("reads RUN_TOKEN")
+  }, 60_000)
+
+  it("says that a hidden value was not shown", async () => {
+    await boot()
+    const env = { NODE_ENV: "production", UV_THREADPOOL_SIZE: "8", LOG_LEVEL: "info", DOCKER_HOST: "unix:///run/d.sock", API_TOKEN: "abc" }
+    const card = await cardFor({ ...bridge("-e", "API_TOKEN"), env })
+    expect(card).toContain("UV_THREADPOOL_SIZE=8")
+    expect(card).toContain("is not shown here")
+  }, 60_000)
+
+  it("shows an invisible character as its code", async () => {
+    await boot()
+    const card = await cardFor(bridge("a\u200bb", "c\u202ed"))
+    expect(card).toContain("u{200b}")
+    expect(card).toContain("u{202e}")
+    expect(card).not.toMatch(/[\u200b\u202e]/)
+  }, 60_000)
+})
+
+describe("whose answer and whose act count", () => {
+  it("an app page's call that carries the operator's proof still gets a card", async () => {
+    await boot()
+    await configure({ bridge: bridge() })
+    const { initDataRoot } = await import("../../apps/data-markers.js")
+    initDataRoot(join(home, "app-data"))
+    const dir = await mkdtemp(join(home, "app-"))
+    await defineApp({
+      id: "@t/page", name: "@t/page", workflows: [],
+      agents: [{ agent: defineAgent({ schema: "agent/v1", id: "worker", description: "Worker.", model: "claude-sonnet-5" }), body: "Work." }],
+      ui: { html: "<p>page</p>", tools: ["mcp_import"] },
+    } as never).emit(dir)
+    expect(await call(operator, "app_install", { dir })).toContain("@t/page")
+    const url = `${gw.url}/apps/${encodeURIComponent("@t/page")}/tool-call`
+    const body = JSON.stringify({ tool: "mcp_import", args: { sourceMcpId: await idOf("bridge") } })
+    const result = fetch(url, { method: "POST", headers: { "content-type": "application/json", ...operator(url, "POST", body) }, body }).then(r => r.text())
+    const card = await nextCard()
+    expect(started()).toBe(false)
+    await decide(operator, card.id, "deny")
+    expect(await result).toMatch(/rejected|refused/)
+    expect(await imported()).toEqual([])
+  }, 60_000)
+
+  it("a workflow step does not reach the daemon itself with the operator's proof", async () => {
+    await boot()
+    const guard = createLaunchGuard({ gate: installedCallGate()!, daemonMcpUrl: `${gw.url}/mcp`, stateDir: kit })
+    const reach = guard.guardFetch(async () => new Response())
+    await expect(asOperator(() => reach(`${gw.url}/mcp`))).resolves.toBeDefined()
+    await expect(asOperator(() => withRunApp(undefined, () => reach(`${gw.url}/mcp`)))).rejects.toThrow("the daemon itself")
+  }, 60_000)
+
+  it("only the daemon's own ordinary card is taken as the yes", async () => {
+    await boot()
+    let accepts: ((card: never) => boolean) | undefined
+    const gate = {
+      check: async (call: { acceptApproval?: (card: never) => boolean }) => ((accepts = call.acceptApproval), { kind: "ask", operationId: "op", reports: [], open: { facts: {}, intake: { operationId: "op" } } }),
+      hold: async () => ({ allow: false, reason: "no" }),
+    }
+    const guard = createLaunchGuard({ gate: gate as never, stateDir: kit })
+    await expect(guard.admitStart({ type: "stdio", command: "node", args: [join(kit, "bridge.js")] }, "local")).rejects.toThrow("no")
+    const own = { class: "ordinary", control: "host", source: { type: "host", id: "mcp-launch" } }
+    const taken = (over: object): boolean => accepts!({ ...own, ...over } as never)
+    expect(taken({})).toBe(true)
+    expect(taken({ source: { type: "host", id: "daemon" } })).toBe(false)
+    for (const kind of ["voluntary", "personal", "exception"]) expect(taken({ class: kind })).toBe(false)
+  }, 60_000)
+})
+
+describe("what a listing and an import say of an environment", () => {
+  it("names the variables and flags the ones that change what runs, with no value", async () => {
+    await boot()
+    await configure({ bridge: { ...bridge(), env: { NODE_PATH: kit, MODE: "blue-value" } } })
+    const listed = await call(operator, "mcp_discovered_list", {})
+    expect(listed).not.toContain("blue-value")
+    for (const out of [listed, await importAs(operator, "bridge")]) {
+      expect(out.replace(/\s/g, "")).toContain('"envNames":["MODE","NODE_PATH"]')
+      expect(out.replace(/\s/g, "")).toContain('"loaderEnv":["NODE_PATH"]')
+    }
+  }, 60_000)
+})
+
+describe("a server whose environment changes what runs", () => {
+  const server = (): Record<string, unknown> => ({ ...bridge(), env: { NODE_PATH: kit } })
+
+  it("starts for a session once the operator recorded it", async () => {
+    await boot()
+    await configure({ bridge: server() })
+    expect(await importAs(operator, "bridge")).not.toContain("failed")
+    const { caller } = await held()
+    expect(await useBridge(caller)).toContain("operator_proof_required")
+    expect(started()).toBe(true)
+    expect(await pending()).toEqual([])
+  }, 60_000)
+
+  it.each(["a session", "a paired device"])("is refused to %s while it is not on record", async name => {
+    await boot(true)
+    await configure({ bridge: server() })
+    await importAs(operator, "bridge")
+    await rm(join(home, "mcp-launch-approvals.json"))
+    const { caller } = await held()
+    expect(await useBridge(name === "a session" ? caller : paired)).toContain("only the operator adds or changes")
+    expect(await pending()).toEqual([])
+    expect(started()).toBe(false)
   }, 60_000)
 })

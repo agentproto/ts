@@ -48,6 +48,8 @@ export interface GateCall extends PolicyCall {
   acceptApproval?: (approval: { class: RequestClass; control?: ApprovalControl; source?: ApprovalSource }) => boolean
   /** No exception could let this call through, so a refusal offers none. */
   noException?: true
+  /** The card a held call opens is decided on the approval page, never on a chat card that may cut it. */
+  pageOnly?: true
 }
 
 /** A look at a call that is not (or not yet) let through. */

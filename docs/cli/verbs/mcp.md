@@ -66,24 +66,39 @@ with your shell's environment.
 A stdio server is a command the daemon runs on this machine. It starts one only
 when it has it on record, in `mcp-launch-approvals.json` in the agentproto home:
 
-- the first time, the stdio imports in place and the servers of your harness
-  configs under `$HOME` (workspace and project files excluded, as are editor
-  configs such as Cursor's, which the daemon does not read at boot) are recorded
-  without asking, and their names are logged for you to review;
+- the first time, the stdio imports in place (as stored, not as their source
+  reads that day) and the servers of your harness configs under `$HOME`
+  (workspace and project files excluded, as are editor configs such as Cursor's,
+  which the daemon does not read at boot) are recorded without asking, and their
+  names are logged for you to review. A server whose environment changes what
+  runs (see below) is left out, and logged with the variable's name: import it
+  yourself once. This holds at every first start, so at every start of a daemon
+  that keeps no state;
 - an import through the daemon (`mcp_import`, `POST /mcps/imports`) made with
-  your own tools, outside a workflow step, is recorded;
-- anything else, including an import from a paired device or from a workflow
-  step, a server added with `agentproto mcp add` or one whose command, args, cwd
-  or env changed, asks the owner once, on an approval card.
+  your own tools, outside a workflow step and not from an app's page, is
+  recorded;
+- anything else, including an import from a paired device, from a workflow step
+  or from an app's page, a server added with `agentproto mcp add` or one whose
+  command, args, cwd or env changed, asks the owner once, on an approval card.
 
-The card shows the whole start: the command and its args, the cwd, and the
-environment as `NAME=value`, a secret value marked `(hidden)`. A start too long
-to show whole is refused: import it from your own terminal. An environment that
-sets `NODE_OPTIONS`, `NODE_PATH`, `PATH`, `LD_*`, `DYLD_*`, `PYTHONPATH`,
-`PYTHONSTARTUP`, `PYTHONHOME`, `BASH_ENV`, `ENV`, `RUBYOPT`, `PERL5OPT`,
-`PERL5LIB` or `JAVA_TOOL_OPTIONS` (in any case) changes what runs, so only you
-start such a server: nobody else is offered a card for it. The card is the only
-way to say yes to a start: a rule that refuses it admits no exception.
+The card is read on the approval page: a chat card offers only a link to it. It
+shows the whole start: the server, the command and its args, the cwd and the
+environment as `NAME=value`. The value of a variable named like a secret shows as
+`(hidden)`, and the card says so. A line longer than 480 characters, or more
+than 1500 in all, is refused: import that server from your own terminal.
+
+Only you add or change a server whose environment changes what runs (`PATH`,
+`LD_*`, `DYLD_*`, `NODE_OPTIONS`, `npm_config_*`, `PIP_*`, `UV_*`, `PYTHONPATH`,
+`JAVA_TOOL_OPTIONS`, `GIT_SSH*`, `HOME`, `XDG_CONFIG_HOME` and the others of
+`LOADER_ENV_NAMES`, in any case), one that holds a value looking like a secret
+under an ordinary name, or one whose command line reads a hidden value back:
+nobody else is offered a card for it. Once on record, sessions may use it: a
+server you recorded and a session starts is the intended case. The files such a
+variable names are not bound, so a later change to them does not ask.
+`mcp_discovered_list` names the variables of each server and flags those that
+change what runs (`loaderEnv`), and the answer of an import does the same: check
+them before you import a server someone else wrote. The card is the only way to
+say yes to a start: a rule that refuses it admits no exception.
 
 The operator bridge (`agentproto mcp-bridge`, recognised by its command line)
 is not taken from harness configs into that first record and cannot be imported

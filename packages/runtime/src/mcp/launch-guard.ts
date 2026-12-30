@@ -8,20 +8,21 @@
  *   - once, the first time: the stdio imports in place and the servers of the
  *     owner's harness configs under `$HOME` (never a workspace or project
  *     file, and no editor's own configuration, which the daemon does not read
- *     at boot). Their names are logged;
- *   - by an import made with the operator's proof, outside a workflow step;
+ *     at boot). Only stored copies, and no environment that changes what runs.
+ *     Their names are logged;
+ *   - by an import made with the operator's proof, outside a workflow step and
+ *     not from an app's page;
  *   - by the owner's yes, asked through the call gate. Only the owner answers.
  *     That yes is also bound to the content of the command file and of every
  *     file argument: a changed file is asked again.
  *
- * The card shows the whole start: command, args, cwd, and the environment with
- * secret values hidden. A start too long to show whole is refused. An
- * environment that changes what runs ({@link LOADER_ENV_NAMES}) is the
- * operator's to set: nobody else is offered a card for it.
- *
- * A record that is missing or unreadable admits nothing: the owner is asked.
- * A yes already given counts only when the daemon itself wrote the card for
- * that start, since that card shows the command.
+ * The card shows the whole start: command, args, cwd and environment, a secret
+ * value marked hidden; a start too long to show whole is refused. It is read on
+ * the approval page. Only the operator adds or changes a server whose
+ * environment changes what runs ({@link isLoaderEnv}), or holds under an
+ * ordinary name a value that looks like a secret: nobody else is offered a card
+ * for it. Once on record it is started for anyone, like any other; the files
+ * such a variable names are not bound, so a later change to them asks nothing.
  *
  * An http/sse server the daemon opens that points at the daemon itself (from an
  * import or from a config file; a session's own mount apart) is reached only for
@@ -47,6 +48,7 @@ import { agentprotoHome } from "../agentproto-home.js"
 import type { CallGate } from "../approvals/call-gate/gate.js"
 import { defaultApprovalsHomeDir } from "../approvals/store.js"
 import type { GateCall } from "../approvals/call-gate/types.js"
+import { inAppCall } from "../operator-proof/app-call.js"
 import { inRunStep } from "../orchestration/run-launchers-context.js"
 import { currentCallerProof } from "../operator-proof/context.js"
 import { nativeTarget } from "../permissions/target-id.js"
@@ -57,21 +59,13 @@ import { getMcpCredentialDeps } from "./credential-deps.js"
 import { discoverMcps } from "./discovery.js"
 import { resolveImportConnection } from "./import-resolve.js"
 import { loadImportedMcps, type ImportedMcpEntry } from "./imports.js"
+import { isLoaderEnv } from "./loader-env.js"
 
 export const LAUNCH_APPROVALS_FILE = "mcp-launch-approvals.json"
 const TARGET = "mcp_server_start"
 /** Marks the cards this guard writes: no caller can set the source of a request. */
 const CARD_SOURCE = { type: "host", id: "mcp-launch", verified: true } as const
-/** Variables that make a runtime load code, or change what the command resolves to. A trailing `*` is a prefix; case is ignored. */
-export const LOADER_ENV_NAMES: readonly string[] = [
-  "NODE_OPTIONS", "NODE_PATH", "PATH", "LD_*", "DYLD_*", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME",
-  "BASH_ENV", "ENV", "RUBYOPT", "PERL5OPT", "PERL5LIB", "JAVA_TOOL_OPTIONS",
-]
-const isLoaderEnv = (name: string): boolean => {
-  const n = name.toUpperCase()
-  return LOADER_ENV_NAMES.some(l => (l.endsWith("*") ? n.startsWith(l.slice(0, -1)) : n === l))
-}
-/** Each line of the card, and all of them together, stay under what the approval card keeps whole. */
+/** Each line of the card, and all of them together, stay under what the approval page and the approval card keep whole. */
 const CARD_LINE_CHARS = 480
 const CARD_TOTAL_CHARS = 1500
 
@@ -98,15 +92,30 @@ export interface LaunchGuardOptions {
   log?: (line: string) => void
 }
 
-/** Is this start the operator's own act? Never inside a workflow step, whoever launched the run. */
-const startsAsOperator = (): boolean => !inRunStep() && currentCallerProof()?.kind === "operator"
+/** A workflow step and an app's page act for themselves, whatever proof carries the request. */
+const actsForItself = (): boolean => inRunStep() || inAppCall()
+
+/** Is this start the operator's own act? */
+const startsAsOperator = (): boolean => !actsForItself() && currentCallerProof()?.kind === "operator"
 
 /** May this call reach the daemon through a server that is the daemon itself? */
-const reachesAsOwner = (): boolean => !inRunStep() && ["operator", "paired"].includes(currentCallerProof()?.kind ?? "")
+const reachesAsOwner = (): boolean => !actsForItself() && ["operator", "paired"].includes(currentCallerProof()?.kind ?? "")
 
 /** Text as the card can show it: nothing invisible, nothing that reads as another line. */
 const visible = (text: string): string => text.replace(/[\p{C}\p{Z}]/gu, c => (c === " " ? c : `\\u{${c.codePointAt(0)!.toString(16)}}`))
 const word = (text: string): string => (/^[\w@%+=:,./-]+$/.test(text) ? text : visible(JSON.stringify(text)))
+/** Why the card could not show what this environment does, or undefined. */
+function unshowableEnv(c: McpConnectionConfig): string | undefined {
+  const line = [c.command ?? "", ...(c.args ?? [])].join(" ")
+  for (const [name, value] of Object.entries(c.env ?? {})) {
+    if (isLoaderEnv(name)) return `its environment sets ${name}, which changes what runs`
+    if (!isSensitiveKey(name) && maskSecrets(value) !== value) return `the value of ${name} looks like a secret, so an approval card cannot show it`
+    // A command line that reads a hidden value back cannot be shown whole.
+    const read = new RegExp(`(\\$\\{?|%|env(\\.|\\[["']|\\(["'])|environ(\\.get)?[\\[(]["'])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`)
+    if (isSensitiveKey(name) && read.test(line)) return `its command line reads ${name}, whose value is hidden on an approval card`
+  }
+  return undefined
+}
 
 /** Is a file of the program this start runs left out of what the yes is bound to? */
 function runsUnbound(c: McpConnectionConfig, files: readonly LaunchFile[]): boolean {
@@ -120,22 +129,22 @@ function runsUnbound(c: McpConnectionConfig, files: readonly LaunchFile[]): bool
 
 /** What the card shows: the whole start, or nothing is asked. */
 function cardOf(config: McpConnectionConfig, label: string, files: readonly LaunchFile[]): Record<string, string> {
-  const env = Object.entries(config.env ?? {})
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, value]) => `${word(name)}=${isSensitiveKey(name) || maskSecrets(value) !== value ? "(hidden)" : word(value)}`)
+  const env = Object.entries(config.env ?? {}).sort(([a], [b]) => a.localeCompare(b))
   const card = {
     server: visible(label),
     command: [config.command ?? "", ...(config.args ?? [])].map(word).join(" "),
     ...(config.cwd !== undefined ? { folder: word(config.cwd) } : {}),
-    ...(env.length ? { environment: env.join(" ") } : {}),
+    ...(env.length ? { environment: env.map(([name, value]) => `${word(name)}=${isSensitiveKey(name) ? "(hidden)" : word(value)}`).join(" ") } : {}),
   }
   const lines = Object.values(card)
   if (lines.some(t => t.length > CARD_LINE_CHARS) || lines.join("").length > CARD_TOTAL_CHARS) {
     throw new Error(`${label}: this command is too long to show whole on an approval card; import it yourself from your own terminal.`)
   }
-  return runsUnbound(config, files)
-    ? { ...card, laterChanges: "Later changes of the files this program runs or loads will not be asked again." }
-    : card
+  return {
+    ...card,
+    ...(env.some(([name]) => isSensitiveKey(name)) ? { hiddenValues: "A value marked (hidden) is not shown here." } : {}),
+    ...(runsUnbound(config, files) ? { laterChanges: "Later changes of the files this program runs or loads will not be asked again." } : {}),
+  }
 }
 
 const digestOf = (c: McpConnectionConfig): string =>
@@ -214,19 +223,17 @@ const isOperatorBridge = (c: McpConnectionConfig): boolean =>
 async function launchesInPlace(): Promise<Array<{ label: string; config: McpConnectionConfig }>> {
   const imports = (await loadImportedMcps()).imports.filter(e => e.snapshot.type === "stdio")
   // A workspace file is one a session can write: it is never taken as accepted.
-  const atBoot = () => discoverMcps({ editors: false })
-  const own = (await atBoot())
+  const own = (await discoverMcps({ editors: false }))
     .filter(m => m.type === "stdio" && m.source !== "workspace")
     .map(m => ({ id: m.id, alias: m.name, addedAt: "", snapshot: m }))
   const out: Array<{ label: string; config: McpConnectionConfig }> = []
   for (const [kind, entries] of [["import", imports], ["harness config", own]] as const) {
     for (const entry of entries) {
       try {
-        // The stored copy, and what a live entry reads today: both are in place.
+        // The first record takes what was imported, not what a source reads today.
         const stored = await storedConnection(entry)
         if (kind === "harness config" && isOperatorBridge(stored)) continue
         out.push({ label: `${kind} "${entry.alias}"`, config: stored })
-        if (kind === "import") out.push({ label: `${kind} "${entry.alias}"`, config: (await resolveImportConnection(entry, getMcpCredentialDeps(), entry.snapshot.source === "cursor" ? {} : { discover: atBoot })).config })
       } catch {
         // An entry that cannot be read now is asked about when it starts.
       }
@@ -291,6 +298,7 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
       alwaysAsk: true,
       input: card,
       noException: true,
+      pageOnly: true,
       acceptApproval: a => a.class === "ordinary" && a.control === "host" && a.source?.type === CARD_SOURCE.type && a.source.id === CARD_SOURCE.id,
       ...(sessionId !== undefined ? { sessionId } : { unidentified: claimed ?? "unproved-caller" }),
     }
@@ -310,10 +318,8 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
 
   function ask(config: McpConnectionConfig, label: string): Promise<void> {
     // Checked for each caller, so that joining a card already open grants nothing.
-    const loader = Object.keys(config.env ?? {}).find(isLoaderEnv)
-    if (loader !== undefined && !startsAsOperator()) {
-      return Promise.reject(new Error(`${label}: its environment sets ${loader}, which changes what runs, so only the operator starts it; nothing was run.`))
-    }
+    const why = startsAsOperator() ? undefined : unshowableEnv(config)
+    if (why !== undefined) return Promise.reject(new Error(`${label}: ${why}, so only the operator adds or changes such a server; nothing was run.`))
     const digest = digestOf(config)
     let pending = asking.get(digest)
     if (!pending) {
@@ -343,7 +349,13 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
     if ((await exists(seededNote())) || (await exists(ledgerPath()))) return
     await fs.mkdir(dirname(seededNote()), { recursive: true })
     await fs.writeFile(seededNote(), `${new Date().toISOString()}\n`, { mode: 0o600 })
-    const found = await launchesInPlace()
+    const inPlace = await launchesInPlace()
+    // An environment that changes what runs is never recorded unasked.
+    const loads = (c: McpConnectionConfig): string | undefined => Object.keys(c.env ?? {}).find(isLoaderEnv)
+    for (const line of new Set(inPlace.flatMap(f => (loads(f.config) === undefined ? [] : [`${f.label} (sets ${loads(f.config)})`])))) {
+      log(`[mcp-launch] not accepted on its own, its environment changes what runs; import it yourself to use it: ${line}`)
+    }
+    const found = inPlace.filter(f => loads(f.config) === undefined)
     await update(() => [...new Map(found.map(f => [digestOf(f.config), { digest: digestOf(f.config), label: f.label, at: new Date().toISOString() }])).values()])
     if (found.length > 0) log(`[mcp-launch] stdio servers already in place, accepted without asking; review them: ${[...new Set(found.map(f => f.label))].join(", ")}`)
   }

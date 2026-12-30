@@ -25,7 +25,7 @@ export async function holdForApproval(
       facts: { attested: true, source: { type: "host", id: "daemon", verified: true }, control: "host", ...g.open.facts },
       intake: g.open.intake,
       card: { tool: { name: label }, args: call.input ?? {} },
-      preview: { target: label, args: maskedPreview(call.input ?? {}) },
+      preview: { target: label, args: maskedPreview(call.input ?? {}), ...(call.pageOnly ? { presentation: "webview" } : {}) },
       payload: call.payload,
       expiresAt: new Date(Date.now() + ttl).toISOString(),
     }, requester, { deadline, ...(opts.signal ? { signal: opts.signal } : {}) })

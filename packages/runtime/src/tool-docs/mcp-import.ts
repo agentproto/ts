@@ -53,7 +53,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
       returns: "The entry's `id` (for `mcp_imported_remove`) and `alias` (for `mcp_imported_tool_list` and `mcp_imported_call`).",
       pitfalls: [
         "Ask the user first: importing lets the daemon run that server's command or reach its URL on your behalf.",
-        "A stdio server the daemon has not accepted yet waits for the owner's yes (up to 10 minutes) before anything is saved; a session cannot answer it. Only the operator's own tools, outside a workflow step, are not asked.",
+        "A stdio server the daemon has not accepted yet waits for the owner's yes (up to 10 minutes) before anything is saved; a session cannot answer it. Only the operator's own tools, outside a workflow step and not an app's page, are not asked.",
         "The id must come from a fresh `mcp_discovered_list`; an unknown id is refused.",
         "`allowTools` accepts exact names or `*` patterns; re-importing without it keeps the existing list, and the pooled connection is dropped so the next read reconnects.",
         "`callTimeoutMs` raises or lowers that import's per-call timeout (1000 to 3600000 ms, default 60 s); a re-import without it keeps the existing value, and `callTimeoutMs: null` clears it back to the default. A detached call keeps this limit; with none set, a call that may detach gets 30 minutes (restarted by progress) instead of 60 s. Not available to a session of an app.",

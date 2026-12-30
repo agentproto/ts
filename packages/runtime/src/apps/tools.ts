@@ -33,7 +33,7 @@ import type { EntitlementStore } from "./entitled/store.js"
  */
 
 import { resolveInstalledAppId } from "@agentproto/apps"
-import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
+import { agentprotoHome, expandHomePath } from "../agentproto-home.js"; import { asAppCall } from "../operator-proof/app-call.js"
 import { executeWithSecrets, type AppSecretSource } from "./secret-resolution.js"
 import { registerAppLinkMintTool } from "../tunnels/app-link-mint-tool.js"
 import type { AppShareDefaults } from "../tunnels/app-links.js"
@@ -684,7 +684,7 @@ export async function performAppToolCall(
     if (refusal !== undefined) return errorResult(`app_tool_call: tool "${input.tool}" of app "${input.appId}" ${refusal}`)
     // The app_tool_call surfaces (UI bridge, REST) keep their JSON-in-text
     // envelope for an imported result, like an imported `ui.tools` id.
-    const out = await dispatchExposedEntry(appRegistry, { appId: input.appId, id: input.tool, args: input.args ?? {} }, deps)
+    const out = await asAppCall(() => dispatchExposedEntry(appRegistry, { appId: input.appId, id: input.tool, args: input.args ?? {} }, deps))
     return "imported" in out ? textResult(out.imported) : out.result
   }
   if (!installed || !installed.ui) {
@@ -694,7 +694,7 @@ export async function performAppToolCall(
     ? { toolScope: installed.ui.toolScope ?? {}, claims: linkClaims }
     : undefined
   const hostProblem = hostProblemOf(appRegistry, installed)
-  return dispatchAllowlistedAppTool(installed.ui.tools ?? [], input, { ...deps, hostProblem }, installed.dir, linkScope, installed.dataDir, installed, appRegistry)
+  return asAppCall(() => dispatchAllowlistedAppTool(installed.ui?.tools ?? [], input, { ...deps, hostProblem }, installed.dir, linkScope, installed.dataDir, installed, appRegistry))
 }
 
 /**
@@ -813,7 +813,7 @@ export async function performBuiltinPanelToolCall(
     return errorResult(`app_tool_call: app "${input.appId}" is not installed or has no UI.`)
   }
   const blank = blankIdentityRefusal(input.tool, deps); if (blank !== undefined) return errorResult(blank); const linkScope: AppLinkScope | undefined = linkClaims ? { toolScope: {}, claims: linkClaims } : undefined
-  return dispatchAllowlistedAppTool(tools, input, deps, undefined, linkScope, undefined, undefined, appRegistry)
+  return asAppCall(() => dispatchAllowlistedAppTool(tools, input, deps, undefined, linkScope, undefined, undefined, appRegistry))
 }
 
 /**

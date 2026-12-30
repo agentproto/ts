@@ -23,6 +23,7 @@ import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamable
 import { SseError } from "@modelcontextprotocol/sdk/client/sse.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import type { McpClientPool, PooledMcpClient } from "./client-pool.js"
+import { asAppCall } from "../operator-proof/app-call.js"
 import type { McpServerConfigSource, ResolvedMcpServer } from "./app-resolve.js"
 import { authRequiredHint, type AuthRequiredHint } from "./auth-required.js"
 
@@ -196,7 +197,7 @@ export class McpAppsHostService {
     const startedAt = this.now()
     let result: CallToolResult
     try {
-      result = await client.callTool(tool, input.args ?? {})
+      result = await asAppCall(() => client.callTool(tool, input.args ?? {}))
     } catch (err) {
       result = errorResult(`mcp_app_tool_call "${server}".${tool}: ${errorMessage(err)}`)
     }

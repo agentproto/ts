@@ -54,7 +54,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js"
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/app-bridge"
-import { buildUiToolIndex, installedLaunchGuard } from "../mcp/client-pool.js"
+import { buildUiToolIndex, installedLaunchGuard } from "../mcp/client-pool.js"; import { envNotes } from "../mcp/loader-env.js"
 import { WebSocketServer } from "ws"
 import { ZodError } from "zod"
 
@@ -4188,12 +4188,12 @@ export async function startHttpServer(
             return out
           })
           res.writeHead(201, { "content-type": "application/json" })
+          // The answer names the variables of what was imported, and flags
+          // those that change what runs (a loader, a path, a launcher setting).
+          // Names only: no value leaves here.
+          //
           res.end(
-            JSON.stringify(
-              added.warnings.length > 0
-                ? { ...added.entry, warnings: added.warnings }
-                : added.entry
-            )
+            JSON.stringify({ ...added.entry, ...envNotes(snapshot.env), ...(added.warnings.length > 0 ? { warnings: added.warnings } : {}) })
           )
           return
         }
