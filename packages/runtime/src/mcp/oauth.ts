@@ -562,6 +562,15 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
   ) {
     throw new Error("oauth: callbackPort must be an integer between 1 and 65535")
   }
+  // Keep the new attempt's state apart from the working stored tokens: the real
+  // store is only replaced after a successful login, so cancel/refusal/timeout or
+  // a daemon restart mid-way leaves the old access usable.
+  const realIO = opts.io
+  const staged = new Map<string, string>()
+  const attemptIO: McpOAuthSecretIO = {
+    read: async ref => staged.get(ref),
+    write: async (ref, value) => void staged.set(ref, value),
+  }
   let provider: McpOAuthProvider | undefined
   const stateOk = async (s: string): Promise<boolean> => {
     const expected = await provider?.expectedState()
@@ -620,7 +629,7 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
       ...(opts.scope ? { scope: opts.scope } : {}),
       ...(opts.clientMetadataUrl ? { clientMetadataUrl: opts.clientMetadataUrl } : {}),
       ...(opts.clientId ? { clientId: opts.clientId } : {}),
-      io: opts.io,
+      io: attemptIO,
       interactive: { redirectUrl: callback.redirectUrl, onAuthorize: opts.onAuthorizationUrl },
     })
     await provider.reset()
@@ -673,6 +682,10 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     const second = await auth(provider, { ...authOpts, authorizationCode: code })
     if (second !== "AUTHORIZED") throw new Error("oauth: authorization code exchange did not complete")
     const granted = await grantedOf(provider)
+    // Replace the stored tokens only after a successful login.
+    const ref = mcpOAuthRef(opts.importId)
+    const value = staged.get(ref)
+    if (value !== undefined) await realIO.write(ref, value)
     // The browser page says "received" only once the code exchange succeeded.
     await callback.complete({ ok: true })
     return granted

@@ -39,6 +39,8 @@ export interface FakeOAuthServer {
   expireAccessTokens(): void
   /** Make refresh grants fail with `code` (e.g. `invalid_client`). */
   refuseRefreshAs(code: string): void
+  /** Toggle whether /authorize denies the request. */
+  setDeny(deny: boolean): void
   close(): Promise<void>
 }
 
@@ -61,6 +63,7 @@ export async function startFakeOAuthServer(
   let tokenFailures: { status: number; remaining: number } | undefined
   let refreshRefusal: string | undefined
   const tokenPath = opts.tokenPath ?? "/token"
+  let deny = opts.deny === true
   const state: FakeOAuthServer = {
     url: "",
     origin: "",
@@ -81,6 +84,9 @@ export async function startFakeOAuthServer(
     },
     refuseRefreshAs(code: string) {
       refreshRefusal = code
+    },
+    setDeny(value: boolean) {
+      deny = value
     },
     close: async () => {},
   }
@@ -113,7 +119,7 @@ export async function startFakeOAuthServer(
       const redirect = u.searchParams.get("redirect_uri") ?? ""
       const back = new URL(redirect)
       back.searchParams.set("state", u.searchParams.get("state") ?? "")
-      if (opts.deny) {
+      if (deny) {
         back.searchParams.set("error", "access_denied")
       } else {
         const code = `code-${randomBytes(6).toString("hex")}`
