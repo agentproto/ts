@@ -1018,6 +1018,17 @@ export interface AgentCliDefinition {
    */
   confinedReadPaths?: string[]
   /**
+   * The CLI confines its own commands with an OS sandbox the daemon neither
+   * builds nor sees (codex's Seatbelt profile), so the daemon's own
+   * confinement (`commandSandbox`) is usually off for it. On macOS those
+   * commands cannot reach the WindowServer, so the system Chrome app aborts
+   * there. Declare it so the spawn still gets the headless-Chrome env and a
+   * short instruction to use it (see `sandbox-chrome.ts`). The instruction
+   * rides the {@link systemPrompt} channel: without one it is dropped (and a
+   * warning says so at spawn).
+   */
+  ownSandbox?: boolean
+  /**
    * The CLI talks to a server it starts itself on this machine (opencode: `serve --port 0`), so it cannot start when this
    * machine's own addresses are closed to it (`fsZones.localPorts`). The host then refuses the launch, with the reason.
    */

@@ -5,6 +5,7 @@ import {
   SANDBOX_CHROME_PATH_ENV_VARS,
   findSandboxChromeHeadlessShell,
   sandboxChromeEnv,
+  sandboxChromeGuidance,
 } from "../sandbox-chrome.js"
 
 const HOME = "/Users/op"
@@ -137,5 +138,41 @@ describe("sandboxChromeEnv", () => {
       backendId: "seatbelt",
     })
     expect(result.env.AGENTPROTO_CHROME_PATH).toBe(BUILD)
+  })
+})
+
+describe("adapter with its own sandbox (codex)", () => {
+  it("exports the shell env on macOS even though the daemon does not confine the spawn", () => {
+    const r = sandboxChromeEnv({ ...installed(), confined: false, backendId: null, ownSandbox: true })
+    expect(r.env.CHROME_PATH).toBe(BUILD)
+    expect(r.readPaths).toEqual([])
+  })
+
+  it("stays empty off macOS and without the flag", () => {
+    expect(sandboxChromeEnv({ ...installed(), platform: "linux", confined: false, ownSandbox: true }).env).toEqual({})
+    expect(sandboxChromeEnv({ ...installed(), confined: false, backendId: null }).env).toEqual({})
+  })
+})
+
+describe("sandboxChromeGuidance", () => {
+  it("names the shell and forbids the Chrome app; own-sandbox sessions are told to run it outside", () => {
+    const own = sandboxChromeGuidance({ platform: "darwin", confined: false, ownSandbox: true, shell: BUILD })
+    expect(own).toContain(BUILD)
+    expect(own).toContain("never launch /Applications/Google Chrome.app")
+    expect(own).toContain("OUTSIDE the sandbox")
+    const daemon = sandboxChromeGuidance({ platform: "darwin", confined: true, shell: BUILD })
+    expect(daemon).toContain(BUILD)
+    expect(daemon).not.toContain("OUTSIDE")
+  })
+
+  it("says what is missing, and how to install it, when no shell is installed", () => {
+    const g = sandboxChromeGuidance({ platform: "darwin", confined: true, shell: null })
+    expect(g).toContain("No chrome-headless-shell is installed")
+    expect(g).toContain("@puppeteer/browsers install chrome-headless-shell")
+  })
+
+  it("is absent off macOS or without any sandbox", () => {
+    expect(sandboxChromeGuidance({ platform: "linux", confined: true, shell: BUILD })).toBeUndefined()
+    expect(sandboxChromeGuidance({ platform: "darwin", confined: false, shell: BUILD })).toBeUndefined()
   })
 })

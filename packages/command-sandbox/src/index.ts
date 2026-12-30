@@ -371,6 +371,15 @@ function localNetworkRules(policy: SandboxPolicy): string[] {
 }
 
 /**
+ * Executables of the Chromium-family macOS app bundles (Google Chrome and its
+ * Beta/Dev/Canary channels, Chrome for Testing, Chromium), as an SBPL regex
+ * literal. The match is on the bundle name, so the nested helper apps (inside
+ * `Contents/Frameworks`) are refused too; they only run after the main binary.
+ */
+const SEATBELT_CHROME_APP_EXEC_REGEX =
+  '#"/(Google Chrome[^/]*|Chromium)\\.app/Contents/MacOS/[^/]+$"'
+
+/**
  * Build a macOS Seatbelt (SBPL) profile for the policy. Strategy: start
  * permissive (`allow default`) so interpreters can read their runtime + system
  * libraries, then DENY the whole home directory (the crown jewels — ~/.ssh,
@@ -458,6 +467,12 @@ export function buildSeatbeltProfile(policy: SandboxPolicy): string {
   for (const u of unreadablePaths(policy)) {
     parts.push(`(deny file-read* file-write* (subpath "${sbplQuote(u)}"))`)
   }
+  // The macOS Chrome app bundles register with the WindowServer, which this
+  // profile cannot reach: they abort in `_RegisterApplication` and macOS shows
+  // "Google Chrome quit unexpectedly". Refuse the exec outright (EPERM, no
+  // crash, no window). `chrome-headless-shell` lives outside a `.app` bundle and
+  // is unaffected.
+  parts.push(`(deny process-exec* (regex ${SEATBELT_CHROME_APP_EXEC_REGEX}))`)
   // A session held in zones has no files or applications to open on the screen, nor applications to drive.
   if (zones) parts.push("(deny lsopen)", "(deny appleevent-send)")
   parts.push(...localNetworkRules(policy))

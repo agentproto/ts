@@ -65,10 +65,12 @@ describe("resolveHeadlessBrowser", () => {
     expect(readPaths).toEqual(["/h/.agentproto/chrome-mcp", "/opt/chrome"])
   })
 
-  it("workspace: --no-sandbox (Seatbelt refuses a nested sandbox_init), system Chrome allowed", async () => {
+  it("workspace: --no-sandbox (Seatbelt refuses a nested sandbox_init); macOS gets the headless shell only, others any Chrome", async () => {
     const { entry } = await resolveHeadlessBrowser({ sessionId: "s1", cwd: "/ws", commandSandbox: "workspace" })
     expect(entry.args).toContain("--chromeArg=--no-sandbox")
-    expect(resolveChrome).toHaveBeenCalledWith({})
+    expect(resolveChrome).toHaveBeenCalledWith(
+      process.platform === "darwin" ? { sources: ["env", "headless-shell"] } : {},
+    )
   })
 
   it("strict: headless-shell only, the sandbox is not widened", async () => {

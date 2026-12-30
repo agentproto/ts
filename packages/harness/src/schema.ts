@@ -682,6 +682,7 @@ export const agentCliFrontmatterSchema = z
       disposable: z.array(sessionRelativePath).optional(),
     }).strict().optional(),
     confinedReadPaths: z.array(z.string().min(1)).optional(),
+    ownSandbox: z.boolean().optional(),
     confinedWritePaths: z.array(z.string().min(1)).optional(),
     needsLocalServer: z.boolean().optional(),
     smallModel: z.object({
