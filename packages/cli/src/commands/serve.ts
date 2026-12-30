@@ -755,6 +755,9 @@ export async function runServe(args: readonly string[]): Promise<number> {
           ? { memoryCapture: adapter.handle.capabilities.memory.capture }
           : {}),
         ...(nativeToolsOffProblem(adapter.handle) === undefined ? { nativeToolsOff: true as const } : {}),
+        ...(nativeToolsOffProblem(adapter.handle, undefined, "web-search") === undefined
+          ? { nativeToolsWebSearch: true as const }
+          : {}),
         ...(adapter.handle.capabilities?.nativeToolSearch === true
           ? { nativeToolSearch: true }
           : {}),

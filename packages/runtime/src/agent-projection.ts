@@ -19,9 +19,9 @@
  *    prefix — said out loud as a warning, never silently.
  *  - `tools` (string ids) → the daemon gateway's `allowTools` scope, for
  *    every adapter (manifest-native included). The harness's OWN native
- *    tools are not filtered by that; warned, unless the manifest turns them
- *    off (`metadata.agentproto.nativeTools: none` → `nativeTools`, which the
- *    launch then enforces or refuses). A structured
+ *    tools are not filtered by that; warned, unless the manifest limits them
+ *    (`metadata.agentproto.nativeTools: none` or `web-search` → `nativeTools`,
+ *    which the launch then enforces or refuses). A structured
  *    `{ kind: mcp, server, allow?, deny? }` item (AIP-42 §Tools) becomes that
  *    server's `allowTools`/`denyTools` (`servers`); a bare string is a legacy
  *    daemon built-in, so it joins the `agentproto` server. Deny wins over
@@ -43,7 +43,7 @@ import { readFile } from "node:fs/promises"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { composeInstructions, type AgentHandle } from "@agentproto/agent"
 import { SKILL_OPT_IN_PREFIX } from "./skill-imports.js"
-import { declaredNativeTools } from "./tools/native-tools/declared.js"
+import { declaredNativeTools, type NativeToolsMode } from "./tools/native-tools/declared.js"
 
 /** What the resolved adapter can take — straight from its resolver entry
  *  (`ResolvedAgentAdapter`). */
@@ -117,8 +117,8 @@ export interface AgentSpawnProjection {
    *  name (`agentproto` = the daemon's own built-ins). `allowTools` absent =
    *  every tool of the server; `denyTools` always wins over it. */
   servers?: Record<string, ServerToolFilter>
-  /** The manifest gives the agent none of the harness's built-in tools. */
-  nativeTools?: "none"
+  /** The manifest limits the harness's built-in tools: none, or web search only. */
+  nativeTools?: NativeToolsMode
   /** Everything the harness cannot honour as declared — each becomes a
    *  `session:harness-warning`, never a silent drop. */
   warnings: string[]

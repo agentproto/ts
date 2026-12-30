@@ -125,8 +125,16 @@ describe("projectAgentToSpawn", () => {
       expect(projectAgentToSpawn({ ...card("none", []), toolsDeclared: true }, {})).toMatchObject({ nativeTools: "none", tools: [] })
     })
 
-    it.each(["None", "all", "", null, false, ["none"], {}])("%j is refused, not ignored", value => {
-      expect(() => projectAgentToSpawn(card(value, ["file_read"]), {})).toThrow(/must be "none"/)
+    it("`web-search` is projected and needs a `tools` list", () => {
+      const p = projectAgentToSpawn(card("web-search", ["file_read"]), {})
+      expect(p).toMatchObject({ nativeTools: "web-search", tools: ["file_read"] })
+      expect(joined(p.warnings)).not.toMatch(/native tools stay available/)
+      expect(() => projectAgentToSpawn({ ...card("web-search"), toolsDeclared: false }, {})).toThrow(/needs a `tools` list/)
+      expect(projectAgentToSpawn({ ...card("web-search", []), toolsDeclared: true }, {})).toMatchObject({ nativeTools: "web-search", tools: [] })
+    })
+
+    it.each(["None", "web", "all", "", null, false, ["none"], {}])("%j is refused, not ignored", value => {
+      expect(() => projectAgentToSpawn(card(value, ["file_read"]), {})).toThrow(/must be "none" or "web-search"/)
     })
   })
 

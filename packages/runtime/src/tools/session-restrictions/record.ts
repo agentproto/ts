@@ -6,7 +6,7 @@ export function sessionRestrictionsFor(input: {
   delegationDenied: boolean
   allowTools?: readonly string[] | undefined
   profile?: string | undefined
-  native?: "none" | undefined
+  native?: "none" | "web-search" | undefined
 }): SessionToolRestrictions | undefined {
   const out: SessionToolRestrictions = {
     ...(input.delegationDenied ? { denyTools: [...DELEGATION_TOOL_NAMES] } : {}),

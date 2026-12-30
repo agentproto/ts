@@ -75,6 +75,7 @@ const claude = () =>
     via: "claude-options",
     provenOn: { "@acme/claude-acp": "1.0.0" },
     binaryEnv: ["ACME_CLAUDE_BIN"],
+    webSearch: true,
   })
 const opencode = () =>
   base("opencode", "@acme/opencode@1.0.0", { via: "opencode-config", provenOn: { "@acme/opencode": "1.0.0" } })
@@ -131,6 +132,13 @@ describe("refusals: nothing is started", () => {
       "hermes cannot run without its built-in tools. Run this agent with another coding agent.",
     )
   })
+  it("a harness that cannot keep only web search refuses web-search", async () => {
+    for (const harness of [codex(), opencode()]) {
+      expect(await refusal(harness, { nativeTools: "web-search" })).toBe(
+        `${harness.id} cannot run without its built-in tools except web search. Run this agent with another coding agent.`,
+      )
+    }
+  })
   it("a pinned version other than the proven one", async () => {
     expect(await refusal({ ...claude(), bin_args: ["-y", "@acme/claude-acp@1.0.1"] })).toContain("in this version")
   })
@@ -144,6 +152,8 @@ describe("refusals: nothing is started", () => {
     expect(nativeToolsOffProblem(codex(), "linux")).toBeUndefined()
     const twoPackages = base("two", "@acme/two@1.0.0", { via: "claude-options", provenOn: { "@acme/two": "1.0.0", "@acme/dep": "1.0.0" } })
     for (const harness of [claude(), opencode(), twoPackages]) expect(nativeToolsOffProblem(harness, "win32")).toBeUndefined()
+    expect(nativeToolsOffProblem(claude(), "linux", "web-search")).toBeUndefined()
+    expect(nativeToolsOffProblem(codex(), "linux", "web-search")).toBe("codex cannot run without its built-in tools except web search.")
   })
   it.runIf(process.platform !== "win32")("a dependency whose version is not known yet: says to install", async () => {
     expect(await refusal(codex())).toContain("Run `agentproto install codex`")
@@ -187,6 +197,19 @@ describe("claude-code", () => {
     await start(claude())
     await start(claude(), { resumeSessionId: "old" })
     expect(sessions.map(s => [s.kind, s.params.meta])).toEqual([["new", off], ["load", off]])
+  })
+  it("keeps only WebSearch and allows it for new and resumed sessions", async () => {
+    const onlySearch = { claudeCode: { options: { tools: ["WebSearch"], strictMcpConfig: true, settings: { permissions: { allow: ["WebSearch"] } } } } }
+    await start(claude(), { nativeTools: "web-search" })
+    await start(claude(), {
+      nativeTools: "web-search",
+      resumeSessionId: "old",
+      nativeSettings: { permissions: { allow: ["Bash(ls)"], deny: ["mcp__x__y"] } },
+    })
+    expect(sessions.map(s => [s.kind, s.params.meta])).toEqual([
+      ["new", onlySearch],
+      ["load", { claudeCode: { options: { ...onlySearch.claudeCode.options, settings: { permissions: { allow: ["Bash(ls)", "WebSearch"], deny: ["mcp__x__y"] } } } } }],
+    ])
   })
   it("keeps the permission lines beside it", async () => {
     await start(claude(), { nativeSettings: { permissions: { deny: ["mcp__x__y"] } } })

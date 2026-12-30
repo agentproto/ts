@@ -341,8 +341,9 @@ export function createAgentCliRuntime(
       // scrubbed key takes responsibility for it (operator intent wins).
       for (const k of composed.envUnset) delete env[k]
 
-      // `nativeTools: "none"`: refused here, before anything is created, when this exact harness cannot do it.
-      const nativeToolsOff = opts?.nativeTools === "none"
+      // `nativeTools: "none"` or `"web-search"`: refused here, before anything is created, when this exact harness cannot do it.
+      const nativeTools = opts?.nativeTools
+      const nativeToolsOff = nativeTools !== undefined
       if (nativeToolsOff) {
         const probe: Record<string, string> = { ...env, ...opts?.env }
         ensureExecDirOnPath(probe)
@@ -350,7 +351,7 @@ export function createAgentCliRuntime(
         const installedBin = opts?.fsZones
           ? findPinnedPackage(resolvedBin, composed.binArgs, probe)?.installed?.bin
           : resolveNpxFastPath(resolvedBin, composed.binArgs, probe)?.bin
-        assertNativeToolsOff(definition, { env: { ...process.env, ...probe }, ...(installedBin ? { installedBin } : {}) })
+        assertNativeToolsOff(definition, { env: { ...process.env, ...probe }, ...(installedBin ? { installedBin } : {}) }, nativeTools)
       }
       const nativeToolsOffVia = nativeToolsOff ? definition.capabilities?.nativeToolsOff?.via : undefined
 
@@ -1510,7 +1511,7 @@ export function createAgentCliRuntime(
             // Both can apply to one session: each adds its own options and keeps the other's.
             sessionMeta: meta => {
               const scoped = opts?.isolateHostContext && agentCliSupportsHostContextIsolation(definition.id) ? withAppSettingSources(meta) : meta
-              return nativeToolsOffVia === "claude-options" ? claudeWithoutNativeTools(scoped) : scoped
+              return nativeToolsOffVia === "claude-options" ? claudeWithoutNativeTools(scoped, nativeTools) : scoped
             },
           }),
           "the protocol handshake",
@@ -1522,7 +1523,7 @@ export function createAgentCliRuntime(
         // connection closed".
         await abandonStart()
         const startError = spawnErrorWithStderr(err, stderrBuf, definition.id)
-        throw nativeToolsOff ? withNativeToolsOffHint(startError, definition) : startError
+        throw nativeToolsOff ? withNativeToolsOffHint(startError, definition, nativeTools) : startError
       }
 
       // Derived-from-model guard: when the ACP server REJECTED the
