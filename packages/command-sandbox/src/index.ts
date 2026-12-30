@@ -373,9 +373,10 @@ function localNetworkRules(policy: SandboxPolicy): string[] {
 /**
  * Executables of the Chromium-family macOS app bundles (Google Chrome and its
  * Beta/Dev/Canary channels, Chrome for Testing, Chromium), as an SBPL regex
- * literal. Their helpers live under `Contents/Frameworks`, not `Contents/MacOS`.
+ * literal. The match is on the bundle name, so the nested helper apps (inside
+ * `Contents/Frameworks`) are refused too; they only run after the main binary.
  */
-export const SEATBELT_CHROME_APP_EXEC_REGEX =
+const SEATBELT_CHROME_APP_EXEC_REGEX =
   '#"/(Google Chrome[^/]*|Chromium)\\.app/Contents/MacOS/[^/]+$"'
 
 /**

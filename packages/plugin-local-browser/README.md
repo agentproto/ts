@@ -120,6 +120,7 @@ The check: `navigate_page file://…/page.html`, `evaluate_script` returns
 What this means:
 - Under any Seatbelt confinement, pass `chromeSandbox: false`. A nested
   `sandbox_init` is refused, and the outer profile still confines the tree.
+- On macOS the daemon's Seatbelt profile refuses to exec the Chrome app bundles (they abort in `_RegisterApplication`), so a confined session mounts chrome-headless-shell, not system Chrome (the `workspace` + system rows above predate that rule).
 - Under `strict`, use chrome-headless-shell
   (`resolveChrome({ sources: ["env", "headless-shell"] })`). It works with
   the strict profile unchanged. System Chrome would need a unix-socket

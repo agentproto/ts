@@ -96,8 +96,9 @@ export function browserSessionMarker(sessionId: string): string {
  * Resolve chrome-devtools-mcp (installing it on first use) and a Chrome, and
  * build the session's mount. Under an OS sandbox Chrome runs with
  * `--no-sandbox` (Seatbelt refuses a nested `sandbox_init`); without
- * network (`strict`) only chrome-headless-shell starts, so system Chrome is
- * skipped rather than the sandbox widened — both validated in
+ * network (`strict`), and under any Seatbelt confinement on macOS (whose profile
+ * refuses the Chrome app bundles), only chrome-headless-shell is used, so system
+ * Chrome is skipped rather than the sandbox widened — validated in
  * plugin-local-browser's README.
  */
 export const resolveHeadlessBrowser: ResolveHeadlessBrowser = async input => {
@@ -106,7 +107,11 @@ export const resolveHeadlessBrowser: ResolveHeadlessBrowser = async input => {
   const confined = mode === "workspace" || mode === "strict"
   const noNetwork = confined && (mode === "strict" || cfg.network === "deny")
   const mcp = await ensureChromeDevtoolsMcp()
-  const chrome = await resolveChrome(noNetwork ? { sources: ["env", "headless-shell"] } : {})
+  // macOS: the Seatbelt profile refuses to exec the Chrome app bundles (they abort in
+  // `_RegisterApplication` there), so a confined spawn gets the headless shell only
+  // (downloaded on first use), as `strict` already does.
+  const shellOnly = noNetwork || (confined && process.platform === "darwin")
+  const chrome = await resolveChrome(shellOnly ? { sources: ["env", "headless-shell"] } : {})
   const entry = buildHeadlessBrowserMcpEntry({
     mcp,
     executablePath: chrome.path,
