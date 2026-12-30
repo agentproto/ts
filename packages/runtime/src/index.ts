@@ -427,7 +427,7 @@ import {
   routeNamesChatSdk, createApprovalRouterDelivery,
   type ReachTeller,
 } from "./reach/index.js"
-import { agentIdentityOf } from "./agent-identity.js"
+import { agentIdentityOf } from "./agent-identity.js"; import { walkDeclaredSuccessors } from "./sessions/owner.js"
 import { registerApprovalTools, rulesChangeApplier } from "./approvals/tools.js"
 import { createSudoService, registerSudoTools } from "./sudo/index.js"
 export { serveSudoAuthority } from "./sudo/authority.js"
@@ -4161,7 +4161,7 @@ export async function createGateway(
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
     appManifest: id => appManifestOf(appRegistry.getApp(id)),
-    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => recognisedOperatorOf(id, sessions.get(id)), provedOperatorOfSession: id => attestedOperatorOf(id, sessions.get(id)), namedOperatorOfSession: id => namedOperatorOf(id, sessions.get(id)), rulesChange: rulesChangeApplier(approvalsHomeDir),
+    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => recognisedOperatorOf(id, sessions.get(id)), provedOperatorOfSession: id => attestedOperatorOf(id, sessions.get(id)), namedOperatorOfSession: id => namedOperatorOf(id, sessions.get(id)), rulesChange: rulesChangeApplier(approvalsHomeDir), endedSuccessorChainOf: id => { const row = sessions.get(id); if (!row || row.status === "running" || row.status === "starting") return undefined; const walk = walkDeclaredSuccessors(id, next => sessions.get(next)?.succeededBy); return walk.cycle ? undefined : walk.chain.map(next => ({ sessionId: next, succeededByAgentId: sessions.get(next)?.succeededByAgentId })) },
     ...(persist ? { resolveDelegation: configDelegationResolver(), delegationHolders: configDelegationHolders(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   }); const deviceGrants = startDeviceGrants(() => approvalsEngine, persist) // device grants of apps served on their own origin (`apps/device-grant/service.ts`)

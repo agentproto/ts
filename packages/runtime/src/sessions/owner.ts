@@ -79,6 +79,33 @@ export function matchesSessionGrant(
   return false
 }
 
+/** Walk the declared `succeededBy` chain of `replacedId`, oldest successor
+ *  first, cycle-guarded. `cycle` says a repeat was met before the chain ended. */
+export function walkDeclaredSuccessors(
+  replacedId: string,
+  succeededByOf: (id: string) => string | undefined,
+): { chain: string[]; cycle: boolean } {
+  const seen = new Set<string>([replacedId])
+  const chain: string[] = []
+  let cursor = succeededByOf(replacedId)
+  while (cursor) {
+    if (seen.has(cursor)) return { chain, cycle: true }
+    chain.push(cursor)
+    seen.add(cursor)
+    cursor = succeededByOf(cursor)
+  }
+  return { chain, cycle: false }
+}
+
+/** The declared `succeededBy` chain of `replacedId`, oldest successor first
+ *  (cycle-guarded). Empty when no successor is declared. */
+export function declaredSuccessorChain(
+  replacedId: string,
+  succeededByOf: (id: string) => string | undefined,
+): string[] {
+  return walkDeclaredSuccessors(replacedId, succeededByOf).chain
+}
+
 /** Is `candidate` on the declared `succeededBy` chain of `replacedId`
  *  (cycle-guarded)? The declaration is only ever written by an authorized
  *  path (operator retire, `succeeds`, adopt, restart, continue-fresh). */
@@ -87,14 +114,7 @@ export function isDeclaredSuccessor(
   replacedId: string,
   succeededByOf: (id: string) => string | undefined,
 ): boolean {
-  const seen = new Set<string>([replacedId])
-  let cursor = succeededByOf(replacedId)
-  while (cursor && !seen.has(cursor)) {
-    if (cursor === candidate) return true
-    seen.add(cursor)
-    cursor = succeededByOf(cursor)
-  }
-  return false
+  return declaredSuccessorChain(replacedId, succeededByOf).includes(candidate)
 }
 
 /** Why the owner gate refused (or passed) a call. */

@@ -419,10 +419,13 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
     "approval_cancel",
     "Cancel a PENDING approval you requested, or one requested by a session carrying the same " +
       "attested operator as you (the agent identity the daemon proved at launch, for an approval that " +
-      "carries an `operationId`, as every new one does), usually because a newer request replaces it " +
-      "(pass its id as `supersedeBy`). A cancelled approval can never be decided or consumed, and the " +
-      "cards announced for it are closed. This is not a decision and signs nothing; it only ever moves " +
-      "a request away from authorization.",
+      "carries an `operationId`, as every new one does), or one requested by an ended session whose " +
+      "declared `succeededBy` chain leads to you, the approval names no operator and carries an " +
+      "`operationId`, when your current agent identity matches the card and each middle link's " +
+      "present current and frozen identities all match it with at least one present, usually because a " +
+      "newer request replaces it (pass its id as `supersedeBy`). A cancelled approval can never be " +
+      "decided or consumed, and the cards announced for it are closed. This is not a decision and " +
+      "signs nothing; it only ever moves a request away from authorization.",
     {
       id: z.string().min(1),
       supersedeBy: z.string().min(1).optional().describe("Id of the replacement approval request, if any."),

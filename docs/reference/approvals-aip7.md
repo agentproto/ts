@@ -345,16 +345,36 @@ The same tool also cancels a request a LATER session of the same attested
 operator asked for, under the rule `approval_consume` already applies: the
 record must carry an `operationId` (every `approval_request` and
 `POST /approvals` request now has one), and the daemon must have proved the
-same launch operator for the requesting session and for the caller. The
-record then names who withdrew it (`cancelledBySession`, with
-`cancelledBySuccessor: true` when it was not the requester itself) and the
-audit entry marks `viaSuccessor`, as `consumedBy.viaAgent` records the consume
-widening. Nothing else widens: another operator, a session launched without a
-proved operator, an operator that was only claimed (declared by a producer, or
-named at launch without the proof), the shared `claude-desktop` name and an
-app's device key are all still refused `not_requester`. A record that carries
-no `operationId` is never widened either. Withdrawing authorises nothing: it
-only moves a request away from authorization.
+same launch operator for the requesting session and for the caller.
+
+It also cancels a pending request when the requesting session has ended and
+the caller is on its declared `succeededBy` chain. The record must carry an
+`operationId` and name no operator (`originOperator` and `declaredOperator`
+absent), the predecessor must not be `running` or `starting`, the chain must
+not cycle, and the caller's current agent identity must match the card's
+(`requestedBy.agentId`, compared normalized). For the predecessor itself the
+identity frozen on the card is authoritative, since a handover may clear the
+old session's label. For the caller only its current identity counts. For each
+middle link, the daemon reads both its current identity and the identity frozen
+on the row when its own succession was recorded (`succeededByAgentId`, written
+by `setLineageSuccessor` from `agentIdentityOf` before any handover label
+clear): at least one must be present and every present value must match the
+card. A label changed after handover therefore conflicts and is refused, and an
+older row with no frozen identity and a cleared label is refused too. The
+caller must be a session, never the shared `claude-desktop` name, the operator
+or an app key. An absent identity, an absent link, a cycle or an unwired host
+check refuses `not_requester`. The same agent identity alone never suffices,
+and a declared succession alone never suffices.
+
+In both widening cases the record names who withdrew it (`cancelledBySession`,
+with `cancelledBySuccessor: true` when it was not the requester itself) and
+the audit entry marks `viaSuccessor`, as `consumedBy.viaAgent` records the
+consume widening. Nothing else widens: another operator, a session launched
+without a proved operator, an operator that was only claimed (declared by a
+producer, or named at launch without the proof), the shared `claude-desktop`
+name and an app's device key are all still refused `not_requester`. A record
+that carries no `operationId` is never widened either. Withdrawing authorises
+nothing: it only moves a request away from authorization.
 
 This is broader than the old same-requester rule, on purpose: any caller the
 daemon treats as the operator (a local process on loopback, as for `/tasks`

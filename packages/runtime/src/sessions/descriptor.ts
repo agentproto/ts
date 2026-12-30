@@ -1391,11 +1391,11 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
   succeeds?: string
   /** Lineage handover - the session that TOOK OVER this row's position: its
    *  live children were re-parented to it, so it can drive them and they
-   *  report to it (`message_parent`). Set by the handover itself, in both
-   *  directions (`from.succeededBy = to` / `to.succeeds = from`), and
-   *  persisted so the declaration survives a daemon restart - it is what
+   *  report to it (`message_parent`). Set in both directions, persisted; it
    *  authorizes `session_adopt`. */
   succeededBy?: string
+  /** Agent identity (`agentIdentityOf`) frozen on this row when `succeededBy` was recorded; kept when a later succession finds no current identity. */
+  succeededByAgentId?: string
   /** Set alongside `continuedFrom` on the NEW session — the harness the
    *  checkpoint moved from/to and when. Present on every `continue_fresh`
    *  spawn, not just a cross-harness one, so a same-harness continuation

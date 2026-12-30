@@ -19,7 +19,7 @@
  *   - CLI `agentproto sessions` (TUI navigation + attach)
  *   - acme-web Active tab (session cards + terminal viewer)
  */
-import { agentprotoHome } from "../agentproto-home.js"; import { isClosedSession } from "../apps/door/closed-session.js"
+import { agentprotoHome } from "../agentproto-home.js"; import { isClosedSession } from "../apps/door/closed-session.js"; import { agentIdentityOf } from "../agent-identity.js"
 import type {
   AcpMcpServer,
   AcpPermissionResolution,
@@ -11059,11 +11059,11 @@ export function createSessionsRegistry(opts?: {
       if (fromId === toId) {
         throw new Error(`setLineageSuccessor: a session cannot succeed itself ("${fromId}")`)
       }
+      const agentId = agentIdentityOf(from.desc)
+      if (agentId !== undefined) from.desc.succeededByAgentId = agentId
       from.desc.succeededBy = toId
-      to.desc.succeeds = fromId
-      schedulePersist()
-      stampReadLiveness(from.desc)
-      stampReadLiveness(to.desc)
+      to.desc.succeeds = fromId; schedulePersist()
+      stampReadLiveness(from.desc); stampReadLiveness(to.desc)
       return to.desc
     },
     reassignParent(id, newParentId) {
