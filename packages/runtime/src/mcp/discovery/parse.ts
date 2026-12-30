@@ -49,13 +49,18 @@ export interface RawMcpEntry {
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-function declaredType(entry: RawMcpEntry, url: string | undefined, command: string | undefined): DiscoveredMcp["type"] {
+function declaredType(entry: RawMcpEntry, url: string | undefined, command: string | undefined, strict: boolean): DiscoveredMcp["type"] {
   const declared = typeof entry.type === "string" ? entry.type.toLowerCase() : null
   if (declared === "http" || declared === "sse" || declared === "stdio") return declared
-  if (declared === "local" || declared === "streamable_http" || declared === "streamablehttp") {
-    return declared === "local" ? "stdio" : "http"
+  if (declared !== null) {
+    if (!strict) {
+      if (declared === "local" || declared === "streamable_http" || declared === "streamablehttp") {
+        return declared === "local" ? "stdio" : "http"
+      }
+      if (declared === "remote") return "http"
+    }
+    return "unknown"
   }
-  if (declared === "remote") return "http"
   if (url) return "http"
   if (command) return "stdio"
   return "unknown"
@@ -78,9 +83,10 @@ export function parseMcpServerEntry(args: {
   if (!isRecord(raw)) return null
   const entry = raw as RawMcpEntry
   const id = `${args.source}:${args.scope}:${name}`
+  const strict = args.source === "claude-code" || args.source === "codex"
   const commandValue = entry.command
   const commandArray =
-    Array.isArray(commandValue) && commandValue.every(a => typeof a === "string")
+    !strict && Array.isArray(commandValue) && commandValue.every(a => typeof a === "string")
       ? (commandValue as string[])
       : undefined
   const command =
@@ -92,12 +98,12 @@ export function parseMcpServerEntry(args: {
   const url =
     typeof entry.url === "string"
       ? entry.url
-      : typeof entry.serverUrl === "string"
+      : !strict && typeof entry.serverUrl === "string"
         ? entry.serverUrl
-        : typeof entry.httpUrl === "string"
+        : !strict && typeof entry.httpUrl === "string"
           ? entry.httpUrl
           : undefined
-  const type = declaredType(entry, url, command)
+  const type = declaredType(entry, url, command, strict)
   const m: DiscoveredMcp = {
     id,
     source: args.source,

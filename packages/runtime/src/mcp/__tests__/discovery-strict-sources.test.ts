@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest"
+import { parseMcpServerEntry } from "../discovery/parse.js"
+
+describe("launch-approval source parsing stays strict", () => {
+  it("does not accept lax forms for claude-code and codex", () => {
+    for (const source of ["claude-code", "codex"]) {
+      const arrayCmd = parseMcpServerEntry({ source, scope: "global", name: "a", raw: { command: ["npx", "-y", "x"] } })
+      expect(arrayCmd?.command).toBeUndefined()
+      expect(arrayCmd?.type).toBe("unknown")
+
+      const localType = parseMcpServerEntry({ source, scope: "global", name: "b", raw: { type: "local", command: "npx", args: ["-y", "x"] } })
+      expect(localType?.type).toBe("unknown")
+
+      const remoteType = parseMcpServerEntry({ source, scope: "global", name: "c", raw: { type: "remote", url: "https://example.test/mcp" } })
+      expect(remoteType?.type).toBe("unknown")
+
+      const serverUrl = parseMcpServerEntry({ source, scope: "global", name: "d", raw: { serverUrl: "https://example.test/mcp" } })
+      expect(serverUrl?.url).toBeUndefined()
+      expect(serverUrl?.type).toBe("unknown")
+    }
+    // non-strict sources may still use these forms
+    const ok = parseMcpServerEntry({ source: "opencode", scope: "global", name: "a", raw: { command: ["npx", "-y", "x"] } })
+    expect(ok?.command).toBe("npx")
+    expect(ok?.args).toEqual(["-y", "x"])
+  })
+})
