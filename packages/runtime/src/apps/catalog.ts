@@ -233,7 +233,7 @@ export interface AppCatalogFile {
   readonly sources?: readonly AppCatalogSource[]
 }
 
-const AppSourceSchema: z.ZodType<AppCatalogPackageSource> = z.discriminatedUnion("kind", [
+const appSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("local") }),
   z.object({
     kind: z.literal("git"),
@@ -250,6 +250,14 @@ const AppSourceSchema: z.ZodType<AppCatalogPackageSource> = z.discriminatedUnion
     size: z.number().int().nonnegative().optional(),
     archiveSha256: z.string().regex(/^[0-9a-f]{64}$/i, "archiveSha256 must be 64 hex characters").optional(),
   }),
+])
+const AppSourceSchema: z.ZodType<AppCatalogPackageSource> = appSourceSchema
+
+/** Every field a catalog `source` schema may carry, derived from the schema
+ *  so a new catalog field is automatically known to callers that forward a
+ *  catalog entry's `source` to `app_install`. */
+export const APP_CATALOG_SOURCE_KEYS: readonly string[] = Object.freeze([
+  ...new Set(appSourceSchema.options.flatMap(option => Object.keys(option.shape))),
 ])
 
 /** An https address a screen will show or open: no credentials, no

@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { z } from "zod"
 import { safeId, unpackApp } from "@agentproto/app"
 import { isSameApp } from "@agentproto/apps"
-import type { AppCatalogPackageSource } from "./catalog.js"
+import { APP_CATALOG_SOURCE_KEYS, type AppCatalogPackageSource } from "./catalog.js"
 import type { AppSource, InstalledAppLicense } from "./registry.js"
 import { refuseSecretRead } from "../access/protected-files.js"
 
@@ -32,14 +32,22 @@ const GIT_TIMEOUT_MS = 5 * 60_000
 
 const dataDirField = z.string().optional()
 
-/** Descriptors a catalog entry's `source` carries next to the install fields. */
-const CATALOG_SOURCE_DESCRIPTORS = ["kind", "version", "size"] as const
+/** Fields of a catalog `source` that are themselves `{url}` install fields;
+ *  every other key of the catalog source schema is a catalog-only descriptor. */
+const INSTALL_URL_SOURCE_FIELDS = new Set(["url", "ref", "subdir", "sha", "sha256"])
+
+/** Descriptors a catalog entry's `source` carries next to the install fields,
+ *  derived from the catalog source schema (`kind`, `version`, `size`, ...). */
+const CATALOG_SOURCE_DESCRIPTORS = APP_CATALOG_SOURCE_KEYS.filter(
+  key => !INSTALL_URL_SOURCE_FIELDS.has(key),
+)
 
 /** A catalog entry's `source` is forwarded as is by a store client. The
  *  `app_install` schema is strict, so for a `{url}` install exactly the
- *  catalog descriptors (`kind`, `version`, `size`) are dropped; any other key
- *  (a misspelled `sha`, a dir-only `repoint`) still fails loudly. A `{dir}` or
- *  `{file}` payload passes through untouched: catalog sources are URL based. */
+ *  catalog descriptors (`kind`, `version`, `size`, `archiveSha256`, ...) are
+ *  dropped; any other key (a misspelled `sha`, a dir-only `repoint`) still
+ *  fails loudly. A `{dir}` or `{file}` payload passes through untouched:
+ *  catalog sources are URL based. */
 export function pickAppInstallSourceFields(args: Record<string, unknown>): Record<string, unknown> {
   if (typeof args.url !== "string" || args.dir !== undefined || args.file !== undefined) return args
   return Object.fromEntries(
