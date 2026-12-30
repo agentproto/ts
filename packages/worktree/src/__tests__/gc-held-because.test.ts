@@ -78,8 +78,10 @@ describe("a locked worktree", () => {
     const { repo, wt, input } = await fixture()
     const plan = await planGc(input)
     expect(plan).toMatchObject([{ class: "reclaim" }])
-    await execGit(repo, ["worktree", "lock", wt])
-    expect(await applyGc(plan, input)).toMatchObject([{ result: "aborted-reclassified", to: "hold", heldBecause: "locked" }])
+    await execGit(repo, ["worktree", "lock", "--reason", "in use", wt])
+    expect(await applyGc(plan, input)).toMatchObject([
+      { result: "aborted-reclassified", to: "hold", heldBecause: "locked", holdDetail: "in use" },
+    ])
     expect(await exists(wt)).toBe(true)
   })
 
@@ -102,6 +104,17 @@ describe("a locked worktree", () => {
   })
 })
 
+describe("a prunable worktree locked after the plan", () => {
+  it("is reported as locked, not reclaimed", async () => {
+    const { repo, wt, input } = await fixture()
+    await rm(wt, { recursive: true, force: true })
+    const plan = await planGc(input)
+    expect(plan).toMatchObject([{ class: "reclaim", prunable: true }])
+    await execGit(repo, ["worktree", "lock", wt])
+    expect(await applyGc(plan, input)).toMatchObject([{ result: "aborted-reclassified", to: "hold", heldBecause: "locked" }])
+  })
+})
+
 describe("heldBecause", () => {
   it("explains real holds end to end, without a holdReason", async () => {
     const open = await fixture((tip) => [{ number: 8, state: "open", merged: false, headRefOid: tip }])
@@ -119,6 +132,16 @@ describe("heldBecause", () => {
     expect(await applyGc([transported], extra.input)).toMatchObject([{ result: "held", heldBecause: "commits-beyond-merged-pr" }])
   })
 
+  it("tells ignored data from uncommitted changes on a real tree", async () => {
+    const { repo, wt, input } = await fixture((tip) => [{ number: 7, state: "closed", merged: false, headRefOid: tip }])
+    await writeFile(join(repo, ".git", "info", "exclude"), "data/\n")
+    await mkdir(join(wt, "data"))
+    await writeFile(join(wt, "data", "results.json"), "x\n")
+    expect(await planGc(input)).toMatchObject([{ class: "hold", heldBecause: "ignored-files" }])
+    await writeFile(join(wt, "wip.txt"), "x\n")
+    expect(await planGc(input)).toMatchObject([{ class: "hold", heldBecause: "uncommitted-changes" }])
+  })
+
   it("puts the guards first, then a session, then the files, then the commits", () => {
     const idle = { state: "idle", sessions: [], services: [] }
     const dirty = { state: "dirty", modified: 1, staged: 0, untracked: 0, newestMtimeMs: null }
@@ -126,7 +149,9 @@ describe("heldBecause", () => {
     expect(why({ holdReason: "recent-activity", tree: dirty })).toBe("recent-activity")
     expect(why({ liveness: { ...idle, state: "sessions" }, tree: dirty })).toBe("live-session")
     expect(why({ tree: dirty, integration: { state: "unpushed" } })).toBe("uncommitted-changes")
-    expect(why({ tree: { ...dirty, modified: 0, preciousIgnored: ["data/"] } })).toBe("ignored-files")
+    // `untracked` counts the ignored entry, as computeTreeState does.
+    expect(why({ tree: { ...dirty, modified: 0, untracked: 1, preciousIgnored: ["data/"] } })).toBe("ignored-files")
+    expect(why({ tree: { ...dirty, modified: 0, untracked: 2, preciousIgnored: ["data/"] } })).toBe("uncommitted-changes")
     expect(why({ integration: { state: "local-only" } })).toBe("unmerged-commits")
     expect(why({ integration: { state: "detached" } })).toBe("detached-head")
     expect(why({ integration: { state: "unknown", reason: "offline" } })).toBe("unknown")

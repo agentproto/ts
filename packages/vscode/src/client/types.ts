@@ -1490,6 +1490,11 @@ export interface WorktreeGcPlanEntryView {
   head: string
   class: WorktreeGcClass
   reclaimReason?: WorktreeGcReclaimReason
+  /** Why it is kept: a guard name, or `open-pr`, `uncommitted-changes`, ... */
+  heldBecause?: string
+  holdReason?: string
+  /** The error behind `classify-failed`, or the reason given to `git worktree lock`. */
+  holdDetail?: string
   /** Set only with `reclaimReason: "dirty-no-work"`: the sub-cases that
    *  explained the dirt and how many paths removal puts back first. */
   dirtyNoWork?: { cases: string[]; paths: number }
@@ -1522,6 +1527,11 @@ export interface WorktreeGcOutcomeView {
   salvageDir?: string
   from?: WorktreeGcClass
   to?: WorktreeGcClass
+  /** Why it is kept: a guard name, or `open-pr`, `uncommitted-changes`, ... */
+  heldBecause?: string
+  holdReason?: string
+  /** The error behind `classify-failed`, or the reason given to `git worktree lock`. */
+  holdDetail?: string
   message?: string
   reason?: string
 }

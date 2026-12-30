@@ -734,7 +734,9 @@ function toGcPlanEntryView(entry: GcPlanEntry): WorktreeGcPlanEntryView {
       liveness: { state: "prunable", sessionCount: 0 },
     }
   }
-  if (entry.holdReason === "classify-failed") {
+  // Held by a guard before any axis was read (classify-failed, or a protected
+  // orphan or prunable directory).
+  if (entry.holdReason && !entry.tree) {
     return {
       path: entry.path,
       branch: entry.branch,
@@ -804,6 +806,7 @@ function toGcOutcomeView(outcome: GcApplyOutcome): WorktreeGcOutcomeView {
         from: outcome.from,
         to: outcome.to,
         ...(outcome.holdReason ? { holdReason: outcome.holdReason } : {}),
+        ...(outcome.holdDetail ? { holdDetail: outcome.holdDetail } : {}),
         ...(outcome.heldBecause ? { heldBecause: outcome.heldBecause } : {}),
       }
     case "failed":
@@ -1855,7 +1858,7 @@ function formatGcOutcomeRow(outcome: GcApplyOutcome): string {
     case "aborted-reclassified":
       detail =
         `aborted: reclassified ${outcome.from} → ${outcome.to}` +
-        `${outcome.heldBecause ? ` (${heldLabel(outcome.heldBecause)})` : ""} since the plan was made`
+        `${outcome.heldBecause ? ` (${heldLabel(outcome.heldBecause, outcome.holdDetail)})` : ""} since the plan was made`
       break
     case "aborted-vanished":
       detail = "aborted: worktree no longer exists"
