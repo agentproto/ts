@@ -320,6 +320,34 @@ was marked `applied: "not_applied"` (it never reached the harness) is refused
 as `approval_not_approved`; a changed payload is `payload_mismatch` and a
 different requester is `not_requester`.
 
+## Replacing a pending request (`supersedes`)
+
+`approval_request` takes an optional `supersedes`: the id of the pending card
+the new request replaces. The old card is checked before anything is created,
+with exactly the right of `approval_cancel` (same existence, identity and
+operator rules, never the operator override) and the same error codes
+(`approval_not_found`, `not_requester`, `approval_not_pending`); an old card of
+an app the caller cannot reach is `app_isolated`. A refusal opens no new card.
+`supersedes` cannot be combined with `exception` or `reopens`
+(`field_not_allowed`). If the creation fails for any reason (invalid content,
+a refusal that binds the content, a rule, a disk write), the old card stays
+open and untouched. The old state is checked again right before creation when
+any await happened since the first check.
+
+Once the new card exists, it cancels the old one with `supersedeBy` set to the
+new id, with no await between creation and that transition, so nobody can
+decide the old card in between. The old card keeps the normal cancellation
+traces (`cancelledBySession`, `cancelledBySuccessor` when the right came from
+an attested operator or a declared successor, `supersedeBy`, the audit event,
+the bus event and closed cards). The answer carries `superseded: "<old id>"`
+when the old card was closed. If the cancellation fails while the new card
+exists, the answer returns the new card and `supersedeFailed` naming the old
+id, its state and how to close it with `approval_cancel`; nothing is hidden.
+When a repeat reuses the old card itself, nothing is cancelled and the answer
+says `supersedeSkipped: "same_request"`; when it reuses another card, that card
+takes the place of the old one. Without `supersedes`, the request is unchanged.
+`POST /approvals` does not take `supersedes` yet.
+
 ## Expiry and operator cancel
 
 A request that names no `expiresAt` gets one: its request time plus
