@@ -183,11 +183,12 @@ describe.each(["?wait=false", ""])("POST /sessions/:id/prompt%s", query => {
   const prompt = (who: Who, text: string, extra?: Record<string, string>) =>
     post(`/sessions/${target.id}/prompt${query}`, { prompt: text }, who, extra)
 
-  it("keeps a proven human prompt raw and unattributed", async () => {
+  it("records the operator proof on a human prompt", async () => {
     await prompt("human", "ship it")
     const record = await promptRecord()
     expect(record.source).toBeUndefined()
-    expect(target.sent[0]).toBe("ship it")
+    expect(record.via).toBe("operator")
+    expect(target.sent[0]).toContain('from="human" via="operator"')
   })
 
   it("attests the session whose token the call carries", async () => {
@@ -359,7 +360,7 @@ describe("POST /sessions/:id/messages", () => {
   }
 
   it("is from the human only on a proven request", async () => {
-    expect((await send("human")).from).toEqual({ relation: "human" })
+    expect((await send("human")).from).toEqual({ relation: "human", via: "operator" })
   })
 
   it("is from the session whose token the call carries", async () => {

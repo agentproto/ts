@@ -126,7 +126,6 @@ export function promptAttribution(input: {
   claimedId?: string | undefined
 }): TurnAttribution {
   const origin: TurnOrigin = requestTurnOrigin(input.claimedId) ?? { kind: "unknown" }
-  if (origin.kind === "human" && origin.via === "operator") return {}
   const target = input.registry.get(input.targetId)
   const { prompt } = input
   const source = turnSourceOf(origin)
@@ -168,7 +167,7 @@ export function messageRequestSender(claimedId: string | undefined): {
 /** `from` of a message that no session sent: the human (with how, unless at the operator's terminal) or unknown. */
 export function humanOrUnknownFrom(origin: TurnOrigin | undefined = requestTurnOrigin()): SessionMessageFrom {
   if (origin?.kind !== "human") return { relation: "unknown" }
-  return { relation: "human", ...(origin.via === "operator" ? {} : { via: origin.via }) }
+  return { relation: "human", via: origin.via }
 }
 
 /**
