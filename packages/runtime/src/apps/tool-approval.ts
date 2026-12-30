@@ -86,7 +86,7 @@ function declaredDefaultOf(approval: string): DeclaredDefault {
   return approval === "auto" || approval === "on-mutate" || approval.startsWith("policy:") ? (approval as DeclaredDefault) : "always"
 }
 
-type AuthorizeOptions = { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[]; unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow }
+type AuthorizeOptions = { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; /** A person's yes is used for this call, new or already held. Unlike `onApproved`, every launcher's judgement keeps it. */ onYes?: () => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[]; unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow }
 
 /**
  * Never execute without the declared policy and a human decision when required.
@@ -171,6 +171,7 @@ async function judgeAppTool(
     if (!opts.approvals) throw new ApprovalRefusal("approval engine is not available; tool was not executed")
     opts.approvals.consume(gated.id, requester, payload)
     opts.onApproved?.(gated.id, gated.exception)
+    opts.onYes?.()
     return
   }
   // The action gate's ask verdict forces a human decision in every mode but bypass, the tool's own default included.
@@ -229,7 +230,10 @@ async function judgeAppTool(
   if (gated?.kind === "ask" && opts.linkSession !== undefined && declaresApprovalInput(tool)) {
     // The app already holds a yes for this tool and the call names it: hold it for this call, no second card.
     const held = holdGranted(opts.approvals, { named: args.approvalId, appId, target, sessionId: opts.linkSession, today: { policyRuleIds: gated.open.intake.policyRuleIds, responders: gated.open.facts.responders } })
-    if (held !== undefined) return void opts.onHeld?.(held)
+    if (held !== undefined) {
+      opts.onYes?.()
+      return void opts.onHeld?.(held)
+    }
   }
   // Only a digest of the input is stored, never a copy of secret-bearing arguments (`payload`, above).
   const timeoutMs = opts.timeoutMs === undefined ? 45_000 : opts.timeoutMs
@@ -267,4 +271,5 @@ async function judgeAppTool(
   // Recompute the digest from the arguments about to be passed to the driver.
   opts.approvals.consume(outcome.id, requester, { ...payload, inputHash: payloadSha256(args) })
   opts.onApproved?.(outcome.id)
+  opts.onYes?.()
 }

@@ -153,7 +153,7 @@ export async function handleAppUiToolCall(
       if (refused !== undefined) return { status: 200, body: errorResult(`app_tool_call: tool "${tool}" of app "${appId}": ${refused}`) }
     }
     const result = approveEntry && installed
-      ? await performExposedToolCall(appRegistry, { appId, id: tool, args }, callDeps)
+      ? await performExposedToolCall(appRegistry, { appId, id: tool, args }, callDeps, { yesGiven: true })
       : installed?.ui || (installed?.exposes?.tools?.length ?? 0) > 0
       ? await performAppToolCall(
           appRegistry,
@@ -166,6 +166,7 @@ export async function handleAppUiToolCall(
           { appId, tool, args },
           callDeps,
           linkClaims,
+          appRegistry,
         )
     if (crossCall) {
       journalCrossAppCall({

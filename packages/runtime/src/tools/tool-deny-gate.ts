@@ -175,6 +175,8 @@ export function gateDaemonCall(input: {
   entry?: NativeApprovalEntry | undefined
   /** False: a tool declared `approve` is not asked here, the caller asks it once itself (`nativeApprovalAnswer`). */
   nativeApproval?: boolean | undefined
+  /** Told when a person's yes is used to let this call through. */
+  onYes?: (() => void) | undefined
 }): GateAnswer | Promise<GateAnswer> {
   const { name, grants, sessionId, actionGate, readOnlyHint } = input
   const refusal = toolDenyRefusal(grants, name, input.grantsSessionId ?? sessionId) ?? refusedToAppSession(name, input.input, sessionId ?? input.grantsSessionId, input.appBoundary)
@@ -236,6 +238,7 @@ export function gateDaemonCall(input: {
         return toolDeniedResult({ tool: `agentproto/${name}`, rule: "approvals.rules", reason: `the approval could not be used (${err instanceof Error ? err.message : String(err)})` })
       }
       if (native === "enforce") noteNative("approved")
+      input.onYes?.()
       return own()
     }
     if (g.kind === "pass") {
@@ -249,6 +252,7 @@ export function gateDaemonCall(input: {
         if (native === "enforce") return nativeApprovalRefused(name, held.reason)
         return toolDeniedResult({ tool: `agentproto/${name}`, rule: g.open.facts.policyRuleId ?? "approvals.rules", reason: held.reason })
       }
+      input.onYes?.()
     } else if (native === "enforce") {
       // With `alwaysAsk` the gate answers `ask`, `approved` or `refuse`; anything else is not a person's yes.
       noteNative("refused")

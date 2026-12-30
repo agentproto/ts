@@ -1,4 +1,5 @@
 import { loadAppBundledTools } from "@agentproto/app"
+import { AccessWithdrawnError, recheckBeforeRunning, type RecheckBeforeRun } from "./call-seams.js"
 import type { InheritedNow } from "../tools/inherit-deny.js"
 import type { Grant } from "@agentproto/policy"
 import { runTool } from "@agentproto/driver"
@@ -32,7 +33,7 @@ export async function runBundledAppTool(
   appDataDir?: string,
   secrets?: Record<string, string>,
   callerSessionId?: string,
-  approvalContext?: { unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow; appId: string; hostProblem?: string | undefined; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
+  approvalContext?: { unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow; appId: string; hostProblem?: string | undefined; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp; recheckBeforeRun?: RecheckBeforeRun; /** A person already said yes to this call before it got here (a cross-app `approve`). */ yesGiven?: boolean },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   // Taken before the first await: a session that retires while the manifest loads or the approval is awaited
   // must not be handed a token afterwards.
@@ -45,6 +46,7 @@ export async function runBundledAppTool(
   let lifted: true | undefined
   let gateCall: GateCall | undefined
   let held: string | undefined
+  let yes = approvalContext?.yesGiven === true
   // The app's own yes may be held for this call only when the app can consume it: its driver takes the token and the session is proved.
   const declaresToken = driversPassEnv(bundled.drivers, toolId, APP_CALL_TOKEN_ENV)
   const linkSession = declaresToken && callerSessionId !== undefined && sessionProvedForLaunch(callerSessionId) ? callerSessionId : undefined
@@ -56,6 +58,7 @@ export async function runBundledAppTool(
     signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs,
     ...(approvalContext?.unidentified !== undefined ? { unidentified: approvalContext.unidentified } : {}),
     onApproved: (id, exception) => { approvalId = id; lifted = exception },
+    onYes: () => { yes = true },
     onGateCall: c => { gateCall = c },
     ...(linkSession !== undefined ? { linkSession, onHeld: (id: string) => { held = id } } : {}),
   })
@@ -91,6 +94,8 @@ export async function runBundledAppTool(
         ...(approvalId ? { AGENTPROTO_APP_APPROVAL_ID: approvalId } : {}),
         ...(call ? { [APP_CALL_TOKEN_ENV]: call.token } : {}),
       }
+      // Nothing is awaited between this and the run.
+      if (yes) await recheckBeforeRunning(approvalContext?.recheckBeforeRun, approvalContext?.signal)
       if (approvalContext?.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
       // An input the tool's own schema refuses never reaches a driver: the hold is given back, the same error is raised.
       const inputCheck = validateInput(bundledTool, args)
@@ -113,7 +118,8 @@ export async function runBundledAppTool(
       call?.end()
     }
   } catch (err) {
-    if (!started && held !== undefined && linkSession !== undefined) approvalContext?.approvals?.releaseReserved?.(held, linkSession)
+    // A held yes the re-check refused stays held: it is spent, like one already consumed.
+    if (!started && !(err instanceof AccessWithdrawnError) && held !== undefined && linkSession !== undefined) approvalContext?.approvals?.releaseReserved?.(held, linkSession)
     throw err
   }
 }

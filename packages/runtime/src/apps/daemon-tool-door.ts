@@ -11,6 +11,7 @@ import type { Grant } from "@agentproto/policy"
 import { installedActionGate } from "../permissions/action-gate.js"
 import { gateDaemonCall } from "../tools/tool-deny-gate.js"
 import { grantsOfCaller, type InheritedNow } from "../tools/inherit-deny.js"
+import { recheckBeforeRunning, type RecheckBeforeRun } from "./call-seams.js"
 
 /** The `readOnlyHint` a daemon tool was registered with, read from the same place `/mcp` reads it. Handed beside `dispatchTool` wherever that is (the MCP verb and the HTTP route alike); without it the hint is unknown, as for a tool registered with none. */
 export type DaemonToolHint = (tool: string) => Promise<boolean | undefined>
@@ -21,9 +22,10 @@ export async function daemonToolRefusalFor(
   tool: string,
   args: Record<string, unknown>,
   readOnlyHint?: boolean | undefined,
+  onYes?: () => void,
 ): Promise<string | undefined> {
   if (caller?.sessionId === undefined) return undefined
-  const answer = await gateDaemonCall({ name: tool, input: args, grants: grantsOfCaller(caller, tool, caller.sessionId), sessionId: caller.sessionId, actionGate: installedActionGate(), readOnlyHint })
+  const answer = await gateDaemonCall({ name: tool, input: args, grants: grantsOfCaller(caller, tool, caller.sessionId), sessionId: caller.sessionId, actionGate: installedActionGate(), readOnlyHint, onYes })
   return answer === undefined ? undefined : String(answer.content[0]?.text ?? "tool_denied")
 }
 
@@ -37,10 +39,13 @@ export async function dispatchDaemonToolFor(
   tool: string,
   args: Record<string, unknown>,
   hintOf?: DaemonToolHint,
+  again?: { recheck?: RecheckBeforeRun | undefined; signal?: AbortSignal | undefined },
 ): Promise<unknown> {
   // the hint is only read for a session's call
   const hint = caller?.sessionId === undefined ? undefined : await hintOf?.(tool)
-  const refusal = await daemonToolRefusalFor(caller, tool, args, hint)
+  let yes = false
+  const refusal = await daemonToolRefusalFor(caller, tool, args, hint, () => { yes = true })
   if (refusal !== undefined) throw new Error(refusal)
+  if (yes) await recheckBeforeRunning(again?.recheck, again?.signal)
   return dispatch(tool, args)
 }
