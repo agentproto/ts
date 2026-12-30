@@ -8,7 +8,7 @@ import { accessJournalPath, accessRegistryCopyPath, accessRegistryPath, readAcce
 import { withConfigLock } from "@agentproto/runtime/config"
 import { ensureOperatorCredentialFile } from "@agentproto/runtime/operator-credential"
 
-import { askLine, runAccess, type AccessDeps } from "../access.js"
+import { askLine, discardTyped, runAccess, type AccessDeps } from "../access.js"
 
 let previousHome: string | undefined
 let home: string
@@ -525,5 +525,152 @@ describe("what the person is told and may type", () => {
     const asked = askLine("? ", input, new PassThrough())
     input.end()
     expect(await asked).toBe("")
+  })
+})
+
+/** One more journal line, as another act would leave it. */
+const anotherAct = (): void =>
+  writeFileSync(accessJournalPath(), `${JSON.stringify({ at: "2026-01-02T03:04:05Z", act: "other", ids: ["bnd_other"], from: 1, to: 2, via: "machine" })}\n`, { flag: "a" })
+
+/** Answers both questions, after `meanwhile` happened while the person was reading the change. */
+const lateYes = (meanwhile: () => void) => async (question: string): Promise<string> => {
+  if (/Type "yes"/.test(question)) meanwhile()
+  return accepting(question)
+}
+
+describe("going on from a file the journal did not write", () => {
+  it("shows every record of the file and what may be undone, before the phrase", async () => {
+    await init()
+    renamed()
+    let before = ""
+    let out = ""
+    await run(deny, { out: t => void (out += t), ask: async () => ((before ||= out), "no") })
+    expect(before).toMatch(/holds:\n {2}person .*\n {2}identity machine .*\n {2}identity telegram .*\n {2}binding /)
+    expect(before).toMatch(/may undo the journal's last act \(revision 1: init /)
+  })
+
+  it.each([deny, "withdraw --telegram-id 111"])("`%s` writes nothing when the journal moved after the phrase", async args => {
+    await init()
+    renamed()
+    const before = bytes()
+    const out = await run(args, { ask: lateYes(anotherAct) })
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(/changed meanwhile/)
+    expect(bytes()).toBe(before)
+  })
+
+  it.each([deny, "withdraw --telegram-id 111"])("`%s` writes nothing over a drift that appeared after the change was shown", async args => {
+    await init()
+    const before = bytes()
+    const out = await run(args, { ask: lateYes(anotherAct) })
+    expect(out.code).toBe(1)
+    expect(bytes()).toBe(before)
+  })
+
+  it.each([deny, "withdraw --telegram-id 111"])("`%s` asks nothing over a journal it cannot read", async args => {
+    await init()
+    chmodSync(accessJournalPath(), 0o622)
+    const out = await run(args)
+    expect(out).toMatchObject({ code: 1, asked: 0 })
+    expect(out.err).toMatch(/writable by group or others/)
+  })
+})
+
+describe("repair of a machine that is kept out", () => {
+  const noMachine = async (): Promise<string> => {
+    const id = await init()
+    await run(`identity remove --person ${id} --provider machine --subject local`)
+    return id
+  }
+
+  it("refuses when a deny would still keep it out, and names it", async () => {
+    await noMachine()
+    byHand(r => ({ ...r, bindings: [...r.bindings, { ...r.bindings[0]!, id: "bnd_wall", who: "public://all", effect: "deny", when: { channel: ["machine"] } }] }))
+    const before = bytes()
+    const out = await run("repair", { ask: accepting })
+    expect(out).toMatchObject({ code: 1, asked: 0 })
+    expect(out.err).toMatch(/would still not get in.*binding bnd_wall.*access remove/s)
+    expect(bytes()).toBe(before)
+  })
+
+  it("gives the machine to an owner for whom it works, never to a suspended one", async () => {
+    const id = await noMachine()
+    byHand(r => {
+      const [ada] = r.persons
+      const binding = r.bindings[0]!
+      const gone = { ...ada!, id: "per_gone", state: "disabled" as const, identities: [] }
+      const stopped = { ...ada!, id: "per_stopped", identities: [] }
+      const also = (person: string) => ({ ...binding, id: `bnd_${person}`, who: `user://${person}` })
+      return {
+        ...r,
+        // Only the first person's identities may be linked by `system`.
+        persons: [gone, stopped, { ...ada!, identities: ada!.identities.map(i => ({ ...i, linked_by: ada!.id })) }],
+        bindings: [also("per_gone"), also("per_stopped"), binding, { ...also("per_stopped"), id: "bnd_no", effect: "deny" as const }],
+      }
+    })
+    const out = await run("repair", { ask: accepting })
+    expect(out.err).toBe("")
+    expect(out.code).toBe(0)
+    const holder = (await registry()).persons.find(p => p.identities.some(i => i.provider === "machine"))
+    expect(holder?.id).toBe(id)
+  })
+
+  it("prints the whole registry it would leave, bindings that are kept included", async () => {
+    await noMachine()
+    byHand(r => ({ ...r, bindings: [...r.bindings, { ...r.bindings[0]!, id: "bnd_until", until: "2099-01-01T00:00:00Z" }] }))
+    const out = await run("repair", { ask: accepting })
+    expect(out.out).toMatch(/would then hold:[^]*binding bnd_until: .* until 2099/)
+  })
+})
+
+describe("what withdraw leaves is named", () => {
+  it("names a lost registry too when the old list cannot be written", async () => {
+    await init()
+    oldList(["111"])
+    unlinkSync(accessRegistryPath())
+    const out = await run("withdraw --telegram-id 111", { ask: async () => (writeFileSync(configPath(), "{ no"), "yes") })
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(/could not be written/)
+    expect(out.err).toMatch(/may still hold the account/)
+  })
+
+  it("says so when the registry breaks while only the old list is being cleared", async () => {
+    await init()
+    oldList(["222"])
+    const out = await run("withdraw --telegram-id 222", { ask: async () => (writeFileSync(accessRegistryPath(), "{"), "yes") })
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(/changed meanwhile.*cannot be used/)
+    expect(config().apps.ownerOpening.telegramIds).toEqual([])
+  })
+
+  it("names the deny when it is why the account is the last way in", async () => {
+    const id = await init()
+    byHand(r => ({ ...r, bindings: [...r.bindings, { ...r.bindings[0]!, id: "bnd_wall", who: `user://${id}`, effect: "deny", when: { channel: ["machine"] } }] }))
+    const out = await run("withdraw --telegram-id 111", { ask: accepting })
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(/a deny stops them: binding bnd_wall/)
+  })
+
+  it("exits 1 for an account nothing names when config.json cannot be read", async () => {
+    await init()
+    writeFileSync(configPath(), "{ not json")
+    expect((await run("withdraw --telegram-id 999")).code).toBe(1)
+  })
+})
+
+describe("what is read before a yes", () => {
+  it("writes out blank braille, tag characters and combining marks", async () => {
+    const out = await run("init --telegram-id 111 --name A\u2800\u{e0041}e\u0301")
+    expect(out.out).toContain("A\\u2800\\udb40\\udc41e\\u0301")
+    expect((await run("show --json")).out).toContain("\\u0301")
+  })
+
+  it("drops what was typed before it was asked", async () => {
+    const input = new PassThrough()
+    input.write("yes\n")
+    await discardTyped(input, 10)
+    const asked = askLine("? ", input, new PassThrough())
+    input.write("no\n")
+    expect(await asked).toBe("no")
   })
 })
