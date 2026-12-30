@@ -1313,7 +1313,10 @@ export class TunnelRegistry {
     }
     if (this.closed) throw new Error("tunnel registry is shut down")
     if (this.isTokenProvider(entry.desc.provider)) {
-      const livePid = this.liveTokenProcessPid(entry)
+      // Only the current descriptor's process or an unconfirmed stop blocks
+      // here. A surviving orphan is left to prepareOrphanToken (which
+      // re-checks config, token file and identity) and adoptExistingProcess.
+      const livePid = this.startBlockingTokenPid(entry)
       if (livePid !== undefined) {
         // Never clear the remembered stop or spawn a second connector while
         // the old process is alive (e.g. after an unconfirmed stop).
@@ -1543,6 +1546,34 @@ export class TunnelRegistry {
     if (this.isConnectorProcess) return this.isConnectorProcess(pid, provider)
     if (identity !== undefined) return this.readProcessFingerprint(pid) === identity
     return true
+  }
+
+  /**
+   * What blocks an owner startTunnel() before the orphan preparation/adoption
+   * path: the current descriptor's live process, an unconfirmed stop (orphan
+   * included), or an already-recorded unidentified live pid. A plain
+   * surviving orphan is deliberately ignored here.
+   */
+  private startBlockingTokenPid(entry: TunnelEntry): number | undefined {
+    const { desc } = entry
+    if (
+      desc.pid !== null &&
+      desc.pid !== undefined &&
+      this.tokenPidAlive(desc.pid, desc.pidIdentity, desc.provider)
+    ) {
+      return desc.pid
+    }
+    if (entry.tokenStopUnconfirmed === true) {
+      const live = this.liveTokenProcessPid(entry)
+      if (live !== undefined) return live
+    }
+    if (
+      entry.unidentifiedLivePid !== undefined &&
+      this.isProcessAlive(entry.unidentifiedLivePid)
+    ) {
+      return entry.unidentifiedLivePid
+    }
+    return undefined
   }
 
   /** A live connector process (current pid or surviving orphan), if any. */

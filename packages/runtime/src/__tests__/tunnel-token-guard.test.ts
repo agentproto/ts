@@ -1250,6 +1250,126 @@ describe("cloudflare-token in TunnelRegistry", () => {
     }
   })
 
+  it("6a: owner start adopts an identified live orphan instead of spawning a second connector", async () => {
+    const persistPath = join(home, "tunnels-adopt.json")
+    writeFileSync(
+      persistPath,
+      JSON.stringify({
+        savedAt: new Date().toISOString(),
+        tunnels: [
+          persistedTunnel({
+            id: "tun-adopt",
+            status: "active",
+            pid: 900001,
+            pidIdentity: "fp-900001",
+            autostart: false,
+          }),
+        ],
+      }),
+    )
+    const alive = new Set<number>([900001])
+    const logs: string[] = []
+    const killed: number[] = []
+    const { Reg, calls } = mockRegistry({
+      persistPath,
+      isProcessAlive: pid => alive.has(pid),
+      readProcessFingerprint: pid => (pid === 900001 ? "fp-900001" : null),
+      killProcess: pid => {
+        killed.push(pid)
+        alive.delete(pid)
+      },
+      onLog: line => logs.push(line),
+    })
+    const registry = new Reg()
+    try {
+      expect(registry.get("tun-adopt")).toMatchObject({ status: "stopped", pid: null })
+      const started = await as(operator, () => registry.start("tun-adopt"))
+      expect(calls.starts).toBe(0)
+      expect(started).toMatchObject({ status: "active", pid: 900001, pidIdentity: "fp-900001" })
+      expect(killed).toEqual([])
+      expect(logs.some(line => line.includes("reusing running connector"))).toBe(true)
+    } finally {
+      await registry.shutdown().catch(() => {})
+    }
+  })
+
+  it("6b: owner start still refuses a stop-unconfirmed orphan and an unidentifiable live orphan", async () => {
+    const pathA = join(home, "tunnels-unconfirmed.json")
+    writeFileSync(
+      pathA,
+      JSON.stringify({
+        savedAt: new Date().toISOString(),
+        tunnels: [
+          persistedTunnel({
+            id: "tun-stop-unconfirmed",
+            status: "active",
+            pid: 900001,
+            pidIdentity: "fp-900001",
+            autostart: false,
+          }),
+        ],
+      }),
+    )
+    const aliveA = new Set<number>([900001])
+    const specA = mockRegistry({
+      persistPath: pathA,
+      transitionTimeoutMs: 25,
+      isProcessAlive: pid => aliveA.has(pid),
+      readProcessFingerprint: pid => (pid === 900001 ? "fp-900001" : null),
+      killProcess: () => {},
+    })
+    const regA = new specA.Reg()
+    try {
+      await expect(as(operator, () => regA.stop("tun-stop-unconfirmed"))).rejects.toThrow(
+        /not confirmed/,
+      )
+      await expect(as(operator, () => regA.start("tun-stop-unconfirmed"))).rejects.toThrow(
+        /live connector|stop not confirmed/,
+      )
+      expect(specA.calls.starts).toBe(0)
+    } finally {
+      await regA.shutdown().catch(() => {})
+    }
+
+    const pathB = join(home, "tunnels-unidentified.json")
+    writeFileSync(
+      pathB,
+      JSON.stringify({
+        savedAt: new Date().toISOString(),
+        tunnels: [
+          persistedTunnel({
+            id: "tun-unidentified",
+            status: "active",
+            pid: 900001,
+            autostart: false,
+          }),
+        ],
+      }),
+    )
+    const aliveB = new Set<number>([900001])
+    const logs: string[] = []
+    const killedB: number[] = []
+    const specB = mockRegistry({
+      persistPath: pathB,
+      isProcessAlive: pid => aliveB.has(pid),
+      readProcessFingerprint: () => null,
+      killProcess: pid => killedB.push(pid),
+      onLog: line => logs.push(line),
+    })
+    const regB = new specB.Reg()
+    try {
+      await expect(as(operator, () => regB.start("tun-unidentified"))).rejects.toThrow(
+        /live connector|may still be up|stop not confirmed/,
+      )
+      expect(specB.calls.starts).toBe(0)
+      expect(killedB).toEqual([])
+      expect(logs.some(line => line.includes("900001") && /may still be up/i.test(line))).toBe(true)
+      expect(regB.get("tun-unidentified")).toMatchObject({ status: "error" })
+    } finally {
+      await regB.shutdown().catch(() => {})
+    }
+  })
+
   it("5: the pid > 0 liveness rule stays limited to cloudflare-token", async () => {
     const persistPath = join(home, "tunnels.json")
     writeFileSync(
