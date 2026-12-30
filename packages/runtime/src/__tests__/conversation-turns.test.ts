@@ -123,7 +123,7 @@ describe("readConversationPage", () => {
     ])
   })
 
-  it("applies the window edges (inclusive) and skips files that cannot hold anything in it", async () => {
+  it("applies the window edges (inclusive)", async () => {
     const old = writeSession("old", [prompt("ancient", "2026-11-01T10:00:00Z")], { label: "L", startedAt: "2026-11-01T10:00:00Z", mtime: new Date("2026-11-01T10:00:01Z") })
     const s = writeSession(
       "s",
@@ -137,16 +137,24 @@ describe("readConversationPage", () => {
       { label: "L", startedAt: "2026-12-01T09:00:00Z" },
     )
     const late = writeSession("late", [prompt("later", "2026-12-05T10:00:00Z")], { label: "L", startedAt: "2026-12-05T10:00:00Z" })
-    // A file that must never be opened for this window: not even valid.
-    mkdirSync(join(tmp, "old"), { recursive: true })
-    writeFileSync(old.path, "NOT JSON AT ALL\n")
-    utimesSync(old.path, new Date("2026-11-01T10:00:01Z"), new Date("2026-11-01T10:00:01Z"))
     const page = await readConversationPage({
       sources: [old, s, late],
       sinceMs: D("2026-12-01T10:00:00Z"),
       untilMs: D("2026-12-01T12:00:00Z"),
     })
     expect(page.turns.map(t => t.text)).toEqual(["at-since", "inside", "at-until"])
+  })
+
+  it("does not open a file last touched before the window, unless its session is live", async () => {
+    // The window starts after every file of this test was written. The record
+    // claims to be inside it, so it comes back if and only if the file is read.
+    const since = Date.now() + 3_600_000
+    const inside = new Date(since + 60_000).toISOString()
+    const meta = { label: "L", startedAt: "2026-12-01T10:00:00Z" }
+    const cold = writeSession("cold", [prompt("cold", inside)], meta)
+    const live = writeSession("live", [prompt("live", inside)], { ...meta, alive: true })
+    const page = await readConversationPage({ sources: [cold, live], sinceMs: since })
+    expect(page.turns.map(t => t.text)).toEqual(["live"])
   })
 
   it("filters by role", async () => {

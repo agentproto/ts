@@ -19,7 +19,7 @@ import type { SessionsRegistry } from "../sessions/types.js"
  * Query: `label` | `sessionId` (exactly one), `since` / `until` (ISO date or an
  * age such as `72h`), `roles` (`user`, `assistant` or `user,assistant`),
  * `cursor` (a previous `nextCursor`), `limit` (1 to 500, default 50). With
- * `label` and `since`, `sessions` leaves out ended sessions that are only on
+ * `label` and `since`, `sessions` may leave out ended sessions that are only on
  * disk and were not written since then.
  *
  * `hasMore` is true only when more CLOSED turns can be read now. A turn still
