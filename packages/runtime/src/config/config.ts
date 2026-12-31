@@ -547,36 +547,6 @@ export interface MaintainConfig {
   }
 }
 
-/** `hostGuard.health` thresholds (used by `agentproto host health` and `host guard`).
- *  Same keys as the `--warn-*` / `--crit-*` flags. Precedence: flag > config > default. */
-export interface HostGuardHealthConfig {
-  warnLoadPerCore?: number
-  critLoadPerCore?: number
-  warnSwapPercent?: number
-  critSwapPercent?: number
-  warnMemAvailablePercent?: number
-  critMemAvailablePercent?: number
-  warnDaemonUptimeSec?: number
-  warnDaemonMemGb?: number
-  warnSessions?: number
-  critSessions?: number
-  warnBusySessions?: number
-  critBusySessions?: number
-  warnOrphans?: number
-  critOrphans?: number
-  warnBusyOrphans?: number
-  critBusyOrphans?: number
-  warnDiskFreeGb?: number
-  critDiskFreeGb?: number
-  [unknown: string]: unknown
-}
-
-/** `hostGuard` block in config.json. */
-export interface HostGuardConfig {
-  health?: HostGuardHealthConfig
-  [unknown: string]: unknown
-}
-
 /**
  * Policy for `agent_start.attach` — whether a spawn AUTO-attaches to its
  * calling session as parent lineage. `"always"` (the default) nests a
@@ -985,6 +955,8 @@ export interface SessionsConfig {
 
 import type { MemoryStoreConfig } from "./memory-config.js"
 export type { MemoryStoreConfig }
+import type { HostGuardConfig } from "./host-guard-config.js"
+export type { HostGuardConfig, HostGuardHealthConfig } from "./host-guard-config.js"
 
 /**
  * Policy for the daemon's own AGENTS.md resolution + injection (WP-R2) —

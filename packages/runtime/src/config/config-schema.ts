@@ -26,7 +26,7 @@ import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./b
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
 import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"; import { INHERIT_DENY_CONFIG_KEYS } from "./inherit-deny-config.js"; import { REACH_TELLS_CONFIG_KEYS, reachTellsSchema } from "../reach/tells-config.js"; import { CHECKPOINT_PUSH_CONFIG_KEYS } from "./checkpoint-push-config.js"; import { APP_CALL_DECLARED_CONFIG_KEYS } from "./app-call-declared-config.js"; import { APPS_ISOLATED_CONFIG_KEYS, appsIsolatedValueSchema } from "./app-isolated-config.js"; import { APPS_DOOR_CONFIG_KEYS, appsDoorValueSchema } from "./app-door-config.js"; import { APPS_LINK_POLICY_CONFIG_KEYS, APPS_OWNER_OPENING_CONFIG_KEYS } from "./app-owner-opening-config.js"; import { ACCESS_CONFIG_KEYS, accessValueSchema } from "./access-door-config.js"; import { ACCOUNTS_PHONE_CONNECT_CONFIG_KEYS } from "./accounts-phone-connect-config.js"; import { LINK_ANSWER_BOTS_CONFIG_KEYS } from "./link-answer-bots-config.js"
-import { MEMORY_CONFIG_KEYS, memoryConfigSchema } from "./memory-config.js"
+import { MEMORY_CONFIG_KEYS, memoryConfigSchema } from "./memory-config.js"; import { hostGuardConfigSchema, HOST_GUARD_CONFIG_NOT_EXPOSED } from "./host-guard-config.js"
 import { TASK_STEWARD_CONFIG_KEYS, taskStewardSchema } from "./task-steward-config.js"
 import { SESSION_ARTIFACT_CONFIG_KEYS, sessionArtifactAllowedDirsSchema } from "./artifact-allowlist-config.js"
 import { DAEMON_SERVICE_KEYS } from "./daemon-service-keys.js"; import { WORKTREE_GC_CONFIG_KEYS } from "./worktree-gc-config.js"; import { FOLLOW_CONFIG_KEYS } from "./follow-config-schema.js"
@@ -59,8 +59,6 @@ import type {
   WorktreesConfig,
   MaintainConfig,
   MaintainNotifyConfig,
-  HostGuardConfig,
-  HostGuardHealthConfig,
 } from "./config.js"
 import type {
   DefaultsAdapterAuthConfig, DefaultsAdapterConfig, McpDefaultsConfig, SpawnDefaultsConfig,
@@ -551,35 +549,6 @@ export const maintainConfigSchema: z.ZodType<MaintainConfig> = z
   })
   .passthrough()
 
-const hostGuardHealthConfigSchema: z.ZodType<HostGuardHealthConfig> = z
-  .object({
-    warnLoadPerCore: z.number().nonnegative().optional(),
-    critLoadPerCore: z.number().nonnegative().optional(),
-    warnSwapPercent: z.number().nonnegative().optional(),
-    critSwapPercent: z.number().nonnegative().optional(),
-    warnMemAvailablePercent: z.number().nonnegative().optional(),
-    critMemAvailablePercent: z.number().nonnegative().optional(),
-    warnDaemonUptimeSec: z.number().nonnegative().optional(),
-    warnDaemonMemGb: z.number().nonnegative().optional(),
-    warnSessions: z.number().nonnegative().optional(),
-    critSessions: z.number().nonnegative().optional(),
-    warnBusySessions: z.number().nonnegative().optional(),
-    critBusySessions: z.number().nonnegative().optional(),
-    warnOrphans: z.number().nonnegative().optional(),
-    critOrphans: z.number().nonnegative().optional(),
-    warnBusyOrphans: z.number().nonnegative().optional(),
-    critBusyOrphans: z.number().nonnegative().optional(),
-    warnDiskFreeGb: z.number().nonnegative().optional(),
-    critDiskFreeGb: z.number().nonnegative().optional(),
-  })
-  .passthrough()
-
-const hostGuardConfigSchema: z.ZodType<HostGuardConfig> = z
-  .object({
-    health: hostGuardHealthConfigSchema.optional(),
-  })
-  .passthrough()
-
 const spawnConfigSchema: z.ZodType<SpawnConfig> = z
   .object({
     attach: z.enum(["always", "on-request"]).optional(),
@@ -914,9 +883,7 @@ type ConfigTopLevelKey =
   | "accountSlots"
   | "defaults"
   | "acpAgents"
-  | "terminalPresets"
-  | "apps" | "usage"
-  | "hostGuard"
+  | "terminalPresets" | "apps" | "usage" | "hostGuard"
 
 type SchemaOutputMatchesInterfaceByKey = {
   [K in ConfigTopLevelKey]: Extends<NonNullable<ConfigSchemaOutput[K]>, NonNullable<AgentprotoConfig[K]>>
@@ -3211,7 +3178,7 @@ export interface ConfigKeyNotExposedEntry {
   reason: string
 }
 
-export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [
+export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [ ...HOST_GUARD_CONFIG_NOT_EXPOSED,
   {
     path: "sudo",
     reason: "Privileged request policy. Configure this block in the daemon's operator-controlled config file.",
@@ -3225,11 +3192,6 @@ export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [
     path: "defaults.sandbox.preflight.probes",
     reason:
       "an array of structured probe objects (id, command, koWhen, ...); a single dotted key cannot set one. Edit config.json directly.",
-  },
-  {
-    path: "hostGuard",
-    reason:
-      "Host health/guard thresholds. Hand-edit config.json (`hostGuard.health`); the CLI reads them directly (flag > config > default) and invalid values are reported and ignored.",
   },
 ]
 
