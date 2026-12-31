@@ -5,7 +5,7 @@ import type { AcpMcpServer } from "@agentproto/acp"
 import { randomBytes } from "node:crypto"
 import { GIT_TOKEN_ENV } from "@agentproto/cloud-agent"
 import { mintRelayForBox, revokeParentRelayGrant } from "../../orchestration/parent-relay.js"
-import { grantsBlockLegacyAccess } from "../../sandbox/github/legacy.js"
+import { reserveLegacyGithubWorkspace } from "../../sandbox/github/legacy.js"
 import { hostGithubGrantStore } from "../../sandbox/github/host-grants.js"
 import { restoreAdapterStore } from "../../sandbox/adapter-store.js"
 import { sessionTranscriptDir } from "../../transcripts/transcript-writer.js"
@@ -32,7 +32,7 @@ import { isZeroCostModel } from "../../model-list-store.js"
 import { egressHealthLedger, isEgressHealthErrorClass } from "../../egress-health.js"
 import { bootErrorClass } from "../../placement-ladder.js"
 import { isDeviceOfflineError, isDeviceSandboxTarget } from "../../sandbox/providers/device.js"
-import { readSandboxLedger, recordSandboxBoot, recordSandboxLiveness, recordSandboxOrigin, recordSessionDetach, resolveReuseFromLedger, upsertSandboxLedger } from "../../sandbox/ledger.js"
+import { readSandboxLedger, recordSandboxBoot, recordSandboxLiveness, recordSandboxOrigin, recordSessionDetach, resolveReuseFromLedger } from "../../sandbox/ledger.js"
 import { isSandboxRetained, releaseSandboxAfterFailure, releaseSandboxRetention, retainSandbox } from "../../sandbox/retention.js"
 import { DEFAULT_APP_SERVE_PORT, composeTeardownHooks, createGithubWorkspacePushAtClose, resolveGithubWorkspaceTokenFromBroker, startSandboxAppServe, type AppGithubWorkspaceAtServe, type SandboxAppServeSpec, type SessionAppServeInfo } from "../../sandbox/app-serve.js"
 import { type SandboxProviderResolver } from "../../sandbox/adapters.js"
@@ -483,20 +483,11 @@ export async function bootSandboxAgentSession(opts: {
     const workspaceSlug = opts.workspace.slug
     const store = hostGithubGrantStore()
     try {
-      const reserved = await store.lock!(sandboxId, async () => {
-        const grant = await store.read(sandboxId)
-        if (grantsBlockLegacyAccess(grant)) return false
-        const entry = readSandboxLedger().find(row => row.sandboxId === sandboxId)
-        if (entry) {
-          upsertSandboxLedger({ ...entry, gitTokenWorkspace: workspaceSlug })
-          return readSandboxLedger().some(row => row.sandboxId === sandboxId && row.gitTokenWorkspace === workspaceSlug)
-        }
-        return true
-      })
+      const reserved = await reserveLegacyGithubWorkspace(store, sandboxId, workspaceSlug)
       if (!reserved) {
         return {
           ok: false, code: "github_legacy_access_conflict",
-          message: "Revoke the sandbox GitHub grant before adding legacy GitHub access.",
+          message: "Legacy GitHub access requires a registered sandbox with no active grant and no other workspace owner.",
         }
       }
     } catch {
