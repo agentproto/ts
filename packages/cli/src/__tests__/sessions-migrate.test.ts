@@ -83,6 +83,24 @@ describe("agentproto sessions migrate", () => {
     expect(JSON.parse(out.join(""))).toEqual({ migratedFrom: "a", migratedTo: "b" })
   })
 
+  it("threads --discard-uncommitted into the request body", async () => {
+    httpPostJson.mockResolvedValueOnce({ migratedFrom: "a", migratedTo: "b" })
+    expect(await runSessions(["migrate", "sess_a", "--discard-uncommitted"])).toBe(0)
+    expect(httpPostJson.mock.calls[0]![1]).toEqual({ discardUncommitted: true })
+  })
+
+  it("prints the daemon's refusal and exits non-zero when uncommitted work was not delivered", async () => {
+    httpPostJson.mockRejectedValueOnce(
+      new Error(
+        'HTTP 409: {"error":"uncommitted_not_delivered","message":"reports 2 uncommitted file(s) that were not delivered: src/a.ts, notes.md. Re-run with --discard-uncommitted."}',
+      ),
+    )
+    expect(await runSessions(["migrate", "sess_a"])).toBe(1)
+    expect(err.join("")).toContain("uncommitted_not_delivered")
+    expect(err.join("")).toContain("src/a.ts")
+    expect(err.join("")).toContain("--discard-uncommitted")
+  })
+
   it("exits 2 without an id, and surfaces the daemon's error code", async () => {
     expect(await runSessions(["migrate"])).toBe(2)
     expect(httpPostJson).not.toHaveBeenCalled()

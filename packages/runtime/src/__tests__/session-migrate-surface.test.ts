@@ -132,6 +132,9 @@ describe("session_migrate over MCP and HTTP", () => {
       const bad = await h.post(`/sessions/${h.source.id}/migrate`, { sandbox: 3 })
       expect(bad.status).toBe(400)
       expect(((await bad.json()) as { error: string }).error).toBe("invalid_sandbox")
+      const badDiscard = await h.post(`/sessions/${h.source.id}/migrate`, { discardUncommitted: "yes" })
+      expect(badDiscard.status).toBe(400)
+      expect(((await badDiscard.json()) as { error: string }).error).toBe("invalid_discardUncommitted")
 
       const res = await h.post(`/sessions/${h.source.id}/migrate`, { sandbox: "e2b" })
       expect(res.status).toBe(400)
@@ -153,6 +156,7 @@ describe("session_migrate over MCP and HTTP", () => {
       const tool = tools.tools.find(t => t.name === "session_migrate")
       expect(tool).toBeDefined()
       expect(Object.keys((tool?.inputSchema.properties ?? {}) as object).sort()).toEqual([
+        "discardUncommitted",
         "idOrName",
         "model",
         "profile",

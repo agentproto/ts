@@ -7410,8 +7410,8 @@ code { color: #9ad; }
 
   // POST /sessions/:id/migrate — resume a sandbox session on a NEW box from
   // its checkpoint (the REST twin of `session_migrate`). Body `{ sandbox?,
-  // model?, profile?, notes? }`; the old session is left untouched on any
-  // failure.
+  // model?, profile?, notes?, discardUncommitted? }`; the old session is left
+  // untouched on any failure.
   const migrateMatch = path.match(/^\/sessions\/([^/]+)\/migrate$/)
   if (migrateMatch && req.method === "POST") {
     const id = decodeURIComponent(migrateMatch[1] ?? "")
@@ -7428,6 +7428,10 @@ code { color: #9ad; }
         json(400, { error: `invalid_${field}`, message: `${field} must be a non-empty string` })
         return true
       }
+    }
+    if (b.discardUncommitted !== undefined && typeof b.discardUncommitted !== "boolean") {
+      json(400, { error: "invalid_discardUncommitted", message: "discardUncommitted must be a boolean" })
+      return true
     }
     if (!resolveAgentAdapter) {
       json(501, {
@@ -7456,6 +7460,7 @@ code { color: #9ad; }
           ...(typeof b.model === "string" ? { model: b.model } : {}),
           ...(typeof b.profile === "string" ? { access: { profileRef: b.profile } } : {}),
           ...(typeof b.notes === "string" ? { notes: b.notes } : {}),
+          ...(b.discardUncommitted === true ? { discardUncommitted: true } : {}),
         },
       )
       json(201, {

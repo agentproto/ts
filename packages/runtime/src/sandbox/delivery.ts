@@ -40,7 +40,7 @@
  * clone time.
  */
 
-import { mkdir, writeFile } from "node:fs/promises"
+import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   CHECKPOINT_BRANCH_PREFIX,
@@ -60,8 +60,10 @@ export { CHECKPOINT_BRANCH_PREFIX }
 
 export const DELIVERY_BUNDLE_FILE = "delivery.bundle"
 export const DELIVERY_RECORD_FILE = "delivery.json"
+export const DELIVERY_PATCH_FILE = "delivery.patch"
 export const CHECKPOINT_BUNDLE_FILE = "checkpoint.bundle"
 export const CHECKPOINT_RECORD_FILE = "checkpoint.json"
+export const CHECKPOINT_PATCH_FILE = "checkpoint.patch"
 /** Box-local ref the latest snapshot commit is parked at (outside `refs/heads`,
  *  so it never shows up as a branch of the agent's own). */
 export const SNAPSHOT_REF = "refs/agentproto/checkpoint"
@@ -70,6 +72,8 @@ export const DEFAULT_BUNDLE_MAX_BYTES = 50 * 1024 * 1024
 
 const BOX_BUNDLE_PATH = "/tmp/agentproto-delivery.bundle"
 const BOX_CHECKPOINT_BUNDLE_PATH = "/tmp/agentproto-checkpoint.bundle"
+const BOX_PATCH_PATH = "/tmp/agentproto-delivery.patch"
+const BOX_CHECKPOINT_PATCH_PATH = "/tmp/agentproto-checkpoint.patch"
 const PROBE_TIMEOUT_MS = 30_000
 /** The sandbox's first push clones/uploads whatever the box's work tree has
  *  grown to (node_modules, build artifacts of a whole 72-tool-call turn) —
@@ -135,6 +139,7 @@ export interface SandboxDeliveryTarget {
 
 export type DeliveryPushStatus = "pushed" | "skipped" | "failed"
 export type DeliveryBundleStatus = "saved" | "skipped" | "failed"
+export type DeliveryPatchStatus = "saved" | "skipped" | "failed"
 export type DeliveryMode = "delivery" | "checkpoint"
 
 /** DISK-FULL / WEDGED-SESSION RESCUE — remote branch namespace the rescue
@@ -235,6 +240,10 @@ export interface SandboxDeliveryRecord {
   /** Uncommitted paths in the checkout. Delivered only through
    *  {@link checkpoint} — absent there, they stayed in the box. */
   uncommittedFiles?: number
+  /** Names of the uncommitted paths the probe saw (relative to the checkout
+   *  root, as `git status --porcelain` reports them). Absent on old records
+   *  and when the probe did not report names. */
+  uncommittedPaths?: string[]
   /** `"checkpoint"` for a periodic snapshot taken while the session runs;
    *  absent for the teardown delivery. */
   mode?: "checkpoint"
@@ -253,6 +262,11 @@ export interface SandboxDeliveryRecord {
   /** True when a checkpoint found nothing new since the last delivered one. */
   unchanged?: boolean
   bundle: { status: DeliveryBundleStatus; path?: string; bytes?: number; detail?: string }
+  /** Host-side patch of the uncommitted snapshot, written outside the repo
+   *  with mode 0600 when the snapshot did not reach the remote (public repo
+   *  withheld, push policy `"never"`, or a failed push). Absent when there
+   *  was no snapshot or the snapshot was pushed. */
+  patch?: { status: DeliveryPatchStatus; path?: string; bytes?: number; detail?: string }
   /** Checkpoint-mode only: the adapter's conversation store, archived next
    *  to the record as `adapter-store.tar.gz` so a fresh-box restart can
    *  restore it (see `sandbox-adapter-store.ts`). Absent on teardown
@@ -276,6 +290,8 @@ export interface SandboxDeliveryRecord {
 export interface DeliveryProbe {
   ahead: number
   uncommitted: number
+  /** Paths `git status --porcelain` reported, when the probe emitted them. */
+  uncommittedPaths?: string[]
   /** HEAD at probe time. */
   head?: string
   /** Commit snapshotting the uncommitted work (parent: HEAD), parked at
@@ -317,11 +333,16 @@ export function buildProbeCommand(
 ): string {
   const snapshotUncommitted = opts?.snapshotUncommitted ?? true
   const range = shellQuote(`${target.baseSha}..refs/heads/${target.branch}`)
+  // Emit one `uncommitted-file=<path>` line per path after the count so a
+  // migration refusal can name the files the checkpoint did not deliver.
+  const uncommittedPaths =
+    `git status --porcelain | sed 's/^...//' | sed 's/^/uncommitted-file=/'`
   if (!snapshotUncommitted) {
     return (
       `cd ${shellQuote(target.checkoutDir)} && ` +
       `echo "ahead=$(git rev-list --count ${range})" && ` +
       `n=$(git status --porcelain | wc -l | tr -d ' ') && echo "uncommitted=$n" && ` +
+      `${uncommittedPaths} && ` +
       `echo "head=$(git rev-parse HEAD)"`
     )
   }
@@ -330,6 +351,7 @@ export function buildProbeCommand(
     `cd ${shellQuote(target.checkoutDir)} && ` +
     `echo "ahead=$(git rev-list --count ${range})" && ` +
     `n=$(git status --porcelain | wc -l | tr -d ' ') && echo "uncommitted=$n" && ` +
+    `${uncommittedPaths} && ` +
     `echo "head=$(git rev-parse HEAD)" && ` +
     `if [ "$n" -gt 0 ]; then { ${snapshot}; } || echo "snapshot=failed"; rm -f "$idx"; fi`
   )
@@ -377,9 +399,14 @@ export function parseProbe(stdout: string): DeliveryProbe | undefined {
   const head = /^head=([0-9a-f]{40,64})$/m.exec(stdout)
   const snapshot = /^snapshot=([0-9a-f]{40,64})$/m.exec(stdout)
   const tree = /^tree=([0-9a-f]{40,64})$/m.exec(stdout)
+  const uncommittedPaths: string[] = []
+  for (const line of stdout.split("\n")) {
+    if (line.startsWith("uncommitted-file=")) uncommittedPaths.push(line.slice("uncommitted-file=".length))
+  }
   return {
     ahead: Number(ahead[1]),
     uncommitted: uncommitted ? Number(uncommitted[1]) : 0,
+    ...(uncommittedPaths.length > 0 ? { uncommittedPaths } : {}),
     ...(head ? { head: head[1] } : {}),
     ...(snapshot ? { snapshot: snapshot[1] } : {}),
     ...(snapshot && tree ? { snapshotTree: tree[1] } : {}),
@@ -464,6 +491,21 @@ export function buildBundleCommand(
   return (
     `git -C ${shellQuote(target.checkoutDir)} bundle create --quiet ${boxPath} ${range} && ` +
     `wc -c < ${boxPath}`
+  )
+}
+
+/** Writes the uncommitted-work snapshot as a patch file inside the box and
+ *  prints its size in bytes. The patch is `git diff --binary` from the
+ *  snapshot's parent to the snapshot commit, so it applies to the work
+ *  branch checkout with `git apply`. */
+export function buildUncommittedPatchCommand(
+  target: SandboxDeliveryTarget,
+  boxPath: string = BOX_CHECKPOINT_PATCH_PATH,
+  tip: string = SNAPSHOT_REF,
+): string {
+  return (
+    `git -C ${shellQuote(target.checkoutDir)} diff --binary ${shellQuote(`${tip}^`)} ${shellQuote(tip)} ` +
+    `> ${shellQuote(boxPath)} && wc -c < ${shellQuote(boxPath)}`
   )
 }
 
@@ -672,6 +714,66 @@ async function pushBranch(
   }
 }
 
+/** Save the uncommitted snapshot as a private patch on the HOST, outside the
+ *  repo, with mode 0600. Never throws: failure is recorded so the notice can
+ *  say there is no host copy. */
+async function saveUncommittedPatch(input: {
+  exec: SandboxExec
+  readFile?: (path: string) => Promise<Uint8Array>
+  target: SandboxDeliveryTarget
+  outDir: string
+  boxPatch: string
+  patchFile: string
+  maxBytes: number
+  deadlineAt: number
+  reserveMs: number
+}): Promise<NonNullable<SandboxDeliveryRecord["patch"]>> {
+  if (!input.readFile) {
+    return {
+      status: "skipped",
+      detail: "provider cannot download files from the box; no private patch was saved on the host",
+    }
+  }
+  try {
+    const made = await withinDeadline(
+      input.deadlineAt,
+      BUNDLE_TIMEOUT_MS,
+      (timeoutMs) =>
+        input.exec({
+          command: buildUncommittedPatchCommand(input.target, input.boxPatch),
+          timeoutMs,
+        }),
+      input.reserveMs,
+    )
+    if (made.exitCode !== 0) {
+      return {
+        status: "failed",
+        detail: `git diff failed: ${describeExecFailure(made)}; no private patch was saved on the host`,
+      }
+    }
+    const bytes = Number(made.stdout.trim())
+    if (!withinBundleLimit(bytes, input.maxBytes)) {
+      return {
+        status: "skipped",
+        detail: Number.isFinite(bytes)
+          ? `patch is ${bytes} bytes, over the ${input.maxBytes} byte limit; no private patch was saved on the host`
+          : "could not read the patch size; no private patch was saved on the host",
+      }
+    }
+    const data = await withinDeadline(input.deadlineAt, Infinity, () => input.readFile!(input.boxPatch))
+    await mkdir(input.outDir, { recursive: true })
+    const path = join(input.outDir, input.patchFile)
+    await writeFile(path, data, { mode: 0o600 })
+    await chmod(path, 0o600)
+    return { status: "saved", path, bytes: data.byteLength }
+  } catch (err) {
+    return {
+      status: "failed",
+      detail: `${errorText(err)}; no private patch was saved on the host`,
+    }
+  }
+}
+
 /**
  * The checkpoint branch is stale exactly when the checkout is clean for THIS
  * run (`probe.snapshot === undefined` — a snapshot means uncommitted work was
@@ -719,8 +821,20 @@ export async function runSandboxDelivery(input: RunSandboxDeliveryInput): Promis
   const { exec, target } = input
   const checkpointMode = input.mode === "checkpoint"
   const files = checkpointMode
-    ? { record: CHECKPOINT_RECORD_FILE, bundle: CHECKPOINT_BUNDLE_FILE, boxBundle: BOX_CHECKPOINT_BUNDLE_PATH }
-    : { record: DELIVERY_RECORD_FILE, bundle: DELIVERY_BUNDLE_FILE, boxBundle: BOX_BUNDLE_PATH }
+    ? {
+        record: CHECKPOINT_RECORD_FILE,
+        bundle: CHECKPOINT_BUNDLE_FILE,
+        boxBundle: BOX_CHECKPOINT_BUNDLE_PATH,
+        patch: CHECKPOINT_PATCH_FILE,
+        boxPatch: BOX_CHECKPOINT_PATCH_PATH,
+      }
+    : {
+        record: DELIVERY_RECORD_FILE,
+        bundle: DELIVERY_BUNDLE_FILE,
+        boxBundle: BOX_BUNDLE_PATH,
+        patch: DELIVERY_PATCH_FILE,
+        boxPatch: BOX_PATCH_PATH,
+      }
   const persist = (r: SandboxDeliveryRecord) => persistRecord(r, input.outDir, files.record)
   const maxBytes = input.maxBytes ?? DEFAULT_BUNDLE_MAX_BYTES
   const deadlineAt =
@@ -780,6 +894,9 @@ export async function runSandboxDelivery(input: RunSandboxDeliveryInput): Promis
   }
   record.ahead = probe.ahead
   record.uncommittedFiles = probe.uncommitted
+  if (probe.uncommittedPaths && probe.uncommittedPaths.length > 0) {
+    record.uncommittedPaths = probe.uncommittedPaths
+  }
   record.key = deliveryKey(probe)
 
   if (checkpointMode && input.previousKey !== undefined && input.previousKey === record.key) {
@@ -850,7 +967,7 @@ export async function runSandboxDelivery(input: RunSandboxDeliveryInput): Promis
           status: "skipped",
           ref,
           sha: probe.snapshot,
-          detail: "checkpoint push disabled by configuration; the snapshot is kept on the host",
+          detail: "checkpoint push disabled by configuration; the snapshot was not pushed to the remote",
         }
       } else {
         const result = await withinDeadline(deadlineAt, PUSH_TIMEOUT_MS, (timeoutMs) =>
@@ -869,7 +986,7 @@ export async function runSandboxDelivery(input: RunSandboxDeliveryInput): Promis
                   status: "skipped",
                   ref,
                   sha: probe.snapshot,
-                  detail: `${result.stdout.trim()}; the snapshot is kept on the host`,
+                  detail: `${result.stdout.trim()}; the snapshot was not pushed to the remote`,
                 }
               : { status: "pushed", ref, sha: probe.snapshot }
       }
@@ -907,6 +1024,20 @@ export async function runSandboxDelivery(input: RunSandboxDeliveryInput): Promis
     record.checkpointCleanup = await cleanupCheckpoint(exec, target, input.refPrefix, deadlineAt)
   }
   const snapshotPending = record.checkpoint !== undefined && record.checkpoint.status !== "pushed"
+
+  if (snapshotPending && probe.snapshot !== undefined) {
+    record.patch = await saveUncommittedPatch({
+      exec,
+      ...(input.readFile ? { readFile: input.readFile } : {}),
+      target,
+      outDir: input.outDir,
+      boxPatch: files.boxPatch,
+      patchFile: files.patch,
+      maxBytes,
+      deadlineAt,
+      reserveMs: input.readFile ? bundleReserveMs : 0,
+    })
+  }
 
   const decision = decideBundle({
     ahead: probe.ahead,
@@ -969,7 +1100,10 @@ export function isFullyDelivered(record: SandboxDeliveryRecord): boolean {
   if (record.key === undefined) return false
   if (record.unchanged) return true
   const commitsSafe = (record.ahead ?? 0) <= 0 || record.push.status === "pushed"
-  const snapshotSafe = record.checkpoint === undefined || record.checkpoint.status === "pushed"
+  const snapshotSafe =
+    record.checkpoint?.status === "pushed" ||
+    record.patch?.status === "saved" ||
+    (record.checkpoint === undefined && (record.uncommittedFiles ?? 0) === 0)
   return (commitsSafe && snapshotSafe) || record.bundle.status === "saved"
 }
 
@@ -1422,6 +1556,13 @@ export function formatDeliveryNotice(record: SandboxDeliveryRecord): string {
       }${record.checkpoint.detail ? ` (${record.checkpoint.detail})` : ""}`,
     )
   }
+  if (record.patch) {
+    parts.push(
+      `private patch: ${record.patch.status}${
+        record.patch.path ? ` at ${record.patch.path}` : record.patch.detail ? ` (${record.patch.detail})` : ""
+      }`,
+    )
+  }
   if (record.checkpointCleanup) {
     parts.push(
       `checkpoint cleanup: ${record.checkpointCleanup.status}${
@@ -1440,6 +1581,9 @@ export function formatDeliveryNotice(record: SandboxDeliveryRecord): string {
     record.checkpoint !== undefined && (record.checkpoint.status === "pushed" || record.bundle.status === "saved")
   if (record.uncommittedFiles && !uncommittedDelivered) {
     parts.push(`${record.uncommittedFiles} uncommitted file(s) NOT delivered`)
+    if (record.patch?.status !== "saved" && record.bundle.status !== "saved") {
+      parts.push("no private copy of the uncommitted work was saved on the host")
+    }
   }
   return parts.join(" — ")
 }

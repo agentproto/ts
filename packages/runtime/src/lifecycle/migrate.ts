@@ -71,6 +71,8 @@ export type SessionMigrateErrorCode =
   | "no_checkpoint"
   /** The latest checkpoint did not reach the remote (push failed). */
   | "checkpoint_not_delivered"
+  /** The checkpoint reports uncommitted files that never reached the remote. */
+  | "uncommitted_not_delivered"
   /** The session has no context-continuity policy to build the transcript carry-over from. */
   | "no_context_continuity"
 
@@ -87,13 +89,41 @@ export class SessionMigrateError extends Error {
 }
 
 /** Whether the work the record saw reached the REMOTE (a host-side bundle
- *  alone is not enough: the new box can only clone). */
+ *  or private patch alone is not enough: the new box can only clone). */
 export function isRemoteDelivered(record: SandboxDeliveryRecord): boolean {
   if (record.unchanged) return true
   if (record.key === undefined) return false
   const commitsSafe = (record.ahead ?? 0) <= 0 || record.push.status === "pushed"
-  const snapshotSafe = record.checkpoint === undefined || record.checkpoint.status === "pushed"
+  const snapshotSafe =
+    record.checkpoint !== undefined
+      ? record.checkpoint.status === "pushed"
+      : (record.uncommittedFiles ?? 0) === 0
   return commitsSafe && snapshotSafe
+}
+
+interface UndeliveredUncommitted {
+  count: number
+  paths: string[]
+}
+
+/** Uncommitted work the record says exists in the box but never reached the
+ *  remote. `unchanged` means an earlier fully-delivered checkpoint already
+ *  carries it; a pushed snapshot means it is on the remote. */
+function undeliveredUncommitted(record: SandboxDeliveryRecord): UndeliveredUncommitted | undefined {
+  if (record.unchanged) return undefined
+  if (record.checkpoint?.status === "pushed") return undefined
+  const count = record.uncommittedFiles ?? 0
+  if (count <= 0) return undefined
+  return { count, paths: record.uncommittedPaths ?? [] }
+}
+
+function hostCopyOf(record: SandboxDeliveryRecord): { patch?: string; bundle?: string } {
+  const patch = record.patch?.status === "saved" && record.patch.path ? record.patch.path : undefined
+  const bundle = record.bundle.status === "saved" && record.bundle.path ? record.bundle.path : undefined
+  return {
+    ...(patch ? { patch } : {}),
+    ...(bundle ? { bundle } : {}),
+  }
 }
 
 /** Which snapshot the new box may restore for work described by `record`. */
@@ -194,13 +224,44 @@ export function assessMigration(
 }
 
 function undeliveredError(prev: SessionDescriptor, record: SandboxDeliveryRecord): SessionMigrateError {
-  const bundle = record.bundle.status === "saved" && record.bundle.path ? record.bundle.path : undefined
+  const { patch, bundle } = hostCopyOf(record)
+  const saved = bundle
+    ? ` The work is saved locally as a git bundle: ${bundle}.`
+    : patch
+      ? ` The uncommitted work is saved locally as a private patch: ${patch}.`
+      : ""
   return new SessionMigrateError(
     "checkpoint_not_delivered",
     `the latest checkpoint of session ${prev.id} did not reach the workspace remote ` +
       `(push: ${record.push.status}${record.push.detail ? ` — ${record.push.detail}` : ""}), so a new box could not resume it.` +
-      (bundle ? ` The work is saved locally as a git bundle: ${bundle}` : ""),
-    { record, ...(bundle ? { bundle } : {}) },
+      saved,
+    { record, ...(bundle ? { bundle } : {}), ...(patch ? { patch } : {}) },
+  )
+}
+
+function uncommittedUndeliveredError(prev: SessionDescriptor, record: SandboxDeliveryRecord): SessionMigrateError {
+  const info = undeliveredUncommitted(record) ?? { count: record.uncommittedFiles ?? 0, paths: [] }
+  const files = info.paths.length > 0 ? info.paths : undefined
+  const fileText = files ? `: ${files.join(", ")}` : ` (${info.count} file(s); the checkpoint did not record their names)`
+  const { patch, bundle } = hostCopyOf(record)
+  const copyText = patch
+    ? ` A private patch of the uncommitted work is saved on the host at ${patch}.`
+    : bundle
+      ? ` A private bundle of the work is saved on the host at ${bundle}.`
+      : " No private copy of the uncommitted work was saved on the host."
+  return new SessionMigrateError(
+    "uncommitted_not_delivered",
+    `the latest checkpoint of session ${prev.id} reports ${info.count} uncommitted file(s) that were not delivered${fileText}. ` +
+      "Migrating now would stop the old box and lose them. " +
+      "Re-run with --discard-uncommitted to migrate without the uncommitted work." +
+      copyText,
+    {
+      record,
+      uncommittedFiles: info.count,
+      ...(files ? { files } : {}),
+      ...(patch ? { patch } : {}),
+      ...(bundle ? { bundle } : {}),
+    },
   )
 }
 
@@ -238,6 +299,9 @@ export interface MigrateSandboxSessionOptions {
   notes?: string
   /** Skip the final checkpoint of the old box and resume from the recorded one. */
   skipFinalCheckpoint?: boolean
+  /** Proceed even when the checkpoint reports uncommitted files that never
+   *  reached the remote; the new box restores only the pushed commits. */
+  discardUncommitted?: boolean
   /** Last policy gate / open tasks lookups for the carried-over checkpoint. */
   sources?: CheckpointSources
   /** Checkpoint storage dir (tests). */
@@ -301,11 +365,20 @@ export function makeProviderFinalCheckpoint(deps: Pick<SpawnAgentSessionDeps, "r
   }
 }
 
-function migrationNotes(plan: MigrationPlan, config: ResolvedSandboxCheckpointConfig, extra?: string): string {
+function migrationNotes(
+  plan: MigrationPlan,
+  config: ResolvedSandboxCheckpointConfig,
+  snapshot: CheckpointRestoreSnapshot,
+  extra?: string,
+): string {
+  const restored =
+    snapshot === "none"
+      ? `commits pushed to the remote are back as commits; no uncommitted snapshot was restored.`
+      : `commits pushed to the remote are back as commits and the last uncommitted snapshot ` +
+        `(${checkpointBranchOf(plan.branch, config.refPrefix)}) was restored as uncommitted changes.`
   return [
     `Sandbox migrated: the previous box was replaced by a new one. The workspace "${plan.workspace.slug}" is checked out ` +
-      `again on branch ${plan.branch}; commits pushed to the remote are back as commits and the last uncommitted snapshot ` +
-      `(${checkpointBranchOf(plan.branch, config.refPrefix)}) was restored as uncommitted changes.`,
+      `again on branch ${plan.branch}; ${restored}`,
     "Run `git status` before continuing. Paths in this checkpoint refer to the previous box, and anything that was neither committed nor snapshotted (ignored files, installed dependencies, running processes) is gone.",
     ...(extra ? [extra] : []),
   ].join("\n")
@@ -362,8 +435,12 @@ export async function migrateSandboxSession(
 
   // Source of the restore: a fresh checkpoint of the old box when it answers,
   // else what was last recorded. Only a state that reached the remote counts.
+  // An undelivered uncommitted snapshot blocks migration: falling back to an
+  // older delivered checkpoint would stop the old box while its newest
+  // uncommitted files exist nowhere else.
   let chosen: MigrateSandboxSessionResult["restore"] | undefined
   let undelivered: SandboxDeliveryRecord | undefined
+  let blocked: { record: SandboxDeliveryRecord; source: "live" | "recorded" } | undefined
   if (plan.live && !opts.skipFinalCheckpoint) {
     const take = deps.finalCheckpoint ?? makeProviderFinalCheckpoint(deps)
     let record: SandboxDeliveryRecord | undefined
@@ -382,19 +459,39 @@ export async function migrateSandboxSession(
         chosen = { source: "live", snapshot: restoreSnapshotFor(record), branch: plan.branch, record }
       } else {
         undelivered = record
+        if (undeliveredUncommitted(record)) blocked = { record, source: "live" }
       }
     }
   }
   if (!chosen && plan.recorded) {
     if (isRemoteDelivered(plan.recorded)) {
-      chosen = {
-        source: "recorded",
-        snapshot: restoreSnapshotFor(plan.recorded),
-        branch: plan.branch,
-        record: plan.recorded,
+      if (!blocked) {
+        chosen = {
+          source: "recorded",
+          snapshot: restoreSnapshotFor(plan.recorded),
+          branch: plan.branch,
+          record: plan.recorded,
+        }
       }
     } else {
       undelivered ??= plan.recorded
+      if (!blocked && undeliveredUncommitted(plan.recorded)) {
+        blocked = { record: plan.recorded, source: "recorded" }
+      }
+    }
+  }
+  if (!chosen && blocked) {
+    if (!opts.discardUncommitted) throw uncommittedUndeliveredError(prev, blocked.record)
+    const rec = blocked.record
+    const commitsSafe =
+      rec.unchanged === true ||
+      (rec.key !== undefined && ((rec.ahead ?? 0) <= 0 || rec.push.status === "pushed"))
+    if (!commitsSafe) throw undeliveredError(prev, undelivered ?? rec)
+    chosen = {
+      source: blocked.source,
+      snapshot: "none",
+      branch: plan.branch,
+      record: rec,
     }
   }
   if (!chosen) {
@@ -419,7 +516,7 @@ export async function migrateSandboxSession(
       // box after the checkpoint just taken.
       askSource: false,
       stampHandoff: false,
-      notes: migrationNotes(plan, config, opts.notes),
+      notes: migrationNotes(plan, config, chosen.snapshot, opts.notes),
       ...(opts.model ? { model: opts.model } : {}),
       ...(targetAccess ? { access: targetAccess } : {}),
       ...(opts.baseDir ? { baseDir: opts.baseDir } : {}),
@@ -496,6 +593,7 @@ export function summarizeMigration(result: MigrateSandboxSessionResult): Record<
       at: restore.record.at,
       ahead: restore.record.ahead,
       uncommittedFiles: restore.record.uncommittedFiles,
+      ...(restore.record.patch ? { patch: restore.record.patch } : {}),
     },
     oldSessionKilled: result.oldSessionKilled,
   }

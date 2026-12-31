@@ -134,6 +134,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
       returns: "`migratedTo`, the new session id, and `restore.ahead` / `restore.uncommittedFiles` counting what came back.",
       pitfalls: [
         "Sandbox sessions only. It needs a work branch, a workspace git remote and a checkpoint that reached that remote; otherwise it fails with a `code` and the old session is untouched.",
+        "Refuses with `uncommitted_not_delivered` (naming the files and any private host patch) when the latest checkpoint reports uncommitted files that never reached the remote; pass `discardUncommitted: true` to migrate without them, restoring only pushed commits.",
         "List the valid `sandbox` slugs with `list_sandbox_providers`.",
       ],
     },
