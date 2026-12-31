@@ -187,6 +187,20 @@ interface LLMPricingEndpointEntry {
   status?: number
 }
 
+interface LLMPricingSurchargeEntry {
+  kind:
+    | "web_search_per_request"
+    | "per_request"
+    | "image"
+    | "audio"
+    | "internal_reasoning"
+    | "unknown"
+  /** USD per unit of `kind`; absent when the source's amount is unreadable. */
+  usd?: number
+  /** The source's own price key, on `unknown` rows only. */
+  key?: string
+}
+
 interface LLMPricingEntry {
   inputPer1M: number
   outputPer1M: number
@@ -203,6 +217,8 @@ interface LLMPricingEntry {
   cacheWrite1hMultiplier?: number
   /** Per-hosting-provider rates from `/api/v1/models/{id}/endpoints`. */
   endpoints?: LLMPricingEndpointEntry[]
+  /** Non-token charges the source bills besides its token rates. */
+  surcharges?: LLMPricingSurchargeEntry[]
   /** Prompt-length tiers from `pricing.overrides`. See `../sources/openrouter-prompt-tiers.mjs`. */
   tiers?: PromptLengthTier[]
   /** ISO date this id was first seen by a sync run. See `../added-at.ts`. */
@@ -296,6 +312,57 @@ function cacheMultipliers(
     out.cacheWrite1hMultiplier = round6(cacheWrite1hPer1M / inputPer1M)
   }
   return out
+}
+
+const SURCHARGE_KINDS: Readonly<Record<string, LLMPricingSurchargeEntry["kind"]>> = {
+  web_search: "web_search_per_request",
+  request: "per_request",
+  image: "image",
+  audio: "audio",
+  internal_reasoning: "internal_reasoning",
+}
+
+/** Source price keys that are token rates or routing metadata, never a charge of their own. */
+const TOKEN_PRICING_KEYS: ReadonlySet<string> = new Set([
+  "prompt",
+  "completion",
+  "input_cache_read",
+  "input_cache_write",
+  "input_cache_write_1h",
+  "overrides",
+])
+
+/**
+ * Every charge the source bills besides its token rates. A known key maps to
+ * its own kind; any other key is kept as `unknown` rather than dropped, so a
+ * consumer bounding a call's cost never under-estimates on a key this
+ * generator does not model yet. A `"-1"` (variable) or non-numeric amount is
+ * emitted without `usd`: the charge exists, its amount is unreadable.
+ */
+function surchargesFor(
+  pricing: Record<string, unknown> | undefined
+): LLMPricingSurchargeEntry[] | undefined {
+  if (!pricing) return undefined
+  const out: LLMPricingSurchargeEntry[] = []
+  for (const key of Object.keys(pricing).sort()) {
+    if (TOKEN_PRICING_KEYS.has(key)) continue
+    const raw = pricing[key]
+    const n = typeof raw === "string" ? Number(raw) : typeof raw === "number" ? raw : NaN
+    const amount = Number.isFinite(n) && n > 0 ? round6(n) : undefined
+    // A zero/absent amount bills nothing: not a charge worth a row.
+    if (amount === undefined && Number.isFinite(n) && n === 0) continue
+    const known = SURCHARGE_KINDS[key]
+    if (known) {
+      out.push(amount === undefined ? { kind: known } : { kind: known, usd: amount })
+      continue
+    }
+    out.push(
+      amount === undefined
+        ? { kind: "unknown", key }
+        : { kind: "unknown", key, usd: amount }
+    )
+  }
+  return out.length > 0 ? out : undefined
 }
 
 const COMPACT_PRICING_KEYS = [
@@ -542,6 +609,13 @@ function serializeEndpoint(e: LLMPricingEndpointEntry): string {
   return `{ ${fields.join(", ")} }`
 }
 
+function serializeSurcharge(s: LLMPricingSurchargeEntry): string {
+  const fields: string[] = [`kind: ${JSON.stringify(s.kind)}`]
+  if (s.key !== undefined) fields.push(`key: ${JSON.stringify(s.key)}`)
+  if (s.usd !== undefined) fields.push(`usd: ${fmt(s.usd)}`)
+  return `{ ${fields.join(", ")} }`
+}
+
 function serializeEntry(e: LLMPricingEntry): string {
   const fields: string[] = [
     `inputPer1M: ${fmt(e.inputPer1M)}`,
@@ -575,6 +649,10 @@ function serializeEntry(e: LLMPricingEntry): string {
   if (e.tiers !== undefined) {
     fields.push(serializeTiers(e.tiers))
   }
+  if (e.surcharges !== undefined && e.surcharges.length > 0) {
+    const items = e.surcharges.map(surcharge => serializeSurcharge(surcharge))
+    fields.push(`surcharges: [${items.join(", ")}]`)
+  }
   if (e.addedAt !== undefined) {
     fields.push(`addedAt: ${JSON.stringify(e.addedAt)}`)
   }
@@ -605,6 +683,9 @@ function serializeFile(entries: Record<string, LLMPricingEntry>): string {
     "// /endpoints route: inputPer1M / outputPer1M, the same cache multipliers,",
     "// quantization, and availability (status 0 = available).",
     "// tiers are the source's prompt-length price overrides (min_prompt_tokens).",
+    "// surcharges are the charges the source bills besides its token rates",
+    "// (per-search, per-request, per image/audio token, internal reasoning);",
+    "// a price key this sync does not model yet is kept as kind \"unknown\".",
     "// addedAt is the ISO date this id was first seen by a sync run — backfilled",
     "// from the source's own `created` timestamp, then NEVER mutated; see",
     "// packages/catalog-sync/src/added-at.ts and the package README.",
@@ -679,6 +760,8 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
     if (endpoints) entry.endpoints = endpoints
     const tiers = promptLengthTiers(pricing)
     if (tiers) entry.tiers = tiers
+    const surcharges = surchargesFor(pricing)
+    if (surcharges) entry.surcharges = surcharges
 
     entries[model.id] = entry
     if (model.created !== undefined) createdAt[model.id] = isoDateFromUnixSeconds(model.created)
