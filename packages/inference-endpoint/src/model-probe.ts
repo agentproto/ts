@@ -58,10 +58,29 @@ export function probeOpenAiModels(upstream: ConfigurableUpstream, cred: Upstream
     let req: ReturnType<typeof sendUpstreamRequest>;
     try {
       req = sendUpstreamRequest(upstream.protocol, options, (res) => {
+        // Bytes, counted on the wire chunks (`Buffer.byteLength` of a utf8
+        // string undercounts nothing here since chunks are strings, but the
+        // explicit byte count keeps the limit comparable to the header value).
+        let bytes = 0;
         let body = '';
+        let overflowed = false;
         res.setEncoding('utf8');
-        res.on('data', (chunk) => { body += chunk; });
+        res.on('data', (chunk: string) => {
+          if (overflowed) return;
+          bytes += Buffer.byteLength(chunk, 'utf8');
+          if (bytes > MODELS_RESPONSE_MAX_BYTES) {
+            // Stop reading and drop the body: never parse, never echo it.
+            overflowed = true;
+            body = '';
+            res.destroy();
+            req.destroy();
+            settle({ ok: false, ids: [] });
+            return;
+          }
+          body += chunk;
+        });
         res.on('end', () => {
+          if (overflowed) return; // already settled; body was discarded
           try {
             const parsed: unknown = JSON.parse(body);
             const data = isRecord(parsed) && Array.isArray(parsed.data) ? parsed.data : [];
@@ -99,6 +118,22 @@ export function probeOpenAiModels(upstream: ConfigurableUpstream, cred: Upstream
 export const FORGE_MODEL_PROBE_TIMEOUT_MS = 1500;
 
 export const ENDPOINT_MODEL_PROBE_TIMEOUT_MS = 4000;
+
+/**
+ * Hard cap on a `/models` response body, in BYTES, enforced while the chunks
+ * arrive — before any `JSON.parse`. A model list from a local vLLM/Ollama box
+ * is kilobytes; 1 MiB is three orders of magnitude of headroom.
+ *
+ * Why a cap and not just the deadline: the absolute deadline bounds TIME, not
+ * MEMORY. A server answering with an endless body would keep `body += chunk`
+ * growing — hundreds of MB over a 1.5s window — until the timer fired. The cap
+ * makes the memory ceiling independent of the server's behaviour, which is what
+ * keeps the time budget honest.
+ *
+ * On overflow the request is destroyed and the probe resolves `{ok:false}`
+ * WITHOUT echoing any of the body (a body is untrusted and may hold secrets).
+ */
+export const MODELS_RESPONSE_MAX_BYTES = 1024 * 1024;
 
 /** Budget for one GET /v1/endpoints health probe of a NAMED endpoint.
  *  Deliberately equal to the /v1/models named-endpoint budget: a server that
@@ -256,6 +291,19 @@ export function sanitizedUpstreamUrl(upstream: ConfigurableUpstream): string {
 }
 
 /**
+ * Origin only — `scheme://host[:port]`, no path prefix.
+ *
+ * Log-safe by construction: the parts come from a parsed upstream (never a raw
+ * config string), and it excludes every field a caller could have put a secret
+ * in — no id, no pathname, no query, no fragment, no userinfo. Probe warnings
+ * print this and nothing else about the target; the endpoint's identity is
+ * available from GET /v1/endpoints, which is authenticated.
+ */
+export function sanitizedUpstreamOrigin(upstream: ConfigurableUpstream): string {
+  return `${upstream.protocol}://${upstream.hostname}:${upstream.port}`;
+}
+
+/**
  * Warn when a probe failed. Called from the shared probe, so a cold-cache
  * burst produces exactly one line per key per 30s window — no longer once per
  * requesting call. GET /v1/models is called often (every client discovery);
@@ -263,8 +311,12 @@ export function sanitizedUpstreamUrl(upstream: ConfigurableUpstream): string {
  * /v1/endpoints' `reachable:false`. `baseUrl` must already be sanitized
  * ({@link sanitizedUpstreamUrl}), never the raw config value.
  */
-function warnEndpointUnreachable(id: string, upstream: ConfigurableUpstream): void {
-  console.warn(`[llm-endpoint] Model server "${id}" (${sanitizedUpstreamUrl(upstream)}) did not answer its /models probe — its models are left out of /v1/models; see GET /v1/endpoints for health.`);
+function warnEndpointUnreachable(upstream: ConfigurableUpstream): void {
+  // Origin only: no endpoint id, pathname, query, fragment or userinfo. A model
+  // server's id and path prefix are configuration, and configuration can hold
+  // a token; the warning's job is to say "a probed server did not answer", and
+  // which one is answerable from the authenticated GET /v1/endpoints.
+  console.warn(`[llm-endpoint] Model server at ${sanitizedUpstreamOrigin(upstream)} did not answer its /models probe — its models are left out of /v1/models; see GET /v1/endpoints for health.`);
 }
 
 /**
@@ -335,7 +387,7 @@ export async function probeForgeModels(): Promise<ModelProbeResult> {
   const key = probeCacheKey('forge', baseUrl, cred);
   return cachedProbe(key, _forgeProbeCache, 'forge', async () => {
     const result = await probeOpenAiModels(forge, cred, FORGE_MODEL_PROBE_TIMEOUT_MS);
-    if (!result.ok) warnEndpointUnreachable('forge', forge);
+    if (!result.ok) warnEndpointUnreachable(forge);
     return result;
   });
 }
@@ -365,7 +417,7 @@ export async function probeFileEndpointModels(endpoint: EndpointConfig): Promise
   const key = probeCacheKey('endpoint', endpoint.id, cred, sanitizedUpstreamUrl(upstream));
   return cachedProbe(key, _endpointProbeCache, 'endpoint', async () => {
     const result = await probeOpenAiModels(upstream, cred, ENDPOINT_MODEL_PROBE_TIMEOUT_MS);
-    if (!result.ok) warnEndpointUnreachable(endpoint.id, upstream);
+    if (!result.ok) warnEndpointUnreachable(upstream);
     return result;
   });
 }

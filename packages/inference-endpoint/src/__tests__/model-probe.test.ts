@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'http';
 
 // Unit tests for model-probe.ts's caching/timing behavior: an offline forge
@@ -218,7 +218,8 @@ describe('fetchForgeModelIds — cold-cache burst', () => {
     const port = await startHangingServer();
     process.env.FORGE_BASE_URL = `http://127.0.0.1:${port}/v1`;
 
-    const warnings = await countingWarnings(/Model server "forge".*did not answer/);
+    // The id is no longer logged (origin only), so match on this forge's origin.
+    const warnings = await countingWarnings(new RegExp(`Model server at http://127\\.0\\.0\\.1:${port} .*did not answer`));
     const results = await warnings.run(() => Promise.all([1, 2, 3, 4].map(() => fetchForgeModelIds())));
     await warnings.run(async () => {});
 
@@ -437,8 +438,9 @@ describe('probeMergeableEndpoints — concurrency is PROVEN, not assumed', () =>
       const logs = warnings.warnings.join('\n');
 
       expect(warnings.result).toEqual([]);
-      expect(logs).toContain('"forge"');
-      expect(logs).toContain('"offline-ep"');
+      // Warned once per server, identified by ORIGIN (ids are not logged).
+      expect(logs).toContain(`127.0.0.1:${forgePort}`);
+      expect(logs).toContain(`127.0.0.1:${endpointPort}`);
       // forge: 1.5s, endpoint: 4s. Sequential = 5.5s; concurrent ≈ 4s.
       // Secondary, loose guard — CI scheduling slack must not flake it.
       expect(elapsed).toBeLessThan(5_400);
@@ -590,6 +592,146 @@ describe('redactUrl contract — never echoes an untrusted authority', () => {
     expect(logs.length).toBeGreaterThan(0);
     for (const token of SECRET_TOKENS) expect(logs).not.toContain(token.toLowerCase());
   });
+});
+
+
+describe('probe warning — origin only, no secret canaries anywhere', () => {
+  it('an id, pathname, query and userinfo carrying canaries never reach the log', async () => {
+    // A model server that never answers, so the warning fires.
+    const port = await startHangingServer();
+    const CANARY_ID = 'CANARY-ID-7f3a';
+    const CANARY_PATH = 'CANARY-PATH-9b1c';
+    const CANARY_QUERY = 'CANARY-QUERY-4d2e';
+    const CANARY_USER = 'CANARY-USER-8a6f';
+    const CANARY_PASS = 'CANARY-PASS-1e5d';
+
+    // Forge: base URL with userinfo, canary path and canary query.
+    process.env.FORGE_BASE_URL = `http://${CANARY_USER}:${CANARY_PASS}@127.0.0.1:${port}/${CANARY_PATH}/v1?api_key=${CANARY_QUERY}`;
+    // Named endpoint: canary id + canary path.
+    const cleanup = await pointEndpointsAt([
+      { id: CANARY_ID, kind: 'openai', baseUrl: `http://127.0.0.1:${port}/${CANARY_PATH}/v1` },
+    ]);
+
+    try {
+      const warnings = await withCapturedWarnings(() => probeMergeableEndpoints());
+      const logs = warnings.warnings.join('\n');
+      expect(logs).toContain('did not answer');
+      for (const canary of [CANARY_ID, CANARY_PATH, CANARY_QUERY, CANARY_USER, CANARY_PASS]) {
+        expect(logs).not.toContain(canary);
+      }
+      // What IS printed: the origin only (scheme://host:port, no path).
+      expect(logs).toContain(`http://127.0.0.1:${port}`);
+      expect(logs).not.toContain(`127.0.0.1:${port}/`);
+    } finally {
+      await cleanup();
+    }
+  }, 20_000);
+});
+
+describe('probeOpenAiModels — response body is bounded before JSON.parse', () => {
+  it('an oversized body resolves {ok:false} without echoing it', async () => {
+    const { probeOpenAiModels, MODELS_RESPONSE_MAX_BYTES } = await import('../model-probe.js');
+    const CANARY = 'CANARY-BODY-3c9a';
+    let sent = 0;
+    const srv = createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      // Endless body: never ends on its own.
+      const chunk = 'x'.repeat(64 * 1024);
+      const tick = setInterval(() => {
+        if (sent > MODELS_RESPONSE_MAX_BYTES * 3) { clearInterval(tick); return; }
+        sent += chunk.length;
+        res.write(chunk);
+      }, 1);
+      res.on('close', () => clearInterval(tick));
+    });
+    servers.push(srv);
+    const port = await new Promise<number>((r) => { srv.listen(0, '127.0.0.1', () => r((srv.address() as { port: number }).port)); });
+
+    const upstream = parseUpstreamUrl(`http://127.0.0.1:${port}/v1`)!;
+    const start = Date.now();
+    const result = await probeOpenAiModels(upstream, undefined, 5_000);
+    const elapsed = Date.now() - start;
+
+    expect(result).toEqual({ ok: false, ids: [] });
+    // Cut off by the BYTE cap long before the time deadline (which is 5s here).
+    expect(elapsed).toBeLessThan(2_000);
+    // The partial body is never surfaced.
+    expect(JSON.stringify(result)).not.toContain(CANARY);
+  }, 20_000);
+
+  it('an invalid JSON body resolves {ok:false} without echoing it', async () => {
+    const { probeOpenAiModels } = await import('../model-probe.js');
+    const CANARY = 'CANARY-JSON-5b2d';
+    const srv = createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(`{not json ${CANARY}`);
+    });
+    servers.push(srv);
+    const port = await new Promise<number>((r) => { srv.listen(0, '127.0.0.1', () => r((srv.address() as { port: number }).port)); });
+
+    const upstream = parseUpstreamUrl(`http://127.0.0.1:${port}/v1`)!;
+    const result = await probeOpenAiModels(upstream, undefined, 5_000);
+    expect(result).toEqual({ ok: false, ids: [] });
+    expect(JSON.stringify(result)).not.toContain(CANARY);
+  }, 20_000);
+});
+
+describe('cache expiry and cross-kind reset during a probe', () => {
+  it('an entry expires after the TTL and the server is probed again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date'] });
+    const { fetchForgeModelIds, resetForgeModelProbeCache } = await import('../model-probe.js');
+    const srv = await startModelsServer(['ttl-model']);
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${srv.port}/v1`;
+    resetForgeModelProbeCache();
+    const now = Date.now();
+    try {
+      expect(await fetchForgeModelIds()).toEqual(['ttl-model']);
+      expect(srv.hits()).toBe(1);
+
+      // Just inside the window: still cached.
+      vi.setSystemTime(new Date(now + 20_000));
+      expect(await fetchForgeModelIds()).toEqual(['ttl-model']);
+      expect(srv.hits()).toBe(1);
+
+      // Past the 30s window: re-probed.
+      vi.setSystemTime(new Date(now + 31_000));
+      expect(await fetchForgeModelIds()).toEqual(['ttl-model']);
+      expect(srv.hits()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 20_000);
+
+  it('resetting the OTHER kind mid-probe does not disturb a forge probe IN FLIGHT', async () => {
+    const { fetchForgeModelIds, resetEndpointModelProbeCache, resetForgeModelProbeCache } = await import('../model-probe.js');
+    const srv = await startSlowModelsServer(['cross-model'], 400);
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${srv.port}/v1`;
+    resetForgeModelProbeCache();
+
+    // Start a forge probe and let it reach the server.
+    const inFlight = fetchForgeModelIds();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(srv.hits()).toBe(1);
+
+    // Reset the OTHER kind while the forge probe is still open.
+    resetEndpointModelProbeCache();
+
+    // The decisive observation, made while the probe is still in flight: a
+    // second forge call must JOIN the open probe (1 hit total). If the reset
+    // had cleared the forge in-flight entry, this call would start a second
+    // upstream request.
+    const joined = fetchForgeModelIds();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(srv.hits()).toBe(1);
+
+    expect(await inFlight).toEqual(['cross-model']);
+    expect(await joined).toEqual(['cross-model']);
+
+    // And the forge result was cached afterwards (its generation never moved).
+    const hitsBefore = srv.hits();
+    expect(await fetchForgeModelIds()).toEqual(['cross-model']);
+    expect(srv.hits()).toBe(hitsBefore);
+  }, 20_000);
 });
 
 describe('probe cache keys — no collision between forge and a named endpoint', () => {
