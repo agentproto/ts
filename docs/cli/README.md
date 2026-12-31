@@ -52,6 +52,7 @@ Pick whichever matches what you're trying to do:
 - [`agentproto devices`](./verbs/devices.md) — list/rename/revoke devices known to this daemon
 - [`agentproto doctor`](./verbs/doctor.md) — read-only health check of the whole install (`--json` for bug reports)
 - [`agentproto harness`](./verbs/harness.md) — freshness + safe upgrades of the agent CLI each adapter spawns (`outdated` / `check` / `upgrade`, with rollback)
+- [`agentproto github`](./verbs/github.md) — manage GitHub App installation profiles and their keychain-stored private keys
 - [`agentproto host`](./verbs/host.md) — `load`: why is this machine slow; `health`: OK/WARN/CRIT verdict on whether it can take more agents
 - [`agentproto install`](./verbs/install.md) — install an adapter or a runtime profile
 - [`agentproto install-mcp`](./verbs/install-mcp.md) — register the daemon's MCP server with installed coding CLIs

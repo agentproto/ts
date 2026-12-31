@@ -15,7 +15,7 @@ export { type SpawnClaim, gcSpawnClaims, cleanAgentLines, deviceContractLine, ty
 import type { SpawnContext } from "./session-spawn/spawn-context.js"
 import { AccessProfileAuthResult, adapterNotResolvedRefusal, spawnFailureMessage, resolveAccessProfileAuth, BuildOrchestratorMcp } from "./session-spawn/profile-auth.js"
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, stripSessionTokenHeaders, withSessionToken, mountImports, importFiltersSkipReason, importMountsForToolFilters, resolveMcpCredentialHeaders } from "./session-spawn/mcp-mounts.js"
-import { bootSandboxAgentSession } from "./session-spawn/sandbox-boot.js"
+import { bootSandboxAgentSession, type SandboxBootResult } from "./session-spawn/sandbox-boot.js"
 import { rungRowCleanup } from "./session-spawn/rung-rows.js"
 import { sandboxAuthFromResolved, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
 import { recordSpawnRequest } from "../handoff/spawn-request.js"
@@ -890,7 +890,7 @@ export type SpawnAgentSessionResult =
         | "gateway_base_url_unsupported"
         | "agent_spawn_failed" | "capacity_deferred"
         | "sandbox_provider_not_found"
-        | "sandbox_boot_failed"
+        | Extract<SandboxBootResult, { ok: false }>["code"]
         | "sandbox_boot_cancelled"
         | "sandbox_reconnect_failed"
         | "sandbox_proxy_failed"

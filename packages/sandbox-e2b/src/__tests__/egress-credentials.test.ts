@@ -208,3 +208,18 @@ test("relaunches the Node reachability probe with the system CA after a failed w
     timeoutMs: 15_000,
   })
 })
+
+test("retries an interrupted attach after verifying and clearing its partial rules", async () => {
+  const credential = createE2bEgressCredentials(directory)
+  sdk.updateNetwork.mockImplementationOnce(async (_id: string, replacement: Network) => {
+    network = structuredClone(replacement)
+    throw new Error("Synthetic lost update response")
+  })
+  await expect(credential.attachGithub(sandboxId, "grant", token)).rejects.toMatchObject({
+    code: "sandbox_egress_credential_provider_failure",
+  })
+  expect(secrets.size).toBe(0)
+  await credential.attachGithub(sandboxId, "grant", "replacement")
+  expect(secrets.size).toBe(2)
+  expect(network).toMatchObject(selectors)
+})

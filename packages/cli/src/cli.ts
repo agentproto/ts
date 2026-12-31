@@ -78,6 +78,7 @@ import { runDevices } from "./commands/devices.js"
 import { runReach } from "./commands/reach.js"
 import { runRendezvous } from "./commands/rendezvous.js"
 import { runSandbox } from "./commands/sandbox.js"
+import { runGithub } from "./commands/github.js"
 import { runLlm } from "./commands/llm.js"
 import { runSettings } from "./commands/settings.js"
 import { runMcp } from "./commands/mcp.js"
@@ -89,6 +90,7 @@ const USAGE = `agentproto — AIP-45 agent CLI host
 
 ${NEW_HERE_BLOCK}
 Usage:
+  agentproto github    <connect|list|verify|remove> [args]
   agentproto auth      <provider|profile|discover|phone-connect|login|status|logout|…> [args]
                                            provider API keys, auth profiles, host login
   agentproto config    <show|path|get|set|unset|edit> [args]
@@ -318,6 +320,7 @@ Examples:
 `
 
 const VERBS = new Set([
+  "github",
   "auth",
   "config",
   "tool-modes",
@@ -555,6 +558,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return runRendezvous(rest)
     case "sandbox":
       return runSandbox(rest)
+    case "github":
+      return runGithub(rest, (await import("@agentproto/runtime")).createHostGithubProfiles())
     case "llm":
       return runLlm(rest)
     case "settings":

@@ -20,6 +20,7 @@ export const sandboxToolDoc = defineToolFamilyDoc({
     "Call `list_sandbox_providers` (and `setup_sandbox_provider` if one needs credentials) to get a provider slug.",
     "`sandbox_list` shows each box's provider and id; pass that `sandboxId` to `sandbox_exec` or `sandbox_attach`.",
     "`sandbox_exec` without `sandboxId` boots an ephemeral box and always tears it down; with `sandboxId` it leaves the box as found.",
+    "Commands on a sandbox with an active operator-managed GitHub grant receive Git and GitHub CLI placeholder credentials in their process environment. The host rejects legacy GitHub credential environment variables while the grant exists.",
     "`sandbox_gc` and `sandbox_checkpoint_gc` are dry runs until `apply: true`; review the candidates first. A long checkpoint sweep returns a `jobId` to poll with `sandbox_checkpoint_gc_status`.",
   ],
   cliCommands: [

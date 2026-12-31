@@ -155,6 +155,8 @@ export function createE2bEgressCredentials(
 
   function baseline(info: Awaited<ReturnType<typeof live>>, bound: boolean): SandboxNetworkUpdate {
     const network = info.network
+    // The E2B network update replaces egress only. Its control plane preserves
+    // ingress settings, including public traffic, URL masking, and TLS ports.
     // A read cannot reconstruct a proxy password or a redacted rule.
     if (!network || network.egressProxy) refuseNetwork()
     const { allowOut, denyOut, dnsServers, rules } = network
@@ -189,8 +191,8 @@ export function createE2bEgressCredentials(
     attachGithub(id: string, credentialId: string, token: string) {
       return serialized(id, async () => {
         const previous = await read(id)
-        if (previous && previous.phase !== "removed") {
-          if (previous.credentialId !== credentialId || previous.phase !== "active") refuseNetwork()
+        if (previous && previous.phase !== "removed" && previous.credentialId !== credentialId) refuseNetwork()
+        if (previous?.phase === "active") {
           checkedNetwork(await live(id), previous)
           const [git, api] = names(previous)
           await Secret.update(git, `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`, options())
@@ -199,7 +201,14 @@ export function createE2bEgressCredentials(
         }
         const info = await live(id)
         if (info.state !== "running") refuseNetwork()
-        const network = baseline(info, false)
+        if (previous && previous.phase !== "removed") {
+          const preserved = checkedNetwork(info, previous)
+          await Promise.all(names(previous).map(name => Secret.destroy(name, options())))
+          if (hosts.some(host => info.network?.rules?.[host] !== undefined)) {
+            await Sandbox.updateNetwork(id, preserved, options())
+          }
+        }
+        const network = baseline(previous && previous.phase !== "removed" ? await live(id) : info, false)
         const { rules, ...desiredNetwork } = network
         const binding: Binding = {
           sandboxId: id,
@@ -260,16 +269,15 @@ export function createE2bEgressCredentials(
         if (!(await read(id))) return "removed" as const
         const binding = await getBinding(id, credentialId)
         if (binding.phase === "removed") return "removed" as const
-        if (binding.phase !== "destroyed") refuseNetwork()
         let info: Awaited<ReturnType<typeof live>>
         try {
           info = await live(id)
         } catch (error) {
           if (!(error instanceof SandboxNotFoundError)) throw error
-          await save({ ...binding, phase: "removed" })
+          if (binding.phase === "destroyed") await save({ ...binding, phase: "removed" })
           return "removed" as const
         }
-        if (info.state !== "running") return "pending-removal" as const
+        if (binding.phase !== "destroyed" || info.state !== "running") return "pending-removal" as const
         await Sandbox.updateNetwork(id, checkedNetwork(info, binding), options())
         const confirmed = await live(id)
         if (hosts.some(host => confirmed.network?.rules?.[host] !== undefined)) return "pending-removal" as const
