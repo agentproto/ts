@@ -37,6 +37,7 @@ import { sessionMemoryScope } from "../../permissions/caller-scope.js"
 import { nativeToolsRefusal } from "../../tools/native-tools/enforce.js"
 import { admitSpawnCapacity } from "../capacity-gate.js"
 import { additionalReadPathsForAgentsMd, IMPLICIT_SPAWN_CLAIM_WINDOW_MS, claimsFor, gcSpawnClaims, deviceContractLine, spawnAdmissionOutcome } from "./spawn-helpers.js"
+import { announceFreshClaim, claimSlot, takeoverDeadClaim } from "./claim-slot.js"
 import type { SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
 
@@ -1262,6 +1263,7 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
 }
 
 
+
 export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAgentSessionResult | undefined> {
   const { mintedSessionId, notifySpawnAdmission, registry, resolveSpawnDedupe } = ctx
 
@@ -1293,11 +1295,30 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
     const claims = claimsFor(registry)
     const key = `${ctx.input.adapter}\x1f${ctx.cwd}\x1f${claimKey}`
     gcSpawnClaims(claims, Date.now())
+    const windowMs = dedupeSource === "implicit" ? IMPLICIT_SPAWN_CLAIM_WINDOW_MS : undefined
     const claimSource: "explicit" | "implicit" =
       dedupeSource === "implicit" ? "implicit" : "explicit"
-    const existing = claims.get(key)
-    if (existing) {
-      const result = await existing.result
+    // ONE synchronous read-then-write decides the slot (see `claimSlot`); the
+    // only await on this whole path is the liveness check of a settled claim,
+    // which runs while that claim still occupies the slot.
+    // A settled claim needs the (async) liveness check. `takeoverDeadClaim`
+    // re-reads after that await and always returns a FINAL outcome: it joins
+    // whatever claim is there now, keeps a live one, or installs the one
+    // placeholder this caller owns. So this runs at most once — never a loop
+    // on `resolvedAt`, which a live settled claim keeps forever.
+    const first = claimSlot(claims, key, windowMs)
+    // A settled claim needs the async liveness check; an owned or an
+    // in-flight one is final. `takeoverDeadClaim` always answers finally, so
+    // this runs at most once — never a loop on `resolvedAt`, which a live
+    // settled claim keeps forever.
+    const slot = "existing" in first && first.existing.resolvedAt !== undefined
+      ? await takeoverDeadClaim(claims, key, first.existing, windowMs, registry)
+      : first
+    if ("owned" in slot) {
+      settleClaim = slot.owned.settle
+      announceFreshClaim(notifySpawnAdmission, claimSource)
+    } else {
+      const result = await slot.existing.result
       if (result.ok) {
         const claimCheck: SpawnAdmissionCheck = {
           stage: "claim",
@@ -1328,36 +1349,14 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
       }
       const failedClaimAdmission = evaluateSpawnAdmission(failedClaimCheck)
       notifySpawnAdmission(failedClaimCheck, failedClaimAdmission)
-      if (spawnAdmissionOutcome(failedClaimAdmission) === "deny") {
-        return result
-      }
-      throw new Error("unreachable spawn admission outcome")
-    }
-    const freshClaimCheck: SpawnAdmissionCheck = {
-      stage: "claim",
-      source: claimSource,
-      existing: undefined,
-    }
-    const freshClaimAdmission = evaluateSpawnAdmission(freshClaimCheck)
-    notifySpawnAdmission(freshClaimCheck, freshClaimAdmission)
-    if (spawnAdmissionOutcome(freshClaimAdmission) !== "allow") {
-      throw new Error("unreachable spawn admission outcome")
-    }
-    let resolveClaim!: (result: SpawnAgentSessionResult) => void
-    claims.set(key, {
-      result: new Promise(resolve => { resolveClaim = resolve }),
-      // An implicit claim expires sooner than an explicit one — see
-      // `IMPLICIT_SPAWN_CLAIM_WINDOW_MS`'s docblock.
-      ...(dedupeSource === "implicit" ? { windowMs: IMPLICIT_SPAWN_CLAIM_WINDOW_MS } : {}),
-    })
-    settleClaim = result => {
-      if (result.ok) {
-        const claim = claims.get(key)
-        if (claim) claim.resolvedAt = Date.now()
-      } else {
-        claims.delete(key)
-      }
-      resolveClaim(result)
+      // The spawn this caller waited on failed and dropped its claim, exactly
+      // as it would have for a sequential retry (a failed spawn is never
+      // cached). Take the slot now instead of replaying the holder's error:
+      // the spinning caller must not be left blocked behind a dead attempt.
+      const retaken = claimSlot(claims, key, windowMs)
+      if (!("owned" in retaken)) return result
+      settleClaim = retaken.owned.settle
+      announceFreshClaim(notifySpawnAdmission, claimSource)
     }
   }
   const finish = (result: SpawnAgentSessionResult): SpawnAgentSessionResult => {

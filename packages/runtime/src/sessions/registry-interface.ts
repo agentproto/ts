@@ -923,6 +923,10 @@ export interface SessionsRegistry {
     id: string,
     from: { title?: string; label?: string; renamedByUser?: boolean },
   ): SessionDescriptor
+  /** Clear a session's SPAWN-time `label` as a PROGRAMMATIC move, not a human
+   *  rename: unlike `renameSession` it leaves `renamedByUser` alone and emits
+   *  no `session:renamed` (the label hand-over, #3648; see `spawn-label.ts`). */
+  clearSpawnLabel(id: string): void
   /** Stamp (or clear, with `operator` undefined) the AIP-46 `operator` and its
    *  `operatorDigest`. Daemon-internal: the restart / continue-fresh
    *  carry-forward copies them from the source row. No request path calls it. */

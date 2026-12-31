@@ -12,7 +12,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { buildAgentStartResponseBody, registerAgentTools } from "../agent-tools.js"
+import { registerAgentTools } from "../agent-tools.js"
+import { buildAgentStartResponseBody } from "../tools/agent-start/response.js"
 import { createSessionsRegistry, type SessionDescriptor } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 

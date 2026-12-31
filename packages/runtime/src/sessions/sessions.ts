@@ -49,6 +49,7 @@ import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
 import { stampProcessAlive, stampReadLiveness } from "./liveness-stamps.js"
 import { createColdWakeGuard } from "./cold-wake.js"
+import { clearSpawnLabel } from "./spawn-label.js"
 import { costCapBreach, costCapFields, resumeCostCapInPlace } from "./cost-cap.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { rethrowNativeToolsRefusal } from "../tools/native-tools/enforce.js"
@@ -10726,13 +10727,10 @@ export function createSessionsRegistry(opts?: {
       apply("title")
       apply("label")
       slugPlan?.apply(rt.desc)
-      // This IS the explicit-user-rename write-path (both callers —
-      // `PATCH /sessions/:id` and the `session_rename` MCP verb — are
-      // human-driven). Flag it so a user's `label` outranks the derived
-      // `title` in `sessionDisplayName`; a spawn `label`, set by `spawnAgent`
-      // with `renamedByUser: false`, does not. Only the DISPLAY fields feed
-      // that chain, so a slug-only override deliberately leaves the flag (and
-      // the displayed name) untouched.
+      // The explicit-user-rename write-path (human-driven callers only): flag
+      // it so a user's `label` outranks the derived `title`; a spawn `label`
+      // (`renamedByUser: false`) does not. Display fields only — a slug-only
+      // override leaves the flag and the displayed name untouched.
       if (patch.title !== undefined || patch.label !== undefined) rt.desc.renamedByUser = true
       schedulePersist()
       // Announce it so a live UI repaints the name without waiting for its
@@ -10989,13 +10987,13 @@ export function createSessionsRegistry(opts?: {
       const rt = sessions.get(id)
       if (!rt) throw new Error(`inheritDisplayName: no session "${id}"`)
       if (from.title) rt.desc.title = from.title
-      // Same back-compat rule as `sessionDisplayName`: a labelled row with no
-      // flag predates it and counts as a human rename.
+      // Same back-compat rule as `sessionDisplayName` (no flag = human rename).
       if (from.label) rt.desc.renamedByUser = from.renamedByUser ?? true
       schedulePersist()
       stampReadLiveness(rt.desc)
       return rt.desc
     },
+    clearSpawnLabel(id) { const rt = sessions.get(id); if (rt && clearSpawnLabel(rt.desc)) { writeIndexNow(rt); stampReadLiveness(rt.desc); schedulePersist() } },
     setOperator(id, operator, operatorDigest, operatorProved) {
       const rt = sessions.get(id)
       if (!rt) throw new Error(`setOperator: no session "${id}"`)
