@@ -15,6 +15,7 @@ const sdk = vi.hoisted(() => ({
 
 vi.mock("e2b", () => ({
   Sandbox: { getInfo: sdk.getInfo, updateNetwork: sdk.updateNetwork },
+  SandboxNotFoundError: class SandboxNotFoundError extends Error {},
   Secret: {
     create: sdk.create, update: sdk.update, destroy: sdk.destroy,
     getInfo: sdk.getSecret, fill: (secret: { placeholder: string }) => secret.placeholder,
@@ -42,9 +43,18 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "egress-test-"))
   network = structuredClone(selectors)
   paused = false
-  sdk.getInfo.mockImplementation(async () => ({
-    sandboxId, state: paused ? "paused" : "running", network: structuredClone(network),
-  }))
+  sdk.getInfo.mockImplementation(async () => {
+    const visible = structuredClone(network)
+    for (const host of Object.values(visible.rules ?? {})) {
+      for (const rule of host) {
+        const headers = rule.transform.headers
+        for (const [name, value] of Object.entries(headers)) {
+          if (value.includes("e2b.secrets.v2.")) delete headers[name]
+        }
+      }
+    }
+    return { sandboxId, state: paused ? "paused" : "running", network: visible }
+  })
   sdk.updateNetwork.mockImplementation(async (_id: string, replacement: Network) => {
     if (paused) throw new Error("Cannot update a paused instance")
     network = structuredClone(replacement)
@@ -76,6 +86,9 @@ test("preserves network fields and uses matching process-only placeholders acros
   expect(network.rules?.["api.github.com"]?.[0]?.transform.headers.Authorization).toBe(`token ${env.GH_TOKEN}`)
   expect(env.GIT_CONFIG_VALUE_0).toBe(`Authorization: ${network.rules?.["github.com"]?.[0]?.transform.headers.Authorization}`)
   expect(env.NODE_EXTRA_CA_CERTS).toBe("/etc/ssl/certs/ca-certificates.crt")
+  const basic = Buffer.from(`x-access-token:${token}`).toString("base64")
+  expect(sdk.create.mock.calls.map(args => args[1])).toEqual([`Basic ${basic}`, token])
+  expect(JSON.stringify({ network, env })).not.toContain(basic)
   expect(JSON.stringify({ network, env })).not.toContain(token)
   for (const filename of await readdir(directory)) {
     const saved = await readFile(join(directory, filename), "utf8")
@@ -158,4 +171,28 @@ test("keeps ordinary egress outside the exact HTTPS host transforms", async () =
   }
   expect(network).toMatchObject(selectors)
   expect(Object.keys(network.rules ?? {})).toEqual(["github.com", "api.github.com"])
+})
+
+test("uses a recorded default network without adding an allow-all selector", async () => {
+  sdk.getInfo.mockResolvedValueOnce({ sandboxId, state: "running" })
+    .mockResolvedValueOnce({ sandboxId, state: "running" })
+  const credential = createE2bEgressCredentials(directory)
+  await credential.recordDefaultNetwork(sandboxId)
+  await credential.attachGithub(sandboxId, "grant", token)
+  expect(Object.keys(network)).toEqual(["rules"])
+})
+
+test("refuses a live rule change before rotating or removing it", async () => {
+  const credential = createE2bEgressCredentials(directory)
+  await credential.attachGithub(sandboxId, "grant", token)
+  network.rules!["github.com"] = [{ transform: { headers: { "X-Policy": "new-rule" } } }]
+  await expect(credential.rotateGithub(sandboxId, "grant", "rotated")).rejects.toMatchObject({
+    code: "sandbox_egress_credential_network_unknown",
+  })
+  await credential.destroyGithubSecrets(sandboxId, "grant")
+  await expect(credential.removeGithubRules(sandboxId, "grant")).rejects.toMatchObject({
+    code: "sandbox_egress_credential_network_unknown",
+  })
+  expect(secrets.size).toBe(0)
+  expect(network.rules?.["github.com"]?.[0]?.transform.headers["X-Policy"]).toBe("new-rule")
 })

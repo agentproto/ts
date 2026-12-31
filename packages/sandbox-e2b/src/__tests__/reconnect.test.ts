@@ -426,6 +426,31 @@ describe("e2bSandboxProvider.connect", () => {
     expect(sandbox.kill).not.toHaveBeenCalled()
   })
 
+  it("launches a GitHub process with placeholders in env and removes them from output", async () => {
+    const marker = "${e2b.secrets.v2.synthetic}"
+    const launch = vi.fn(async () => ({ exitCode: 0, stdout: marker, stderr: marker }))
+    const sandbox = fakeSandbox({ commands: { run: launch } })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const env = {
+      NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
+      GH_TOKEN: marker,
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
+      GIT_CONFIG_VALUE_0: `Authorization: ${marker}`,
+    }
+    const lookup = vi.spyOn(e2bSandboxProvider.egressCredentials!, "processEnvironment").mockResolvedValue(env)
+    try {
+      const booted = await e2bSandboxProvider.connectForExec!("sbx_abc", spec, { env: {} })
+      const result = await booted.exec!({ command: "gh pr list", githubEgress: true })
+      expect(launch).toHaveBeenCalledWith("gh pr list", { envs: env, timeoutMs: 0 })
+      expect(result.stdout).toBe("[redacted]")
+      expect(result.stderr).toBe("[redacted]")
+    } finally {
+      lookup.mockRestore()
+    }
+  })
+
   it("a transient token read failure leaves a healthy daemon untouched", async () => {
     const sandbox = fakeSandbox({
       files: {

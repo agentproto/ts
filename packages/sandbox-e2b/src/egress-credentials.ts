@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import type { SandboxEgressCredentials } from "@agentproto/sandbox"
-import { Sandbox, Secret, type SandboxNetworkUpdate } from "e2b"
+import { Sandbox, SandboxNotFoundError, Secret, type SandboxNetworkRuleInfo, type SandboxNetworkUpdate } from "e2b"
 
 const githubHost = "github.com"
 const apiHost = "api.github.com"
@@ -48,6 +48,21 @@ export function scrubEgressPlaceholders(text: string): string {
   return text.replace(/\$\{e2b\.secrets\.v2\.[^}\s]+\}/g, "[redacted]")
 }
 
+function randomizedPlaceholder(secret: Parameters<typeof Secret.fill>[0]): string {
+  const marker = Secret.fill(secret)
+  if (!/^\$\{e2b\.secrets\.v2\.[^}\s]+\}$/.test(marker)) refuseNetwork()
+  return marker
+}
+
+function managedRule(rules: SandboxNetworkRuleInfo[] | undefined): boolean {
+  if (rules?.length !== 1 || !rules[0]?.transform) return false
+  const headers = Object.entries(rules[0].transform.headers ?? {})
+  if (!headers.length) return true
+  const [name, value] = headers[0]!
+  return headers.length === 1 && name.toLowerCase() === "authorization" &&
+    value.includes("${e2b.secrets.v2.")
+}
+
 function authHeaders(gitPlaceholder: string, apiPlaceholder: string) {
   return { [githubHost]: gitPlaceholder, [apiHost]: `token ${apiPlaceholder}` }
 }
@@ -88,8 +103,18 @@ export function createE2bEgressCredentials(
   async function save(binding: Binding) {
     await mkdir(directory, { recursive: true, mode: 0o700 })
     const staging = join(directory, randomUUID())
-    await writeFile(staging, JSON.stringify(binding), { flag: "wx", mode: 0o600, flush: true })
-    await rename(staging, file(binding.sandboxId))
+    try {
+      await writeFile(staging, JSON.stringify(binding), { flag: "wx", mode: 0o600, flush: true })
+      await rename(staging, file(binding.sandboxId))
+      const directoryHandle = await open(directory, "r")
+      try {
+        await directoryHandle.sync()
+      } finally {
+        await directoryHandle.close()
+      }
+    } finally {
+      await rm(staging, { force: true })
+    }
   }
 
   async function getBinding(id: string, credentialId: string) {
@@ -135,6 +160,9 @@ export function createE2bEgressCredentials(
   }
 
   function checkedNetwork(info: Awaited<ReturnType<typeof live>>, binding: Binding) {
+    const managed = hosts.map(host => info.network?.rules?.[host])
+    if (managed.some(entries => entries !== undefined && !managedRule(entries))) refuseNetwork()
+    if (binding.phase === "active" && !managed.every(managedRule)) refuseNetwork()
     const network = baseline(info, true)
     if (digest(JSON.stringify(network)) !== binding.networkDigest) refuseNetwork()
     return network
@@ -144,7 +172,14 @@ export function createE2bEgressCredentials(
     attachGithub(id: string, credentialId: string, token: string) {
       return serialized(id, async () => {
         const previous = await read(id)
-        if (previous && previous.phase !== "removed") refuseNetwork()
+        if (previous && previous.phase !== "removed") {
+          if (previous.credentialId !== credentialId || previous.phase !== "active") refuseNetwork()
+          checkedNetwork(await live(id), previous)
+          const [git, api] = names(previous)
+          await Secret.update(git, `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`, options())
+          await Secret.update(api, token, options())
+          return
+        }
         const info = await live(id)
         if (info.state !== "running") refuseNetwork()
         const network = baseline(info, false)
@@ -160,7 +195,7 @@ export function createE2bEgressCredentials(
           const createOptions = { ...options(), randomizedPlaceholder: true }
           const gitSecret = await Secret.create(git, `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`, createOptions)
           const apiSecret = await Secret.create(api, token, createOptions)
-          const headers = authHeaders(Secret.fill(gitSecret), Secret.fill(apiSecret))
+          const headers = authHeaders(randomizedPlaceholder(gitSecret), randomizedPlaceholder(apiSecret))
           if (!isDeepStrictEqual(network, baseline(await live(id), false))) refuseNetwork()
           await Sandbox.updateNetwork(id, {
             ...network,
@@ -169,7 +204,9 @@ export function createE2bEgressCredentials(
               ...Object.fromEntries(hosts.map(host => [host, [{ transform: { headers: { Authorization: headers[host] } } }]])),
             },
           }, options())
-          await save({ ...binding, phase: "active" })
+          const active = { ...binding, phase: "active" as const }
+          checkedNetwork(await live(id), active)
+          await save(active)
         } catch (error) {
           const cleanup = await Promise.allSettled(names(binding).map(name => Secret.destroy(name, options())))
           if (cleanup.every(result => result.status === "fulfilled")) {
@@ -191,6 +228,7 @@ export function createE2bEgressCredentials(
     },
     destroyGithubSecrets(id: string, credentialId: string) {
       return serialized(id, async () => {
+        if (!(await read(id))) return
         const binding = await getBinding(id, credentialId)
         if (binding.phase === "removed") return
         const results = await Promise.allSettled(names(binding).map(name => Secret.destroy(name, options())))
@@ -200,10 +238,18 @@ export function createE2bEgressCredentials(
     },
     removeGithubRules(id: string, credentialId: string) {
       return serialized(id, async () => {
+        if (!(await read(id))) return "removed" as const
         const binding = await getBinding(id, credentialId)
         if (binding.phase === "removed") return "removed" as const
         if (binding.phase !== "destroyed") refuseNetwork()
-        const info = await live(id)
+        let info: Awaited<ReturnType<typeof live>>
+        try {
+          info = await live(id)
+        } catch (error) {
+          if (!(error instanceof SandboxNotFoundError)) throw error
+          await save({ ...binding, phase: "removed" })
+          return "removed" as const
+        }
         if (info.state !== "running") return "pending-removal" as const
         await Sandbox.updateNetwork(id, checkedNetwork(info, binding), options())
         const confirmed = await live(id)
@@ -227,15 +273,12 @@ export function createE2bEgressCredentials(
       if (!binding || binding.phase === "removed") {
         return serialized(id, async () => {
           if ((await read(id))?.phase === "active") refuseNetwork()
-          const info = await live(id)
-          const rules = info.network?.rules
-          const inherited = hosts.filter(host => rules?.[host]?.some(rule => {
-            const headers = rule.transform?.headers
-            return !headers || Object.keys(headers).length === 0 ||
-              Object.values(headers).some(value => value.includes("${e2b.secrets.v2."))
-          }))
+          const info = await Promise.resolve().then(() => Sandbox.getInfo(id, options())).catch(() => undefined)
+          const inherited = hosts.filter(host => managedRule(info?.network?.rules?.[host]))
+          // Ordinary reconnects have no recorded credential and can still
+          // resume when the control-plane observation is unavailable.
           if (!inherited.length) return false
-          if (inherited.length !== hosts.length) refuseNetwork()
+          if (!info || info.sandboxId !== id || inherited.length !== hosts.length) refuseNetwork()
           const network = baseline(info, true)
           await Sandbox.updateNetwork(id, network, options())
           const confirmed = await live(id)
@@ -276,8 +319,8 @@ export function createE2bEgressCredentials(
         checkedNetwork(await live(id), binding)
         const [git, api] = names(binding)
         const readOptions = { ...options(), includePlaceholder: true }
-        const gitPlaceholder = Secret.fill(await Secret.getInfo(git, readOptions))
-        const apiPlaceholder = Secret.fill(await Secret.getInfo(api, readOptions))
+        const gitPlaceholder = randomizedPlaceholder(await Secret.getInfo(git, readOptions))
+        const apiPlaceholder = randomizedPlaceholder(await Secret.getInfo(api, readOptions))
         const headers = authHeaders(gitPlaceholder, apiPlaceholder)
         return {
           ...nodeTrustEnv,

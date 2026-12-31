@@ -1404,7 +1404,7 @@ export const e2bSandboxProvider: SandboxProvider = {
     if (opts.signal?.aborted) throw new SandboxBootCancelledError()
     const sandbox = await Sandbox.create(template, {
       apiKey: process.env.E2B_API_KEY,
-      envs: { ...opts.env, ...nodeTrustEnv },
+      envs: opts.env,
       timeoutMs: config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
       lifecycle: {
         onTimeout,
@@ -1425,7 +1425,8 @@ export const e2bSandboxProvider: SandboxProvider = {
     // (observed live 2026-09-05, six leaked boxes). This single catch is the
     // only owner of that cleanup — `ensureDaemonHealthy` never kills.
     try {
-      if (!config.network) await egressCredentials.recordDefaultNetwork(sandbox.sandboxId)
+      if (!config.network) await egressCredentials.recordDefaultNetwork(sandbox.sandboxId).catch(() => undefined)
+      await egressCredentials.prepareResumedSandbox(sandbox.sandboxId, sandbox.sandboxId)
       if (retained) opts.onRetainedSandboxCreated?.(sandbox.sandboxId)
       return await orBootCancelled(async () => {
         const host = sandbox.getHost(port)
@@ -1439,7 +1440,7 @@ export const e2bSandboxProvider: SandboxProvider = {
         // inherit it.
         const buildEnv = await resolveBuildEnv(sandbox, config)
         if (buildEnv !== null) await writeBuildEnvProfile(sandbox, buildEnv)
-        const env = { ...(buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env), ...nodeTrustEnv }
+        const env = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
         const daemonToken = await ensureDaemonHealthy(
           sandbox,
           host,
@@ -1545,7 +1546,8 @@ export const e2bSandboxProvider: SandboxProvider = {
       // Paused retention survives resume. E2B restarts its clock when a run
       // ends, and reconnect leaves the stored setting alone.
       if (arm.armTimeout) await sandbox.setTimeout(requestedLifetimeMs)
-      if (await egressCredentials.prepareResumedSandbox(sandboxId, sandbox.sandboxId)) {
+      const needsEgressTrust = await egressCredentials.prepareResumedSandbox(sandboxId, sandbox.sandboxId)
+      if (needsEgressTrust) {
         const probe = `node -e 'fetch("https://api.github.com/").catch(() => process.exit(1))'`
         try {
           await sandbox.commands.run(probe, { envs: nodeTrustEnv, timeoutMs: 15_000 })
@@ -1560,7 +1562,8 @@ export const e2bSandboxProvider: SandboxProvider = {
       // reconnect has to (re)start, and any setup hook it runs, get the same
       // env a fresh boot would give them.
       const buildEnv = await resolveBuildEnv(sandbox, config)
-      const env = { ...(buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env), ...nodeTrustEnv }
+      const baseEnv = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
+      const env = needsEgressTrust ? { ...baseEnv, ...nodeTrustEnv } : baseEnv
       const daemonToken = await ensureDaemonHealthy(
         sandbox,
         host,
