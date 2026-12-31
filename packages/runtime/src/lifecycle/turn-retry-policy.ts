@@ -50,6 +50,8 @@ export const TURN_RETRY_ACTIONS = ["retry", "migrate"] as const
 export type TurnRetryAction = (typeof TURN_RETRY_ACTIONS)[number]
 
 export interface TurnRetryPolicy {
+  /** Require authorization for automated moves to unverified or metered access. */
+  protectAutomaticAccess?: boolean
   /** Which transient failure classes trigger a retry:
    *  - `rate-limit` — HTTP 429 / "rate limit" / "too many requests";
    *  - `upstream-5xx` — HTTP 5xx / "overloaded" / "bad gateway" / "endpoint unavailable" /
@@ -221,6 +223,7 @@ export function validateTurnRetryRotate(
  *  an explicit `turnRetry`, even a disabling one). */
 export const turnRetryObjectSchema = z.object({
   on: z.array(z.enum(TURN_RETRY_CLASS_INPUTS)),
+  protectAutomaticAccess: z.boolean().optional(),
   action: z.enum(TURN_RETRY_ACTIONS).optional(),
   maxRetries: z.number().int().positive().optional(),
   baseDelayMs: z.number().int().nonnegative().optional(),
@@ -269,6 +272,7 @@ export function resolveTurnRetryPolicy(raw: TurnRetryPolicyInput): TurnRetryPoli
   const baseDelayMs = input.baseDelayMs ?? TURN_RETRY_DEFAULTS.baseDelayMs
   return {
     on: [...new Set(input.on)],
+    ...(input.protectAutomaticAccess ? { protectAutomaticAccess: true } : {}),
     action: input.action ?? "retry",
     maxRetries: input.maxRetries ?? TURN_RETRY_DEFAULTS.maxRetries,
     baseDelayMs,

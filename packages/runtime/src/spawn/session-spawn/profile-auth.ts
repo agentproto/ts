@@ -1,5 +1,6 @@
 /** Per-profile auth resolution for a spawn (extracted from session-spawn.ts, behaviour unchanged). */
 
+import { automaticAccessIdentity } from "../../lifecycle/automatic-access.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import type { AgentAdapterLister, CatalogModelsLister } from "../../http/http-adapter-types.js"
 import type { OrchestratorScope } from "../../orchestration/orchestrator-gateway.js"
@@ -73,6 +74,7 @@ export function resolveProfileAwareRoute(
 /** A resolved access-profile pin — the mechanical `spec` a driver applies
  *  plus the observable `echo` recorded on a session descriptor. */
 export interface AccessProfileAuthResult {
+  accessIdentity?: string
   ok: true
   authSpec?: ResolvedAuthSpec
   authEcho?: AuthEcho
@@ -793,6 +795,7 @@ export async function resolveAccessProfileAuth(
     authEcho,
     ...(resolvedRouteGateway !== undefined ? { resolvedRouteGateway } : {}),
     ...(warning !== undefined ? { warning } : {}),
+    accessIdentity: automaticAccessIdentity(profile),
     accessProfileEcho: {
       profileRef: profile.id,
       ...(profile.label !== undefined ? { label: profile.label } : {}),

@@ -47,6 +47,8 @@
  * `restartAgentSession`.
  */
 
+import { resolveAccessProfileAuth } from "../spawn/session-spawn/profile-auth.js"
+import { AutomaticAccessPending } from "./automatic-access.js"
 import { readWorkspaceGitToken } from "../spawn/session-spawn/workspace-git-token.js"
 import type { MemoryStore } from "@agentproto/memory"
 import { adapterProviderField, effectiveAdapterProvider } from "../model-wire.js"
@@ -628,6 +630,8 @@ export interface RestartAgentSessionResult {
 }
 
 export interface RestartAgentSessionOptions {
+  recheckAccess?: import("./turn-retry.js").RecheckAutomaticAccess
+  pinnedAccessSlot?: string
   /**
    * Skip `decideRestartStrategy`'s PTY-native preference (e.g. claude-code's
    * `claude --resume <id>`, chosen whenever a native resume id is found —
@@ -819,6 +823,7 @@ export async function restartAgentSession(
     }
     return { desc: live, resumedFrom: prev.id, resumeVia: "already resumed" }
   }
+  await opts.recheckAccess?.(opts.overrides?.access?.profileRef)
   const release = reserveRestart(registry, prev.id)
   try {
     return await withReinstatedOrchestratorScopes(registry, prev.id, () =>
@@ -1046,16 +1051,9 @@ async function restartAgentSessionOnce(
     : undefined
   const effHarness = overrides.harness ?? cloudHarness ?? prev.harness ?? prev.adapterSlug
   const effMode = overrides.mode ?? prev.mode
-  // An `access` override is present iff a `profileRef` was explicitly requested.
-  // An account slot (`slot:<name>`) is resolved HERE, against the current
-  // `accountSlots`, so the restart (a turnRetry fallback, `accounts swap
-  // --move-alive`) lands on the profile the slot points at now. An unknown
-  // slot or a missing/disabled target is a 400, never a fallback.
+  // A prechecked transition passes a literal profile and carries its slot.
   let accessOverrideRef = overrides.access?.profileRef
-  // `accessSlot` is recomputed on every restart: the requested slot for a slot
-  // override, none for a literal override, and for a restart that keeps its
-  // access, the prior slot only while it still points at the billed profile.
-  let accessSlot: string | undefined
+  let accessSlot = opts.pinnedAccessSlot
   const slotDeps = opts.loadAccountSlots ? { loadAccountSlots: opts.loadAccountSlots } : {}
   if (accessOverrideRef !== undefined && isSlotRef(accessOverrideRef)) {
     try {
@@ -1096,6 +1094,7 @@ async function restartAgentSessionOnce(
   let authSpec: ResolvedAuthSpec | undefined
   let authEcho: AuthEcho | undefined
   let accessProfileEcho: SessionAccessProfileEcho | undefined = prev.accessProfile
+  let accessIdentity: string | undefined
   // A sandbox session spawned WITHOUT a host-resolved auth spec keeps the exact
   // auth it was spawned with (or none): re-deriving a mode from the descriptor
   // echo invents an api-key mode the spawn never had, and the host never held
@@ -1110,15 +1109,12 @@ async function restartAgentSessionOnce(
         // box resolve its own ambient credential, as an auth-less spawn does.
         (prev.auth === undefined && prev.accessProfile === undefined ? {} : undefined))
       : undefined
-  if (accessOverrideRef !== undefined) {
-    // ── access override: switch billing to a NAMED profile (R1 money bug) ──
-    // This is the whole point of the money-safety fix: a restart requesting a
-    // DIFFERENT auth profile must actually bill/authenticate as THAT profile —
-    // never the prior descriptor's wallet, never an ambient fallback. Order
-    // matters (SPEC §1c): resolve `route` first (access is downstream of it),
-    // validate the requested profile's eligibility against the resolved
-    // endpoint, THEN feed the profile's own credential through the SAME
-    // `resolveAuthSpec` gate every spawn uses — no parallel auth path.
+  if (opts.recheckAccess && accessOverrideRef !== undefined && resolved) {
+    const picked = await resolveAccessProfileAuth({ adapter: adapterSlug, profileRef: accessOverrideRef,
+      authDescriptor: resolved.authDescriptor, route: effRoute, model: effModel, defaultModel: resolved.defaultModel })
+    if (!picked.ok) throw new RestartOverrideError(picked.message)
+    ;({ authSpec, authEcho, accessProfileEcho, accessIdentity } = picked)
+  } else if (accessOverrideRef !== undefined) {
     const resolveProfile = opts.resolveAccessProfile ?? resolveAccessProfileFromStore
     const found = await resolveProfile(accessOverrideRef)
     if (!found) {
@@ -1226,28 +1222,8 @@ async function restartAgentSessionOnce(
   // fresh-box path bridge the SAME declaration.
   const boxLogin = boxLoginDeclFor(resolved?.authDescriptor, authSpec, authEcho?.provider)
 
-  // Copying `prev.mcpServers` verbatim would carry the OLD session's own
-  // `callerSessionId` stamp (baked in at ITS spawn time) onto the fresh
-  // restart — every spawn/`command_execute` the restarted session makes
-  // through that mount would misattribute to the dead id (wrong auto-parent,
-  // `message_parent` reaching the wrong session, `session_follow` defaulting
-  // to the wrong follower). Strip the stale stamp (`stripOwnCallerStamp`,
-  // same helper `continueAgentSessionFresh` uses) and re-stamp with THIS
-  // restart's own fresh id (`stampDaemonCallerSessionId`, shared with
-  // `spawnAgentSession`'s identity-stamp block).
-  //
-  // Both steps need the daemon's OWN `/mcp` URL — stripping alone (no
-  // restamp) would leave the entry with NO identity at all, which is WORSE
-  // than the stale stamp: every caller of this function is expected to
-  // thread `daemonMcpUrl` through (HTTP route, MCP verb, `makeRestartForRouting`
-  // (index.ts) for the sentinel/inbound paths, and the cron scheduler's
-  // `prompt-session` action), but a caller that forgets must never silently
-  // erase the only identity the mount had — the stale-but-present id at
-  // least resolves to a real (if dead) session, same as before this fix
-  // existed. So an absent `daemonMcpUrl` is a no-op here: `prev.mcpServers`
-  // rides through completely untouched, and the gap is logged loudly so a
-  // caller that forgot to wire `daemonMcpUrl` shows up in the daemon's own
-  // log rather than silently degrading identity.
+  // Re-stamp carried MCP mounts with the successor's identity so the daemon
+  // attributes calls during and after startup to the new session.
   const buildRestartMcpServers = (newSessionId: string): SessionDescriptor["mcpServers"] => {
     // The base list for this restart: an `mcpServers` OVERRIDE fully REPLACES
     // the prior descriptor's list (the same "present axis wins whole"
@@ -1426,7 +1402,9 @@ async function restartAgentSessionOnce(
       sessionId: restartedSessionId, configDir: restartConfigDir, cwd,
     })
     // Any throw from here to the adapter start (its arguments included) revokes the token just delivered.
-    const agentSession = await (async () => resolved.startSession({
+    const agentSession = await (async () => {
+      await opts.recheckAccess?.(accessProfileEcho?.profileRef, true, authEcho?.authMode, accessIdentity)
+      return resolved.startSession({
       cwd,
       ...boundaryStart,
       ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -1484,7 +1462,8 @@ async function restartAgentSessionOnce(
       onActivity: () => {
         if (liveSessionId) registry.pulseActivity(liveSessionId)
       },
-    }))().catch((err: unknown) => {
+    })
+    })().catch((err: unknown) => {
       // The adapter never started (a rejected resume id is retried with a NEW id): drop this attempt's credential.
       revokeSessionTokens(restartedSessionId)
       unstageSpawningCaller()
@@ -1786,6 +1765,7 @@ async function restartAgentSessionOnce(
       prev.sandboxReattach?.remoteSessionId ??
       prev.hostSessionId
     if (priorRemoteSessionId !== undefined) {
+      if (opts.recheckAccess) await opts.recheckAccess(accessProfileEcho?.profileRef, true, authEcho?.authMode, accessIdentity)
       try {
         // `agent_kill` on an id the box daemon no longer knows is a no-op
         // (`ok: false`), not an error — only a transport failure throws.
@@ -1891,6 +1871,7 @@ async function restartAgentSessionOnce(
     )
     const agentStartStartedAt = Date.now()
     try {
+      if (opts.recheckAccess) await opts.recheckAccess(accessProfileEcho?.profileRef, true, authEcho?.authMode, accessIdentity)
       const remoteDesc = await host.start({
         adapter: adapterSlug,
         ...(remoteParent ? { remoteParent } : {}),
@@ -1956,6 +1937,10 @@ async function restartAgentSessionOnce(
       if (boxResumeId && !boxResumed) resumeFallback = true
     } catch (err) {
       if (remoteParent) revokeParentRelayGrant(remoteParent.token)
+      if (err instanceof AutomaticAccessPending) {
+        await host.close().catch(() => undefined)
+        throw err
+      }
       console.warn(
         `[sandbox] restart: agent_start failed (${host.sandboxId}, adapter ${adapterSlug}, ` +
           `${Date.now() - agentStartStartedAt}ms): ` +
@@ -2200,6 +2185,7 @@ async function restartAgentSessionOnce(
       sandbox: PlacementRung["sandbox"],
       rung?: PlacementRung,
     ) => bootSandboxAgentSession({
+      ...(opts.recheckAccess ? { beforeAgentStart: () => opts.recheckAccess!(accessProfileEcho?.profileRef, true, authEcho?.authMode, accessIdentity) } : {}),
       sandbox,
       resolveSandboxProvider: opts.resolveSandboxProvider,
       checkpointConfig,

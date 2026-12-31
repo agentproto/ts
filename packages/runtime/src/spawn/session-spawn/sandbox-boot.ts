@@ -1,5 +1,6 @@
 /** Sandbox agent-session boot (extracted from session-spawn.ts, behaviour unchanged). */
 
+import { AutomaticAccessPending } from "../../lifecycle/automatic-access.js"
 import { withSandboxAuthAutoPassthrough, withSandboxAdapterPackages, withSandboxInstallHarnesses, DeviceSpawnUnreachableError, deviceTargetOf, startDeviceSessionWithRetry, AgentStartTimeoutError, startWithinBudget, boxStartDiagnostics, uploadBoxLoginCopy, failedBootProvider, markFailedBootLedger, resolveSandboxSecret, harnessDeprecationPrefix } from "./sandbox.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { randomBytes } from "node:crypto"
@@ -139,6 +140,7 @@ export type SandboxBootResult =
  * box's own agent_start rejected the adapter".
  */
 export async function bootSandboxAgentSession(opts: {
+  beforeAgentStart?: () => Promise<void>
   sandbox: string | SandboxSpecInput
   resolveSandboxProvider?: SandboxProviderResolver
   adapter: string
@@ -1137,6 +1139,7 @@ export async function bootSandboxAgentSession(opts: {
       // BLIND SECRETS: fakes + relay proxy + public CA only; never a real value.
       ...(opts.blindSecrets ? { blindSecrets: opts.blindSecrets } : {}),
     }
+    if (opts.beforeAgentStart) await opts.beforeAgentStart()
     const remoteDesc =
       deviceTarget !== undefined
         ? await startDeviceSessionWithRetry(host, startArgs, deviceTarget)
@@ -1202,6 +1205,7 @@ export async function bootSandboxAgentSession(opts: {
     // transport failure, not the host daemon rejecting the adapter — surface
     // it as its own 4xx (see `http-server.ts`) so a caller gets an actionable
     // "channel may be flapping" instead of a generic 500.
+    if (err instanceof AutomaticAccessPending) throw err
     if (err instanceof DeviceSpawnUnreachableError) {
       return {
         ok: false,

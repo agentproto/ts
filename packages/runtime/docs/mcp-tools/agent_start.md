@@ -775,6 +775,16 @@ accounts health`). When the session sits on a slot, the daemon first
 restarts it, with context, on the next account of the same slot and model, before
 `rotate` and before the `fallback` list.
 
+### Protecting automatic access changes
+
+Set `turnRetry.protectAutomaticAccess: true` on a launch or preset. Automatic
+pool changes, fallback transitions and rotation restarts require a verified
+subscription or a current approval for the selected access. A held transition
+emits `session:turn-retry` with phase `access-pending` and an `accessChange`
+object. Its `approvalTarget` identifies the selected access and its billing kind.
+An exact `allow` for that target in the owner's sealed approval rules grants
+pre-approval. Remove the rule using the same approval rules flow to withdraw it.
+
 ### Rotating to another model
 
 A 429 is often per model per IP, so retrying the SAME model
