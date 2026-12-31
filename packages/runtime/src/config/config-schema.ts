@@ -551,7 +551,6 @@ export const maintainConfigSchema: z.ZodType<MaintainConfig> = z
   })
   .passthrough()
 
-
 const hostGuardHealthConfigSchema: z.ZodType<HostGuardHealthConfig> = z
   .object({
     warnLoadPerCore: z.number().nonnegative().optional(),
@@ -580,6 +579,7 @@ const hostGuardConfigSchema: z.ZodType<HostGuardConfig> = z
     health: hostGuardHealthConfigSchema.optional(),
   })
   .passthrough()
+
 const spawnConfigSchema: z.ZodType<SpawnConfig> = z
   .object({
     attach: z.enum(["always", "on-request"]).optional(),

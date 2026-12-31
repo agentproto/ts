@@ -131,20 +131,26 @@ export interface GuardPolicy {
   critMinIdleSec: number
 }
 
-
 async function loadHealthThresholds(): Promise<HostHealthThresholds> {
+  let loadConfig: typeof import("@agentproto/runtime/config").loadConfig
   try {
-    const { loadConfig } = await import("@agentproto/runtime/config")
-    const cfg = await loadConfig().catch(() => undefined)
-    const resolved = resolveThresholds({}, {
-      config: (cfg as { hostGuard?: { health?: unknown } } | undefined)?.hostGuard?.health,
-      onWarning: (msg) => process.stderr.write(`agentproto host guard: ${msg}\n`),
-    })
-    return "thresholds" in resolved ? resolved.thresholds : DEFAULT_HEALTH_THRESHOLDS
-  } catch {
+    ;({ loadConfig } = await import("@agentproto/runtime/config"))
+  } catch (err) {
+    process.stderr.write(
+      `agentproto host guard: cannot load configuration module: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
     return DEFAULT_HEALTH_THRESHOLDS
   }
+  const cfg = await loadConfig()
+  const resolved = resolveThresholds({}, {
+    config: cfg.hostGuard?.health,
+    // loadConfig's schema validation already reports invalid threshold values.
+    reportInvalidConfigValues: false,
+    onWarning: (msg) => process.stderr.write(`agentproto host guard: ${msg}\n`),
+  })
+  return "thresholds" in resolved ? resolved.thresholds : DEFAULT_HEALTH_THRESHOLDS
 }
+
 export const DEFAULT_GUARD_POLICY: GuardPolicy = {
   warnMaxClose: 3,
   critMaxClose: 10,

@@ -251,6 +251,7 @@ describe("computeHostHealth", () => {
       }),
     )
     expect(check(h, "busy").status).toBe("WARN")
+    expect(check(h, "busy").threshold?.crit).toBeNull()
     expect(h.verdict).toBe("WARN")
     expect(h.exitCode).toBe(1)
     // No CRIT marker is written on WARN; workflow starts are not blocked.
@@ -265,6 +266,7 @@ describe("computeHostHealth", () => {
       }),
     )
     expect(check(h, "busy").status).toBe("CRIT")
+    expect(check(h, "busy").threshold?.crit).toBe(D.critBusySessions)
     expect(check(h, "load").status).toBe("CRIT")
     expect(h.verdict).toBe("CRIT")
   })
@@ -400,12 +402,28 @@ describe("resolveThresholds", () => {
     )
     expect("error" in bad).toBe(false)
     if ("thresholds" in bad) {
-      expect(bad.thresholds.warnBusySessions).toBe(DEFAULT_HEALTH_THRESHOLDS.warnBusySessions)
-      expect(bad.thresholds.critLoadPerCore).toBe(DEFAULT_HEALTH_THRESHOLDS.critLoadPerCore)
+      expect(bad.thresholds.warnBusySessions).toBe(D.warnBusySessions)
+      expect(bad.thresholds.critLoadPerCore).toBe(D.critLoadPerCore)
       expect(bad.thresholds.warnLoadPerCore).toBe(3) // valid config value still applies
     }
     expect(warnings.some((m) => m.includes("warnBusySessions") && m.includes("ignored"))).toBe(true)
     expect(warnings.some((m) => m.includes("critLoadPerCore") && m.includes("ignored"))).toBe(true)
+  })
+
+  it("does not repeat per-value invalid-config warnings when the schema already reported them, but still reports ordering", () => {
+    const warnings: string[] = []
+    const warn = (m: string) => warnings.push(m)
+    const bad = resolveThresholds(
+      {},
+      {
+        config: { warnBusySessions: "lots", warnSessions: 80, critSessions: 60 },
+        reportInvalidConfigValues: false,
+        onWarning: warn,
+      },
+    )
+    expect("error" in bad).toBe(false)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain("ordering is invalid")
   })
 })
 

@@ -520,7 +520,6 @@ export interface MaintainNotifyConfig {
  * realpath of each repo's main toplevel. Explicit `--repo` / `repos` inputs
  * are added on top and are not filtered by `exclude`.
  */
-
 export interface MaintainConfig {
   /** Include every workspace registered in `~/.agentproto/workspaces.json`
    *  (`agentproto workspace add`) that is not app-owned (`ownerApp`) and
@@ -577,7 +576,6 @@ export interface HostGuardConfig {
   health?: HostGuardHealthConfig
   [unknown: string]: unknown
 }
-
 
 /**
  * Policy for `agent_start.attach` — whether a spawn AUTO-attaches to its

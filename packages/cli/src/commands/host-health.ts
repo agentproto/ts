@@ -150,14 +150,23 @@ export function readThresholdOverridesFromConfig(
  *  invalid flag values return an error. */
 export function resolveThresholds(
   raw: Readonly<Record<string, string | undefined>>,
-  opts?: { config?: unknown; onWarning?: (msg: string) => void },
+  opts?: {
+    config?: unknown
+    onWarning?: (msg: string) => void
+    /** Set false when the caller's config loader already reported invalid
+     *  per-field values through schema validation; ordering warnings still fire. */
+    reportInvalidConfigValues?: boolean
+  },
 ): { thresholds: HostHealthThresholds } | { error: string } {
   const thresholds: HostHealthThresholds = { ...DEFAULT_HEALTH_THRESHOLDS }
   const warn = opts?.onWarning ?? (() => {})
 
   // Config overrides defaults (validated per value, never silently applied).
   if (opts?.config !== undefined) {
-    const overrides = readThresholdOverridesFromConfig(opts.config, warn)
+    const overrides = readThresholdOverridesFromConfig(
+      opts.config,
+      opts.reportInvalidConfigValues === false ? () => {} : warn,
+    )
     for (const [k, v] of Object.entries(overrides) as [keyof HostHealthThresholds, number][]) {
       thresholds[k] = v
     }
@@ -430,7 +439,8 @@ export function computeHostHealth(input: HostHealthInput, th: HostHealthThreshol
     // style as the swap/RAM checks.
     const busyBase = grade(busy, th.warnBusySessions, th.critBusySessions, "above")
     const resourceCrit = loadStatus === "CRIT" || memoryPressureCrit
-    const busyStatus = busyBase === "CRIT" && !resourceCrit ? "WARN" : busyBase
+    const busyCapped = busyBase === "CRIT" && !resourceCrit
+    const busyStatus = busyCapped ? "WARN" : busyBase
     checks.push({
       id: "busy",
       label: "busy",
@@ -438,11 +448,12 @@ export function computeHostHealth(input: HostHealthInput, th: HostHealthThreshol
       value: busy,
       unit: "",
       display: `${busy} busy`,
-      threshold: { warn: th.warnBusySessions, crit: th.critBusySessions, direction: "above" },
+      // When the count alone is capped, do not advertise a CRIT limit it could not reach.
+      threshold: { warn: th.warnBusySessions, crit: busyCapped ? null : th.critBusySessions, direction: "above" },
       detail:
         busyStatus === "CRIT"
           ? `${busy} sessions mid-turn while the host is under real resource pressure`
-          : busyBase === "CRIT"
+          : busyCapped
             ? `${busy} sessions mid-turn (count alone caps at WARN; reaches CRIT only with load or memory pressure)`
             : `${busy} sessions mid-turn`,
     })
