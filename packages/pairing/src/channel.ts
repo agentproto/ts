@@ -213,7 +213,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenedChan
     )
   } catch (err) {
     raw.close("handshake failed")
-    if (err instanceof E2eError && err.message === "handshake timed out") {
+    if (err instanceof E2eError && err.code === "decode" && err.message === "handshake timed out") {
       throw new TunnelClientError("handshake_timeout", "handshake timed out", { cause: err })
     }
     throw err

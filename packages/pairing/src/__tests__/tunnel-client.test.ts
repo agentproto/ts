@@ -522,7 +522,12 @@ describe("TunnelClient connection lifecycle", () => {
     const { WebSocket, sockets } = countingWebSocket()
     const c = connect(credential, { WebSocket, ...FAST, handshakeTimeoutMs: 200, requestWaitMs: 1_500 })
     clients.push(c)
-    await vi.waitFor(() => expect(c.state).toBe("offline"), { timeout: 5_000 })
+    const states: StateChange[] = []
+    c.onStateChange(change => states.push(change))
+    await vi.waitFor(
+      () => expect(states.some(s => s.state === "offline" && s.error?.code === "handshake_timeout")).toBe(true),
+      { timeout: 5_000 },
+    )
     const err = await c.fetch("/x").catch((e: unknown) => e)
     expect((err as TunnelClientError).code).toBe("offline")
     expect(c.lastError?.code).toBe("handshake_timeout")
@@ -554,8 +559,13 @@ describe("TunnelClient connection lifecycle", () => {
       requestWaitMs: 500,
     })
     clients.push(c)
-    await vi.waitFor(() => expect(c.lastError?.code).toBe("offline"), { timeout: 5_000 })
-    expect(c.state).toBe("offline")
+    const states: StateChange[] = []
+    c.onStateChange(change => states.push(change))
+    await vi.waitFor(
+      () => expect(states.some(s => s.state === "offline" && s.error?.code === "offline")).toBe(true),
+      { timeout: 5_000 },
+    )
+    expect(c.lastError?.code).toBe("offline")
     expect(c.lastError?.message).toContain("rendezvous dial failed")
     const err = await c.fetch("/x").catch((e: unknown) => e)
     expect((err as TunnelClientError).code).toBe("offline")

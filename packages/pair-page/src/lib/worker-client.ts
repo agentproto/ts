@@ -91,7 +91,11 @@ export async function forgetPairing(id: string): Promise<void> {
     unregister: async fp => {
       if (!serviceWorkersSupported()) return
       const reg = await navigator.serviceWorker.getRegistration(pairingScope(fp))
-      if (reg && new URL(reg.scope).pathname === pairingScope(fp)) await reg.unregister()
+      if (reg && new URL(reg.scope).pathname === pairingScope(fp)) {
+        // Stop an active worker from retrying with the credential just deleted.
+        postToWorker(reg, { type: "agentproto-pair:reset" })
+        await reg.unregister()
+      }
     },
   })
 }
