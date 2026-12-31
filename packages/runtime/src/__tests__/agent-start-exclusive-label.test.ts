@@ -24,8 +24,11 @@ function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content
   const text = content?.find(c => c.type === "text")?.text
   if (!text) throw new Error("tool returned no text content")
-  try { return JSON.parse(text) } catch { throw new Error(`non-JSON tool text: ${text}`) }
-  return JSON.parse(text)
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error(`non-JSON tool text: ${text}`)
+  }
 }
 
 const fakeAgentSession = (): AgentSessionLike => ({

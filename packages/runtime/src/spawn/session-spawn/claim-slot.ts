@@ -8,7 +8,7 @@
  * them. Every function here either obeys that or is the single liveness check
  * that runs while the slot is still occupied.
  */
-import { evaluateSpawnAdmission, type SpawnAdmissionCheck } from "../../action-hooks/spawn-admission.js"
+import { evaluateSpawnAdmission, type SpawnAdmission, type SpawnAdmissionCheck } from "../../action-hooks/spawn-admission.js"
 import type { SpawnAgentSessionResult } from "../session-spawn.js"
 import { spawnAdmissionOutcome, type SpawnClaim } from "./spawn-helpers.js"
 
@@ -124,7 +124,7 @@ export async function takeoverDeadClaim(
  * `claim/allow` event on both.
  */
 export function announceFreshClaim(
-  notifySpawnAdmission: (check: SpawnAdmissionCheck, admission: { decision: { outcome: string } }) => void,
+  notifySpawnAdmission: (check: SpawnAdmissionCheck, admission: SpawnAdmission) => void,
   claimSource: "explicit" | "implicit",
 ): void {
   const freshClaimCheck: SpawnAdmissionCheck = { stage: "claim", source: claimSource, existing: undefined }
