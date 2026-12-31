@@ -5,10 +5,14 @@
  *
  * With a code: it leaves the address at once, is exchanged for a session key held in a closure only, and every tool call waits for that and
  * carries the key in `OWNER_KEY_HEADER`. It also speaks the chat window's own interface (no remote script is loaded).
+ * Moving to another page of the SAME app (`navigate(url)` and the browser's `navigation` event): asks the host for a single-use handover
+ * code with the key in the header, then assigns the page with the code and the Telegram facts in the fragment (the app's own fragment is
+ * kept). The key itself never goes in a URL, storage, history state or log. Without a key (paired browser, computer) it is a plain assign.
  * Expects `toolTarget`, `newRequestId` and `fr` from the enclosing bridge and defines `OW` (null without a code), `ownerNotice` and `ownerHint`.
  */
 import { OWNER_KEY_HEADER } from "./header.js"
 import type { OwnerRefusalWhere } from "./closed-set.js"
+import { UI_SUBPATH_RULES } from "../ui-page-path.js"
 
 const CALL_MESSAGES = {
   en: {
@@ -114,9 +118,100 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
   function ownerHint(status) { if ((status === 401 || status === 403) && inChat()) ownerNotice("reopen", Date.now()); }
 
   var OW = null;
+  // This app's own UI base, derived from its tool-call route (any mount prefix and sub-path hops already applied by the host). Read once, at
+  // load: the page may change its own address later, and the base never follows it.
+  var ownerUiBase = (function () {
+    var u;
+    try { u = new URL(toolTarget, location.href); } catch (e) { return null; }
+    if (u.origin !== location.origin || !/\/tool-call$/.test(u.pathname)) return null;
+    return u.pathname.replace(/\/tool-call$/, "/ui");
+  })();
+  // The page grammar of the server (ui-page-path.ts): a file such as /ui/assets/x is not a page, so no code is made for it.
+  var UI_SEGMENT = new RegExp(${JSON.stringify(UI_SUBPATH_RULES.segment)}), UI_RESERVED = ${JSON.stringify(UI_SUBPATH_RULES.reserved)};
+  function ownerPagePath(sub) {
+    if (sub === "" || sub === "/") return true;
+    // An app whose own name is "ui" is served at its root only.
+    if (ownerUiBase.split("/").slice(-3, -1).indexOf("ui") >= 0) return false;
+    var parts = sub.replace(/^\//, "").replace(/\/$/, "").split("/");
+    return parts.length <= ${UI_SUBPATH_RULES.max} && parts.every(function (s) {
+      var low = s.toLowerCase();
+      return UI_SEGMENT.test(s) && !/^\.+$/.test(s) && UI_RESERVED.indexOf(low) < 0 && low.indexOf("manifest") !== 0 && low.indexOf("icon") !== 0;
+    });
+  }
+  // Only a same-origin URL of one of this app's own pages: no other origin, app, scheme, credentials, dot segment or encoded escape.
+  function ownerNavTarget(raw) {
+    var base = ownerUiBase;
+    if (!base) return null;
+    var text = typeof raw === "string" ? raw : String(raw);
+    var u;
+    try { u = new URL(text, location.href); } catch (e) { return null; }
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.origin !== location.origin || u.username || u.password) return null;
+    var p = u.pathname;
+    if (p !== base && p.indexOf(base + "/") !== 0) return null;
+    if (!ownerPagePath(p.slice(base.length))) return null;
+    var rawPath = text.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:[^/]*/, "").replace(/^\/\/[^/]*/, "");
+    var cut = rawPath.search(/[?#]/);
+    if (cut >= 0) rawPath = rawPath.slice(0, cut);
+    // The app id may be spelled "@scope%2Fname": only what follows this app's own base is judged.
+    if (rawPath.indexOf(base) === 0) rawPath = rawPath.slice(base.length);
+    if (/(?:^|\/)\.\.(?:\/|$)/.test(rawPath) || /%(?:2e|2f|5c)/i.test(rawPath) || rawPath.indexOf("\\") >= 0) return null;
+    return u;
+  }
+  function ownerNavHasCode(u) { return /(?:^|[#&])ownerCode=/.test(u.hash.slice(1)); }
+  function ownerFactsQuery() {
+    var launch = "";
+    var keys = ["tgPlatform", "tgVersion", "tgBg", "tgHeader"];
+    for (var i = 0; i < keys.length; i++) {
+      var v = facts[keys[i]];
+      if (typeof v === "string" && v) launch += "&" + keys[i] + "=" + encodeURIComponent(v);
+    }
+    return launch;
+  }
+  // The pages of this app left behind in this opening, oldest first: path and query only, never a fragment. Read from the address, so each
+  // one is checked again as a target when used.
+  function ownerTrailEntry(p) {
+    var u = typeof p === "string" && p.length <= 512 && p.charAt(0) === "/" ? ownerNavTarget(p) : null;
+    return !!u && u.pathname + u.search === p;
+  }
+  function ownerTrail() {
+    var raw = facts.ownerTrail || "[]";
+    if (raw.length > 4200) return [];
+    try { var t = JSON.parse(raw); return Array.isArray(t) ? t.filter(ownerTrailEntry).slice(-8) : []; } catch (e) { return []; }
+  }
+  // The trail the next page gets: one page longer for a move forward, one shorter for a move to the page just left, the same otherwise.
+  function ownerTrailAfter(target, replace) {
+    var t = ownerTrail(), to = target.pathname + target.search, here = location.pathname + location.search;
+    if (t[t.length - 1] === to) t.pop();
+    else if (!replace && to !== here && ownerTrailEntry(here)) t.push(here);
+    return t.slice(-8);
+  }
+  // Exactly the opening's fragment: the code, the Telegram facts, and whatever fragment the target page already had.
+  function ownerNavHref(target, code, trail) {
+    var href = target.href, at = href.indexOf("#"), head = at < 0 ? href : href.slice(0, at), frag = at < 0 ? "" : href.slice(at + 1);
+    var add = "ownerCode=" + encodeURIComponent(code) + ownerFactsQuery() + (trail.length ? "&ownerTrail=" + encodeURIComponent(JSON.stringify(trail)) : "");
+    return head + "#" + (frag ? frag + "&" + add : add);
+  }
+  function ownerNavigate(raw, replace) {
+    var target = ownerNavTarget(raw);
+    if (!target) {
+      var e = new Error("navigate: refused");
+      e.code = "bad_target";
+      return Promise.reject(e);
+    }
+    if (!OW) { location.assign(target.href); return Promise.resolve({}); }
+    return OW.handover().then(function (code) {
+      var href = ownerNavHref(target, code, ownerTrailAfter(target, replace));
+      // The page already open: a new fragment alone would not load it again.
+      if (target.pathname === location.pathname && target.search === location.search) { history.replaceState(null, "", href); location.reload(); }
+      else if (replace) location.replace(href);
+      else location.assign(href);
+      return {};
+    });
+  }
   var ownerParts = typeof location !== "undefined" && location.hash && location.hash.length > 1 ? location.hash.slice(1).split("&") : [];
   var ownerCode = null, facts = {};
-  var FACT_KEYS = { ownerCode: 1, tgPlatform: 1, tgVersion: 1, tgBg: 1, tgHeader: 1 };
+  var FACT_KEYS = { ownerCode: 1, ownerTrail: 1, tgPlatform: 1, tgVersion: 1, tgBg: 1, tgHeader: 1 };
   ownerParts.forEach(function (p) {
     var i = p.indexOf("="), k = i < 0 ? p : p.slice(0, i);
     if (!Object.prototype.hasOwnProperty.call(FACT_KEYS, k) || i < 0) return;
@@ -147,8 +242,18 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       if (status === 429) return "busy";
       return status >= 500 ? "down" : "";
     };
-    var keyUrl = null;
-    try { var ku = new URL(toolTarget, location.href); if (ku.origin === location.origin && /tool-call$/.test(ku.pathname)) { ku.pathname = ku.pathname.replace(/tool-call$/, "open/telegram/key"); keyUrl = ku.href; } } catch (e) {}
+    var keyUrl = null, handoverUrl = null;
+    try {
+      var ku = new URL(toolTarget, location.href);
+      if (ku.origin === location.origin && /tool-call$/.test(ku.pathname)) {
+        ku.pathname = ku.pathname.replace(/tool-call$/, "open/telegram/key");
+        ku.search = ""; ku.hash = "";
+        keyUrl = ku.href;
+        var hu = new URL(keyUrl);
+        hu.pathname = hu.pathname.replace(/\/open\/telegram\/key$/, "/open\/telegram\/handover");
+        handoverUrl = hu.href;
+      }
+    } catch (e) {}
     if (!keyUrl) { failure = "bad_target"; ownerNotice("reopen", Date.now()); }
     // No wait is endless: after ms the request is aborted and the promise rejects, so its place is freed. Covers the body read too.
     var timed = function (ms, run) {
@@ -249,7 +354,51 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
         throw fail("host_unreachable", "session link failed: host unreachable");
       });
     }
-    return { call: call, session: session, open: chatWindow(facts) };
+    // A single-use code for another page of this app, the key only in the header; the failure notice is shown here, never navigated.
+    function handover() {
+      if (!handoverUrl) { ownerNotice("reopen", Date.now()); return Promise.reject(fail("bad_target")); }
+      return ready.then(function () {
+        if (key === null) throw fail(failure);
+        var h = { "content-type": "application/json" };
+        h[${JSON.stringify(OWNER_KEY_HEADER)}] = key;
+        return timed(15000, function (signal) {
+          return fetch(handoverUrl, { method: "POST", headers: h, redirect: "error", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer", body: "{}", signal: signal })
+            .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b || {} }; }, function () { return { s: r.status, b: {} }; }); });
+        });
+      }).then(function (o) {
+        if (o.s === 200 && typeof o.b.code === "string") return o.b.code;
+        var slug = o.b.error === "access_withdrawn" || o.b.error === "owner_access_withdrawn" ? "owner_access_withdrawn" : o.s === 429 ? "rate_limited" : o.s >= 500 ? "host_unreachable" : "owner_key_expired";
+        ownerNotice(kindOf(slug, o.s) || "reopen", Date.now());
+        throw fail(slug, o.b.message || o.b.error, o.s);
+      }, function (e) {
+        if (e && e.code) throw e;
+        ownerNotice("down", Date.now());
+        throw fail("host_unreachable", "handover failed: host unreachable");
+      });
+    }
+    return { call: call, session: session, open: chatWindow(facts), handover: handover };
+  }
+
+  // Cross-document navigations the browser lets us intercept: to this app's own pages only (a reload too), not a download or a step back.
+  // The navigation that already carries a code is let through: no loop, whether we sent it or the app did.
+  if (window.navigation && typeof window.navigation.addEventListener === "function") {
+    window.navigation.addEventListener("navigate", function (ev) {
+      try {
+        // No owner key (paired browser, computer) or a form being posted: the browser's own navigation, untouched.
+        if (!OW || !ev || ev.cancelable !== true || ev.defaultPrevented || ev.formData) return;
+        if (ev.downloadRequest !== undefined && ev.downloadRequest !== null) return;
+        var dest = ev.destination;
+        if (!dest || dest.sameDocument === true || dest.download) return;
+        // A step back by the browser itself is left alone (answering it with a new page would trap the reader): the page says how to get back in.
+        if (ev.navigationType === "traverse") return;
+        if (typeof dest.url !== "string") return;
+        var target = ownerNavTarget(dest.url);
+        if (!target || ownerNavHasCode(target)) return;
+        if (typeof ev.preventDefault !== "function") return;
+        ev.preventDefault();
+        ownerNavigate(target.href, ev.navigationType !== "push").catch(function () {});
+      } catch (e) {}
+    });
   }
 
   // The chat window: its native interface only, no remote script.
@@ -285,9 +434,11 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       }
       if ((header || bg) && atLeast("6.1")) send("web_app_set_header_color", { color: header || bg });
     };
-    // Back: shown only once the page has moved inside the app, one step per press, never past the first page.
+    // Back: shown only once the page has moved inside the app, one step per press, never past the first page. At the start of a page reached
+    // from another one, a press opens that one again, with a code, in place of this one.
+    var trail = ownerTrail(), leaving = false;
     var pos = 0, shown = false, hist = window.history, nav = window.navigation;
-    var showBack = function () { var want = pos > 0; if (want !== shown && atLeast("6.1")) { shown = want; send("web_app_setup_back_button", { is_visible: want }); } };
+    var showBack = function () { var want = pos > 0 || trail.length > 0; if (want !== shown && atLeast("6.1")) { shown = want; send("web_app_setup_back_button", { is_visible: want }); } };
     if (nav && nav.currentEntry && typeof nav.currentEntry.index === "number" && typeof nav.addEventListener === "function") {
       // The entry index against the one at load, and nothing else: a replace never moves it.
       var idx0 = nav.currentEntry.index;
@@ -317,7 +468,13 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       if (recent === k) return;
       recent = k;
       setTimeout(function () { recent = null; }, 0);
-      if (type === "back_button_pressed") { if (pos > 0) hist.back(); }
+      if (type === "back_button_pressed") {
+        if (pos > 0) hist.back();
+        else if (trail.length && !leaving) {
+          leaving = true;
+          ownerNavigate(trail[trail.length - 1], true).catch(function () { leaving = false; });
+        }
+      }
       else if (type === "theme_changed" && data && data.theme_params) theme(data.theme_params.bg_color, data.theme_params.header_bg_color);
     };
     // The receivers the client's own script registers (Telegram.WebView.receiveEvent, TelegramGameProxy.receiveEvent,
@@ -364,6 +521,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     send("web_app_expand");
     if (atLeast("7.7")) send("web_app_setup_swipe_behavior", { allow_vertical_swipe: false });
     theme(f.tgBg, f.tgHeader);
+    showBack();
     return outside;
   }
 `

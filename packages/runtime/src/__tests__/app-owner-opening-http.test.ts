@@ -134,6 +134,8 @@ describe("AIP-53 owner opening — HTTP surface", () => {
     const ex = (await (await exchange(base, app, proof())).json()) as { code: string }
     return ((await (await redeem(base, app, ex.code)).json()) as { key: string }).key
   }
+  const handover = (base: string, app: string, key?: string, headers: Record<string, string> = {}) =>
+    post(base, `/apps/${app}/open/telegram/handover`, {}, { ...(key === undefined ? {} : { "x-agentproto-owner-key": key }), ...headers })
 
   describe("the dedicated launcher service", () => {
     const origin = "https://launcher.example.com"
@@ -673,12 +675,96 @@ describe("AIP-53 owner opening — HTTP surface", () => {
     })
   })
 
+  describe("moving to another page of the same app (handover)", () => {
+    it("gives a single-use code for the same app, redeems it for a new key, keeps the old key valid, and refuses a second use, another app and a wrong-app key", async () => {
+      await withServer(async base => {
+        const key = await openKey(base, A)
+        expect(((await (await call(base, A, key)).json()) as { error: string }).error).toBe("host_only")
+        const h = await handover(base, A, key)
+        expect(h.status).toBe(200)
+        expect(h.headers.get("cache-control")).toBe("no-store")
+        const { code, exp, appId } = (await h.json()) as { code: string; exp: number; appId: string }
+        expect(code).toMatch(/^aoc_[A-Za-z0-9_-]{43}$/)
+        expect(appId).toBe(A)
+        expect(exp * 1000 - Date.now()).toBeLessThanOrEqual(30_000)
+        // The old key stays valid until its own end.
+        expect(((await (await call(base, A, key)).json()) as { error: string }).error).toBe("host_only")
+        const redeemed = await redeem(base, A, code)
+        expect(redeemed.status).toBe(200)
+        const newKey = ((await redeemed.json()) as { key: string }).key
+        expect(newKey).not.toBe(key)
+        expect(((await (await call(base, A, newKey)).json()) as { error: string }).error).toBe("host_only")
+        // Single use: the same code again is refused.
+        expect((await redeem(base, A, code)).status).toBe(401)
+        // A code of A used on B is refused and burned.
+        const h2 = (await (await handover(base, A, key)).json()) as { code: string }
+        expect((await redeem(base, B, h2.code)).status).toBe(401)
+        expect((await redeem(base, A, h2.code)).status).toBe(401)
+        // Another app's key cannot ask for a code of A.
+        const keyB = await openKey(base, B)
+        const wrong = await handover(base, A, keyB)
+        expect([wrong.status, ((await wrong.json()) as { error: string }).error]).toEqual([403, "owner_key_wrong_app"])
+        // The audit holds fixed words, never a code or a key.
+        expect(audit.some(e => e.ok && e.route === "handover" && e.appId === A && e.telegramUserId === OWNER && e.ip === "203.0.113.7")).toBe(true)
+        const text = JSON.stringify(audit)
+        expect(text).not.toContain(code)
+        expect(text).not.toContain(h2.code)
+        expect(text).not.toContain(key)
+        expect(text).not.toContain(newKey)
+      })
+    })
+
+    it("refuses no key, an app-link token, a device token, an agent session's claim, and the key as a bearer", async () => {
+      await withServer(async base => {
+        const key = await openKey(base, A)
+        const cases: Array<[string, Record<string, string>]> = [
+          ["no key", {}],
+          ["app-link token", { authorization: `Bearer ${"eyJ2IjoxfQ"}.${"a".repeat(64)}` }],
+          ["device token", { authorization: `Bearer dvt_${"a".repeat(43)}` }],
+          ["agent session claim", { "x-agentproto-caller-session-id": "sess_test", "x-agentproto-session-token": "st_value" }],
+          ["owner key as bearer", { authorization: `Bearer ${key}` }],
+        ]
+        for (const [name, headers] of cases) {
+          const res = await handover(base, A, undefined, headers)
+          expect(res.status, name).toBe(401)
+          expect(((await res.json()) as { error: string }).error, name).toBe("owner_key_expired")
+        }
+        expect(audit.some(e => e.reason === "owner_key_expired")).toBe(true)
+        expect(JSON.stringify(audit)).not.toContain(key)
+      })
+    })
+
+    it("refuses a withdrawn account and a closed app, at the handover and again between the handover and the redeem", async () => {
+      await withServer(async base => {
+        const key = await openKey(base, A)
+        // Closed at the handover: refused.
+        setting.value = on({ closedApps: [A] })
+        const closedHandover = await handover(base, A, key)
+        expect([closedHandover.status, ((await closedHandover.json()) as { error: string }).error]).toEqual([403, "owner_access_withdrawn"])
+        // Account withdrawn between the handover and the redeem: refused.
+        setting.value = on()
+        const h = (await (await handover(base, A, key)).json()) as { code: string }
+        setting.value = on({ telegramIds: ["1"] })
+        const withdrawn = await redeem(base, A, h.code)
+        expect([withdrawn.status, ((await withdrawn.json()) as { error: string }).error]).toEqual([403, "access_withdrawn"])
+        // App closed between the handover and the redeem: refused.
+        setting.value = on()
+        const h2 = (await (await handover(base, A, key)).json()) as { code: string }
+        setting.value = on({ closedApps: [A] })
+        const closedRedeem = await redeem(base, A, h2.code)
+        expect([closedRedeem.status, ((await closedRedeem.json()) as { error: string }).error]).toEqual([403, "access_withdrawn"])
+      })
+    })
+  })
+
   describe("the public exemptions", () => {
-    it("are the three routes and no more over a tunnel", async () => {
+    it("are the owner opening's routes and no more over a tunnel", async () => {
       await withServer(async base => {
         expect((await fetch(`${base}/apps/${A}/open/telegram`, { headers: FORWARDED })).status).toBe(200)
         expect((await post(base, `/apps/${A}/open/telegram/exchange`, { initData: "x" })).status).toBe(401)
         expect(((await (await post(base, `/apps/${A}/open/telegram/key`, { code: "x" })).json()) as { error: string }).error).toBe("code_invalid")
+        const overTunnel = await handover(base, A)
+        expect([overTunnel.status, ((await overTunnel.json()) as { error: string }).error]).toEqual([401, "owner_key_expired"])
         for (const [method, path] of [["POST", `/apps/${A}/open/telegram`], ["POST", `/apps/${A}/open/telegram/other`], ["PUT", `/apps/${A}/open/telegram/key`], ["GET", `/apps/${A}/open/other`], ["GET", `/apps/${A}/open`]] as const) {
           const res = await fetch(`${base}${path}`, { method, headers: FORWARDED, ...(method === "GET" ? {} : { body: "{}" }) })
           expect([method, path, res.status]).toEqual([method, path, 401])

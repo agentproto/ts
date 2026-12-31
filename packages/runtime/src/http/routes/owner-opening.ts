@@ -5,10 +5,11 @@
  *   GET  /apps/<appId>/open/telegram[/<page>]   the entry page. Public: it carries no secret and does not expire.
  *   POST /apps/<appId>/open/telegram/exchange   { initData, button? } -> { code }
  *   POST /apps/<appId>/open/telegram/key        { code }     -> { key }
+ *   POST /apps/<appId>/open/telegram/handover   {}           -> { code }   (header: the session key; same app, never past its end)
  *   POST /apps/@agentproto/session-chat/open/telegram/session-link   { sessionId } -> { token, exp }   (header: the session key; see `sessionLinkRoute`)
  *   POST /owner-opening/button-value   { appId, accountId, botId, ttlSeconds } -> { value }   (operator proof only; see `mintRoute`)
  *
- * These three are the only routes this feature adds to the tunnel gate's public exemptions (`ownerOpeningTunnelAllowed`). A request that
+ * These are the only routes this feature adds to the tunnel gate's public exemptions (`ownerOpeningTunnelAllowed`). A request that
  * carries a session key never takes any other way in: the key lives in its own header and the daemon reads it nowhere else.
  */
 
@@ -151,6 +152,7 @@ export async function handleOwnerOpening(host: OwnerOpeningHost, req: IncomingMe
   if (!svc || !route) return false
   if (route.kind === "page") return pageRoute(svc, req, res, route.appId, route.rest, req.method === "HEAD", host.appRegistry)
   if (route.kind === "session-link") return sessionLinkRoute(svc, req, res, route.appId)
+  if (route.kind === "handover") return handoverRoute(svc, req, res, route.appId)
   return route.kind === "exchange" ? exchangeRoute(svc, req, res, route.appId) : keyRoute(svc, req, res, route.appId)
 }
 
@@ -324,6 +326,24 @@ async function exchangeRoute(svc: OwnerOpening, req: IncomingMessage, res: Serve
   }
   const out = await svc.exchange(gate.body.initData, appId, ipOf(req), gate.body[BUTTON_PARAM])
   if (!out.ok) return refused(svc, req, res, EXCHANGE_STATUS[out.error], { ok: false, error: out.error, ...sentence(out) }, appId)
+  return json(res, 200, { ok: true, code: out.code, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
+}
+
+/**
+ * `POST /apps/<appId>/open/telegram/handover`: a live key of THIS app, in its own header, traded for a single-use 30 s code for another
+ * page of the same app (redeemed by `/key`). Same origin, JSON and rate limit as the other POSTs; the body carries nothing. A link token,
+ * a device token or an agent session claim is never read here: only the owner key header, and only for the app of the path.
+ */
+async function handoverRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
+  const gate = await postGate(svc, req, res, "handover", appId)
+  if (!gate.ok) return true
+  const key = req.headers[OWNER_KEY_HEADER]
+  if (typeof key !== "string") {
+    svc.audit({ ok: false, route: "handover", appId, reason: "owner_key_expired", ip: ipOf(req) })
+    return refused(svc, req, res, 401, { ok: false, error: "owner_key_expired" }, appId)
+  }
+  const out = await svc.handover(key, appId, ipOf(req))
+  if (!out.ok) return refused(svc, req, res, out.status, { ok: false, error: out.error, ...sentence(out) }, appId)
   return json(res, 200, { ok: true, code: out.code, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
 }
 

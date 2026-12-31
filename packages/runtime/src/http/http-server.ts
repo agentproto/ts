@@ -664,7 +664,7 @@ export async function startHttpServer(
     if (path === "/health") return true
     if (opts.eventsMcp && path.startsWith("/mcp/events/")) return true
     if (/^\/inbound\/[^/]+$/.test(path)) return true
-    if (isAppUiShellRequest(method, path) || ownerOpeningTunnelAllowed(opts, req, path, method)) return true // the owner opening: its three routes and a live session key on its own tool-call route (routes/owner-opening.ts)
+    if (isAppUiShellRequest(method, path) || ownerOpeningTunnelAllowed(opts, req, path, method)) return true // the owner opening: its routes and a live session key on its own tool-call route (routes/owner-opening.ts)
     if (method === "POST" && /^\/apps\/(.+)\/link-auth$/.test(path)) return true
     // The device pairing routes authenticate themselves.
     if (deviceRoute(method, path) !== undefined) return true
