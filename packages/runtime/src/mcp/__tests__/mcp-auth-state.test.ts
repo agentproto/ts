@@ -137,6 +137,39 @@ describe("MCP OAuth auth-state truthfulness", () => {
     expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
   })
 
+  it("a 403 insufficient_scope on /mcp names the missing scope and never refreshes tokens", async () => {
+    await login()
+    const reg = new McpProxyRegistry()
+    expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
+    const ref = "agentproto/mcp-import/manual:test:shop#oauth:state"
+    const storedBefore = await io.read(ref)
+    const tokensBefore = server.counts.token
+    const authorizeBefore = server.counts.authorize
+
+    server.setMcpResponse({
+      status: 403,
+      headers: { "www-authenticate": 'Bearer error="insufficient_scope", scope="catalog.write"' },
+    })
+    const failed = await reg.callTool("shop", "search_catalog", {})
+    expect(failed.ok).toBe(false)
+    if (!failed.ok) {
+      expect(failed.answered).toBe(true)
+      expect(failed.error).toContain("HTTP 403")
+      expect(failed.error).toMatch(/authorization is missing the required scope/i)
+      expect(failed.error).not.toMatch(/login required/i)
+    }
+    const status = (await reg.listAliases()).find(a => a.alias === "shop")!
+    expect(status.status).toBe("connected")
+    expect(status.authRequired).toBeUndefined()
+    expect(status.lastError).toBeUndefined()
+    expect(await io.read(ref)).toBe(storedBefore)
+    expect(server.counts.token).toBe(tokensBefore)
+    expect(server.counts.authorize).toBe(authorizeBefore)
+
+    server.setMcpResponse(undefined)
+    expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
+  })
+
   it("a 503 from the token endpoint keeps tokens and recovers without a new sign-in", async () => {
     await login()
     const reg = new McpProxyRegistry()

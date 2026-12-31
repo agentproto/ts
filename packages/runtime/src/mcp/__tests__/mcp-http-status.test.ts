@@ -18,7 +18,7 @@ const readBody = async (req: IncomingMessage): Promise<string> => {
   return Buffer.concat(chunks).toString("utf8")
 }
 
-type Mode = "ok" | { status: number; body?: string }
+type Mode = "ok" | { status: number; body?: string; headers?: Record<string, string> }
 
 function startServer() {
   let mode: Mode = "ok"
@@ -31,9 +31,9 @@ function startServer() {
       // consume body to avoid socket issues
       await readBody(req).catch(() => {})
       if (mode.body === undefined) {
-        res.writeHead(mode.status).end()
+        res.writeHead(mode.status, mode.headers ?? {}).end()
       } else {
-        res.writeHead(mode.status, { "content-type": "text/plain" }).end(mode.body)
+        res.writeHead(mode.status, { "content-type": "text/plain", ...(mode.headers ?? {}) }).end(mode.body)
       }
       return
     }
@@ -151,6 +151,7 @@ describe("MCP HTTP status in proxy errors", () => {
       const call = await reg.callTool("shop", "search_catalog", {})
       expect(call.ok).toBe(false)
       if (!call.ok) {
+        expect(call.answered).toBe(true)
         expect(call.error).toContain("HTTP 403")
         expect(call.error).toMatch(/access denied|refused/i)
       }
@@ -163,6 +164,52 @@ describe("MCP HTTP status in proxy errors", () => {
 
     srv.setMode("ok")
     expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
+  })
+
+  it("captures WWW-Authenticate insufficient_scope from a real SDK 403", async () => {
+    const reg = new McpProxyRegistry()
+    expect((await reg.listTools("shop")).ok).toBe(true)
+
+    srv.setMode({
+      status: 403,
+      headers: { "www-authenticate": 'Bearer error="insufficient_scope", scope="catalog.write"' },
+    })
+    const call = await reg.callTool("shop", "search_catalog", {})
+    expect(call.ok).toBe(false)
+    if (!call.ok) {
+      expect(call.answered).toBe(true)
+      expect(call.error).toContain("HTTP 403")
+      expect(call.error).toMatch(/authorization is missing the required scope/i)
+    }
+    const status = (await reg.listAliases()).find(a => a.alias === "shop")!
+    expect(status.status).toBe("connected")
+    expect(status.authRequired).toBeUndefined()
+
+    srv.setMode("ok")
+    expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
+  })
+
+  it("surfaces a refused tools/list refresh instead of returning stale tools", async () => {
+    let clock = 1_000_000
+    const reg = new McpProxyRegistry({ toolCacheTtlMs: 1000, now: () => clock })
+    expect((await reg.listTools("shop")).ok).toBe(true)
+
+    srv.setMode({ status: 403 })
+    clock += 1001
+    const stale = await reg.listTools("shop")
+    expect(stale.ok).toBe(false)
+    if (!stale.ok) {
+      expect(stale.error).toContain("HTTP 403")
+      expect(stale.error).toMatch(/access denied|refused/i)
+      expect(stale.error).not.toMatch(/client not connected/i)
+    }
+    const status = (await reg.listAliases()).find(a => a.alias === "shop")!
+    expect(status.status).toBe("connected")
+    expect(status.lastError).toContain("HTTP 403")
+    expect(status.authRequired).toBeUndefined()
+
+    srv.setMode("ok")
+    expect((await reg.listTools("shop")).ok).toBe(true)
   })
 
   it("decides by HTTP status before response text in both classifiers", () => {

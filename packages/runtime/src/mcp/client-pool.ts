@@ -17,7 +17,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
 import type { ClientCapabilities } from "@modelcontextprotocol/sdk/types.js"
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
@@ -211,6 +211,43 @@ export function markForwardsCallHeaders(config: McpConnectionConfig): void {
   headerMounts.add(config)
 }
 
+/**
+ * Capture a 403 from the MCP endpoint before the SDK sees it. The SDK's
+ * `StreamableHTTPError` only keeps the status and text, and with an OAuth
+ * provider the SDK treats a 403 `insufficient_scope` as a cue to `auth()`
+ * (refreshing/saving tokens). Throwing here instead keeps the response headers
+ * on the error so callers can name the missing scope, and leaves credentials
+ * untouched: a 403 is a refused action on a kept connection, never a sign-in.
+ */
+function forbiddenResponseFetch(base: FetchLike, endpointUrl: string): FetchLike {
+  const endpoint = new URL(endpointUrl).href
+  return async (input, init) => {
+    const res = await base(input, init)
+    if (res.status !== 403) return res
+    const requested = typeof input === "string" ? input : input.href
+    let requestedHref: string
+    try {
+      requestedHref = new URL(requested, endpoint).href
+    } catch {
+      return res
+    }
+    if (requestedHref !== endpoint) return res
+    const text = await res.text().catch(() => "")
+    const method = (init?.method ?? "GET").toUpperCase()
+    const detail =
+      method === "POST"
+        ? `Error POSTing to endpoint: ${text}`
+        : `Failed to open SSE stream: ${res.statusText || res.status}`
+    const error = new StreamableHTTPError(res.status, detail)
+    const wwwAuthenticate = res.headers.get("www-authenticate")
+    Object.assign(error, {
+      headers: res.headers,
+      ...(wwwAuthenticate ? { wwwAuthenticate } : {}),
+    })
+    throw error
+  }
+}
+
 export async function openMcpClient(
   config: McpConnectionConfig,
   opts: OpenMcpClientOptions
@@ -277,12 +314,14 @@ export async function openMcpClient(
   const guarded = ownMounts.has(config) ? undefined : installedLaunchGuard()?.guardFetch(forward ?? fetch)
   const ownFetch = guarded ?? forward
   const oauthFailure = config.oauth ? { current: undefined as Error | undefined } : undefined
-  const transportFetch = config.oauth ? wrapOAuthFetch(ownFetch ?? fetch, config.oauth.alias, oauthFailure) : ownFetch
+  const authFetch = config.oauth
+    ? wrapOAuthFetch(ownFetch ?? fetch, config.oauth.alias, oauthFailure)
+    : (ownFetch ?? fetch)
   if (config.type === "http") {
     if (!config.url) throw new Error(`${opts.label} has no url`)
     const transport = new StreamableHTTPClientTransport(new URL(config.url), {
       requestInit: { headers },
-      ...(transportFetch ? { fetch: transportFetch } : {}),
+      fetch: forbiddenResponseFetch(authFetch, config.url),
       ...(config.oauth
         ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets, oauthFailure) }
         : {}),
@@ -294,7 +333,7 @@ export async function openMcpClient(
     if (!config.url) throw new Error(`${opts.label} has no url`)
     const transport = new SSEClientTransport(new URL(config.url), {
       requestInit: { headers },
-      ...(transportFetch ? { fetch: transportFetch } : {}),
+      fetch: forbiddenResponseFetch(authFetch, config.url),
       ...(config.oauth
         ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets, oauthFailure) }
         : {}),
@@ -630,7 +669,7 @@ export class PooledMcpClient {
       return normalised
     } catch (err) {
       const failure = describeMcpFailure(err)
-      if (failure.status === undefined && failure.verdict !== "auth_required" && isUnknownToolError(failure.message)) {
+      if (failure.verdict === "other" && isUnknownToolError(failure.message)) {
         this.invalidateTools()
       } else {
         await this.dropIfDead(err, client)

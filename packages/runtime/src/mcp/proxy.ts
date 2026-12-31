@@ -544,7 +544,8 @@ export class McpProxyRegistry {
   }
 
   /** Re-list one connection's tools, coalescing concurrent callers. A failed
-   *  refresh keeps the existing cache unless the connection itself died. */
+   *  refresh keeps the connection unless it died, but surfaces the failure on
+   *  the handle (including a 403 refusal of `tools/list`). */
   private async refreshTools(handle: ProxyClient): Promise<void> {
     if (handle.refreshing) return handle.refreshing
     handle.refreshing = (async () => {
@@ -559,12 +560,13 @@ export class McpProxyRegistry {
         handle.readOnlyTools = readOnlyNames(t.tools)
         handle.toolsFetchedAt = this.now()
         handle.lastError = null
+        handle.lastErrorKind = undefined
       } catch (err) {
         const failure = describeMcpFailure(err)
         const msg = failure.message
-        // A 403 refuses this list/action, not the connection: keep both and
-        // leave no error state on a healthy handle.
-        if (failure.verdict !== "refused" && handle.client === client) {
+        // A 403 refuses this list/action, not the connection: keep the client,
+        // but record the refusal so callers do not report a successful stale read.
+        if (handle.client === client) {
           handle.lastError = msg
           handle.lastErrorKind = failure.verdict
         }
@@ -679,7 +681,7 @@ export class McpProxyRegistry {
   ): Promise<{ ok: true; tools: ProxyToolDescriptor[] } | { ok: false; error: string }> {
     const handle = await this.connectIfNeeded(alias)
     if (!handle) return { ok: false, error: `unknown alias "${alias}"` }
-    if (!handle.client || !handle.tools) {
+    if (!handle.client || !handle.tools || handle.lastError) {
       return {
         ok: false,
         error: handle.lastError ?? "client not connected",
@@ -895,7 +897,7 @@ export class McpProxyRegistry {
       // live connection: keep it, and never classify by its body text.
       const failure = describeMcpFailure(err)
       const msg = failure.message
-      if (failure.verdict !== "refused" && failure.status === undefined && isUnknownToolError(msg)) {
+      if (failure.verdict === "other" && isUnknownToolError(msg)) {
         handle.tools = null
         handle.readOnlyTools = undefined
         handle.toolsFetchedAt = 0
@@ -903,7 +905,8 @@ export class McpProxyRegistry {
       } else if (this.shouldDropFailure(err, failure)) {
         await this.dropClient(handle, client, msg, failure.verdict)
       }
-      return { ok: false, error: msg, ...(isTransportFailure(err) ? {} : { answered: true as const }) }
+      const answered = failure.status !== undefined || !isTransportFailure(err)
+      return { ok: false, error: msg, ...(answered ? { answered: true as const } : {}) }
     }
   }
 
