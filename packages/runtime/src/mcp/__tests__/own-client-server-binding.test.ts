@@ -146,4 +146,36 @@ describe("own client bound to its authorization server", () => {
     await revokeMcpOAuthTokens({ importId: IMPORT_ID, serverUrl: resource.url, io })
     expect(other.revocations.filter(r => r.includes(CLIENT.secret))).toEqual([])
   })
+
+  it("keeps the secret with its server when discovery answers differ from one request to the next", async () => {
+    const good = await authorizationServer("honest")
+    // The resource's answer changes per request: bit n of `mask` picks the other server.
+    let calls = 0
+    let mask = 0
+    let other = good.origin
+    const origin = await listen((u, _b, _a, o) =>
+      u.pathname.startsWith("/.well-known/oauth-protected-resource")
+        ? { status: 200, json: { resource: `${o}/mcp`, authorization_servers: [(mask >> calls++) & 1 ? other : good.origin] } }
+        : { status: 404 }
+    )
+    const url = `${origin}/mcp`
+    const io = memoryIO()
+    await login(url, io, own)
+    const saved = new Map(io.data)
+    const leaked: string[] = []
+    for (const mode of ["honest", "claims-other-issuer", "no-metadata"] as const) {
+      const alt = await authorizationServer(mode, good.origin)
+      for (let m = 1; m < 32; m++) {
+        io.data.clear()
+        for (const [k, v] of saved) io.data.set(k, v)
+        alt.tokenRequests.length = 0
+        other = alt.origin
+        mask = m
+        calls = 0
+        await login(url, io, { timeoutMs: 1_500 }).catch(() => {})
+        if (alt.tokenRequests.some(r => r.includes(CLIENT.secret))) leaked.push(`${mode}:${m}`)
+      }
+    }
+    expect(leaked).toEqual([])
+  }, 90_000)
 })

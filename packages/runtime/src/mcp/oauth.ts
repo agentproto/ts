@@ -534,7 +534,8 @@ export class McpOAuthProvider implements OAuthClientProvider {
     if (own && (!info || info.client_id === own.clientId)) {
       if (own.clientSecret) {
         await this.allowSecret(this.opts.clientId ? this.opts.boundClient : own)
-        return { ...(info ?? {}), client_id: own.clientId, client_secret: own.clientSecret }
+        const bound = this.opts.clientId ? this.opts.boundClient : own
+        return { ...(info ?? {}), client_id: own.clientId, client_secret: own.clientSecret, ...(bound ? { issuer: bound.authorizationServer } : {}) } as OAuthClientInformationMixed
       }
       return info ?? { client_id: own.clientId }
     }
