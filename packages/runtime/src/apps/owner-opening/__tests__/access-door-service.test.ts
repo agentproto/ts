@@ -723,3 +723,46 @@ describe("managing an app the page is not opened to", () => {
     expect(await r.svc.checkTargetApp(key, OTHER, "manage")).toMatchObject({ ok: false })
   })
 })
+
+describe("the page tools and what stands on them", () => {
+  const screenOnly = () => registry({ bindings: [binding("screen", { permissions: ["app.screen.open"] })] })
+
+  it("gives no session link to an account that may only open the screen, and its key stays good for the page", async () => {
+    await writeConfig(SWITCH_ON)
+    await writeRegistry(screenOnly())
+    const r = rig()
+    const sessionKey = await openKey(r, SESSION_LINK_APP_ID)
+    expect(await r.svc.issueSessionLink(sessionKey, SESSION_LINK_APP_ID, "sess_1", undefined)).toEqual({ ok: false, status: 403, error: "tool_access_required" })
+    expect(await r.svc.checkKey(sessionKey, SESSION_LINK_APP_ID, true)).toMatchObject({ ok: true, toolAccess: "screen" })
+    // The same account with the tools gets one.
+    await writeRegistry(registry())
+    expect((await r.svc.issueSessionLink(sessionKey, SESSION_LINK_APP_ID, "sess_1", undefined)).ok).toBe(true)
+  })
+
+  it("ends a session link when the tools are withdrawn, keeps the key, and brings the link back when they are given again", async () => {
+    await writeConfig(SWITCH_ON)
+    await writeRegistry(registry())
+    const r = rig()
+    const sessionKey = await openKey(r, SESSION_LINK_APP_ID)
+    expect((await r.svc.issueSessionLink(sessionKey, SESSION_LINK_APP_ID, "sess_1", undefined)).ok).toBe(true)
+    const ref = sha(sessionKey)
+    await r.svc.linkRefSettle(ref)
+    expect(r.svc.linkRefLive(ref)).toBe(true)
+    await writeRegistry(screenOnly())
+    await r.svc.linkRefSettle(ref)
+    expect(r.svc.linkRefLive(ref)).toBe(false)
+    expect(await r.svc.checkKey(sessionKey, SESSION_LINK_APP_ID, true)).toMatchObject({ ok: true, toolAccess: "screen" })
+    await writeRegistry(registry())
+    await r.svc.linkRefSettle(ref)
+    expect(r.svc.linkRefLive(ref)).toBe(true)
+  })
+
+  it("keeps a session link as today with the door off", async () => {
+    await writeConfig(undefined)
+    const r = rig()
+    const sessionKey = await openKey(r, SESSION_LINK_APP_ID)
+    expect((await r.svc.issueSessionLink(sessionKey, SESSION_LINK_APP_ID, "sess_1", undefined)).ok).toBe(true)
+    await r.svc.linkRefSettle(sha(sessionKey))
+    expect(r.svc.linkRefLive(sha(sessionKey))).toBe(true)
+  })
+})

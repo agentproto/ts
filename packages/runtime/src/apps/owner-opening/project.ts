@@ -4,6 +4,8 @@
  * served (`full` is dropped before the call); these functions remove what the compact shape still carries that is not an agent's own words.
  */
 
+import { OWNER_PAGE_SESSION_ARGS } from "./closed-set.js"
+
 type Json = unknown
 
 const SCHEME_RE = /\b[a-z][a-z0-9+.-]*:\/\//gi
@@ -127,7 +129,8 @@ function maskPageCredentials(value: Json): Json {
  * secret. Only these tools: transcripts and tool call lists need their `args`. A job's `action` stays, with its kind, tool name, prompt and schedule.
  */
 const PAGE_DROPPED_KEYS: ReadonlySet<string> = new Set(["command", "args", "argv", "inputs", "toolArgs", "env", "ptyResumeEnv"])
-const PAGE_ROW_TOOLS: ReadonlySet<string> = new Set(["cron_get", "cron_list", "routine_list", "session_list", "app_status"])
+/** And every host tool that takes a session and may answer with its descriptor. */
+const PAGE_ROW_TOOLS: ReadonlySet<string> = new Set(["cron_get", "cron_list", "routine_list", "session_list", "app_status", ...OWNER_PAGE_SESSION_ARGS.keys()])
 const PAGE_URL_TOOLS: ReadonlySet<string> = new Set(["app_list", "app_catalog"])
 
 export function projectOwnerPageResult(result: Json, tool?: string): Json {

@@ -29,6 +29,8 @@ export interface AppCallSeams {
    * itself; an imported tool still connects to its server after it, and a daemon tool still reaches the in-process server.
    */
   recheckBeforeRun?: RecheckBeforeRun
+  /** The owner's page: the recheck also runs right before a call nobody had to say yes to. Every other caller keeps the recheck after a yes alone. */
+  recheckEveryRun?: true
   /**
    * The identity the imported-call guard judges an imported tool for, without making the app's own tools judged as an
    * unidentified caller. What would ask a human is refused, and so is `x-client-resolve`. `unidentifiedCaller`, when

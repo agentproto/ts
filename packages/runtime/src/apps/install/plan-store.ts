@@ -16,6 +16,8 @@ export interface PlanStoreOptions {
 export function createPlanStore<T>(opts: PlanStoreOptions = {}): {
   issue(plan: T): string
   consume(token: string): T | undefined
+  /** The plan under a token without using it up (a token that is unknown, used or expired gives none). */
+  peek(token: string): T | undefined
 } {
   const now = opts.now ?? Date.now
   const ttlMs = opts.ttlMs ?? PLAN_TTL_MS
@@ -32,6 +34,10 @@ export function createPlanStore<T>(opts: PlanStoreOptions = {}): {
       const token = randomBytes(16).toString("hex")
       held.set(token, { plan, expiresAt: now() + ttlMs })
       return token
+    },
+    peek(token) {
+      const p = held.get(token)
+      return p !== undefined && p.expiresAt > now() ? p.plan : undefined
     },
     consume(token) {
       const p = held.get(token)

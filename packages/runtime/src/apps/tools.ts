@@ -592,7 +592,7 @@ async function dispatchAllowlistedAppTool(
       }
       if (deps.hostProblem !== undefined) return errorResult(deps.hostProblem)
       if (!deps.callImportedTool) return notEnabled(input.tool)
-      return textResult(await deps.callImportedTool(alias, toolName, (importedArgs ?? {}) as Record<string, unknown>, undefined, deps.importedCallSubject))
+      if (deps.recheckEveryRun) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); return textResult(await deps.callImportedTool(alias, toolName, (importedArgs ?? {}) as Record<string, unknown>, undefined, deps.importedCallSubject))
     }
     if (input.tool.startsWith("imported:") && !pageOnly) {
       if (deps.hostProblem !== undefined) return errorResult(`app_tool_call: ${deps.hostProblem}`)
@@ -602,7 +602,7 @@ async function dispatchAllowlistedAppTool(
       if (slash === -1) return errorResult(`app_tool_call: malformed imported tool id "${input.tool}" — expected "imported:<alias>/<toolName>".`)
       const link = await importedLinkGate(input, deps.unidentifiedCaller, linkScope?.claims) // a link token: the alias is the app's, and the call is judged as a phone call
       if ("refusal" in link) return errorResult(link.refusal); const subject = link.subject ?? deps.importedCallSubject // a link's own identity and checks come first
-      const result = await deps.callImportedTool(
+      if (deps.recheckEveryRun) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); const result = await deps.callImportedTool(
         rest.slice(0, slash), rest.slice(slash + 1),
         dispatchArgs,
         deps.caller?.sessionId, ...(subject === undefined ? [] : [subject] as [string]), // 5th argument only for an owner opening, a link token or an imported-call subject
@@ -623,7 +623,7 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, hostProblem: deps.hostProblem, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), recheckBeforeRun: deps.recheckBeforeRun, ...(deps.ownerApproval ? { ownerApproval: deps.ownerApproval } : {}) },
+        { appId: input.appId, hostProblem: deps.hostProblem, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), recheckBeforeRun: deps.recheckBeforeRun, ...(deps.recheckEveryRun ? { recheckEveryRun: true as const } : {}), ...(deps.ownerApproval ? { ownerApproval: deps.ownerApproval } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
@@ -761,7 +761,7 @@ async function dispatchExposedEntry(
       const rest = entry.id.slice("imported:".length)
       const slash = rest.indexOf("/")
       if (slash === -1) return { result: errorResult(`malformed imported tool id "${entry.id}".`) }; const subject = deps.unidentifiedCaller ?? deps.importedCallSubject
-      if (yesGiven) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); const imported = await deps.callImportedTool(
+      if (yesGiven || deps.recheckEveryRun) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); const imported = await deps.callImportedTool(
         rest.slice(0, slash),
         rest.slice(slash + 1),
         argsDeclaredBy(entry.inputSchema, args),
@@ -777,7 +777,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), recheckBeforeRun: deps.recheckBeforeRun, ...(deps.ownerApproval ? { ownerApproval: deps.ownerApproval } : {}), yesGiven },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), recheckBeforeRun: deps.recheckBeforeRun, ...(deps.recheckEveryRun ? { recheckEveryRun: true as const } : {}), ...(deps.ownerApproval ? { ownerApproval: deps.ownerApproval } : {}), yesGiven },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }

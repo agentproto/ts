@@ -421,9 +421,11 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     verdicts.set(ref, { at: prior?.at ?? now(), busy: true, refused: prior?.refused ?? true, check: prior?.check ?? 0 })
     try {
       const live = await readLive()
-      const verdict = grant.launcher ? launcherAccess(live, grant.launcher, grant.appId) : evaluate(live, grant, grant.appId)
+      const verdict = grant.launcher ? launcherAccess(live, grant.launcher, grant.appId, true) : evaluate(live, grant, grant.appId, true)
+      // A session link is the owner's own: without the page tools it ends, and the key stays good for the page.
+      if (verdict.ok && verdict.toolAccess === "screen") recordVerdict(ref, check, true)
       // A bound token exists only for a key opened from the button: a new epoch ends it too.
-      if (verdict.ok && fromButton(grant, live.setting)) recordVerdict(ref, check, false)
+      else if (verdict.ok && fromButton(grant, live.setting)) recordVerdict(ref, check, false)
       else if (unreadable(live.setting, verdict)) {
         if (!prior?.refused && !verdict.ok) audit({ ok: false, route: "revalidate", appId: grant.appId, telegramUserId: grant.telegramUserId, reason: verdict.refusal, ...verdict.access })
         recordVerdict(ref, check, true)
@@ -594,8 +596,10 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       if (grant === undefined) return refuse(401, "owner_key_expired")
       // Only the key of the session app: any other app's key is refused, before anything else is read.
       if (!isSameApp(grant.appId, SESSION_LINK_APP_ID) || !sameAppAs(grant.appId, appIdIn)) return refuse(403, "owner_key_wrong_app", grant.telegramUserId)
-      const { checked, check } = await judgeKey(key, appIdIn)
+      const { checked, check } = await judgeKey(key, appIdIn, true)
       if (!checked.ok) return { ...refuse(checked.status, checked.error, grant.telegramUserId, checked.access), ...(checked.message ? { message: checked.message } : {}) }
+      // The link carries the owner's tool access: an account that may only open the screen gets none, and its key stays good for the page.
+      if (checked.toolAccess === "screen") return refuse(403, "tool_access_required", checked.telegramUserId)
       if (!checked.fromButton) return refuse(403, "button_required", checked.telegramUserId)
       if (!sessionLinkLimiter.take(checked.telegramUserId, now())) return refuse(429, "rate_limited", checked.telegramUserId)
       if (deps.sessions === undefined) return refuse(503, "session_link_unavailable", checked.telegramUserId)

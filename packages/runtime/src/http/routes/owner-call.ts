@@ -16,7 +16,10 @@ import { importAliasOwner, ownerAppFacts } from "../../apps/owner-opening/facts.
 import { projectOwnerPageResult, projectOwnerResult, scrubUrlsIn } from "../../apps/owner-opening/project.js"
 import { redactOwnerResult } from "../../apps/owner-opening/redact.js"
 import { OWNER_DATA_PLANE_TOOLS, OWNER_PAGE_APP_ID_TOOLS, type OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
+import { installPlanSummary } from "../../apps/install/plan-tools.js"
+import { projectAppUrls } from "../../apps/owner-opening/project.js"
 import { ownAppProblem } from "../../apps/owner-opening/own-app.js"
+import { restartWouldStartTerminal, type RestartRows } from "../../apps/owner-opening/restart-target.js"
 import { authorizeOwnerPageHostTool, ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
 import { decideOwnerPageTool, ownerInnerName, type OwnerPageDecision } from "../../apps/owner-opening/page-decision.js"
 import type { OwnerOpening } from "../../apps/owner-opening/service.js"
@@ -54,6 +57,8 @@ export interface OwnerCall {
   french?: boolean
   /** The session key of the request: the key of the slots of calls running at once. */
   key: string
+  /** The session records, to tell an agent session from the other kinds before a restart. */
+  sessions?: RestartRows
   /** `?crossApp=<target>` of the request, when the page named another app. */
   crossApp: string | null
   timeoutMs?: number
@@ -62,7 +67,7 @@ export interface OwnerCall {
 }
 
 type PageDecision = Extract<OwnerPageDecision, { open: true }>
-type PageRun = { targetId: string; decision: PageDecision }
+type PageRun = { targetId: string; decision: PageDecision; plan?: ReturnType<typeof installPlanSummary> }
 
 /** Refusals named `cross_app_*` that do not come from the shared cross-app decision. */
 const NOT_SHARED_DECISION: ReadonlySet<string> = new Set(["cross_app_runner", "cross_app_same_app", "cross_app_target_refused"])
@@ -95,6 +100,7 @@ async function decidePage(call: OwnerCall): Promise<PageRun | Extract<OwnerCallO
     }
     return { kind: "closed", reason: decision.reason, tool: decision.tool, where: decision.where ?? "paired-browser" }
   }
+  if (decision.runner === "host" && decision.tool === "session_restart" && restartWouldStartTerminal(call.sessions, decision.args)) return refuse("session_restart_terminal")
   // A host tool that names another installed app is judged for that app too, as a cross-app call is. The app's own closed list, `access.remote` and isolation
   // say what is opened to a messaging client, not what the App Store page manages, so only the records are asked.
   if (decision.runner === "host" && OWNER_PAGE_APP_ID_TOOLS.has(decision.tool)) {
@@ -105,10 +111,24 @@ async function decidePage(call: OwnerCall): Promise<PageRun | Extract<OwnerCallO
       if (!managed.ok || managed.toolAccess !== "owner") return { ...refuse("app_target_refused"), ...(managed.ok ? {} : managed.access ? { access: managed.access } : {}) }
     }
   }
-  return { targetId, decision }
+  // A plan is applied from its token: the registry is asked about the apps the plan will really install, and the card names them and their sources.
+  let plan: PageRun["plan"]
+  if (decision.runner === "host" && decision.tool === "app_install_plan_apply") {
+    plan = installPlanSummary(call.appRegistry, decision.args.planToken)
+    if (plan !== undefined) {
+      plan = projectAppUrls(plan) as typeof plan
+      for (const id of new Set([plan!.root, ...plan!.steps.map(step => step.appId)])) {
+        const resolved = resolveInstalledAppId(call.appRegistry, id)
+        if (resolved === undefined || isSameApp(resolved, call.appId)) continue
+        const managed = await call.svc.checkTargetApp(call.key, resolved, "manage")
+        if (!managed.ok || managed.toolAccess !== "owner") return { ...refuse("app_target_refused"), ...(managed.ok ? {} : managed.access ? { access: managed.access } : {}) }
+      }
+    }
+  }
+  return { targetId, decision, ...(plan === undefined ? {} : { plan }) }
 }
 
-async function performOwnerPageCall(call: OwnerCall, { targetId, decision }: PageRun, signal: AbortSignal, waitUntil: number): Promise<unknown> {
+async function performOwnerPageCall(call: OwnerCall, { targetId, decision, plan }: PageRun, signal: AbortSignal, waitUntil: number): Promise<unknown> {
   const { caller: _c, pageCall: _p, exposedToolsMode: _m, toolLists: _t, unidentifiedCaller: _u, pinnedRunner: _r, ...base } = call.deps ?? {}
   const cross = targetId !== call.appId
   const input = { appId: targetId, tool: decision.tool, args: decision.args }
@@ -125,7 +145,7 @@ async function performOwnerPageCall(call: OwnerCall, { targetId, decision }: Pag
   const scope = createHash("sha256").update(call.key).digest("hex")
   const dispatch = base.dispatchTool
   const deps: AppToolCallDeps = {
-    ...base, signal, recheckBeforeRun,
+    ...base, signal, recheckBeforeRun, recheckEveryRun: true,
     ...(decision.runner === "app" && !decision.approveCrossApp
       ? { ownerApproval: { requester: `owner-opening:${scope}`, waitUntil, recheck: recheckBeforeRun } } : {}),
     importedCallSubject: `owner-opening:${call.telegramUserId}`,
@@ -133,7 +153,7 @@ async function performOwnerPageCall(call: OwnerCall, { targetId, decision }: Pag
     ...(cross ? { exposedToolsMode: await resolveExposedToolsMode() } : { pageCall: true }),
     ...(dispatch === undefined ? {} : { dispatchTool: async (tool, args) => {
       try {
-        await authorizeOwnerPageHostTool({ tool, args, readOnly: decision.read, signal, recheck: recheckBeforeRun, waitUntil, scope })
+        await authorizeOwnerPageHostTool({ tool, args, readOnly: decision.read, signal, recheck: recheckBeforeRun, waitUntil, scope, ...(plan === undefined ? {} : { plan }) })
       } catch (error) {
         return errorResult("The call was refused.", (error as { errorCode?: string }).errorCode ?? "call_failed")
       }

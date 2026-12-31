@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { scrubUrlsIn, projectAppUrls, projectOwnerResult, projectScheduled, projectSessionRows, stripUrlSecrets } from "../project.js"
+import { OWNER_PAGE_SESSION_ARGS } from "../closed-set.js"
+import { projectOwnerPageResult, scrubUrlsIn, projectAppUrls, projectOwnerResult, projectScheduled, projectSessionRows, stripUrlSecrets } from "../project.js"
 
 describe("owner projections of host reads", () => {
   it("removes the user-info and the query of a URL, and nothing else", () => {
@@ -62,5 +63,18 @@ describe("owner projections of host reads", () => {
   it("leaves the answer of a read with no projection as it is", () => {
     const value = { command: "kept" }
     expect(projectOwnerResult("daemon_health", value)).toBe(value)
+  })
+
+  it("takes the command line, arguments and environment out of the descriptor every session tool of the page may answer with", () => {
+    const descriptor = { id: "sess_1", command: "run --token abc", argv: ["x", "--password", "pw"], env: { A: "b" }, ptyResumeEnv: { K: "v" }, label: "kept" }
+    for (const tool of OWNER_PAGE_SESSION_ARGS.keys()) {
+      for (const shape of [descriptor, { sessions: [descriptor] }, { content: [{ type: "text", text: JSON.stringify(descriptor) }] }]) {
+        const body = JSON.stringify(projectOwnerPageResult(shape, tool))
+        for (const secret of ["abc", "pw", "ptyResumeEnv", "argv"]) expect(body, `${tool} ${secret}`).not.toContain(secret)
+        expect(body, tool).toContain("kept")
+      }
+    }
+    // A tool outside the lists keeps its arguments: transcripts and tool call lists show them.
+    expect(JSON.stringify(projectOwnerPageResult({ calls: [{ args: { keep: "me" } }] }, "task_list"))).toContain("keep")
   })
 })

@@ -31,6 +31,7 @@ import { disposeOwnerOpening, handleOwnerKeyToolCall, ownerOpeningFor, type Owne
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
+import { holdInstallPlan } from "../apps/install/plan-tools.js"
 import { inProcessTools } from "../tools/guarded-call/in-process-tools.js"
 import { registerWorkflowTools } from "../workflows/orchestration-tools.js"
 import { newTestTelegramKeys, proofFields, signProof } from "./helpers/telegram-ed25519-fixture.js"
@@ -52,6 +53,7 @@ describe("registry owner tool calls", () => {
   let imported: string[]
   let subjects: Array<string | undefined>
   let dir: string
+  let sessionRows: Record<string, { kind: string; adapterSlug?: string; pty?: boolean } | undefined>
 
   afterEach(() => {
     installCallGate(undefined)
@@ -74,6 +76,7 @@ describe("registry owner tool calls", () => {
     dir = join(dirname(agentprotoPath()), "app-source")
     audit = []
     dispatched = []
+    sessionRows = { sess_example: { kind: "agent-cli", adapterSlug: "claude-code" } }
     inputs = []
     imported = []
     subjects = []
@@ -87,6 +90,7 @@ describe("registry owner tool calls", () => {
     }
     host = {
       appRegistry: apps,
+      sessions: { get: id => sessionRows[id] },
       appLinkKeyPath: agentprotoPath("link-key"),
       ownerOpening: { telegramPublicKey: keys.publicKey, buttonKeyPath: agentprotoPath("button-key"), audit: entry => audit.push(entry) },
       appToolCallDeps: {
@@ -991,6 +995,107 @@ describe("registry owner tool calls", () => {
     })
   })
 
+  describe("a recheck right before every dispatch", () => {
+    // The seam of the host answers "withdrawn" to every recheck: whatever it gates must not start, with no card in the way.
+    const withdrawn = { recheckBeforeRun: async () => "owner_access_withdrawn" as string | undefined }
+
+    it("stops a bundled tool, both import forms and a host tool that needs no card", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        await card("bundled_echo")
+        setTools(SC, ["bundled_echo", "device_list", "imported:media/list", "mcp_imported_call"])
+        const key = await openKey()
+        for (const [tool, args] of [["bundled_echo", {}], ["device_list", {}], ["imported:media/list", {}], ["mcp_imported_call", { alias: "media", toolName: "list", args: {} }]] as const) {
+          const body = JSON.stringify((await toolCall(key, "app_tool_call", { tool, args })).json())
+          expect(body, tool).toContain("access_withdrawn")
+          expect(body, tool).not.toContain("done")
+        }
+        expect(dispatched).toEqual([])
+        expect(imported).toEqual([])
+      }, withdrawn)
+    })
+
+    it("stops the import an app exposes to another app", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        setTools(SC, [], { crossApp: [{ app: OTHER, tools: ["imported:media/list"] }] })
+        const target = apps.getApp(OTHER)!
+        apps.upsertApp({ ...target, dir, ui: { ...target.ui!, tools: ["imported:media/list"] }, exposes: { tools: [{ id: "imported:media/list", access: "read" }] } } as never)
+        const key = await openKey()
+        const body = JSON.stringify((await toolCall(key, "app_tool_call", { tool: "imported:media/list", args: {} }, SC, `?crossApp=${encodeURIComponent(OTHER)}`)).json())
+        expect(imported).toEqual([])
+        expect(body).toContain("access_withdrawn")
+      }, withdrawn)
+    })
+  })
+
+  describe("a restart asked from the page", () => {
+    it("starts no terminal: no opt-in, no terminal row, no row that would come back as one", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        setTools(SC, ["session_restart"])
+        const key = await openKey()
+        sessionRows.sess_pty = { kind: "pty", pty: true }
+        sessionRows.sess_cmd = { kind: "command" }
+        sessionRows.sess_born_pty = { kind: "agent-cli", adapterSlug: "claude-code", pty: true }
+        expect((await toolCall(key, "session_restart", { sessionId: "sess_example", preferNativeTerminal: true })).status).toBe(403)
+        expect((await toolCall(key, "session_restart", { sessionId: "sess_example", preferNativeTerminal: "yes" })).status).toBe(403)
+        for (const id of ["sess_pty", "sess_cmd", "sess_born_pty"]) {
+          expect((await toolCall(key, "session_restart", { sessionId: id })).status, id).toBe(403)
+          expect((await toolCall(key, "session_restart", { idOrName: id, preferNativeTerminal: false })).status, id).toBe(403)
+        }
+        expect(dispatched).toEqual([])
+        expect((await toolCall(key, "session_restart", { sessionId: "sess_example" })).status).toBe(200)
+        expect((await toolCall(key, "session_restart", { sessionId: "sess_example", preferNativeTerminal: false })).status).toBe(200)
+        expect(dispatched).toEqual(["session_restart", "session_restart"])
+      })
+    })
+  })
+
+  describe("installing from a plan token", () => {
+    const planOf = (appId: string) => ({ root: appId, steps: [{ appId, version: "1.2.0", source: { kind: "dir" as const, dir: "/srv/ledger-source" }, origin: "local directory", requiredBy: [], ranges: [] }], alreadyInstalled: [], optional: [], problems: [], installable: true })
+    const rules = async () => ({ input: { sealed: parseRulesBlock({ defaults: { rules: {} } }), unsealed: { state: "absent" as const } }, sealMissing: false })
+
+    it("asks the records about the app the plan installs, not only the token", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry({ bindings: [binding("store", { permissions: ["app.screen.open", "app.tools.use"], on: encodeResource({ kind: "app", app: SC }) })] })
+        setTools(SC, ["app_install_plan_apply"])
+        const key = await openKey()
+        const planToken = holdInstallPlan(apps, planOf(OTHER) as never)
+        const refused = await toolCall(key, "app_install_plan_apply", { planToken })
+        expect(refused.status).toBe(403)
+        expect(audit.at(-1)).toMatchObject({ reason: "host_only:app_target_refused" })
+        await writeRegistry()
+        expect(JSON.stringify((await toolCall(key, "app_install_plan_apply", { planToken })).json())).not.toContain("app_target_refused")
+      })
+    })
+
+    it("names the app and the source on the card", async () => {
+      const request = vi.fn((..._args: unknown[]) => ({ id: "apr_plan", status: "pending" as const }))
+      installCallGate(createCallGate({
+        loadRules: rules, chainOf: () => ({ agent: {}, launchers: [] }), attestedOperatorOf: () => undefined, findApprovalForCall: () => undefined,
+        engine: { request, wait: async () => ({ id: "apr_plan", status: "denied" as ApprovalStatus }), consume: () => undefined },
+      }))
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        setTools(SC, ["app_install_plan_apply"])
+        const key = await openKey()
+        const planToken = holdInstallPlan(apps, planOf(OTHER) as never)
+        const confirm = /[0-9a-f]{32}/.exec(JSON.stringify((await toolCall(key, "app_install_plan_apply", { planToken })).json()))?.[0]
+        await toolCall(key, "app_install_plan_apply", { planToken, confirm })
+        const card = JSON.stringify(request.mock.calls)
+        expect(card).toContain(OTHER)
+        expect(card).toContain("/srv/ledger-source")
+        expect(dispatched).toEqual([])
+      })
+    })
+  })
+
   describe("a card for an owner's page call, with the default times", () => {
     async function scene(fn: (t: { run: () => ReturnType<typeof runOwnerCall>; engine: ReturnType<typeof createApprovalsEngine>; settle: (ms: number) => Promise<unknown> }) => Promise<void>) {
       try {
@@ -1058,7 +1163,7 @@ describe("registry owner tool calls", () => {
         expect(await asked(t)).toContain("approval-card")
         expect(t.engine.list({ status: "pending" })).toHaveLength(1)
       })
-    })
+    }, 30_000)
 
     it("runs nothing on a yes given after ten minutes", async () => {
       await scene(async t => {
@@ -1070,7 +1175,7 @@ describe("registry owner tool calls", () => {
         expect(again).toContain("approval-card")
         expect(again).not.toContain("done")
       })
-    })
+    }, 30_000)
 
     it("answers as the cross-app path does when a named time ends before the call's limit", async () => {
       await scene(async t => {
@@ -1081,7 +1186,7 @@ describe("registry owner tool calls", () => {
         expect(body).toContain("will not run this call")
         expect(body).not.toContain("paired-browser")
       })
-    })
+    }, 30_000)
   })
 
   describe("a cross-app call sent inside the envelope", () => {

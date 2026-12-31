@@ -37,6 +37,8 @@ export class OwnerHostCallRefusal extends Error {
 /** Use the native call gate on the exact payload the page dispatcher sends. */
 export async function authorizeOwnerPageHostTool(input: {
   tool: string; args: Record<string, unknown>; readOnly: boolean; signal: AbortSignal; recheck: RecheckBeforeRun; scope: string; waitUntil: number
+  /** What an install plan will install, named on the card: its token alone says nothing. */
+  plan?: unknown
 }): Promise<void> {
   const { tool, args, readOnly, signal, recheck } = input
   const action = installedActionGate()?.decide({ site: "native", tool: `agentproto/${tool}`, callerSessionId: undefined, readOnlyHint: readOnly })
@@ -46,10 +48,12 @@ export async function authorizeOwnerPageHostTool(input: {
   const gate = installedCallGate()
   if (gate === undefined) {
     if (alwaysAsk) throw new OwnerHostCallRefusal("approval_required")
+    await recheckBeforeRunning(recheck, signal)
     return
   }
   const call: GateCall = {
-    site: "daemon", target: nativeTarget(tool), payload: { tool, args },
+    site: "daemon", target: nativeTarget(tool), payload: { tool, args, ...(input.plan === undefined ? {} : { plan: input.plan }) },
+    ...(input.plan === undefined ? {} : { shown: { ...args, plan: input.plan } }),
     unidentified: `owner-opening:${input.scope}`, input: args, declaredDefault: "auto",
     ...(alwaysAsk ? { alwaysAsk: true } : {}),
     acceptApproval: approval => approval.class !== "exception",

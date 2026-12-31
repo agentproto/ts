@@ -152,7 +152,11 @@ export function judgeDoor(state: DoorState, question: DoorQuestion, checkTools =
   if (registry.state !== "ok") {
     return { ok: false, refusal: "access_unavailable", audit: { identity: who, decision: `registry-${registry.state}` }, message: registry.message }
   }
-  const personId = resolveIdentity(registry.registry, identity).person?.id
+  const resolved = resolveIdentity(registry.registry, identity)
+  const personId = resolved.person?.id
+  // The page tools are for a person who is alive in the registry: an active person with an active identity. A suspended or unlinked identity still
+  // carries the public principals, which is enough to open the page and nothing more.
+  const alive = resolved.person !== undefined && resolved.person.state !== "disabled" && resolved.record?.state === "active"
   const audit = (decision: string, bindingId?: string): DoorAudit => ({
     identity: who,
     ...(personId === undefined ? {} : { personId }),
@@ -178,6 +182,6 @@ export function judgeDoor(state: DoorState, question: DoorQuestion, checkTools =
   const { decision, allowed } = ask(OPEN_APP_PERMISSION)
   const { reason, bindingId } = decision
   if (!allowed) return refused(reason, bindingId)
-  const toolAccess = checkTools ? (ask(USE_APP_TOOLS_PERMISSION).allowed ? "owner" : "screen") : undefined
+  const toolAccess = checkTools ? (alive && ask(USE_APP_TOOLS_PERMISSION).allowed ? "owner" : "screen") : undefined
   return { ok: true, audit: audit(reason, bindingId), ...(toolAccess ? { toolAccess } : {}) }
 }

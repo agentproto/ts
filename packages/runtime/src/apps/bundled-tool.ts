@@ -33,7 +33,7 @@ export async function runBundledAppTool(
   appDataDir?: string,
   secrets?: Record<string, string>,
   callerSessionId?: string,
-  approvalContext?: { ownerApproval?: OwnerAppApproval; unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow; appId: string; hostProblem?: string | undefined; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp; recheckBeforeRun?: RecheckBeforeRun; /** A person already said yes to this call before it got here (a cross-app `approve`). */ yesGiven?: boolean },
+  approvalContext?: { ownerApproval?: OwnerAppApproval; unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow; appId: string; hostProblem?: string | undefined; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp; recheckBeforeRun?: RecheckBeforeRun; recheckEveryRun?: true; /** A person already said yes to this call before it got here (a cross-app `approve`). */ yesGiven?: boolean },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   // Taken before the first await: a session that retires while the manifest loads or the approval is awaited
   // must not be handed a token afterwards.
@@ -96,7 +96,7 @@ export async function runBundledAppTool(
         ...(call ? { [APP_CALL_TOKEN_ENV]: call.token } : {}),
       }
       // Nothing is awaited between this and the run.
-      if (yes) await recheckBeforeRunning(approvalContext?.recheckBeforeRun, approvalContext?.signal)
+      if (yes || approvalContext?.recheckEveryRun) await recheckBeforeRunning(approvalContext?.recheckBeforeRun, approvalContext?.signal)
       if (approvalContext?.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
       // An input the tool's own schema refuses never reaches a driver: the hold is given back, the same error is raised.
       const inputCheck = validateInput(bundledTool, args)
