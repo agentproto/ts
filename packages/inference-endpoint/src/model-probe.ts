@@ -178,10 +178,23 @@ function resetProbeKind(kind: ProbeKind, cache: Map<string, { expiresAt: number;
   for (const [key, ticket] of [..._probeTickets]) {
     if (_probeTicketsKind.get(ticket) === kind) {
       _probeTickets.delete(key);
+      _probeTicketsKind.delete(ticket);
       _probeInFlight.delete(key);
     }
   }
+  // Belt and braces: the kind map must never outlive its tickets, even if an
+  // entry was orphaned by an earlier code path. Prune anything whose ticket is
+  // no longer tracked.
+  for (const [ticket] of [..._probeTicketsKind]) {
+    if (![..._probeTickets.values()].includes(ticket)) _probeTicketsKind.delete(ticket);
+  }
   _probeGenerations[kind] += 1;
+}
+
+/** Test-only view of the internal probe bookkeeping sizes. Exported so the
+ *  regression test can prove `_probeTicketsKind` does not grow per reset. */
+export function probeBookkeepingSizes(): { inFlight: number; tickets: number; ticketsKind: number } {
+  return { inFlight: _probeInFlight.size, tickets: _probeTickets.size, ticketsKind: _probeTicketsKind.size };
 }
 
 /**

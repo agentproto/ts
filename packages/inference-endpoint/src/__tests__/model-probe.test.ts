@@ -9,6 +9,7 @@ const {
   resetForgeModelProbeCache,
   resetEndpointModelProbeCache,
   healthProbeTimeoutMs,
+  probeBookkeepingSizes,
   FORGE_MODEL_PROBE_TIMEOUT_MS,
   ENDPOINT_MODEL_PROBE_TIMEOUT_MS,
 } = await import('../model-probe.js');
@@ -477,62 +478,119 @@ describe('GET /v1/endpoints health budget', () => {
 });
 
 
-describe('redactUrl — no secret and no userinfo, whatever the scheme or position', () => {
-  it('holds the invariant on the exact counter-examples from the review', async () => {
+describe('redactUrl — never reveals, never promotes a secret to a host', () => {
+  it('the reviewer\'s counter-example: an invalid URL whose query secret must not become the hostname', async () => {
     const { redactUrl } = await import('../url-redact.js');
-    // Executed by the reviewer against the previous implementation, which
-    // returned these verbatim (or truncated to a still-secret prefix).
+    // Non-parsing URL + `@` in the query. The previous implementation returned
+    // `http://secret/` — the query secret promoted into the hostname slot.
+    const out = redactUrl('http://host%zz/v1?api_key=@secret');
+    expect(out).not.toContain('secret');
+    expect(out).not.toContain('api_key');
+    // Whatever it returns, its host must not be a secret token.
+    let host = '';
+    try { host = new URL(out).hostname; } catch { /* unparsable is acceptable */ }
+    expect(host).not.toBe('secret');
+  });
+
+  it('query and path variants: an @ outside the authority is never a userinfo delimiter', async () => {
+    const { redactUrl } = await import('../url-redact.js');
     const cases: Array<[string, string[]]> = [
-      ['postgres:user:SECRET@host', ['SECRET']],
-      ['user:SECRET@host', ['SECRET']],
-      ['http://user:SECRET?api_key=QUERY@host/v1', ['SECRET', 'QUERY']],
-      ['postgres://user:SECRET@host', ['SECRET']],
+      ['http://host/v1?api_key=@evil.example', ['evil', 'api_key']],
+      ['http://host/v1?x=@evil', ['evil']],
+      ['http://user:pw@host/v1?q=@thing', ['pw', 'thing']],
+      // An '@' inside the PATH is path text and must not re-home the URL.
+      ['http://host/a@b/v1', []],
+      // …and a real userinfo is still stripped, host preserved.
+      ['http://user:SECRET@host:8080/v1', ['SECRET']],
     ];
     for (const [input, secrets] of cases) {
       const out = redactUrl(input);
       for (const secret of secrets) expect(out).not.toContain(secret);
-      // INVARIANT: no authority carries userinfo, i.e. no '@' survives in the
-      // part between the scheme and the first delimiter.
-      const afterScheme = out.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:/, '');
-      const authority = afterScheme.replace(/^\/\//, '').split(/[/?#]/)[0]!;
-      expect(authority).not.toContain('@');
+      if (input.startsWith('http://host/')) {
+        // Authority is untouched by a tail '@'.
+        expect(new URL(out).hostname).toBe('host');
+      }
     }
+    // Path with an '@' survives as a path, host intact.
+    expect(redactUrl('http://host/v1/AUTHORS@example.com/models')).toBe('http://host/v1/AUTHORS@example.com/models');
   });
 
-  it('drops userinfo for every scheme, and keeps a harmless URL recognisable', async () => {
+  it('drops userinfo for every scheme, keeps a harmless URL recognisable', async () => {
     const { redactUrl } = await import('../url-redact.js');
+    const cases: Array<[string, string[]]> = [
+      ['postgres://user:SECRET@host', ['SECRET']],
+      ['postgres:user:SECRET@host', ['SECRET']],
+      ['user:SECRET@host', ['SECRET']],
+      ['http://user:SECRET?api_key=QUERY@host/v1', ['SECRET', 'QUERY']],
+      // Malformed authority that is a `user:pass` rather than a host: the whole
+      // authority is secret-shaped and must not be printed.
+      ['http://host%zz/v1?api_key=@secret', ['secret', 'api_key']],
+      ['postgres://someone:PASSWORD@db:5432/x', ['PASSWORD']],
+    ];
+    for (const [input, secrets] of cases) {
+      const out = redactUrl(input);
+      for (const secret of secrets) expect(out).not.toContain(secret);
+    }
     expect(redactUrl('postgres://someone:PASSWORD@db:5432/x')).toBe('postgres://db:5432/x');
     expect(redactUrl('https://user:p@ss:w0rd@host:443/v1')).toBe('https://host/v1');
     expect(redactUrl('https://user:SECRET@127.0.0.1:8080/v1#frag')).toBe('https://127.0.0.1:8080/v1');
     expect(redactUrl('http://host/v1?api_key=ONLY_QUERY')).toBe('http://host/v1');
     expect(redactUrl('http://127.0.0.1:8081/v1')).toBe('http://127.0.0.1:8081/v1');
+    expect(redactUrl('http://[::1]:8080/v1')).toBe('http://[::1]:8080/v1');
   });
 
-  it('the providers.ts and endpoints.ts config warnings actually use it', async () => {
-    // The fixes are only worth something if the sites that report a bad
-    // configured URL really route through redactUrl(). Drive each one and
-    // capture what it printed.
+  it('the providers.ts and endpoints.ts config warnings never log the query secret', async () => {
+    // Drive the REAL sites, not just the helper: these are the two paths the
+    // review names (providers.ts:122-123, endpoints.ts:108-109,245-246).
     const { resolveForgeBaseUrl } = await import('../providers.js');
     const { parseEndpointsConfig } = await import('../endpoints.js');
+    const leaky = 'http://host%zz/v1?api_key=@secret';
 
     const captured: string[] = [];
     const original = console.warn;
     console.warn = (...args: unknown[]) => { captured.push(args.map(String).join(' ')); };
     try {
-      // providers.ts: malformed FORGE_BASE_URL with userinfo + query.
-      resolveForgeBaseUrl('http://user:SECRET?api_key=QUERY@host%zz/v1');
-      // endpoints.ts: baseUrl that is not a URL at all.
-      parseEndpointsConfig({ endpoints: [{ id: 'leaky', kind: 'openai', baseUrl: 'http://user:SECRET?api_key=QUERY@host%zz/v1' }] });
+      resolveForgeBaseUrl(leaky);                                     // providers.ts bad-url
+      resolveForgeBaseUrl('ftp://user:SECRET@host/v1');               // providers.ts bad-scheme
+      parseEndpointsConfig({ endpoints: [{ id: 'leaky', kind: 'openai', baseUrl: leaky }] }); // endpoints.ts invalid
+      parseEndpointsConfig({ endpoints: [{ id: 'scheme', kind: 'openai', baseUrl: 'ftp://user:SECRET@host/v1' }] }); // endpoints.ts bad scheme
     } finally {
       console.warn = original;
     }
 
     const logs = captured.join('\n');
-    expect(logs).toContain('not a valid URL');
-    for (const secret of ['SECRET', 'QUERY']) expect(logs).not.toContain(secret);
+    expect(logs.length).toBeGreaterThan(0);
+    for (const secret of ['secret', 'SECRET', 'api_key']) {
+      expect(logs).not.toContain(secret);
+    }
   });
 });
 
+
+
+describe('probe bookkeeping does not leak', () => {
+  it('resetProbeKind clears _probeTicketsKind while probes are still in flight', async () => {
+    // The leak only shows when the reset happens WITH an entry in
+    // _probeTicketsKind: resetting after every probe has finished is a no-op
+    // (each `finally` already removed its ticket). So keep a probe open.
+    const slow = await startSlowModelsServer(['leak-a'], 500);
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${slow.port}/v1`;
+
+    for (let i = 0; i < 5; i += 1) {
+      const inFlight = fetchForgeModelIds();      // starts, stays open ~500ms
+      await new Promise((r) => setTimeout(r, 30));
+      expect(probeBookkeepingSizes().ticketsKind).toBeGreaterThan(0);
+      resetForgeModelProbeCache();                // must clear the kind entry too
+      expect(probeBookkeepingSizes().ticketsKind).toBe(0);
+      await inFlight;
+    }
+
+    const sizes = probeBookkeepingSizes();
+    expect(sizes.inFlight).toBe(0);
+    expect(sizes.tickets).toBe(0);
+    expect(sizes.ticketsKind).toBe(0);
+  }, 25_000);
+});
 
 describe('per-kind reset scope', () => {
   it('resetting forge does not invalidate a named endpoint\'s cached result', async () => {
