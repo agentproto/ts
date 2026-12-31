@@ -412,6 +412,7 @@ export type FallbackHandoffFn = (
   prev: SessionDescriptor,
   opts: { harness: string; model?: string; access?: { profileRef: string } },
   recheckAccess?: RecheckAutomaticAccess,
+  accessSlot?: string,
 ) => Promise<SessionDescriptor>
 
 /** Async eligibility verdict for a rotation target: `undefined` = eligible,
@@ -591,6 +592,8 @@ export function createTurnRetryController(opts: {
   ): Promise<RecheckAutomaticAccess | false | undefined> => {
     if (!desc.turnRetry?.protectAutomaticAccess) return undefined
     const source = desc.accessProfile?.profileRef
+    // Ambient → ambient is no access change; a move to a named profile still fails closed below.
+    if (source === undefined && profileRef === undefined) return undefined
     const change: AutomaticAccessChange = {
       id: randomUUID(),
       from: { ...(source ? { profileRef: source } : {}), kind: "unknown" },
@@ -978,23 +981,17 @@ export function createTurnRetryController(opts: {
     const rejected: string[] = []
     for (let step = start; step < chain.length; step++) {
       const overlay = chain[step]!
-      // `requested` may carry a `slot:<name>` access (from the overlay or the
-      // frozen base); `target` is the same config with the slot resolved NOW,
-      // against the current `accountSlots`. Eligibility and the "did anything
-      // change" test read `target`; the restart/handoff is handed the slot
-      // ref so the successor records its `accessSlot`.
+      // Pin the resolved profile and retain its slot separately for successors.
       const requested = mergeOverlay(base, overlay)
       let target = requested
+      let accessSlot: string | undefined
       if (isSlotRef(requested.accessProfileRef)) {
         try {
-          target = {
-            ...requested,
-            accessProfileRef: (
-              await resolveSlot(requested.accessProfileRef, {
-                ...(requested.model !== undefined ? { model: requested.model } : {}),
-              })
-            ).profileRef,
-          }
+          const picked = await resolveSlot(requested.accessProfileRef, {
+            ...(requested.model !== undefined ? { model: requested.model } : {}),
+          })
+          target = { ...requested, accessProfileRef: picked.profileRef }
+          accessSlot = picked.slot
         } catch (err) {
           if (desc.turnRetry?.protectAutomaticAccess) {
             await automaticAccessGate(desc, p)
@@ -1045,7 +1042,7 @@ export function createTurnRetryController(opts: {
             ...(launchRef !== undefined
               ? { access: { profileRef: launchRef } }
               : {}),
-          }, recheckAccess)
+          }, recheckAccess, accessSlot)
         } else if (accessChanged) {
           if (!opts.restartSession) {
             rejected.push(`fallback[${step}]: restart is not configured`)
@@ -1055,7 +1052,7 @@ export function createTurnRetryController(opts: {
           targetDesc = await opts.restartSession(desc, {
             ...(modelChanged ? { model: target.model } : {}),
             access: { profileRef: launchRef! },
-          }, recheckAccess)
+          }, recheckAccess, accessSlot)
         } else if (registry.setModel) {
           const res = await registry.setModel(id, target.model!)
           if (res.applied) {
@@ -1073,7 +1070,7 @@ export function createTurnRetryController(opts: {
               continue
             }
             transition = "restart"
-            targetDesc = await opts.restartSession(desc, { model: target.model!, ...(protectedAccess && launchRef ? { access: { profileRef: launchRef } } : {}) }, recheckAccess)
+            targetDesc = await opts.restartSession(desc, { model: target.model!, ...(protectedAccess && launchRef ? { access: { profileRef: launchRef } } : {}) }, recheckAccess, accessSlot)
           } else {
             rejected.push(
               `fallback[${step}]: live switch not applied${res.reason ? ` (${res.reason})` : ""}`,
@@ -1086,7 +1083,7 @@ export function createTurnRetryController(opts: {
             continue
           }
           transition = "restart"
-          targetDesc = await opts.restartSession(desc, { model: target.model!, ...(protectedAccess && launchRef ? { access: { profileRef: launchRef } } : {}) }, recheckAccess)
+          targetDesc = await opts.restartSession(desc, { model: target.model!, ...(protectedAccess && launchRef ? { access: { profileRef: launchRef } } : {}) }, recheckAccess, accessSlot)
         }
       } catch (err) {
         if (err instanceof AutomaticAccessPending) return true

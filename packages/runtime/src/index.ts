@@ -3585,7 +3585,7 @@ export async function createGateway(
       }
     : undefined
   const turnRetryFallbackHandoff: FallbackHandoffFn | undefined = opts.resolveAgentAdapter
-    ? async (prev, target, recheckAccess) => {
+    ? async (prev, target, recheckAccess, accessSlot) => {
         await recheckAccess?.(target.access?.profileRef)
         const result = await continueAgentSessionFresh(
           {
@@ -3608,7 +3608,7 @@ export async function createGateway(
               ...(taskLedger ? { taskLedger } : {}),
             }),
             spawn: {
-              ...(prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
+              ...(recheckAccess && accessSlot ? { accessSlot } : {}), ...(prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
             },
           },
         )

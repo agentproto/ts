@@ -20,7 +20,9 @@
  * keychain / profile store).
  */
 
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
+import * as launchConfig from "../config/launch-config.js"
+import * as profileAuth from "../spawn/session-spawn/profile-auth.js"
 
 import {
   restartAgentSession,
@@ -165,6 +167,36 @@ describe("mcpServerMountsOverrideSchema — the shape both restart transports va
 })
 
 describe("restartAgentSession — restart-with-override (step 6)", () => {
+  it("uses the protected profile's inferred route and reports its warning", async () => {
+    const { resolver } = makeResolver(CLAUDE_CODE_DESC)
+    const registry = createSessionsRegistry({ persist: false })
+    const prev = spawnClaudeSubSession(registry)
+    const pick = vi.spyOn(profileAuth, "resolveAccessProfileAuth").mockResolvedValue({
+      ok: true,
+      accessIdentity: "approved-profile",
+      accessProfileEcho: { profileRef: "gateway-key", endpoint: "openrouter", method: "api-key" },
+      resolvedRouteGateway: "openrouter",
+      warning: "Profile resolution warning",
+    })
+    const launch = vi.spyOn(launchConfig, "buildRouteAwareLaunchConfig")
+    const notice = vi.spyOn(registry, "recordNotice")
+    try {
+      const result = await restartAgentSession(registry, resolver, prev, {
+        forceAgentResume: true,
+        overrides: { access: { profileRef: "gateway-key" } },
+        recheckAccess: async () => {},
+      })
+      expect(launch).toHaveBeenCalledWith(expect.objectContaining({ route: { gateway: "openrouter" } }))
+      expect(result.desc.route).toEqual({ gateway: "openrouter" })
+      expect(notice).toHaveBeenCalledWith(result.desc.id, "session_restart: Profile resolution warning")
+    } finally {
+      notice.mockRestore()
+      launch.mockRestore()
+      pick.mockRestore()
+      registry.shutdown()
+    }
+  })
+
   it("R1 money bug: an access override bills the REQUESTED profile, never the prior wallet even when it's still in config", async () => {
     const { resolver, captured } = makeResolver(CLAUDE_CODE_DESC)
     const registry = createSessionsRegistry({ persist: false })

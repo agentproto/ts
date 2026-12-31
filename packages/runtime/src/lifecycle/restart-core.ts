@@ -1023,7 +1023,8 @@ async function restartAgentSessionOnce(
     }
   }
   const effEffort = overrides.effort ?? prev.effort
-  const effRoute = reconciled.route ?? prev.route
+  let effRoute = reconciled.route ?? prev.route
+  let accessWarning: string | undefined
   const effPosture = overrides.posture ?? restartPosture(prev)
   // An explicit posture override is a NEW caller pick (its own ceiling), so it
   // clears the agent-owned ceiling. A bare restart carries the ceiling across
@@ -1120,6 +1121,8 @@ async function restartAgentSessionOnce(
     authEcho = picked.authEcho
     accessProfileEcho = picked.accessProfileEcho
     accessIdentity = picked.accessIdentity
+    if (picked.resolvedRouteGateway !== undefined) effRoute = { gateway: picked.resolvedRouteGateway }
+    accessWarning = picked.warning
   } else if (accessOverrideRef !== undefined) {
     const resolveProfile = opts.resolveAccessProfile ?? resolveAccessProfileFromStore
     const found = await resolveProfile(accessOverrideRef)
@@ -2629,19 +2632,13 @@ async function restartAgentSessionOnce(
   // timers.
   // Same once `spawnInSandbox` released prev's proxy: its `close()` is a
   // no-op from then on, so the row closes without the box going with it.
+  if (accessWarning !== undefined) registry.recordNotice(desc.id, `session_restart: ${accessWarning}`)
   handOverToRestartedRow(registry, prev.id, desc.id)
   if (sandboxId === undefined || movedToFreshBox || priorProxyReleased) {
     registry.kill(prev.id, "SIGTERM", "restarted")
   }
 
-  // ── Announce the changed axes (SPEC §4.3) ────────────────────────
-  // One `session:config-changed` event per axis the operator overrode (from
-  // #490, the axis-generic successor to `session:model-changed`), carried on
-  // the NEW session id so a client that followed the restart via `resumedFrom`
-  // sees which axes moved. Emitted only after a successful spawn — an override
-  // that failed eligibility (400) or missing-credential (fail-loud) never gets
-  // here, so no phantom "changed" is announced for a restart that didn't happen.
-  //
+  // Announce overridden axes only after the successor starts successfully.
   // `mcpServers` is announced REDACTED: an AcpMcpServer entry can carry
   // `headers` (often a bearer token), `env` and `credentialRef`, and this
   // event lands on the session event bus for every subscriber to read —
