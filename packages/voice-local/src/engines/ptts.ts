@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { constants as fsConstants } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -70,8 +71,30 @@ function defaultStateDir(): string {
   return join(cache, "agentproto", "voice-local")
 }
 
-function markerName(card: ModelCard): string {
-  return `${card.engine}--${card.id.replace(/[^a-zA-Z0-9._-]+/g, "__")}.ready`
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError"
+}
+
+function abortError(): Error {
+  const err = new Error("The operation was aborted")
+  err.name = "AbortError"
+  return err
+}
+
+function markerFingerprint(card: ModelCard, quant: string): string {
+  const payload = {
+    engine: card.engine,
+    model: card.id,
+    quant,
+    languages: [...card.languages],
+    voices: card.voices.map(v => ({ label: v.label, id: v.id ?? null })),
+  }
+  return createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 16)
+}
+
+function markerName(card: ModelCard, quant: string): string {
+  const safeId = card.id.replace(/[^a-zA-Z0-9._-]+/g, "__")
+  return `${card.engine}--${safeId}--${markerFingerprint(card, quant)}.ready`
 }
 
 /**
@@ -88,7 +111,16 @@ export function makePttsEngine(options: PttsEngineOptions = {}): LocalTtsEngine 
   const runner = options.runner ?? defaultRunner
   const baseEnv = options.env ?? process.env
 
-  const markerPath = (card: ModelCard): string => join(stateDir, markerName(card))
+  const markerPath = (card: ModelCard): string => join(stateDir, markerName(card, quant))
+
+  const assertCard = (card: ModelCard): void => {
+    if (card.engine !== "ptts") {
+      throw new LocalTtsError(
+        "INVALID_CARD",
+        `model card "${card.id}" names engine "${card.engine}", not "ptts"`,
+      )
+    }
+  }
 
   const isPrepared = async (card: ModelCard): Promise<boolean> => {
     try {
@@ -110,6 +142,7 @@ export function makePttsEngine(options: PttsEngineOptions = {}): LocalTtsEngine 
         ...(signal ? { signal } : {}),
       })
     } catch (err) {
+      if (isAbortError(err) || signal?.aborted) throw err
       if (isMissingBinary(err)) {
         throw new LocalTtsError(
           "ENGINE_MISSING",
@@ -159,12 +192,8 @@ export function makePttsEngine(options: PttsEngineOptions = {}): LocalTtsEngine 
     },
 
     async prepare(card: ModelCard, opts?: { signal?: AbortSignal }): Promise<void> {
-      if (card.engine !== "ptts") {
-        throw new LocalTtsError(
-          "INVALID_CARD",
-          `model card "${card.id}" names engine "${card.engine}", not "ptts"`,
-        )
-      }
+      assertCard(card)
+      if (opts?.signal?.aborted) throw abortError()
       if (await isPrepared(card)) return
 
       const language = card.languages[0]!
@@ -175,7 +204,7 @@ export function makePttsEngine(options: PttsEngineOptions = {}): LocalTtsEngine 
         await writeFile(inputFile, "Bonjour.", "utf8")
         // Prepare every listed voice so synthesis never has to reach the Hub later.
         for (const voice of card.voices) {
-          if (opts?.signal?.aborted) throw new Error("aborted")
+          if (opts?.signal?.aborted) throw abortError()
           const args = synthArgs(card, language, voice.label, inputFile, outputFile)
           const result = await run(args, baseEnv, opts?.signal)
           if (result.exitCode !== 0) {
@@ -196,9 +225,12 @@ export function makePttsEngine(options: PttsEngineOptions = {}): LocalTtsEngine 
             {
               engine: "ptts",
               model: card.id,
+              quant,
+              languages: [...card.languages],
               sourceUrl: card.sourceUrl,
               license: card.license,
               voices: card.voices.map(v => v.label),
+              fingerprint: markerFingerprint(card, quant),
               preparedAt: new Date().toISOString(),
             },
             null,
@@ -213,6 +245,8 @@ export function makePttsEngine(options: PttsEngineOptions = {}): LocalTtsEngine 
 
     async synthesize(input: LocalSynthesisInput): Promise<Uint8Array> {
       const { card, language, voice } = input
+      assertCard(card)
+      if (input.signal?.aborted) throw abortError()
       if (!(await isPrepared(card))) {
         throw new LocalTtsError(
           "MODEL_NOT_DOWNLOADED",

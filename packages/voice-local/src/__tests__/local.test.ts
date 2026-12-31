@@ -191,6 +191,7 @@ describe("shared local TTS provider", () => {
     await tts.synthesize({ text: "b", voiceId: "noemie" })
     await tts.synthesize({ text: "c", voiceId: "Tek4tJXiX6_yvXq7" })
     expect(calls.synth.map(s => s.voice)).toEqual(["Noémie", "Noémie", "Augustin"])
+    expect(calls.check).toBe(1)
   })
 
   it("fails clearly for an unknown voice", async () => {
@@ -260,6 +261,18 @@ describe("shared local TTS provider", () => {
     await tts.prepare({ acknowledge: true })
     expect(calls.check).toBe(1)
     expect(calls.prepare).toBe(1)
+  })
+
+  it("propagates AbortError from an engine instead of wrapping it as ENGINE_FAILED", async () => {
+    const { engine } = fakeEngine({
+      async prepare() {
+        const err = new Error("The operation was aborted")
+        err.name = "AbortError"
+        throw err
+      },
+    })
+    const tts = makeLocalTts({ engine, card: FAKE_CARD })
+    await expect(tts.prepare({ acknowledge: true })).rejects.toMatchObject({ name: "AbortError" })
   })
 
   it("refuses a card whose engine id does not match the adapter", () => {
@@ -395,6 +408,76 @@ describe("ptts engine adapter", () => {
     })
   })
 
+  it("re-runs prepare when quantization or the card voice list changes", async () => {
+    await withTempDir(async dir => {
+      const { runner, calls } = fakeRunner()
+      const stateDir = join(dir, "state")
+      const oneVoice = { ...PHONON_40M_FR, voices: [PHONON_40M_FR.voices[0]!] }
+      const downloads = () => calls.filter(c => !c.args.includes("--version"))
+
+      const q8 = makePttsEngine({ runner, stateDir, quant: "q8" })
+      await q8.prepare(oneVoice)
+      expect(downloads()).toHaveLength(1)
+      await q8.prepare(oneVoice)
+      expect(downloads()).toHaveLength(1)
+
+      const q4 = makePttsEngine({ runner, stateDir, quant: "q4" })
+      await q4.prepare(oneVoice)
+      expect(downloads()).toHaveLength(2)
+      expect(downloads()[1]!.args[downloads()[1]!.args.indexOf("--quant") + 1]).toBe("q4")
+
+      const differentVoice = { ...oneVoice, voices: [PHONON_40M_FR.voices[1]!] }
+      await q4.prepare(differentVoice)
+      expect(downloads()).toHaveLength(3)
+      expect(downloads()[2]!.args[downloads()[2]!.args.indexOf("--voice") + 1]).toBe("Coralie")
+    })
+  })
+
+  it("refuses a card for another engine in prepare and synthesize without spawning", async () => {
+    await withTempDir(async dir => {
+      const { runner, calls } = fakeRunner()
+      const engine = makePttsEngine({ runner, stateDir: join(dir, "state") })
+      const card = { ...PHONON_40M_FR, engine: "other" }
+
+      const prepErr = await errorOf(engine.prepare(card))
+      expect(prepErr.code).toBe("INVALID_CARD")
+      expect(prepErr.message).toContain("other")
+
+      const synthErr = await errorOf(
+        engine.synthesize({ card, text: "Bonjour.", voice: card.voices[0]!, language: "fr" }),
+      )
+      expect(synthErr.code).toBe("INVALID_CARD")
+      expect(calls).toHaveLength(0)
+    })
+  })
+
+  it("preserves AbortError when prepare is aborted mid-download", async () => {
+    await withTempDir(async dir => {
+      const controller = new AbortController()
+      const argsSeen: string[][] = []
+      const runner: CommandRunner = async (_command, args) => {
+        argsSeen.push([...args])
+        if (args.includes("--version")) return { exitCode: 0, stdout: "ptts 0.10.2\n", stderr: "" }
+        controller.abort()
+        const err = new Error("The operation was aborted")
+        err.name = "AbortError"
+        throw err
+      }
+      const engine = makePttsEngine({ runner, stateDir: join(dir, "state"), env: { PATH: "/usr/bin" } })
+      const card = { ...PHONON_40M_FR, voices: [PHONON_40M_FR.voices[0]!] }
+      const tts = makeLocalTts({ engine, card })
+      const err = await tts.prepare({ acknowledge: true, signal: controller.signal }).then(
+        () => {
+          throw new Error("expected prepare to reject")
+        },
+        (e: unknown) => e,
+      )
+      expect(err).not.toBeInstanceOf(LocalTtsError)
+      expect(err).toMatchObject({ name: "AbortError" })
+      expect(argsSeen.filter(args => !args.includes("--version"))).toHaveLength(1)
+    })
+  })
+
   it("passes the configured environment to prepare, including HF_TOKEN for a gated model", async () => {
     await withTempDir(async dir => {
       const { runner, calls } = fakeRunner()
@@ -424,8 +507,9 @@ describe("ptts engine adapter", () => {
   it("reports failed synthesis without leaking a huge stderr body", async () => {
     await withTempDir(async dir => {
       const { runner } = fakeRunner()
+      const card = { ...PHONON_40M_FR, voices: [PHONON_40M_FR.voices[0]!] }
       const engine = makePttsEngine({ runner, stateDir: join(dir, "state") })
-      await engine.prepare({ ...PHONON_40M_FR, voices: [PHONON_40M_FR.voices[0]!] })
+      await engine.prepare(card)
       const failing = makePttsEngine({
         runner: async (command, args, opts) => {
           if (args.includes("--version")) return { exitCode: 0, stdout: "ok", stderr: "" }
@@ -435,9 +519,9 @@ describe("ptts engine adapter", () => {
       })
       const err = await errorOf(
         failing.synthesize({
-          card: PHONON_40M_FR,
+          card,
           text: "Bonjour.",
-          voice: PHONON_40M_FR.voices[0]!,
+          voice: card.voices[0]!,
           language: "fr",
         }),
       )

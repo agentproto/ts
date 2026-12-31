@@ -40,9 +40,11 @@ const { bytes } = await local.tts.synthesize({
 
 For a gated model, accept its terms on the Hugging Face page and set
 `HF_TOKEN` (or run `hf auth login`) before `prepare`. `prepare` downloads the
-model and the card's voices once and records a marker in the cache
-(`~/.cache/agentproto/voice-local` by default); synthesis then runs from that
-cache with `HF_HUB_OFFLINE=1`. Install `ptts` first with `pip install ptts`,
+model and the card's voices once and records a marker keyed to the card,
+engine and quantization in the cache (`~/.cache/agentproto/voice-local` by
+default); changing the quantization or card voices triggers a fresh prepare,
+and synthesis then runs from that cache with `HF_HUB_OFFLINE=1`. Install
+`ptts` first with `pip install ptts`,
 put the `ptts` binary on `PATH`, or point `PTTS_BIN` / `ptts.command` at it.
 
 Clear typed errors (`LocalTtsError.code`): `ENGINE_MISSING`,

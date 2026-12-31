@@ -27,6 +27,16 @@ function plain(label: string): string {
   return label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
 }
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError"
+}
+
+function abortError(): Error {
+  const err = new Error("The operation was aborted")
+  err.name = "AbortError"
+  return err
+}
+
 function validateCard(card: ModelCard, engineId: string): void {
   if (card.engine !== engineId) {
     throw new LocalTtsError(
@@ -84,10 +94,12 @@ function resolveVoice(card: ModelCard, requested: string | undefined, fallbackId
 export function makeLocalTts(cfg: LocalTtsConfig): LocalTts {
   const { engine, card } = cfg
   validateCard(card, engine.id)
+  let installChecked = false
 
   const checkInstall = async (): Promise<void> => {
     try {
       await engine.checkInstall()
+      installChecked = true
     } catch (err) {
       if (err instanceof LocalTtsError) throw err
       throw new LocalTtsError(
@@ -96,6 +108,10 @@ export function makeLocalTts(cfg: LocalTtsConfig): LocalTts {
         { cause: err },
       )
     }
+  }
+
+  const ensureInstall = async (): Promise<void> => {
+    if (!installChecked) await checkInstall()
   }
 
   return {
@@ -119,9 +135,10 @@ export function makeLocalTts(cfg: LocalTtsConfig): LocalTts {
     },
 
     async synthesize(input) {
+      if (input.signal?.aborted) throw abortError()
       const language = resolveLanguage(card, input.language ?? cfg.language)
       const voice = resolveVoice(card, input.voiceId, cfg.voiceId)
-      await checkInstall()
+      await ensureInstall()
       let bytes: Uint8Array
       try {
         bytes = await engine.synthesize({
@@ -133,6 +150,7 @@ export function makeLocalTts(cfg: LocalTtsConfig): LocalTts {
         })
       } catch (err) {
         if (err instanceof LocalTtsError) throw err
+        if (isAbortError(err) || input.signal?.aborted) throw err
         throw new LocalTtsError(
           "ENGINE_FAILED",
           `local engine "${engine.id}" failed to synthesize with model "${card.id}": ${(err as Error).message}`,
@@ -151,11 +169,13 @@ export function makeLocalTts(cfg: LocalTtsConfig): LocalTts {
           `show the model card for "${card.id}" (${card.downloadSizeMb} MB, ${card.license}) to the user, then call prepare({ acknowledge: true })`,
         )
       }
-      await checkInstall()
+      if (opts?.signal?.aborted) throw abortError()
+      await ensureInstall()
       try {
         await engine.prepare(card, opts.signal ? { signal: opts.signal } : {})
       } catch (err) {
         if (err instanceof LocalTtsError) throw err
+        if (isAbortError(err) || opts.signal?.aborted) throw err
         throw new LocalTtsError(
           "ENGINE_FAILED",
           `local engine "${engine.id}" could not prepare model "${card.id}": ${(err as Error).message}`,
