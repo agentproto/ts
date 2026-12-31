@@ -117,16 +117,17 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
   function ownerHint(status) { if ((status === 401 || status === 403) && inChat()) ownerNotice("reopen", Date.now()); }
 
   var OW = null;
-  // This app's own UI base, derived from its tool-call route (any mount prefix and sub-path hops already applied by the host).
-  function ownerUiPath() {
+  // This app's own UI base, derived from its tool-call route (any mount prefix and sub-path hops already applied by the host). Read once, at
+  // load: the page may change its own address later, and the base never follows it.
+  var ownerUiBase = (function () {
     var u;
     try { u = new URL(toolTarget, location.href); } catch (e) { return null; }
     if (u.origin !== location.origin || !/\/tool-call$/.test(u.pathname)) return null;
     return u.pathname.replace(/\/tool-call$/, "/ui");
-  }
+  })();
   // Only a same-origin URL below this app's own /ui path: no other origin, app, scheme, credentials, dot segment or encoded escape.
   function ownerNavTarget(raw) {
-    var base = ownerUiPath();
+    var base = ownerUiBase;
     if (!base) return null;
     var text = typeof raw === "string" ? raw : String(raw);
     var u;

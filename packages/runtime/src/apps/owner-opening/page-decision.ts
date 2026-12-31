@@ -43,10 +43,8 @@ function pageRouteOk(value: unknown): boolean {
 function pageStartOk(args: Record<string, unknown>): boolean {
   const { origin, worktree, sandbox, orchestrator } = args
   const slug = (value: unknown): boolean => value === undefined || (typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value))
-  const base = worktree !== null && typeof worktree === "object" && !Array.isArray(worktree) ? worktree : undefined
-  return slug(origin) && slug(sandbox) && (orchestrator === undefined || typeof orchestrator === "boolean") &&
-    (worktree === undefined || typeof worktree === "boolean" ||
-      (base !== undefined && Object.keys(base).every(key => key === "base") && typeof Reflect.get(base, "base") === "string"))
+  const flag = (value: unknown): boolean => value === undefined || typeof value === "boolean"
+  return slug(origin) && slug(sandbox) && flag(worktree) && flag(orchestrator)
 }
 
 const nativeReads: ReadonlySet<string> = new Set(READ_ONLY_NATIVE_TOOLS)

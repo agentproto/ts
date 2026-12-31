@@ -97,7 +97,7 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   const flushTimers = () => { for (const t of timers.splice(0)) if (t.ms < 8000) t.f(); else timers.push(t) }
   // Runs the timers set for exactly ms (a request's own time limit).
   const expire = (ms: number) => { for (const t of timers.filter(x => x.ms === ms)) { timers.splice(timers.indexOf(t), 1); t.f() } }
-  const navTo = (i: number) => { nav.currentEntry.index = i; (navListeners.currententrychange ?? []).forEach(f => f()) }
+  const navTo = (i: number) => { nav.currentEntry.index = i; (navListeners.currententrychange ?? []).forEach(f => f({})) }
   const navEvent = (e: any) => (navListeners.navigate ?? []).forEach(f => f(e))
   const tap = () => fire("pointerdown")
   return {
@@ -763,6 +763,19 @@ describe("moving to another page of the same app", () => {
     await tick()
     expect(second.backs).toHaveLength(0)
     expect(second.assigned).toEqual([`replace ${ORIGIN}/apps/x/ui#ownerCode=${CODE2}&tgVersion=8.0`])
+  })
+
+  it("stays inside this app after the page changed its own address", async () => {
+    const h = load({ hash: hashOf(), nav: true, replies: [keyReply, handoverReply] })
+    const conn = await h.conn()
+    h.loc.pathname = "/apps/y/x"
+    h.loc.href = `${ORIGIN}/apps/y/x`
+    await expect(conn.navigate("/apps/y/ui/page")).rejects.toMatchObject({ code: "bad_target" })
+    const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "push", downloadRequest: null, destination: { url: `${ORIGIN}/apps/y/ui/page`, sameDocument: false }, preventDefault() { ev.defaultPrevented = true } }
+    h.navEvent(ev)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(h.seen.filter(s => s.url.endsWith("/handover"))).toEqual([])
+    expect(h.assigned).toEqual([])
   })
 
   it("tells the page whether it was opened by its owner from a chat", () => {
