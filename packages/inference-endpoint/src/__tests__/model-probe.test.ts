@@ -3,8 +3,9 @@ import { createServer, type Server } from 'http';
 
 // Unit tests for model-probe.ts's caching/timing behavior: an offline forge
 // must cost ONE short probe per 30s window, never one per GET /v1/models.
-const { fetchForgeModelIds, probeMergeableEndpoints, resetForgeModelProbeCache, FORGE_MODEL_PROBE_TIMEOUT_MS } =
+const { fetchForgeModelIds, probeMergeableEndpoints, resetForgeModelProbeCache, resetEndpointModelProbeCache, FORGE_MODEL_PROBE_TIMEOUT_MS } =
   await import('../model-probe.js');
+const { parseUpstreamUrl } = await import('../endpoints.js');
 
 /** Count `console.warn` lines matching `pattern` around an async section. */
 async function countingWarnings(
@@ -45,6 +46,7 @@ afterEach(async () => {
     else process.env[k] = savedEnv[k];
   }
   resetForgeModelProbeCache();
+  resetEndpointModelProbeCache();
   for (const s of servers.splice(0)) {
     s.closeAllConnections?.();
     await new Promise<void>((resolvePromise) => s.close(() => resolvePromise()));
@@ -170,6 +172,116 @@ describe('fetchForgeModelIds — credential rotation', () => {
 
     process.env.FORGE_API_KEY = 'right-key';
     expect(await fetchForgeModelIds()).toEqual(['secured-lora']);
+  }, 15_000);
+});
+
+
+// Captures every console.warn line emitted while `fn` runs.
+async function withCapturedWarnings<T>(fn: () => Promise<T>): Promise<{ result: T; warnings: string[] }> {
+  const warnings: string[] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); };
+  try {
+    return { result: await fn(), warnings };
+  } finally {
+    console.warn = original;
+  }
+}
+
+/** A server that answers /models but dribbles its body one byte every
+ *  `intervalMs`, always under the probe's timeout — the shape that defeats a
+ *  socket inactivity timeout (every byte resets it) but not a global deadline. */
+function startDrippingServer(intervalMs: number): Promise<number> {
+  const body = JSON.stringify({ object: 'list', data: [{ id: 'dripped' }] });
+  const srv = createServer((req, res) => {
+    if (!req.url?.endsWith('/models')) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    let i = 0;
+    const tick = setInterval(() => {
+      if (i >= body.length) {
+        clearInterval(tick);
+        res.end();
+        return;
+      }
+      res.write(body[i]);
+      i += 1;
+    }, intervalMs);
+    res.on('close', () => clearInterval(tick));
+  });
+  servers.push(srv);
+  return new Promise((resolvePromise) => {
+    srv.listen(0, '127.0.0.1', () => resolvePromise((srv.address() as { port: number }).port));
+  });
+}
+
+describe('probe warnings — no secret in the log', () => {
+  it('an unreachable endpoint whose baseUrl carries userinfo and a query logs neither', async () => {
+    const port = await startHangingServer();
+    // Accepted by parseEndpointsConfig (an http(s) URL); parseUpstreamUrl drops
+    // both the userinfo and the query, so neither is ever sent — and neither
+    // may be logged either.
+    const baseUrl = `http://hunter2-user:hunter2-secret@127.0.0.1:${port}/v1?api_key=hunter2-query-secret`;
+    const upstream = parseUpstreamUrl(baseUrl)!;
+    expect(upstream.hostname).toBe('127.0.0.1');
+
+    // Forge path.
+    process.env.FORGE_BASE_URL = baseUrl;
+    const forge = await withCapturedWarnings(() => fetchForgeModelIds());
+    expect(forge.result).toEqual([]);
+
+    // Named-endpoint path.
+    const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = await mkdtemp(join(tmpdir(), 'llm-model-probe-secret-'));
+    const file = join(dir, 'llm-endpoints.json');
+    await writeFile(file, JSON.stringify({ endpoints: [{ id: 'secret-ep', kind: 'openai', baseUrl }] }));
+    process.env.LLM_ENDPOINT_ENDPOINTS_FILE = file;
+    const { resetConfiguredEndpointsCache } = await import('../endpoints.js');
+    resetConfiguredEndpointsCache();
+    let named: { result: unknown; warnings: string[] };
+    try {
+      named = await withCapturedWarnings(() => probeMergeableEndpoints());
+    } finally {
+      resetConfiguredEndpointsCache();
+      await rm(dir, { recursive: true, force: true });
+    }
+
+    const all = [...forge.warnings, ...named.warnings];
+    expect(all.join('\n')).toContain('did not answer');
+    for (const secret of ['hunter2-user', 'hunter2-secret', 'hunter2-query-secret']) {
+      expect(all.join('\n')).not.toContain(secret);
+    }
+  }, 20_000);
+});
+
+describe('probeOpenAiModels — absolute deadline', () => {
+  it('a server that drips its body forever is cut off at the deadline, not kept alive by bytes', async () => {
+    const { probeOpenAiModels } = await import('../model-probe.js');
+    // One byte every 100ms: a 151-byte body would take ~15s. An inactivity
+    // timeout never fires (each byte resets it); the absolute one must.
+    const port = await startDrippingServer(100);
+    const upstream = parseUpstreamUrl(`http://127.0.0.1:${port}/v1`)!;
+
+    const start = Date.now();
+    const result = await probeOpenAiModels(upstream, undefined, 300);
+    const elapsed = Date.now() - start;
+
+    expect(result).toEqual({ ok: false, ids: [] });
+    expect(elapsed).toBeLessThan(1_000);
+  }, 15_000);
+
+  it('a server that drips fast enough to finish is not cut off (deadline is not a size limit)', async () => {
+    const { probeOpenAiModels } = await import('../model-probe.js');
+    const port = await startDrippingServer(0);
+    const upstream = parseUpstreamUrl(`http://127.0.0.1:${port}/v1`)!;
+
+    const result = await probeOpenAiModels(upstream, undefined, 5_000);
+    expect(result).toEqual({ ok: true, ids: ['dripped'] });
   }, 15_000);
 });
 

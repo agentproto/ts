@@ -18,11 +18,28 @@ export interface ModelProbeResult {
  * OpenAI-shaped `{data:[{id}]}` list. Best-effort: any failure (network
  * error, non-JSON body, timeout) resolves `{ok:false, ids:[]}` rather than
  * rejecting — the caller decides whether that's fatal.
+ *
+ * `timeoutMs` is an ABSOLUTE deadline for the whole probe, not a socket
+ * inactivity timeout: `req.setTimeout` only fires after `timeoutMs` with no
+ * bytes moving, so a slow DNS lookup, a slow connect, or a server dribbling a
+ * chunk every second would hold the request open indefinitely — exactly the
+ * stall this probe exists to avoid. A single timer starts before the request
+ * and is cleared on every terminal path; the first terminal event wins, so a
+ * late `error`/`end` after the deadline cannot resolve twice.
  */
 export function probeOpenAiModels(upstream: ConfigurableUpstream, cred: UpstreamCredential | undefined, timeoutMs: number): Promise<ModelProbeResult> {
   const headers: Record<string, string> = {};
   if (cred?.value) headers['Authorization'] = `Bearer ${cred.value}`;
   return new Promise((resolvePromise) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settle = (result: ModelProbeResult): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolvePromise(result);
+    };
+
     const options: RequestOptions = {
       hostname: upstream.hostname,
       port: upstream.port,
@@ -30,6 +47,14 @@ export function probeOpenAiModels(upstream: ConfigurableUpstream, cred: Upstream
       method: 'GET',
       headers,
     };
+
+    timer = setTimeout(() => {
+      // Destroy first so the socket, and any in-flight read, is released;
+      // the resulting 'error'/'close' finds `settled` already true.
+      req.destroy();
+      settle({ ok: false, ids: [] });
+    }, timeoutMs);
+
     const req = sendUpstreamRequest(upstream.protocol, options, (res) => {
       let body = '';
       res.setEncoding('utf8');
@@ -41,17 +66,14 @@ export function probeOpenAiModels(upstream: ConfigurableUpstream, cred: Upstream
           const ids: string[] = data
             .map((m: unknown) => (isRecord(m) && typeof m.id === 'string' ? m.id : null))
             .filter((id: string | null): id is string => id !== null);
-          resolvePromise({ ok: true, ids });
+          settle({ ok: true, ids });
         } catch {
-          resolvePromise({ ok: false, ids: [] });
+          settle({ ok: false, ids: [] });
         }
       });
+      res.on('error', () => settle({ ok: false, ids: [] }));
     });
-    req.on('error', () => resolvePromise({ ok: false, ids: [] }));
-    req.setTimeout(timeoutMs, () => {
-      req.destroy();
-      resolvePromise({ ok: false, ids: [] });
-    });
+    req.on('error', () => settle({ ok: false, ids: [] }));
     req.end();
   });
 }
@@ -123,14 +145,28 @@ async function cachedProbe(
 }
 
 /**
+ * Render an upstream as a URL safe to log. Built from the PARSED upstream, so
+ * it carries scheme/host/port/path-prefix only — never the userinfo or query
+ * of whatever config string produced it. Both are accepted by
+ * parseEndpointsConfig (`https://user:secret@host/v1`, `?api_key=…`), and
+ * `parseUpstreamUrl` silently drops them, so logging a raw `endpoint.baseUrl`
+ * would put a secret in the log while the request itself never carried it.
+ * Mirrors upstream-status.ts's EndpointHealth.baseUrl.
+ */
+export function sanitizedUpstreamUrl(upstream: ConfigurableUpstream): string {
+  return `${upstream.protocol}://${upstream.hostname}:${upstream.port}${upstream.pathPrefix}`;
+}
+
+/**
  * Warn when a probe failed. Called from the shared probe, so a cold-cache
  * burst produces exactly one line per key per 30s window — no longer once per
  * requesting call. GET /v1/models is called often (every client discovery);
  * an unreachable local server is expected and stays visible through GET
- * /v1/endpoints' `reachable:false`.
+ * /v1/endpoints' `reachable:false`. `baseUrl` must already be sanitized
+ * ({@link sanitizedUpstreamUrl}), never the raw config value.
  */
-function warnEndpointUnreachable(id: string, baseUrl: string): void {
-  console.warn(`[llm-endpoint] Model server "${id}" (${baseUrl}) did not answer its /models probe — its models are left out of /v1/models; see GET /v1/endpoints for health.`);
+function warnEndpointUnreachable(id: string, upstream: ConfigurableUpstream): void {
+  console.warn(`[llm-endpoint] Model server "${id}" (${sanitizedUpstreamUrl(upstream)}) did not answer its /models probe — its models are left out of /v1/models; see GET /v1/endpoints for health.`);
 }
 
 /** Stable, non-reversible fingerprint of a credential, for cache keys only —
@@ -172,14 +208,14 @@ export async function fetchForgeModelIds(): Promise<string[]> {
 export async function probeForgeModels(): Promise<ModelProbeResult> {
   const forge = resolveForgeBaseUrl();
   if (!forge) return { ok: false, ids: [] };
-  const baseUrl = `${forge.protocol}://${forge.hostname}:${forge.port}${forge.pathPrefix}`;
+  const baseUrl = sanitizedUpstreamUrl(forge);
   const cred = await resolveUpstreamCredential('forge');
   // Base URL AND credential: either can change in-process (env), and neither
   // change may be answered from the other's cache entry.
   const key = `${baseUrl}${credentialFingerprint(cred)}`;
   return cachedProbe(key, _forgeProbeCache, async () => {
     const result = await probeOpenAiModels(forge, cred, FORGE_MODEL_PROBE_TIMEOUT_MS);
-    if (!result.ok) warnEndpointUnreachable('forge', baseUrl);
+    if (!result.ok) warnEndpointUnreachable('forge', forge);
     return result;
   });
 }
@@ -201,11 +237,13 @@ export async function probeFileEndpointModels(endpoint: EndpointConfig): Promise
   }
   const cred = await resolveUpstreamCredential(endpoint.id);
   // Same reasoning as forge: the id alone would serve a stale list across a
-  // baseUrl/apiKey edit, so both are part of the key.
-  const key = `${endpoint.id}|${endpoint.baseUrl}${credentialFingerprint(cred)}`;
+  // baseUrl/apiKey edit, so both are part of the key. Keyed on the SANITIZED
+  // URL plus the credential fingerprint — not the raw config string, whose
+  // userinfo/query never reach the request and must not sit in a key either.
+  const key = `${endpoint.id}|${sanitizedUpstreamUrl(upstream)}${credentialFingerprint(cred)}`;
   return cachedProbe(key, _endpointProbeCache, async () => {
     const result = await probeOpenAiModels(upstream, cred, ENDPOINT_MODEL_PROBE_TIMEOUT_MS);
-    if (!result.ok) warnEndpointUnreachable(endpoint.id, endpoint.baseUrl);
+    if (!result.ok) warnEndpointUnreachable(endpoint.id, upstream);
     return result;
   });
 }
