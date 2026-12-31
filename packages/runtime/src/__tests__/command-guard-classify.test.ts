@@ -269,6 +269,12 @@ describe("hostMemoryParsers", () => {
     expect(parseSwapUsage(bare)?.percent).toBe(85.7)
   })
 
+  it("parses memory_pressure free percentage", () => {
+    expect(p.memoryPressureFreePercent("The system has 17179869184 (1048576 pages with a page size of 16384).\n\nSystem-wide memory free percentage: 41%\n")).toBe(41)
+    expect(p.memoryPressureFreePercent("System-wide memory free percentage: 3.5%")).toBe(3.5)
+    expect(p.memoryPressureFreePercent("no percentage here")).toBeUndefined()
+  })
+
   it("parses vm_stat available pages", () => {
     const text = [
       "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
@@ -285,10 +291,18 @@ describe("hostMemoryParsers", () => {
     expect(p.meminfo(text)).toMatchObject({ totalBytes: 1000 * 1024, availableBytes: 300 * 1024, swapTotalBytes: 200 * 1024, swapUsedBytes: 150 * 1024 })
   })
 
-  it("calls memory exhausted only when swap and RAM are both past the limits", () => {
+  it("calls memory exhausted on Linux only when swap and RAM are both past the limits", () => {
     expect(p.memoryExhausted(96, 3, HOST_MEM_PRESSURE_LIMITS)).toBe(true)
     expect(p.memoryExhausted(96, 40, HOST_MEM_PRESSURE_LIMITS)).toBe(false)
     expect(p.memoryExhausted(50, 3, HOST_MEM_PRESSURE_LIMITS)).toBe(false)
+    expect(p.memoryExhausted(50, 3, HOST_MEM_PRESSURE_LIMITS, "linux")).toBe(false)
+  })
+
+  it("calls memory exhausted on macOS from free memory alone, ignoring swap", () => {
+    expect(p.memoryExhausted(91, 41, HOST_MEM_PRESSURE_LIMITS, "darwin")).toBe(false)
+    expect(p.memoryExhausted(96, 40, HOST_MEM_PRESSURE_LIMITS, "darwin")).toBe(false)
+    expect(p.memoryExhausted(20, 3, HOST_MEM_PRESSURE_LIMITS, "darwin")).toBe(true)
+    expect(p.memoryExhausted(96, 5, HOST_MEM_PRESSURE_LIMITS, "darwin")).toBe(true)
   })
 
   it("references nothing outside its own body (the shim embeds its source)", () => {

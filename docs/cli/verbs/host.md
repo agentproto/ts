@@ -171,7 +171,7 @@ swap CRIT limit (95%) is deliberately **not**: it is decoupled from the runtime'
 | `load`: 1-minute load / cores | `>= 2` | `>= 4` | `--warn-load` `--crit-load` |
 | `ram`: available / total (free + reclaimable) | `< 15%` | never alone | `--warn-mem` |
 | `swap`: used percent | `>= 50%` | never alone | `--warn-swap` |
-| `mem pressure`: swap **and** RAM exhausted together | - | swap `>= 95%` and RAM available `<= 5%` | `--crit-swap` `--crit-mem` |
+| `mem pressure`: RAM exhausted (plus swap on Linux) | - | Linux: swap `>= 95%` and RAM available `<= 5%`; macOS: RAM available `<= 5%` | `--crit-swap` `--crit-mem` |
 | `daemon`: `GET /health` | uptime `< 60 s` (just restarted) | unreachable | `--warn-uptime` |
 | `daemon mem`: memory held by the daemon process | `>= 3 GB` | never | `--warn-daemon-mem` (GB) |
 | `sessions`: live agent sessions | `>= 30` | `>= 60` | `--warn-sessions` `--crit-sessions` |
@@ -182,9 +182,11 @@ swap CRIT limit (95%) is deliberately **not**: it is decoupled from the runtime'
 
 **Swap and RAM are advisory.** Each caps at `WARN` on its own: macOS does not
 release swap after a spike, so 91% swap with 59% of the RAM free is not an
-emergency (and `host guard` would otherwise block every gate for hours). Only
-both being at their limit at the same moment makes `mem pressure` (and the
-verdict) `CRIT`. `--crit-swap` and `--crit-mem` set that combined limit.
+emergency (and `host guard` would otherwise block every gate for hours). On
+Linux, only swap and RAM being at their limit at the same moment makes
+`mem pressure` (and the verdict) `CRIT`. On macOS swap is reported only and the
+free-memory limit alone makes `mem pressure` `CRIT` (together with load as a
+separate check). `--crit-swap` and `--crit-mem` set those limits.
 
 \* **Busy sessions are advisory on their own.** A high busy-session count usually
 means sessions are waiting on a remote model, not that the host is under local
@@ -349,10 +351,12 @@ package (`--filter <pkg>`), one test file, a dependency build
 (`turbo run build --filter <pkg>^...`). Installs are never broad: they queue.
 
 **Saturated host.** Either a 1-minute load above 1.5 per core, or
-memory exhausted, meaning swap at least 95% used and available RAM at most 5%
-at the same time (the limits `host health` grades `mem pressure` CRIT on;
-high swap alone does not count; a host with no swap configured counts on RAM
-alone). The shim measures load and memory itself, with
+memory exhausted: on Linux swap at least 95% used and available RAM at most 5%
+at the same time, and on macOS the `memory_pressure` free percentage at most
+5% (swap is reported in the journal but never causes saturation there). These
+are the limits `host health` grades `mem pressure` CRIT on; high swap alone
+does not count, and on Linux a host with no swap configured counts on RAM
+alone. The shim measures load and memory itself, with
 no daemon round trip; a probe that fails counts as healthy. The host guard
 marker (`~/.agentproto/host-guard/state.json`) does not hold a command: it is
 also armed for causes unrelated to load or memory. Its verdict is only recorded

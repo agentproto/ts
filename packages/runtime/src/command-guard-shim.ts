@@ -22,11 +22,14 @@
  *     ever held. Scoped work stays light: one glob-free `--filter`, explicit
  *     file arguments, `vitest --project`, `turbo` run from a package dir.
  *   - "saturated" = any of: the 1-minute load average exceeds
- *     {@link COMMAND_GUARD_LOAD_PER_CORE} per core; memory is exhausted (swap
- *     and available RAM both past {@link HOST_MEM_PRESSURE_LIMITS}, the limits
- *     `agentproto host health` grades `mem pressure` CRIT on, measured in the
- *     shim with the shared parsers of `command-guard/memory-probe.ts`). A probe that
- *     fails counts as healthy (fail-open). The host-guard marker
+ *     {@link COMMAND_GUARD_LOAD_PER_CORE} per core; memory is exhausted. On
+ *     Linux that means swap and available RAM are both past
+ *     {@link HOST_MEM_PRESSURE_LIMITS}; on macOS swap is reported only (it grows
+ *     on demand and stays high after a spike) and the free percentage from
+ *     `memory_pressure` decides against the same RAM limit. These are the
+ *     limits `agentproto host health` grades `mem pressure` CRIT on, measured
+ *     in the shim with the shared parsers of `command-guard/memory-probe.ts`.
+ *     A probe that fails counts as healthy (fail-open). The host-guard marker
  *     (`host-guard/state.json`) never holds a command: it is armed for causes
  *     unrelated to load or memory, and stays armed long after they clear. Its
  *     verdict is only journaled.
@@ -494,11 +497,16 @@ function memoryFacts() {
       const sysctl = String(spawnSync("sysctl", ["-n", "vm.swapusage", "kern.memorystatus_vm_pressure_level"], opt).stdout || "")
       const sw = memParsers.swapUsage(sysctl)
       const level = /^\d+$/m.exec(sysctl)
-      const avail = memParsers.vmStatAvailable(String(spawnSync("vm_stat", [], opt).stdout || ""))
       const total = os.totalmem()
-      if (!sw || avail === undefined || !total) return null
+      const pressureText = String(spawnSync("memory_pressure", [], opt).stdout || "")
+      let freePercent = memParsers.memoryPressureFreePercent(pressureText)
+      if (freePercent === undefined) {
+        const avail = memParsers.vmStatAvailable(String(spawnSync("vm_stat", [], opt).stdout || ""))
+        if (avail !== undefined && total) freePercent = (avail / total) * 100
+      }
+      if (!sw || freePercent === undefined || !total) return null
       const swapPercent = sw.totalBytes > 0 ? (sw.usedBytes / sw.totalBytes) * 100 : 100
-      return { swapPercent: swapPercent, memAvailablePercent: (avail / total) * 100, level: level ? Number(level[0]) : null }
+      return { swapPercent: swapPercent, memAvailablePercent: freePercent, level: level ? Number(level[0]) : null }
     }
   } catch { /* fail-open: unmeasured memory never saturates */ }
   return null
@@ -515,9 +523,13 @@ function health(now) {
     codes.push("load")
     reasons.push("charge " + perCore.toFixed(1) + " par coeur")
   }
-  if (mem && memParsers.memoryExhausted(mem.swapPercent, mem.memAvailablePercent, MEM_LIMITS)) {
+  if (mem && memParsers.memoryExhausted(mem.swapPercent, mem.memAvailablePercent, MEM_LIMITS, process.platform)) {
     codes.push("memory")
-    reasons.push("mémoire épuisée (swap " + Math.round(mem.swapPercent) + "%, RAM dispo " + mem.memAvailablePercent.toFixed(1) + "%)")
+    if (process.platform === "darwin") {
+      reasons.push("mémoire libre (memory_pressure free) " + mem.memAvailablePercent.toFixed(1) + "% (<= " + MEM_LIMITS.memAvailablePercent + "%)")
+    } else {
+      reasons.push("mémoire épuisée (swap " + Math.round(mem.swapPercent) + "%, RAM dispo " + mem.memAvailablePercent.toFixed(1) + "%)")
+    }
   }
   return { verdict: verdict, perCore: perCore, mem: mem, reasons: reasons, codes: codes, saturated: reasons.length > 0 }
 }
@@ -812,9 +824,14 @@ async function admitAndRun() {
         if (announcedWait) writeAdmissionStatus("done")
         if (reasonCode === "host_pressure" && h) {
           const top = topConsumers(5)
+          const memoryDetail = h.codes.indexOf("memory") >= 0 && h.mem
+            ? (process.platform === "darwin"
+                ? "Mémoire libre (memory_pressure) : " + h.mem.memAvailablePercent.toFixed(1) + "%. "
+                : "Mémoire : swap " + Math.round(h.mem.swapPercent) + "%, RAM dispo " + h.mem.memAvailablePercent.toFixed(1) + "%. ")
+            : ""
           process.stderr.write(
             "agentproto command guard: refusé après " + Math.round(limitMs / 1000) + " s : " + command + " (" + waitReason + "). " +
-            (h.mem ? "Mémoire : swap " + Math.round(h.mem.swapPercent) + "%, RAM dispo " + h.mem.memAvailablePercent.toFixed(1) + "%. " : "") +
+            memoryDetail +
             (top.length ? "Principaux consommateurs : " + top.join(", ") + ". " : "") +
             "Libère de la mémoire (ferme des sessions ou des processus orphelins), ou pousse ta branche et lis la CI. " +
             "Les tests ciblés (--filter <paquet> test, un fichier de test) restent permis. " +
