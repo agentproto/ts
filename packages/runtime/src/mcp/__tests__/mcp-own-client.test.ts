@@ -103,6 +103,7 @@ describe("mcp login with your own client", () => {
       client_id: CLIENT.id,
       client_secret: CLIENT.secret,
       server_url: server.url,
+      authorization_server: server.origin,
       issuer: server.origin,
     })
     expect(io.data.get(mcpOAuthRef(IMPORT_ID))).toBeTruthy()
