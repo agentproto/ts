@@ -14,8 +14,8 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
-import { createHostGithubGrants, hostGithubGrantStore } from "./sandbox/github/host-grants.js"
-import { startGithubGrantMaintenance } from "./sandbox/github/maintenance.js"
+import { startGatewayGithubGrants } from "./sandbox/github/gateway-wiring.js"
+import { ensureGithubDeliveryRulesRegistered } from "./git/github-delivery-wiring.js"
 import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
@@ -265,13 +265,9 @@ import { builtinProviderCapabilities } from "./remote-providers/registry.js"
 import { LOCAL_GH_SLUG } from "@agentproto/sentinel"
 import { sentinelRoutesConfigFrom, type SentinelRoutingDeps } from "@agentproto/sentinel"
 import {
-  registerSentinelCoalesceRule,
-  registerSentinelClassifier,
-  registerSentinelRepeatKey,
   registerSentinelTools,
   cancelSentinelWatch,
 } from "@agentproto/sentinel"
-import { registerGithubDeliveryModule } from "@agentproto/delivery-github"
 import { createSessionFollowStore } from "./orchestration/session-follow-store.js"
 import { wireSessionFollow } from "./orchestration/session-follow.js"
 import { followSilentTurnsFromConfigFile } from "./config/follow-config-schema.js"
@@ -2349,8 +2345,6 @@ export const DEFAULT_ALWAYS_ON_TOOLS: readonly string[] = [
   "task_update",
   "quota_status",
 ]
-
-let sentinelGithubDeliveryRulesRegistered = false
 
 export interface GatewayHandle {
   url: string
@@ -4470,14 +4464,7 @@ export async function createGateway(
   // allowDeliberateEnd:false: the sentinel is an AUTOMATIC path and never
   // revives a deliberate end in place (its own sessionInfo guard routes
   // those to the parent / parking first anyway).
-  if (!sentinelGithubDeliveryRulesRegistered) {
-    registerGithubDeliveryModule({
-      registerClassifier: registerSentinelClassifier,
-      registerCoalesceRule: registerSentinelCoalesceRule,
-      registerRepeatKey: registerSentinelRepeatKey,
-    })
-    sentinelGithubDeliveryRulesRegistered = true
-  }
+  ensureGithubDeliveryRulesRegistered()
   // The daemon delivery-apply switch, shared by follow + sentinel. Read once
   // here and refreshed with the follow triage config, which is re-read before
   // every digest, so a config change is hot.
@@ -6332,9 +6319,7 @@ export async function createGateway(
   })
 
   heartbeat.start()
-  const githubGrants = persist
-    ? startGithubGrantMaintenance(hostGithubGrantStore(), createHostGithubGrants(resolveSandboxProviderResolved))
-    : undefined
+  const githubGrants = startGatewayGithubGrants(persist, resolveSandboxProviderResolved)
   // Idle agent-session reaper (PR-6). Only armed when the knob is on
   // (`idleReapAfterMs > 0`); off by default. Sweeps on a fixed cadence —
   // min(threshold, 60s) so a short threshold still gets a timely sweep and a
@@ -7008,6 +6993,4 @@ export {
   type ReapOptions,
 } from "./host/process-guard.js"
 
-export { createHostGithubProfiles } from "./sandbox/github/host-profiles.js"
-export { GithubGrantError } from "./sandbox/github/grants.js"
-export { createHostGithubGrants }
+export { createHostGithubProfiles, GithubGrantError, createHostGithubGrants } from "./sandbox/github/gateway-wiring.js"
