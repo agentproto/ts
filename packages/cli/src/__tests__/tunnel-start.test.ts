@@ -199,6 +199,7 @@ describe("agentproto tunnel start", () => {
     expect(binary.providerNeedsCloudflared("named")).toBe(true)
     expect(binary.providerNeedsCloudflared("cloudflare-managed")).toBe(true)
     expect(binary.providerNeedsCloudflared("cloudflare-provisioned")).toBe(true)
+    expect(binary.providerNeedsCloudflared("cloudflare-token")).toBe(true)
     expect(binary.providerNeedsCloudflared("ngrok")).toBe(false)
     expect(binary.isLoopbackDaemonUrl("http://127.0.0.1:18790")).toBe(true)
     expect(binary.isLoopbackDaemonUrl("http://localhost:18790")).toBe(true)

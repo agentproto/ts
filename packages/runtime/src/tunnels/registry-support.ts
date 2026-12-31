@@ -5,6 +5,7 @@
 
 import { CLOUDFLARE_MANAGED_SLUG } from "../remote-providers/cloudflare-managed.js"
 import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
+import { CLOUDFLARE_TOKEN_SLUG } from "../remote-providers/cloudflare-token.js"
 import {
   builtinProviderCapabilities,
   normalizeProviderSlug,
@@ -29,6 +30,54 @@ export function assertGatewayNotExposed(
   )
 }
 
+/**
+ * A cloudflare-token tunnel is created outside the daemon and its remote
+ * ingress is not controlled by the targetPort alone. It is meant to carry
+ * traffic to this daemon, so it must never start unless the daemon's own
+ * fixed bearer token is active — an anonymous public tunnel is never left
+ * behind by a misconfigured start or a boot restore.
+ */
+export function assertTokenTunnelNeedsFixedBearer(
+  gatewayGuard: { port: number; isProtected: () => boolean; fixedBearerActive?: () => boolean } | undefined,
+  t: { provider: string },
+): void {
+  if (normalizeProviderSlug(t.provider) !== CLOUDFLARE_TOKEN_SLUG) return
+  if (gatewayGuard?.fixedBearerActive?.() === true) return
+  throw new Error(
+    "refusing a cloudflare-token tunnel: this daemon has no fixed bearer token active " +
+      "(start it with --auth-token or daemon.authToken); a cloudflare-token tunnel never " +
+      "starts without the daemon's own token gate.",
+  )
+}
+
+/**
+ * A cloudflare-token tunnel is only ever allowed to point at this daemon's
+ * own loopback port, and it is inherently public on the local side (its
+ * ingress is Cloudflare's, so there is no local link guard): the daemon's
+ * fixed bearer token is the only gate. Refuse any other shape.
+ */
+export function assertTokenTunnelFixedTarget(
+  gatewayGuard: { port: number } | undefined,
+  t: { provider: string; targetHost: string; targetPort: number; access?: "private" | "public" },
+): void {
+  if (normalizeProviderSlug(t.provider) !== CLOUDFLARE_TOKEN_SLUG) return
+  if (!gatewayGuard) {
+    throw new Error(
+      "refusing a cloudflare-token tunnel: the daemon's own port is unknown; it may only point at this daemon",
+    )
+  }
+  if (t.access !== "public") {
+    throw new Error(
+      "cloudflare-token tunnel is public by nature (Cloudflare ingress, no local link guard): pass public: true explicitly",
+    )
+  }
+  if (!LOOPBACK_TARGETS.has(t.targetHost.toLowerCase()) || t.targetPort !== gatewayGuard.port) {
+    throw new Error(
+      `refusing a cloudflare-token tunnel to ${t.targetHost}:${t.targetPort}: it may only point at this daemon's own loopback port ${gatewayGuard.port}`,
+    )
+  }
+}
+
 export async function mergeCredsForDescriptor(
   desc: TunnelDescriptor,
   readCreds: ((slug: string) => Promise<TunnelCreds | null>) | undefined,
@@ -36,7 +85,10 @@ export async function mergeCredsForDescriptor(
   const slug = normalizeProviderSlug(desc.provider)
   const stored = readCreds ? (await readCreds(slug)) ?? {} : {}
   const creds: TunnelCreds = { ...stored }
-  if (desc.hostname) creds.hostname = desc.hostname
+  // cloudflare-token: the hostname configured at setup is authoritative; the
+  // registry already compared the descriptor's hostname against it and a
+  // descriptor can never overwrite it here.
+  if (desc.hostname && slug !== CLOUDFLARE_TOKEN_SLUG) creds.hostname = desc.hostname
   if (desc.credentialsFile) creds.credentialsFile = desc.credentialsFile
   if (desc.tunnelId) {
     creds.tunnelId = desc.tunnelId
@@ -58,9 +110,12 @@ export async function mergeCredsForDescriptor(
   return creds
 }
 
-/** Warning for a live pid with no recorded identity: tunnel id and pid only. */
+/** Loud warning for a live pid with no recorded identity: tunnel id and pid only. */
 export function unidentifiedPidWarning(id: string, pid: number): string {
-  return `[tunnel] ${id}: no recorded process identity for pid ${pid}; it will not be adopted or signalled`
+  return (
+    `[tunnel] ${id}: WARNING: no recorded process identity for pid ${pid}; ` +
+    "it could not be adopted or stopped and MAY STILL BE UP and reachable from the internet — stop that process manually"
+  )
 }
 
 /** Reads a just-started connector's identity without making the start wait for retries. */

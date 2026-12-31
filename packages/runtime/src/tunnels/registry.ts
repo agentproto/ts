@@ -20,9 +20,26 @@
  * sessions.ts).
  */
 
+import type {
+  CreateTunnelInput,
+  TunnelDescriptor,
+  TunnelEntry,
+  TunnelProvider,
+  TunnelRegistryOptions,
+} from "./types.js"
+export type {
+  CreateTunnelInput,
+  TunnelDescriptor,
+  TunnelOwner,
+  TunnelProvider,
+  TunnelRegistryOptions,
+  TunnelStatus,
+} from "./types.js"
+
 import { agentprotoHome } from "../agentproto-home.js"
+import { TokenTunnelLifecycle } from "./token-lifecycle.js"
 import { randomUUID } from "node:crypto"
-import { chmodSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs"
+import { chmodSync, mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { homedir } from "node:os"
@@ -30,6 +47,10 @@ import { CLOUDFLARE_QUICK_SLUG } from "../remote-providers/quick.js"
 import { CLOUDFLARE_NAMED_SLUG } from "../remote-providers/named.js"
 import { CLOUDFLARE_MANAGED_SLUG } from "../remote-providers/cloudflare-managed.js"
 import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
+import {
+  CLOUDFLARE_TOKEN_SLUG,
+  validateCloudflareTokenHostname,
+} from "../remote-providers/cloudflare-token.js"
 import { NGROK_SLUG } from "../remote-providers/ngrok.js"
 import {
   fingerprintProcess,
@@ -63,12 +84,13 @@ import {
 import {
   appendToken,
   assertGatewayNotExposed,
+  assertTokenTunnelFixedTarget,
+  assertTokenTunnelNeedsFixedBearer,
   credentialSecretsFor,
   defaultAutostartForProvider,
   HOSTNAME_LIST_SLUGS,
   hostnamesOf,
   identityOf,
-  makeAdoptedProvider,
   makeStubProvider,
   mergeCredsForDescriptor,
   normalizeHostname,
@@ -80,241 +102,6 @@ import {
   watchStartedProcessIdentity,
   withHost,
 } from "./registry-support.js"
-
-export type TunnelStatus = "starting" | "active" | "stopped" | "error"
-
-/**
- * Provider identifier — an open set of slugs (built-in `cloudflare-quick` /
- * `cloudflare-named` / `ngrok`, legacy short names `quick` / `named`, or any
- * third-party `@scope/agentproto-adapter-<slug>`). Normalized to a canonical
- * slug only at resolve time, so persisted descriptors keep their original
- * value and need no migration.
- */
-export type TunnelProvider = string
-
-export interface TunnelDescriptor {
-  id: string
-  /** Optional user-friendly slug. Accepts id-or-name in stop/status calls. */
-  name?: string
-  /** Free-text label surfaced in list / CLI table. */
-  label?: string
-  provider: TunnelProvider
-  targetHost: string
-  targetPort: number
-  publicUrl: string
-  status: TunnelStatus
-  pid: number | null
-  /**
-   * Opaque hash of the active connector's command line and OS start time,
-   * persisted so boot verifies a reused pid still belongs to this tunnel
-   * before adopting or signalling it. Never carries the raw command line.
-   */
-  pidIdentity?: string
-  createdAt: string
-  stoppedAt?: string
-  lastError?: string
-  /**
-   * ISO time of the next scheduled autostart retry after a transient boot
-   * failure (`status` stays `"error"` while a retry is pending). Cleared
-   * when the retry succeeds, is cancelled (stop/delete/manual start/shutdown)
-   * or exhausts its attempts.
-   */
-  retryAt?: string
-  /** Consecutive failed autostart attempts so far while a retry is pending. */
-  retryAttempt?: number
-  /**
-   * Whether the tunnel is relaunched on daemon boot (see `restoreOnBoot`).
-   * Unset defaults to the provider's `capabilities.autostart` for keyed-off
-   * stable providers (so stable named/provisioned/managed tunnels come back
-   * by default); explicit `false` opts out. Quick/ephemeral-URL tunnels are
-   * never default-autostarted (a relaunch gets a fresh random URL).
-   */
-  autostart?: boolean
-  // ── named-provider fields (unset for quick) ──────────────────────
-  /** Stable public hostname routed to this tunnel. */
-  hostname?: string
-  /** Cloudflare tunnel id or name (the `run` target). */
-  tunnelId?: string
-  /** Path to the tunnel credentials JSON (defaults under ~/.cloudflared). */
-  credentialsFile?: string
-  // ── managed-provider fields (cloudflare-managed) ─────────────────
-  /**
-   * Every hostname routed to the tunnel, primary (`hostname`) first. More
-   * than one only during a hostname swap's overlap window — the old one
-   * stays live until `removeHostname` retires it.
-   */
-  hostnames?: string[]
-  /**
-   * Live health from a self-monitoring provider: `active` (public hostname
-   * answers from the app), `degraded` (edge 5xx / unreachable / cloudflared
-   * restarting) or `error` (cloudflared crash-looping), with a `reason`.
-   * Unset while stopped and for providers that don't monitor themselves.
-   */
-  health?: TunnelHealth
-  /**
-   * `ingress` designates this tunnel as the public address of the daemon's
-   * push entry: webhooks are pointed at it, and only at it. With no tunnel
-   * carrying the role, the active tunnels to the daemon's port are the
-   * candidates, and several of them is an ambiguity (readiness says so).
-   */
-  role?: "ingress"
-  // ── access guard fields (see link-guard.ts) ──────────────────────
-  /**
-   * `"private"` (default, including on descriptors persisted before this
-   * field existed) puts a signed-link guard in front of the target before
-   * handing it to the provider — `publicUrl` alone is a dead end without a
-   * valid `?t=` token or cookie. `"public"` is the explicit opt-out: the
-   * provider forwards straight to the target, exactly like every tunnel
-   * before this field existed.
-   */
-  access?: "private" | "public"
-  /** The raw `ttl` the tunnel was created with (e.g. "24h"), echoed back —
-   *  informational only; `expiresAt` is the enforced value. Unset for
-   *  `access: "public"` (no guard, no expiry). */
-  ttl?: string
-  /** ISO timestamp the current signed link stops working at. Unset for
-   *  `access: "public"`. Refreshed by `revoke()`. */
-  expiresAt?: string
-  /**
-   * The link to actually hand to a human: `publicUrl` with the current
-   * guard token baked in (`?t=…`) for `access: "private"`, or identical to
-   * `publicUrl` for `access: "public"`. Always read this, never
-   * `publicUrl` alone, when you need something a browser can open.
-   */
-  url?: string
-  /**
-   * Caller-chosen stable identity (the provider contract's `key`), set only through
-   * {@link TunnelRegistry.ensureKeyed}. When present it is the key handed to
-   * stateful providers instead of `name-<id prefix>`, so a re-ensure or a
-   * daemon boot reuses the SAME remote tunnel. At most one descriptor per key.
-   */
-  key?: string
-  /** Keyed tunnels only: who the tunnel belongs to, so its owner finds it
-   *  again without parsing the (derived, lossy) key. */
-  owner?: TunnelOwner
-  /** Keyed tunnels only: the hostname the caller requested (normalized), kept
-   *  apart from `hostname` because a provider may assign another name. */
-  hostnameRequest?: string
-  /**
-   * `cloudflare-provisioned` only: the hostname root asked of the
-   * provisioning service (e.g. `agentproto.cloud`), normalized. Unset = the
-   * service picks (the API key's root, else its default). Replayed on every
-   * start so a restart stays on the same root.
-   */
-  root?: string
-  /** Set only for `access: "public"` — surfaced back to the caller (and
-   *  logged) since skipping the guard is the one choice here with real
-   *  blast radius if picked by habit instead of intent. */
-  warning?: string
-}
-
-/** The app service a keyed tunnel was created for (AIP-53 `expose`). */
-export interface TunnelOwner {
-  appId: string
-  service: string
-}
-
-interface TunnelEntry {
-  desc: TunnelDescriptor
-  provider: RemoteProvider
-  guard?: LinkGuard
-  /**
-   * PID read from a persisted `active`/`starting` descriptor before
-   * `loadFromDisk` ghosts it. If the process is still alive at boot (the
-   * daemon crashed or was killed without stopping its child), restore/start
-   * adopts it instead of spawning a second cloudflared.
-   */
-  orphanPid?: number
-  /** Persisted process fingerprint belonging to `orphanPid`. */
-  orphanIdentity?: string
-  /** Credential values scrubbed from provider log lines / errors. */
-  secrets?: string[]
-  /** Pending boot autostart retry timer (if any) and its identity token. */
-  bootRetry?: ReturnType<typeof setTimeout>
-  generation?: number
-  deleting?: boolean
-  /** Pending retry for this start's process identity. */
-  identityRetry?: IdentityRetryHandle
-}
-
-export interface CreateTunnelInput {
-  targetPort: number
-  /** See `TunnelDescriptor.role`. */
-  role?: "ingress"
-  provider?: TunnelProvider
-  name?: string
-  label?: string
-  targetHost?: string
-  /** Relaunch this tunnel on daemon boot. Defaults to the provider's
-   *  `capabilities.autostart` for stable providers; `false` opts out. */
-  autostart?: boolean
-  // ── required when provider === "named" ───────────────────────────
-  /** Stable public hostname (e.g. app.example.com). */
-  hostname?: string
-  /** Cloudflare tunnel id or name to `run`. */
-  tunnelId?: string
-  /** Path to the credentials JSON (defaults to ~/.cloudflared/<tunnelId>.json). */
-  credentialsFile?: string
-  /**
-   * Explicit opt-out of the access guard — the tunnel forwards straight to
-   * the target, exactly like every tunnel before the guard existed. Default
-   * false: every tunnel is private-by-default (signed link, TTL, instant
-   * revoke) unless this is set.
-   */
-  public?: boolean
-  /** TTL for the signed link, e.g. "1h" / "24h" / "7d" (default "24h", see
-   *  `parseTtlMs`). Ignored when `public` is set — a public tunnel has no
-   *  guard and so no expiry of its own. */
-  ttl?: string
-  /** Stable identity, see {@link TunnelDescriptor.key}. Use `ensureKeyed`;
-   *  `create` refuses a key that is already registered. */
-  key?: string
-  /** Keyed tunnels only, see {@link TunnelDescriptor.owner}. */
-  owner?: TunnelOwner
-  /** `cloudflare-provisioned` only, see {@link TunnelDescriptor.root}. */
-  root?: string
-}
-
-export interface TunnelRegistryOptions {
-  /** Absolute path for persistence file. Defaults to ~/.agentproto/tunnels.json */
-  persistPath?: string
-  /** Absolute path to workspace — used as scratch dir for provider config files. */
-  workspace?: string
-  /** Hook for surfacing provider log lines. */
-  onLog?: (line: string) => void
-  /**
-   * Read stored credentials for a provider slug. Lets the lifecycle build a
-   * provider that keeps its secrets in the creds store (e.g. ngrok's authtoken,
-   * or any third-party provider) rather than on the descriptor. Injected by the
-   * daemon (index.ts); descriptor-carried config (named's hostname/tunnelId)
-   * still takes precedence.
-   */
-  readCreds?: (slug: string) => Promise<TunnelCreds | null>
-  /**
-   * The daemon's own gateway. A `public` tunnel (no access guard) to this
-   * port is refused while `isProtected()` is false: the gateway only
-   * demands its bearer on non-local requests in bearer mode
-   * (`remote_enable` / static `auth`), so such a tunnel would publish
-   * sessions, MCP and commands to anyone with the URL.
-   */
-  gatewayGuard?: { port: number; isProtected: () => boolean }
-  /** Process liveness probe (tests). Defaults to `process.kill(pid, 0)`. */
-  isProcessAlive?: (pid: number) => boolean
-  /** Process-identity probe (tests only); overrides the fingerprint check. */
-  isConnectorProcess?: (pid: number, provider: string) => boolean
-  /** Process fingerprint reader (tests); defaults to cmdline+start-time hash. */
-  readProcessFingerprint?: (pid: number) => string | null
-  /** Process-info reader (tests) feeding the process fingerprint. */
-  readProcessInfo?: ProcessInfoReader
-  /** Retry timer seam (tests). Defaults to an unref'd timer. */
-  after?: (ms: number, fn: () => void) => () => void
-  /** Clock seam for the identity retry window (tests). Defaults to `Date.now`. */
-  now?: () => number
-  /** Signal seam (tests). Defaults to `process.kill(pid, signal)`. */
-  killProcess?: (pid: number, signal?: NodeJS.Signals) => void
-  /** Boot autostart retry policy (delays, attempts, provisioned spacing). */
-  bootRetry?: BootRetryOptions
-}
 
 const TUNNELS_FILE_PATH = (): string =>
   resolve(agentprotoHome(), "tunnels.json")
@@ -348,6 +135,7 @@ export class TunnelRegistry {
   /** Per-key in-flight chain for `ensureKeyed`: two concurrent ensures of the
    *  same key must never both miss and create two tunnels. */
   private readonly keyLocks = new Map<string, Promise<unknown>>()
+  private readonly token: TokenTunnelLifecycle
   private readonly bootRetry: BootRetryManager<TunnelEntry>
   private readonly provisionedSpacer: ProvisionedStartSpacer
 
@@ -366,6 +154,31 @@ export class TunnelRegistry {
     this.after = opts.after
     this.now = opts.now
     this.killProcess = opts.killProcess ?? killPid
+    const transitionTimeoutMs = opts.transitionTimeoutMs ?? 5_000
+    const startTimeoutMs =
+      opts.startTimeoutMs ??
+      (opts.transitionTimeoutMs !== undefined ? transitionTimeoutMs : 8_000)
+    this.token = new TokenTunnelLifecycle({
+      transitionTimeoutMs,
+      startTimeoutMs,
+      isProcessAlive: this.isProcessAlive,
+      ...(this.isConnectorProcess ? { isConnectorProcess: this.isConnectorProcess } : {}),
+      readProcessFingerprint: this.readProcessFingerprint,
+      killProcess: this.killProcess,
+      ...(this.onLog ? { onLog: this.onLog } : {}),
+      ...(this.readCreds ? { readCreds: this.readCreds } : {}),
+      ...(this.gatewayGuard ? { gatewayGuard: this.gatewayGuard } : {}),
+      assertHostnameNotSplit: (hostname, host, port, access, id) =>
+        this.assertHostnameNotSplit(hostname, host, port, access, id),
+      ownsAttempt: (entry, generation) => this.ownsAttempt(entry, generation),
+      advanceGeneration: entry => this.advanceGeneration(entry),
+      markStopped: desc => this.markStopped(desc),
+      schedulePersist: () => this.schedulePersist(),
+      persistStateAtomic: () => this.persistStateAtomic(),
+      persistNow: () => this.persistNow(),
+      flushPersistNow: () => this.flushPersistNow(),
+      cancelBootRetry: entry => this.bootRetry.cancel(entry),
+    })
     const bootRetryConfig = resolveBootRetryOptions(opts.bootRetry)
     this.bootRetry = new BootRetryManager<TunnelEntry>({
       config: bootRetryConfig,
@@ -415,11 +228,14 @@ export class TunnelRegistry {
   async create(input: CreateTunnelInput): Promise<TunnelDescriptor> {
     const id = randomUUID()
     const provider = input.provider ?? "quick"
+    const slug = normalizeProviderSlug(provider)
     const targetHost = input.targetHost ?? "127.0.0.1"
+    const isToken = slug === CLOUDFLARE_TOKEN_SLUG
+    if (isToken) this.token.assertTokenOperatorProof(provider, "created")
 
     // Named tunnels need a stable hostname + a tunnel id to `run`. Fail
     // fast here rather than letting cloudflared error out cryptically.
-    if (normalizeProviderSlug(provider) === CLOUDFLARE_NAMED_SLUG) {
+    if (slug === CLOUDFLARE_NAMED_SLUG) {
       if (!input.hostname || !input.tunnelId) {
         throw new Error(
           'named tunnel requires both "hostname" and "tunnelId" ' +
@@ -431,10 +247,10 @@ export class TunnelRegistry {
     let hostname = input.hostname
     // Provisioned: the hostname is an optional request — the provisioner
     // assigns one when it's omitted.
-    if (hostname && normalizeProviderSlug(provider) === CLOUDFLARE_PROVISIONED_SLUG) {
+    if (hostname && slug === CLOUDFLARE_PROVISIONED_SLUG) {
       hostname = normalizeHostname(hostname)
     }
-    if (normalizeProviderSlug(provider) === CLOUDFLARE_MANAGED_SLUG) {
+    if (slug === CLOUDFLARE_MANAGED_SLUG) {
       if (!hostname) {
         throw new Error(
           'cloudflare-managed tunnel requires "hostname" (e.g. app.example.com on a zone ' +
@@ -443,10 +259,36 @@ export class TunnelRegistry {
       }
       hostname = normalizeHostname(hostname)
     }
+    if (isToken) {
+      // The hostname configured at setup is authoritative: the requested one
+      // must match it (compared here, never trusted over the stored value).
+      const configured = await this.token.tokenConfig(provider)
+      if (!input.hostname) {
+        throw new Error(
+          'cloudflare-token tunnel requires "hostname" (the hostname configured with ' +
+            "setup_tunnel_provider).",
+        )
+      }
+      const wanted = validateCloudflareTokenHostname(input.hostname)
+      if (wanted !== configured.hostname) {
+        throw new Error(
+          `cloudflare-token: hostname "${wanted}" does not match the hostname configured with ` +
+            `setup_tunnel_provider ("${configured.hostname}")`,
+        )
+      }
+      hostname = configured.hostname
+      assertTokenTunnelFixedTarget(this.gatewayGuard, {
+        provider,
+        targetHost,
+        targetPort: input.targetPort,
+        access: input.public === true ? "public" : "private",
+      })
+    }
     const root = rootRequestOf(provider, input.root)
 
     this.assertHostnameNotSplit(hostname, targetHost, input.targetPort, input.public ? "public" : "private")
 
+    assertTokenTunnelNeedsFixedBearer(this.gatewayGuard, { provider })
     assertGatewayNotExposed(this.gatewayGuard, {
       access: input.public ? "public" : "private",
       targetHost,
@@ -543,6 +385,9 @@ export class TunnelRegistry {
    * owner of the key re-ensures it on boot.
    */
   async ensureKeyed(input: CreateTunnelInput & { key: string }): Promise<TunnelDescriptor> {
+    if (this.token.isTokenProvider(input.provider ?? "quick")) {
+      this.token.assertTokenOperatorProof(input.provider ?? "quick", "created or started")
+    }
     const prev = this.keyLocks.get(input.key) ?? Promise.resolve()
     const run = prev.then(
       () => this.ensureKeyedNow(input),
@@ -561,11 +406,31 @@ export class TunnelRegistry {
 
   private async ensureKeyedNow(input: CreateTunnelInput & { key: string }): Promise<TunnelDescriptor> {
     const { autostart: _autostart, ...rest } = input
+    const provider = input.provider ?? "quick"
+    if (this.token.isTokenProvider(provider)) {
+      const configured = await this.token.tokenConfig(provider)
+      if (!input.hostname) {
+        throw new Error(
+          'cloudflare-token tunnel requires "hostname" (the hostname configured with setup_tunnel_provider).',
+        )
+      }
+      const wanted = validateCloudflareTokenHostname(input.hostname)
+      if (wanted !== configured.hostname) {
+        throw new Error(
+          `cloudflare-token: hostname "${wanted}" does not match the hostname configured with setup_tunnel_provider`,
+        )
+      }
+      assertTokenTunnelFixedTarget(this.gatewayGuard, {
+        provider,
+        targetHost: input.targetHost ?? "127.0.0.1",
+        targetPort: input.targetPort,
+        access: input.public === true ? "public" : "private",
+      })
+    }
     const entry = this.findEntryByKey(input.key)
     if (!entry) return this.create(rest)
     if (entry.deleting) throw new Error(`tunnel "${entry.desc.id}" is being deleted`)
     const desc = entry.desc
-    const provider = input.provider ?? "quick"
     if (normalizeProviderSlug(desc.provider) !== normalizeProviderSlug(provider)) {
       await this.delete(desc.id)
       return this.create(rest)
@@ -586,7 +451,19 @@ export class TunnelRegistry {
     if (live) await this.stop(desc.id)
     else if (changed) await this.stop(desc.id)
     const generation = this.advanceGeneration(entry)
-    if (!changed && this.adoptExistingProcess(entry)) return { ...desc }
+    if (!changed) {
+      const prep = this.token.prepareOrphanToken(entry)
+      if (prep) await prep
+      if (
+        !this.ownsAttempt(entry, generation) ||
+        this.closed ||
+        entry.deleting ||
+        (this.token.isTokenProvider(provider) && desc.stoppedByOwner)
+      ) {
+        return { ...desc }
+      }
+      if (this.token.adoptExistingProcess(entry)) return { ...desc }
+    }
 
     desc.targetPort = input.targetPort
     desc.targetHost = targetHost
@@ -666,12 +543,36 @@ export class TunnelRegistry {
     // Re-checked on every start: an autostart tunnel restored at boot must
     // not come back unguarded if bearer mode was turned off since.
     try {
+      assertTokenTunnelNeedsFixedBearer(this.gatewayGuard, desc)
       assertGatewayNotExposed(this.gatewayGuard, desc)
+      if (this.token.isTokenProvider(desc.provider)) {
+        const livePid = this.token.liveTokenProcessPid(entry)
+        if (livePid !== undefined) {
+          throw new Error(
+            `tunnel "${desc.name ?? desc.id}" still has a live connector process (pid ${livePid}); stop not confirmed`,
+          )
+        }
+        assertTokenTunnelFixedTarget(this.gatewayGuard, desc)
+        const configured = await this.token.tokenConfig(desc.provider)
+        const descHost = desc.hostname ? validateCloudflareTokenHostname(desc.hostname) : ""
+        if (descHost !== configured.hostname) {
+          throw new Error(
+            "cloudflare-token: the tunnel hostname does not match the hostname configured with setup_tunnel_provider",
+          )
+        }
+      }
+      if (!isActive()) return
     } catch (err) {
+      const base = err instanceof Error ? err.message : String(err)
+      const stuck = entry.unidentifiedLivePid
+      const message =
+        stuck !== undefined
+          ? `${base} WARNING: connector process ${stuck} from a previous run could not be identified and may still be up; stop it manually.`
+          : base
       desc.status = "error"
-      desc.lastError = err instanceof Error ? err.message : String(err)
+      desc.lastError = message
       this.schedulePersist()
-      throw err
+      throw new Error(message)
     }
     // A tunnel restored at boot (or restarted) must not take back a hostname
     // another live tunnel owns for a different target in the meantime.
@@ -691,6 +592,7 @@ export class TunnelRegistry {
     delete desc.health
     delete desc.retryAt
     delete desc.retryAttempt
+    entry.healthError = undefined
     const secrets = await credentialSecretsFor(this.readCreds, desc)
     if (!isActive()) return
     entry.secrets = secrets
@@ -730,23 +632,54 @@ export class TunnelRegistry {
 
     let result: Awaited<ReturnType<RemoteProvider["start"]>>
     let unanswered = false
+    let starting: ReturnType<RemoteProvider["start"]> | undefined
+    let startTimedOut = false
     try {
-      result = await provider.start({
+      starting = provider.start({
         target,
         workspace: workspaceDir,
         onLog: line => this.onLog?.(redact(line)),
         tunnel: identityOf(desc),
+        onSpawnPid: pid => this.recordSpawnedPid(entry, generation, pid),
         onHealth: health => {
+          // A cloudflare-token tunnel whose health went to error may recover on
+          // a later "active" report; every other provider keeps its old status.
+          const recovering = entry.healthError === true && desc.status === "error"
           // Ignore late probes landing after a stop.
-          if (!isActive() || (desc.status !== "active" && desc.status !== "starting")) return
+          if (!isActive() || (desc.status !== "active" && desc.status !== "starting" && !recovering)) return
           desc.health = health.reason
             ? { ...health, reason: redact(health.reason) }
             : health
           if (unanswered && desc.status === "starting") settleUnanswered(entry)
+          if (this.token.isTokenProvider(desc.provider)) {
+            if (health.state === "error") {
+              desc.status = "error"
+              if (desc.health.reason) desc.lastError = desc.health.reason
+              entry.healthError = true
+            } else if (health.state === "active" && entry.healthError) {
+              desc.status = "active"
+              delete desc.lastError
+              entry.healthError = false
+            }
+          }
           this.schedulePersist()
         },
       })
+      const isToken = this.token.isTokenProvider(desc.provider)
+      result = isToken
+        ? await this.token.withTransitionTimeout(starting, "tunnel start", this.token.startTimeoutMs, () => {
+            startTimedOut = true
+          })
+        : await starting
     } catch (err) {
+      if (startTimedOut && starting && this.token.isTokenProvider(desc.provider)) {
+        // A timed-out provider.start may still spawn a connector later. Never
+        // drop that late result unsupervised: stop it (bounded) when it lands.
+        void starting.then(
+          late => this.token.stopLateTokenStart(entry, provider, generation, late.pid),
+          () => {},
+        )
+      }
       await guard?.stop().catch(() => {
         // best-effort — the provider start already failed
       })
@@ -772,9 +705,12 @@ export class TunnelRegistry {
     if (!isActive()) {
       // `shutdown()` may already have stopped this provider; third-party
       // providers must tolerate a repeat `stop()`.
-      await provider.stop().catch(() => {
-        // swallow — best-effort cleanup
-      })
+      const stopCleanup = provider.stop().catch(() => {})
+      if (this.token.isTokenProvider(desc.provider)) {
+        await this.token.withTransitionTimeout(stopCleanup, "tunnel stop", this.token.transitionTimeoutMs).catch(() => {})
+      } else {
+        await stopCleanup
+      }
       try {
         await guard?.stop()
       } catch {
@@ -798,6 +734,21 @@ export class TunnelRegistry {
     if (unanswered) settleUnanswered(entry)
     this.schedulePersist()
     if (result.pid) this.watchIdentity(entry, result.pid, generation)
+  }
+
+  /**
+   * Record a connector pid announced by a self-supervising provider (initial
+   * spawn or crash restart) and save it at once, so the next daemon run can
+   * identify and stop the real live connector even without the bearer.
+   */
+  private recordSpawnedPid(entry: TunnelEntry, generation: number, pid: number): void {
+    if (!this.ownsAttempt(entry, generation)) return
+    if (!Number.isInteger(pid) || pid <= 0) return
+    entry.desc.pid = pid
+    delete entry.desc.pidIdentity
+    this.watchIdentity(entry, pid, generation)
+    this.schedulePersist()
+    this.persistNow()
   }
 
   private watchIdentity(entry: TunnelEntry, pid: number, generation: number): void {
@@ -858,7 +809,18 @@ export class TunnelRegistry {
         (entry.desc.status === "stopped" || entry.desc.status === "error")
       if (restorable) continue
       if (entry.desc.key !== undefined && entry.desc.access === "public") continue
-      this.reapOrphan(entry)
+      if (this.token.isTokenProvider(entry.desc.provider)) {
+        // A token orphan is only forgotten once its exit is confirmed; a
+        // failed bounded stop keeps pid/fingerprint on disk for the next run.
+        const error = await this.token.stopTokenOrphan(entry)
+        if (error) {
+          this.token.markTokenStopUnconfirmed(entry, [error])
+        } else {
+          this.flushPersistNow()
+        }
+      } else {
+        this.token.reapOrphan(entry)
+      }
     }
     const toStart = entries.filter(
       e => !e.deleting && this.shouldRestoreOnBoot(e.desc) &&
@@ -879,7 +841,13 @@ export class TunnelRegistry {
       const ephemeral =
         slug === CLOUDFLARE_QUICK_SLUG || (caps?.stableUrl === false && slug !== NGROK_SLUG)
       if (ephemeral) {
-        this.reapOrphan(entry)
+        if (this.token.isTokenProvider(entry.desc.provider)) {
+          const error = await this.token.stopTokenOrphan(entry)
+          if (error) this.token.markTokenStopUnconfirmed(entry, [error])
+          else this.flushPersistNow()
+        } else {
+          this.token.reapOrphan(entry)
+        }
         this.onLog?.(
           `[tunnel] skipping autostart for ephemeral-URL tunnel ${entry.desc.name ?? entry.desc.id} ` +
             `(URL would change on relaunch — use a stable-URL provider)`,
@@ -939,7 +907,19 @@ export class TunnelRegistry {
     const secrets = await credentialSecretsFor(this.readCreds, entry.desc)
     if (!this.ownsAttempt(entry, generation)) return
     entry.secrets = secrets
-    if (this.adoptExistingProcess(entry)) return
+    const prep = this.token.prepareOrphanToken(entry)
+    if (prep) await prep
+    // Re-check right before adopting: a stop, a close or a newer attempt that
+    // landed while preparing the orphan must win.
+    if (
+      !this.ownsAttempt(entry, generation) ||
+      this.closed ||
+      entry.deleting ||
+      (this.token.isTokenProvider(entry.desc.provider) && entry.desc.stoppedByOwner)
+    ) {
+      return
+    }
+    if (this.token.adoptExistingProcess(entry)) return
     const built = await this.pickProviderForTest(entry.desc.provider, entry.desc)
     if (!this.ownsAttempt(entry, generation)) return
     entry.provider = built
@@ -955,69 +935,12 @@ export class TunnelRegistry {
    */
   private shouldRestoreOnBoot(desc: TunnelDescriptor): boolean {
     if (desc.key !== undefined) return false
+    // cloudflare-token: an owner stop is remembered across daemon restarts;
+    // only an explicit start brings it back.
+    if (this.token.isTokenProvider(desc.provider) && desc.stoppedByOwner === true) return false
     if (desc.autostart === false) return false
     if (desc.autostart === true) return true
     return defaultAutostartForProvider(desc.provider)
-  }
-
-  /**
-   * Reuse a still-running cloudflared left by a previous daemon process
-   * instead of spawning a second connector for the same tunnel. The
-   * persisted process id is only trusted when it belonged to an
-   * active/starting descriptor and still answers a liveness probe. Private
-   * tunnels cannot be adopted: their in-process access guard died with the
-   * previous daemon, so the old connector is stopped and a fresh one starts
-   * behind a new guard. The same holds for an unknown access mode.
-   */
-  private adoptExistingProcess(entry: TunnelEntry): boolean {
-    const pid = entry.orphanPid
-    const identity = entry.orphanIdentity
-    entry.orphanPid = undefined
-    entry.orphanIdentity = undefined
-    if (!pid || pid <= 0) return false
-    const { desc } = entry
-    if (!this.ownsProcess(pid, desc.provider, identity)) {
-      if (identity === undefined && !this.isConnectorProcess && this.isProcessAlive(pid)) {
-        this.onLog?.(unidentifiedPidWarning(desc.id, pid))
-      }
-      return false
-    }
-    if (desc.access !== "public") {
-      this.reapOrphanPid(pid, desc.provider, identity)
-      return false
-    }
-    // Adoption marks the tunnel active without going through `startEntry`,
-    // so re-run the same safety checks a normal start performs: never expose
-    // an unprotected gateway, never split a hostname across targets. On
-    // refusal reap the old child and let the caller surface the error.
-    try {
-      assertGatewayNotExposed(this.gatewayGuard, desc)
-      const access = desc.access ?? "private"
-      for (const hostname of [...(desc.hostnames ?? []), ...(desc.hostname ? [desc.hostname] : [])]) {
-        this.assertHostnameNotSplit(hostname, desc.targetHost, desc.targetPort, access, desc.id)
-      }
-    } catch {
-      this.reapOrphanPid(pid, desc.provider, identity)
-      return false
-    }
-    if (identity !== undefined) desc.pidIdentity = identity
-    desc.pid = pid
-    desc.status = "active"
-    delete desc.stoppedAt
-    delete desc.lastError
-    delete desc.health
-    desc.url = desc.publicUrl
-    entry.guard = undefined
-    entry.provider = makeAdoptedProvider(
-      pid,
-      () => this.ownsProcess(pid, desc.provider, identity),
-      this.killProcess,
-    )
-    this.onLog?.(
-      `[tunnel] reusing running connector process for ${desc.name ?? desc.id} (pid ${pid})`,
-    )
-    this.schedulePersist()
-    return true
   }
 
   /**
@@ -1031,11 +954,47 @@ export class TunnelRegistry {
     if (!entry) {
       throw new Error(`no tunnel "${idOrName}" — use tunnel_list to see current ids`)
     }
+    this.token.assertTokenOperatorProof(entry.desc.provider, "started")
+    if (this.token.isTokenProvider(entry.desc.provider)) {
+      return this.token.runTokenTransition(entry, () => this.startTunnel(entry, idOrName))
+    }
+    return this.startTunnel(entry, idOrName)
+  }
+
+  private async startTunnel(entry: TunnelEntry, idOrName: string): Promise<TunnelDescriptor> {
     if (entry.deleting) throw new Error(`tunnel "${idOrName}" is being deleted`)
+    // Check that the start is admissible before touching the remembered stop:
+    // a start refused here must leave a stopped tunnel stopped at the next boot.
     if (entry.desc.status === "active" || entry.desc.status === "starting") {
       throw new Error(`tunnel "${idOrName}" is already active`)
     }
     if (this.closed) throw new Error("tunnel registry is shut down")
+    if (this.token.isTokenProvider(entry.desc.provider)) {
+      // Only the current descriptor's process or an unconfirmed stop blocks
+      // here. A surviving orphan is left to prepareOrphanToken (which
+      // re-checks config, token file and identity) and adoptExistingProcess.
+      const livePid = this.token.startBlockingTokenPid(entry)
+      if (livePid !== undefined) {
+        // Never clear the remembered stop or spawn a second connector while
+        // the old process is alive (e.g. after an unconfirmed stop).
+        throw new Error(
+          `tunnel "${idOrName}" still has a live connector process (pid ${livePid}); stop not confirmed`,
+        )
+      }
+    }
+    if (this.token.isTokenProvider(entry.desc.provider) && entry.desc.stoppedByOwner) {
+      // The owner asked for this start: forget the remembered stop, and make
+      // the disk agree before attempting anything.
+      delete entry.desc.stoppedByOwner
+      try {
+        this.persistStateAtomic()
+      } catch (err) {
+        entry.desc.stoppedByOwner = true
+        throw new Error(
+          `could not clear the tunnel stop on disk: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
     // A manual start supersedes any pending boot retry.
     this.bootRetry.cancel(entry)
     // Claim the slot before the first await so a concurrent start/restore
@@ -1046,7 +1005,19 @@ export class TunnelRegistry {
       const secrets = await credentialSecretsFor(this.readCreds, entry.desc)
       if (!this.ownsAttempt(entry, generation)) return { ...entry.desc }
       entry.secrets = secrets
-      if (this.adoptExistingProcess(entry)) return { ...entry.desc }
+      const prep = this.token.prepareOrphanToken(entry)
+      if (prep) await prep
+      // Re-check right before adopting: a stop, a close or a newer attempt
+      // that landed while preparing the orphan must win.
+      if (
+        !this.ownsAttempt(entry, generation) ||
+        this.closed ||
+        entry.deleting ||
+        (this.token.isTokenProvider(entry.desc.provider) && entry.desc.stoppedByOwner)
+      ) {
+        return { ...entry.desc }
+      }
+      if (this.token.adoptExistingProcess(entry)) return { ...entry.desc }
       const provider = await this.pickProviderForTest(entry.desc.provider, entry.desc)
       if (!this.ownsAttempt(entry, generation)) return { ...entry.desc }
       entry.provider = provider
@@ -1087,11 +1058,24 @@ export class TunnelRegistry {
   async stop(idOrName: string): Promise<boolean> {
     const entry = this.findEntryByIdOrName(idOrName)
     if (!entry) return false
+    if (!this.token.isTokenProvider(entry.desc.provider)) return this.stopTunnel(entry)
+    return this.token.stop(entry)
+  }
+
+  private flushPersistNow(): void {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer)
+      this.persistTimer = null
+    }
+    this.persistNow()
+  }
+
+
+  private async stopTunnel(entry: TunnelEntry): Promise<boolean> {
     const generation = this.advanceGeneration(entry)
     this.bootRetry.cancel(entry)
-    this.reapOrphan(entry)
+    this.token.reapOrphan(entry)
     if (entry.desc.status === "stopped") return true
-
     const { provider, guard } = entry
     await provider.stop().catch(() => {})
     await guard?.stop().catch(() => {})
@@ -1139,6 +1123,11 @@ export class TunnelRegistry {
       }
       this.tunnels.delete(entry.desc.id)
       this.schedulePersist()
+      if (this.token.isTokenProvider(entry.desc.provider)) {
+        // Save the removal at once: a delete right before a shutdown must not
+        // come back as an autostart entry on the next boot.
+        this.persistNow()
+      }
       return true
     } finally {
       entry.deleting = false
@@ -1217,6 +1206,12 @@ export class TunnelRegistry {
     if (!entry) {
       throw new Error(`no tunnel "${idOrName}" — use tunnel_list to see current ids`)
     }
+    if (this.token.isTokenProvider(entry.desc.provider)) {
+      throw new Error(
+        `tunnel "${idOrName}" is a ${CLOUDFLARE_TOKEN_SLUG} tunnel: its ingress is Cloudflare's ` +
+          "and it has no local access guard to revoke; the daemon's fixed bearer token is the gate",
+      )
+    }
     if (!entry.guard) {
       throw new Error(
         `tunnel "${idOrName}" has no access guard to revoke ` +
@@ -1232,34 +1227,28 @@ export class TunnelRegistry {
 
   async shutdown(): Promise<void> {
     this.closed = true
-    for (const entry of this.tunnels.values()) {
+    const entries = Array.from(this.tunnels.values())
+    for (const entry of entries) {
       this.advanceGeneration(entry)
       this.bootRetry.cancel(entry, false)
     }
-    const active = Array.from(this.tunnels.values()).filter(
-      e =>
-        e.desc.status === "starting" ||
-        e.desc.status === "active" ||
-        e.orphanPid !== undefined,
-    )
     await Promise.allSettled(
-      active.map(async e => {
-        if (e.desc.status !== "starting" && e.desc.status !== "active") {
-          this.reapOrphan(e)
-          return
-        }
-        try {
-          await e.provider.stop()
-        } catch {
-          // swallow
-        }
-        try {
-          await e.guard?.stop()
-        } catch {
-          // swallow
-        }
-        e.guard = undefined
-        this.markStopped(e.desc)
+      entries.map(e => {
+        const isToken = this.token.isTokenProvider(e.desc.provider)
+        // For cloudflare-token, a connector is alive by its process (a pid
+        // still named), never by the displayed status: a health-errored tunnel
+        // with a pid must still be stopped on exit. Other providers keep their
+        // previous rule unchanged.
+        const tokenHasPid =
+          isToken && typeof e.desc.pid === "number" && e.desc.pid > 0
+        const involved =
+          e.desc.status === "starting" ||
+          e.desc.status === "active" ||
+          e.orphanPid !== undefined ||
+          tokenHasPid
+        if (!involved) return Promise.resolve()
+        const run = () => this.token.shutdownEntry(e)
+        return isToken ? this.token.runTokenTransition(e, run) : run()
       }),
     )
     // Flush persist timer if scheduled
@@ -1268,40 +1257,6 @@ export class TunnelRegistry {
       this.persistTimer = null
       this.persistNow()
     }
-  }
-
-  /**
-   * Whether `pid` is alive AND still the connector this tunnel started: its recorded
-   * fingerprint matches (or the test probe says so). Reused for adoption and every signal.
-   */
-  private ownsProcess(pid: number, provider: string, identity?: string): boolean {
-    if (pid <= 0 || !this.isProcessAlive(pid)) return false
-    if (this.isConnectorProcess) return this.isConnectorProcess(pid, provider)
-    if (identity === undefined) return false
-    return this.readProcessFingerprint(pid) === identity
-  }
-
-  /** Stop a verified orphan pid through the injectable kill seam. */
-  private reapOrphanPid(pid: number, provider: string, identity?: string): void {
-    if (!this.ownsProcess(pid, provider, identity)) return
-    try {
-      this.killProcess(pid, "SIGTERM")
-    } catch {
-      // already gone
-    }
-  }
-
-  private reapOrphan(entry: TunnelEntry): void {
-    const pid = entry.orphanPid
-    const identity = entry.orphanIdentity
-    entry.orphanPid = undefined
-    entry.orphanIdentity = undefined
-    if (pid === undefined) return
-    if (identity === undefined && !this.isConnectorProcess && this.isProcessAlive(pid)) {
-      this.onLog?.(unidentifiedPidWarning(entry.desc.id, pid))
-      return
-    }
-    this.reapOrphanPid(pid, entry.desc.provider, identity)
   }
 
   // ── test seam ─────────────────────────────────────────────────────
@@ -1415,35 +1370,64 @@ export class TunnelRegistry {
 
   private persistNow(): void {
     try {
-      // `url` carries the live guard token — never write a bearer secret to
-      // disk. It costs nothing to drop: the guard is rebuilt with a FRESH
-      // secret on every restart (see startEntry), so a persisted token
-      // would already be dead on the next boot, just sitting there as a
-      // leak risk in the meantime.
-      const all = Array.from(this.tunnels.values()).map(e => {
-        const { url: _url, retryAt: _retryAt, retryAttempt: _retryAttempt, ...rest } = e.desc
-        return rest
-      })
-      // Newest first, capped to HISTORY_CAP. A keyed tunnel is live state its
-      // owner re-ensures on boot, never history: it is always kept, or the
-      // next ensure would create a second remote tunnel for the same key.
-      const unkeyed = all.filter(d => d.key === undefined)
-      const kept = new Set(unkeyed.slice(-HISTORY_CAP))
-      const sliced = all.filter(d => d.key !== undefined || kept.has(d))
-      const payload: PersistedTunnels = {
-        savedAt: new Date().toISOString(),
-        tunnels: sliced,
+      this.persistStateAtomic()
+    } catch {
+      // Best-effort persistence — a write failure must not crash the daemon.
+    }
+  }
+
+  /** Atomic state write: temp file next to the target, then rename. Throws on failure. */
+  private persistStateAtomic(): void {
+    // `url` carries the live guard token — never write a bearer secret to
+    // disk. It costs nothing to drop: the guard is rebuilt with a FRESH
+    // secret on every restart (see startEntry), so a persisted token
+    // would already be dead on the next boot, just sitting there as a
+    // leak risk in the meantime.
+    const all = Array.from(this.tunnels.values()).map(e => {
+      const { url: _url, retryAt: _retryAt, retryAttempt: _retryAttempt, ...rest } = e.desc
+      // A reloaded cloudflare-token orphan is ghosted to pid: null in memory,
+      // but its pid/fingerprint must stay on disk until its exit is confirmed.
+      if (
+        this.token.isTokenProvider(e.desc.provider) &&
+        e.orphanPid !== undefined &&
+        e.orphanPid > 0 &&
+        !(typeof rest.pid === "number" && rest.pid > 0)
+      ) {
+        rest.pid = e.orphanPid
+        if (e.orphanIdentity !== undefined) rest.pidIdentity = e.orphanIdentity
+        else delete rest.pidIdentity
       }
-      mkdirSync(dirname(this.persistPath), { recursive: true })
+      return rest
+    })
+    // Newest first, capped to HISTORY_CAP. A keyed tunnel is live state its
+    // owner re-ensures on boot, never history: it is always kept, or the
+    // next ensure would create a second remote tunnel for the same key.
+    const unkeyed = all.filter(d => d.key === undefined)
+    const kept = new Set(unkeyed.slice(-HISTORY_CAP))
+    const sliced = all.filter(d => d.key !== undefined || kept.has(d))
+    const payload: PersistedTunnels = {
+      savedAt: new Date().toISOString(),
+      tunnels: sliced,
+    }
+    const dir = dirname(this.persistPath)
+    mkdirSync(dir, { recursive: true })
+    const tmp = `${this.persistPath}.tmp-${process.pid}-${randomUUID()}`
+    try {
       // Owner-only: even without `url`, a named tunnel's `credentialsFile`
       // path and hostname are sensitive enough to keep off other accounts.
-      writeFileSync(this.persistPath, JSON.stringify(payload, null, 2) + "\n", {
+      writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n", {
         encoding: "utf8",
         mode: 0o600,
       })
-      chmodSync(this.persistPath, 0o600)
-    } catch {
-      // Best-effort persistence — a write failure must not crash the daemon.
+      chmodSync(tmp, 0o600)
+      renameSync(tmp, this.persistPath)
+    } catch (err) {
+      try {
+        rmSync(tmp, { force: true })
+      } catch {
+        // best effort cleanup
+      }
+      throw err
     }
   }
 
@@ -1469,7 +1453,18 @@ export class TunnelRegistry {
       // now — the child process is gone. Mark them stopped (GHOST pattern).
       // Health is live state — never restore a stale probe result.
       const { health: _health, pidIdentity, retryAt: _retryAt, retryAttempt: _retryAttempt, ...persisted } = desc
-      const wasLive = desc.status === "starting" || desc.status === "active"
+      // A cloudflare-token descriptor is live by the process it still names
+      // (a pid not confirmed stopped), never by the displayed status: a
+      // health-errored connector still has to be adopted or reaped after a
+      // reload. Other providers keep their existing rule unchanged.
+      const tokenPid =
+        this.token.isTokenProvider(desc.provider) &&
+        typeof desc.pid === "number" &&
+        desc.pid > 0
+      const wasLive =
+        desc.status === "starting" || desc.status === "active" || tokenPid
+      const orphanPid =
+        wasLive && typeof desc.pid === "number" && desc.pid > 0 ? desc.pid : undefined
       const ghosted: TunnelDescriptor = {
         ...persisted,
         status: wasLive ? "stopped" : desc.status,
@@ -1482,10 +1477,6 @@ export class TunnelRegistry {
       // Remember a live descriptor's pid privately so restore/start can adopt
       // a child that survived an abrupt daemon exit without persisting it on
       // the public descriptor (which stays GHOSTed to pid: null).
-      const orphanPid =
-        wasLive && typeof desc.pid === "number" && desc.pid > 0
-          ? desc.pid
-          : undefined
       const orphanIdentity = orphanPid !== undefined ? pidIdentity : undefined
       this.tunnels.set(desc.id, {
         desc: ghosted,

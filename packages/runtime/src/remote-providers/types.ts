@@ -28,6 +28,12 @@ export interface ProviderStartOptions {
   tunnel?: TunnelIdentity
   /** Health updates from providers that monitor themselves. */
   onHealth?: (health: TunnelHealth) => void
+  /**
+   * Called by a self-supervising provider each time it spawns a connector
+   * process (initial spawn and crash restarts), so the registry can record
+   * the live pid and its identity right away.
+   */
+  onSpawnPid?: (pid: number) => void
 }
 
 /** Stable identity of a registry tunnel, as seen by a stateful provider. */

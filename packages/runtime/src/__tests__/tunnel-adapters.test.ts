@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdtempSync, rmSync, existsSync } from "node:fs"
+import { chmodSync, mkdtempSync, rmSync, existsSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -16,6 +16,7 @@ import {
   type TunnelProviderCreds,
 } from "../tunnels/adapters.js"
 import type { AdapterEntry } from "@agentproto/provider-kit"
+import { runWithProof } from "../operator-proof/context.js"
 import { quickTunnelProvider } from "../remote-providers/quick.js"
 import { namedTunnelProvider } from "../remote-providers/named.js"
 import {
@@ -87,6 +88,7 @@ describe("tunnel catalog + lister", () => {
       "cloudflare-managed",
       "cloudflare-provisioned",
       "ngrok",
+      "cloudflare-token",
     ])
 
     const quick = entries[0]!
@@ -176,12 +178,13 @@ describe("list_tunnel_adapters tool", () => {
     const entries = JSON.parse(
       res.content[0]!.text,
     ) as AdapterEntry<TunnelAdapterInfo>[]
-    expect(entries).toHaveLength(5)
+    expect(entries).toHaveLength(6)
     expect(entries.map(e => e.slug).sort()).toEqual([
       "cloudflare-managed",
       "cloudflare-named",
       "cloudflare-provisioned",
       "cloudflare-quick",
+      "cloudflare-token",
       "ngrok",
     ])
     for (const e of entries) {
@@ -206,6 +209,7 @@ describe("setup_tunnel_provider tool", () => {
     expect(shapeKeys).toEqual(
       [
         "authToken",
+        "connectorTokenFile",
         "credentialsFile",
         "domain",
         "hostname",
@@ -221,6 +225,32 @@ describe("setup_tunnel_provider tool", () => {
       ].sort(),
     )
     expect(tool.shape).not.toHaveProperty("value")
+    // S4: every field is optional in the shared tool schema; requiredness is
+    // enforced per provider once the slug is known.
+    for (const key of shapeKeys.filter(k => k !== "slug")) {
+      expect((tool.shape[key] as { isOptional?: () => boolean }).isOptional?.(), key).toBe(true)
+    }
+  })
+
+  it("accepts the two cloudflare-token fields alone under the owner's proof", async () => {
+    const tool = await setupTool()
+    const tokenFile = join(home, "connector.token")
+    writeFileSync(tokenFile, "connector-token-secret-0123456789abcdef\n", { mode: 0o600 })
+    chmodSync(home, 0o700)
+    chmodSync(tokenFile, 0o600)
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    try {
+      const res = await runWithProof({ current: () => ({ kind: "operator" as const }) }, () =>
+        tool.handler({ slug: "cloudflare-token", hostname: "daemon.example.test", connectorTokenFile: tokenFile }),
+      )
+      expect(res.isError).toBeFalsy()
+      expect(JSON.parse(res.content[0]!.text)).toMatchObject({ ok: true, slug: "cloudflare-token" })
+      expect(res.content[0]!.text).not.toContain("connector-token-secret")
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+    }
   })
 
   it("marks every cred field as sensitive in its schema annotation", async () => {
@@ -313,6 +343,7 @@ describe("setup_tunnel_provider tool", () => {
       "cloudflare-managed",
       "cloudflare-provisioned",
       "ngrok",
+      "cloudflare-token",
     ])
   })
 })
@@ -396,6 +427,7 @@ describe("setup_tunnel_provider — ngrok", () => {
       [
         "slug",
         "authToken",
+        "connectorTokenFile",
         "credentialsFile",
         "domain",
         "hostname",

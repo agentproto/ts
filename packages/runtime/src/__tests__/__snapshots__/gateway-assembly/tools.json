@@ -15377,7 +15377,7 @@
           "description": "Local port to expose publicly (e.g. 3000 for a dev server)."
         },
         "provider": {
-          "description": "Tunnel provider slug. Built-ins: `cloudflare-quick` (default), `cloudflare-named`, `ngrok` (legacy aliases `quick`/`named` accepted). Or any installed third-party provider slug — list via `list_tunnel_adapters`. `cloudflare-named` requires `hostname` + `tunnelId`; `cloudflare-managed` requires `hostname`.",
+          "description": "Tunnel provider slug. Built-ins: `cloudflare-quick` (default), `cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`, `cloudflare-token`, `ngrok` (legacy aliases `quick`/`named` accepted). Or any installed third-party provider slug — list via `list_tunnel_adapters`. `cloudflare-named` requires `hostname` + `tunnelId`; `cloudflare-managed` and `cloudflare-token` require `hostname` (for `cloudflare-token`, configured with `setup_tunnel_provider` and an owner-only connector token file).",
           "type": "string"
         },
         "name": {
@@ -15393,7 +15393,7 @@
           "type": "string"
         },
         "autostart": {
-          "description": "Relaunch this tunnel automatically on daemon boot. Defaults to true for stable providers (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`); false opts out. Ignored for quick tunnels (new URL on relaunch).",
+          "description": "Relaunch this tunnel automatically on daemon boot. Defaults to true for stable providers (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`, `cloudflare-token`); false opts out. Ignored for quick tunnels (new URL on relaunch).",
           "type": "boolean"
         },
         "role": {
@@ -15402,7 +15402,7 @@
           "const": "ingress"
         },
         "hostname": {
-          "description": "REQUIRED for `named` and `cloudflare-managed`: the stable public hostname routed to the tunnel (e.g. app.example.com).",
+          "description": "REQUIRED for `named`, `cloudflare-managed` and `cloudflare-token`: the stable public hostname routed to the tunnel (e.g. app.example.com).",
           "type": "string"
         },
         "root": {
@@ -15650,7 +15650,7 @@
   },
   {
     "name": "setup_tunnel_provider",
-    "description": "Configure a tunnel provider that requires credentials (e.g. cloudflare-named, cloudflare-managed or ngrok). Fields are stored 0600 and never echoed back in tool results. Only the fields a given provider declares are stored. cloudflare-managed takes `zones` (JSON array of {zone, accountId, tokenRef, zoneId?, maxLabels?}; tokenRef = env:<VAR> | file:<path> | keychain:<path> | stored:<key>) and optionally `zoneTokens` (JSON {key: token}, for stored:<key> refs). cloudflare-provisioned takes `provisionerUrl` and either `apiKey` (service-to-service) or `oidcIssuer` + `oidcClientId` (+ optional `oidcScopes`, then `tunnel_login`).",
+    "description": "Configure a tunnel provider that requires credentials (e.g. cloudflare-named, cloudflare-managed or ngrok). Fields are stored 0600 and never echoed back in tool results. Only the fields a given provider declares are stored. cloudflare-managed takes `zones` (JSON array of {zone, accountId, tokenRef, zoneId?, maxLabels?}; tokenRef = env:<VAR> | file:<path> | keychain:<path> | stored:<key>) and optionally `zoneTokens` (JSON {key: token}, for stored:<key> refs). cloudflare-provisioned takes `provisionerUrl` and either `apiKey` (service-to-service) or `oidcIssuer` + `oidcClientId` (+ optional `oidcScopes`, then `tunnel_login`). cloudflare-token takes `hostname` and `connectorTokenFile` (an owner-only 0600 file holding the connector token of a tunnel created elsewhere); only the owner's operator proof can configure it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -15659,68 +15659,60 @@
           "description": "Adapter slug to configure"
         },
         "hostname": {
-          "type": "string",
-          "description": "Cloudflare tunnel hostname (e.g. agent.example.com) SENSITIVE — never logged and never echoed back in tool results."
+          "description": "Cloudflare tunnel hostname (e.g. agent.example.com) SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         },
         "tunnelId": {
-          "type": "string",
-          "description": "Cloudflare tunnel UUID (e.g. 11111111-2222-3333-4444-555555555555) SENSITIVE — never logged and never echoed back in tool results."
+          "description": "Cloudflare tunnel UUID (e.g. 11111111-2222-3333-4444-555555555555) SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         },
         "credentialsFile": {
-          "type": "string",
-          "description": "Optional path to cloudflared credentials JSON file SENSITIVE — never logged and never echoed back in tool results."
+          "description": "Optional path to cloudflared credentials JSON file SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         },
         "zones": {
-          "type": "string",
-          "description": "cloudflare-managed: JSON array of zones the engine may write to, e.g. [{\"zone\":\"example.com\",\"accountId\":\"<id>\",\"tokenRef\":\"env:CF_API_TOKEN\",\"maxLabels\":1}]. tokenRef is a REFERENCE (env:<VAR> | file:<0600 path> | keychain:<path> | stored:<key>), never a raw token."
+          "description": "cloudflare-managed: JSON array of zones the engine may write to, e.g. [{\"zone\":\"example.com\",\"accountId\":\"<id>\",\"tokenRef\":\"env:CF_API_TOKEN\",\"maxLabels\":1}]. tokenRef is a REFERENCE (env:<VAR> | file:<0600 path> | keychain:<path> | stored:<key>), never a raw token.",
+          "type": "string"
         },
         "zoneTokens": {
-          "type": "string",
-          "description": "cloudflare-managed: optional JSON object {\"<key>\":\"<api token>\"} kept only in the 0600 creds file, referenced from a zone as tokenRef \"stored:<key>\". SENSITIVE — never logged and never echoed back in tool results."
+          "description": "cloudflare-managed: optional JSON object {\"<key>\":\"<api token>\"} kept only in the 0600 creds file, referenced from a zone as tokenRef \"stored:<key>\". SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         },
         "provisionerUrl": {
-          "type": "string",
-          "description": "cloudflare-provisioned: base URL of the tunnel provisioning service (e.g. https://api.example.com/tunnels)."
+          "description": "cloudflare-provisioned: base URL of the tunnel provisioning service (e.g. https://api.example.com/tunnels).",
+          "type": "string"
         },
         "apiKey": {
-          "type": "string",
-          "description": "cloudflare-provisioned: API key for the provisioning service. When set, OIDC fields are not required. SENSITIVE — never logged and never echoed back in tool results."
+          "description": "cloudflare-provisioned: API key for the provisioning service. When set, OIDC fields are not required. SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         },
         "oidcIssuer": {
-          "type": "string",
-          "description": "cloudflare-provisioned: OIDC issuer the provisioning service trusts (e.g. https://auth.example.com). Must support the Device Code grant. Not required when apiKey is set."
+          "description": "cloudflare-provisioned: OIDC issuer the provisioning service trusts (e.g. https://auth.example.com). Must support the Device Code grant. Not required when apiKey is set.",
+          "type": "string"
         },
         "oidcClientId": {
-          "type": "string",
-          "description": "cloudflare-provisioned: public (native) OIDC client id used for device login — not a secret. Not required when apiKey is set."
+          "description": "cloudflare-provisioned: public (native) OIDC client id used for device login — not a secret. Not required when apiKey is set.",
+          "type": "string"
         },
         "oidcScopes": {
-          "type": "string",
-          "description": "cloudflare-provisioned: optional space-separated scopes (default \"openid profile email offline_access\")."
+          "description": "cloudflare-provisioned: optional space-separated scopes (default \"openid profile email offline_access\").",
+          "type": "string"
         },
         "authToken": {
-          "type": "string",
-          "description": "Ngrok authtoken (from dashboard.ngrok.com/get-started/your-authtoken) SENSITIVE — never logged and never echoed back in tool results."
+          "description": "Ngrok authtoken (from dashboard.ngrok.com/get-started/your-authtoken) SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         },
         "domain": {
-          "type": "string",
-          "description": "Optional reserved ngrok static domain (requires paid plan) SENSITIVE — never logged and never echoed back in tool results."
+          "description": "Optional reserved ngrok static domain (requires paid plan) SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
+        },
+        "connectorTokenFile": {
+          "description": "cloudflare-token: path to the owner-only (mode 0600) file holding only this tunnel's connector token, directly inside the agentproto home directory; read at start and passed to cloudflared via TUNNEL_TOKEN, never displayed or returned. SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         }
       },
       "required": [
-        "slug",
-        "hostname",
-        "tunnelId",
-        "credentialsFile",
-        "zones",
-        "zoneTokens",
-        "provisionerUrl",
-        "apiKey",
-        "oidcIssuer",
-        "oidcClientId",
-        "oidcScopes",
-        "authToken",
-        "domain"
+        "slug"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
@@ -15860,23 +15852,20 @@
           "description": "Adapter slug to configure"
         },
         "apiKey": {
-          "type": "string",
-          "description": "agentpush workspace API key (Bearer). Stored 0600, never returned. SENSITIVE — never logged and never echoed back in tool results."
+          "description": "agentpush workspace API key (Bearer). Stored 0600, never returned. SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         },
         "baseUrl": {
-          "type": "string",
-          "description": "agentpush API base URL. Default https://api.agentpush.io."
+          "description": "agentpush API base URL. Default https://api.agentpush.io.",
+          "type": "string"
         },
         "delivery": {
-          "type": "string",
-          "description": "`poll` (default, no public URL needed) or `push` (agentpush calls back into this daemon; needs a public https daemon URL, else polls)."
+          "description": "`poll` (default, no public URL needed) or `push` (agentpush calls back into this daemon; needs a public https daemon URL, else polls).",
+          "type": "string"
         }
       },
       "required": [
-        "slug",
-        "apiKey",
-        "baseUrl",
-        "delivery"
+        "slug"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
@@ -16216,43 +16205,36 @@
           "description": "Adapter slug to configure"
         },
         "apiKey": {
-          "type": "string",
-          "description": "e2b API key (from e2b.dev/dashboard). SENSITIVE — never logged and never echoed back in tool results."
+          "description": "e2b API key (from e2b.dev/dashboard). SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         },
         "controllerUrl": {
-          "type": "string",
-          "description": "Controller base URL (e.g. http://host:7110), injected as COMPUTER_CONTROLLER_URL."
+          "description": "Controller base URL (e.g. http://host:7110), injected as COMPUTER_CONTROLLER_URL.",
+          "type": "string"
         },
         "tenantId": {
-          "type": "string",
-          "description": "Controller tenant the computers are created under (default \"agentproto\"), injected as COMPUTER_TENANT_ID."
+          "description": "Controller tenant the computers are created under (default \"agentproto\"), injected as COMPUTER_TENANT_ID.",
+          "type": "string"
         },
         "gatewayUrl": {
-          "type": "string",
-          "description": "URL template for reaching a computer's daemon from this host (placeholders {port}, {id}, {hostPort}), injected as COMPUTER_GATEWAY_URL. Optional: not needed when daemonRoute is enabled (the two are mutually exclusive), and needed for the daemon to re-attach after a restart, which carries no per-spawn config."
+          "description": "URL template for reaching a computer's daemon from this host (placeholders {port}, {id}, {hostPort}), injected as COMPUTER_GATEWAY_URL. Optional: not needed when daemonRoute is enabled (the two are mutually exclusive), and needed for the daemon to re-attach after a restart, which carries no per-spawn config.",
+          "type": "string"
         },
         "daemonRoute": {
-          "type": "string",
-          "description": "Set to \"1\" to reach each computer's daemon through the controller (<controllerUrl>/v1/computers/{id}/daemon) instead of a per-port gatewayUrl, injected as COMPUTER_DAEMON_ROUTE. gatewayUrl is not required in this mode and is mutually exclusive with it; supplying both is rejected as a conflicting configuration."
+          "description": "Set to \"1\" to reach each computer's daemon through the controller (<controllerUrl>/v1/computers/{id}/daemon) instead of a per-port gatewayUrl, injected as COMPUTER_DAEMON_ROUTE. gatewayUrl is not required in this mode and is mutually exclusive with it; supplying both is rejected as a conflicting configuration.",
+          "type": "string"
         },
         "accessClientId": {
-          "type": "string",
-          "description": "Edge access service-token id sent as CF-Access-Client-Id on controller calls, injected as COMPUTER_ACCESS_CLIENT_ID."
+          "description": "Edge access service-token id sent as CF-Access-Client-Id on controller calls, injected as COMPUTER_ACCESS_CLIENT_ID.",
+          "type": "string"
         },
         "accessClientSecret": {
-          "type": "string",
-          "description": "Edge access service-token secret sent as CF-Access-Client-Secret on controller calls (stored, injected as COMPUTER_ACCESS_CLIENT_SECRET). SENSITIVE — never logged and never echoed back in tool results."
+          "description": "Edge access service-token secret sent as CF-Access-Client-Secret on controller calls (stored, injected as COMPUTER_ACCESS_CLIENT_SECRET). SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
         }
       },
       "required": [
-        "slug",
-        "apiKey",
-        "controllerUrl",
-        "tenantId",
-        "gatewayUrl",
-        "daemonRoute",
-        "accessClientId",
-        "accessClientSecret"
+        "slug"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }

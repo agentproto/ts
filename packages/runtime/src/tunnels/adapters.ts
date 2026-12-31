@@ -38,6 +38,7 @@ import { CLOUDFLARE_NAMED_SLUG } from "../remote-providers/named.js"
 import { NGROK_SLUG, type TunnelNgrokCreds } from "../remote-providers/ngrok.js"
 import { CLOUDFLARE_MANAGED_SLUG } from "../remote-providers/cloudflare-managed.js"
 import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
+import { CLOUDFLARE_TOKEN_SLUG, type CloudflareTokenCreds } from "../remote-providers/cloudflare-token.js"
 import { z } from "zod"
 import {
   resolveTunnelProvider,
@@ -85,7 +86,11 @@ export interface TunnelManagedCreds {
 }
 
 /** Union of all tunnel-family credential shapes (per-slug). */
-export type TunnelProviderCreds = TunnelNamedCreds | TunnelNgrokCreds | TunnelManagedCreds
+export type TunnelProviderCreds =
+  | TunnelNamedCreds
+  | TunnelNgrokCreds
+  | TunnelManagedCreds
+  | CloudflareTokenCreds
 
 /** Static catalog of the built-in providers. */
 export const TUNNEL_CATALOG: AdapterCatalog = [
@@ -128,6 +133,14 @@ export const TUNNEL_CATALOG: AdapterCatalog = [
       "Ngrok tunnel with optional static domain support. Requires a free authtoken.",
     packageName: "@agentproto/runtime",
     hint: "ngrok · stable",
+  },
+  {
+    slug: CLOUDFLARE_TOKEN_SLUG,
+    name: "Cloudflare Connector Token Tunnel",
+    description:
+      "Cloudflare tunnel created elsewhere; the daemon reads only its connector token from an owner-only 0600 file and runs cloudflared with TUNNEL_TOKEN.",
+    packageName: "@agentproto/runtime",
+    hint: "cloudflare · stable · token",
   },
 ]
 
@@ -253,7 +266,10 @@ export async function registerTunnelAdapterTools(
         "`zoneTokens` (JSON {key: token}, for stored:<key> refs). " +
         "cloudflare-provisioned takes `provisionerUrl` and either " +
         "`apiKey` (service-to-service) or `oidcIssuer` + `oidcClientId` " +
-        "(+ optional `oidcScopes`, then `tunnel_login`).",
+        "(+ optional `oidcScopes`, then `tunnel_login`). " +
+        "cloudflare-token takes `hostname` and `connectorTokenFile` (an owner-only " +
+        "0600 file holding the connector token of a tunnel created elsewhere); only " +
+        "the owner's operator proof can configure it.",
     },
   })
 

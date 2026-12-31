@@ -26,7 +26,8 @@ export type SupervisorState = "running" | "restarting" | "failed" | "stopped"
 
 export interface ProcessSupervisorOptions {
   spawner: ProcessSpawner
-  request: SpawnRequest
+  /** Static spawn request, or a factory re-evaluated on every spawn (crash restarts included). */
+  request: SpawnRequest | (() => SpawnRequest)
   /** First restart delay. Default 1s. */
   initialBackoffMs?: number
   /** Backoff ceiling. Default 60s. */
@@ -116,7 +117,8 @@ export class ProcessSupervisor {
   }
 
   private spawnOnce(): void {
-    const proc = this.opts.spawner(this.opts.request)
+    const request = typeof this.opts.request === "function" ? this.opts.request() : this.opts.request
+    const proc = this.opts.spawner(request)
     this.proc = proc
     this.startedAt = this.now()
     this.setState("running", `pid ${proc.pid ?? "?"}`)

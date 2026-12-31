@@ -47,6 +47,7 @@ Requires a running daemon ([`serve.md`](./serve.md) or
 | `cloudflare-named` | A pre-provisioned Cloudflare tunnel bound to a stable hostname. Needs `--hostname` and `--tunnel-id`. |
 | `cloudflare-managed` | The daemon creates, maintains and deletes the Cloudflare tunnel, its ingress and its DNS record through the Cloudflare API. Needs `--hostname` on a zone configured once (see below). |
 | `cloudflare-provisioned` | A remote provisioning service creates the tunnel for you after you log in (`tunnel_login`, OIDC device flow). No Cloudflare token on this machine; `--hostname` is optional (the service assigns one). |
+| `cloudflare-token` | A Cloudflare tunnel created elsewhere, run with its connector token read from an owner-only `0600` file directly inside the agentproto home. Needs `hostname` and `connectorTokenFile` configured via `setup_tunnel_provider` (owner proof only); creating/starting it also needs the owner's proof, `public: true` explicitly, the configured hostname and the daemon's own loopback port. Refuses to start unless the daemon's fixed bearer token (`--auth-token` / `daemon.authToken`) is active. |
 | `ngrok` | Ngrok tunnel — configure its authtoken first via the `setup_tunnel_provider` MCP tool. |
 | Third-party | Any installed `@scope/agentproto-adapter-<slug>` provider. |
 
@@ -171,6 +172,51 @@ Everything after provisioning — the supervised `cloudflared`, the token kept
 in the environment only, health, `tunnel_add_hostname` / `tunnel_remove_hostname`
 and `tunnel purge` — works as for `cloudflare-managed`.
 
+### Externally created Cloudflare tunnel (`cloudflare-token`)
+
+For a tunnel created outside this daemon (on another machine, or by a
+provisioning service whose key must not live here): the daemon only receives
+the connector token of that one tunnel.
+
+1. Create the tunnel and its ingress elsewhere. The Cloudflare side must send
+   HTTP to **this daemon only** (`http://127.0.0.1:<daemon port>`) — never a
+   raw `tcp://` ingress or another local service: this tunnel is the daemon's
+   own public entry and its only gate is the daemon's fixed bearer token.
+2. Write **only** the connector token to a file directly inside the agentproto
+   home directory (`$AGENTPROTO_HOME`, else `~/.agentproto`), owned by the
+   daemon's user, regular file, mode exactly `0600`, one link, no symlink. The
+   home directory must be a real directory owned by that user and not writable
+   by group or others.
+3. Configure once with `setup_tunnel_provider` (or `PUT
+   /tunnels/providers/cloudflare-token`) using `hostname` and
+   `connectorTokenFile` (absolute path). This setup requires the owner's
+   operator proof; the hostname is a public DNS name (never an IP), the token
+   file is validated on setup, on every start and on every connector
+   (re)spawn, and its value is never stored in the creds file, never echoed by
+   a tool and never logged.
+4. Run `tunnel_create({ provider: "cloudflare-token", targetPort: <daemon
+   port>, hostname: "<configured hostname>", public: true })`. Creating,
+   starting or keyed-ensuring this provider requires the owner's operator
+   proof; the hostname must match the configured one, `public: true` is
+   mandatory, and only the daemon's own loopback port is accepted. The daemon
+   runs `cloudflared tunnel --no-autoupdate run` with the token only in the
+   `TUNNEL_TOKEN` environment variable, in a closed environment (the daemon's
+   own secrets and `TUNNEL_*` variables are not inherited).
+5. The provider refuses to start (including on boot restore and when adopting
+   a surviving connector, which re-checks the token file) unless the daemon's
+   own fixed bearer token is active (`--auth-token` or `daemon.authToken`).
+   Boot restore of a descriptor created by the owner needs no proof while all
+   checks pass. There is no local link guard, no TTL, and `tunnel_revoke`
+   refuses for this provider. `tunnel_delete` stops the local connector,
+   forgets the descriptor, and does not delete the remote tunnel or the token
+   file.
+6. Restart behaviour: at daemon startup, the daemon relaunches the tunnels
+   recorded in its own directory; anyone who can write that directory can
+   therefore change them. For `cloudflare-token` only, a tunnel stopped with
+   `tunnel_stop` stays stopped across daemon restarts until it is started again
+   with `tunnel_start` (other providers keep their existing boot behaviour),
+   and its stop and delete are saved immediately.
+
 **Provisioner contract (v1).** Every call carries
 `Authorization: Bearer <OIDC access token>`.
 
@@ -201,7 +247,7 @@ Creates a tunnel via `POST /tunnels`.
 | `--name <slug>` | — | Stable name for referencing the tunnel. |
 | `--label <text>` | — | Human-readable label. |
 | `--host <host>` | `127.0.0.1` | Target host to forward to. |
-| `--autostart` | stable providers: `true` | Relaunch the tunnel automatically when the daemon boots (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned` default to on). |
+| `--autostart` | stable providers: `true` | Relaunch the tunnel automatically when the daemon boots (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`, `cloudflare-token` default to on). |
 | `--no-autostart` | — | Explicitly opt out of relaunching on daemon boot. |
 | `--hostname <fqdn>` | — | (Named, managed) Stable FQDN for the tunnel. |
 | `--root <domain>` | — | (Provisioned) Domain the service assigns the hostname under, e.g. `agentproto.cloud`. Refused by other providers. |
@@ -217,7 +263,7 @@ expiry.
 
 When the daemon is local (loopback) and the provider's tunnel runs local
 `cloudflared` (the default `quick`, `cloudflare-quick`, `named`,
-`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`), `create`
+`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`, `cloudflare-token`), `create`
 checks that `cloudflared` is on PATH before asking the daemon and prints the
 shared install instructions (exit `1`) when it is missing. Set
 `AGENTPROTO_TUNNEL_SKIP_BINARY_CHECK=1` (or `true`) when the loopback URL is an

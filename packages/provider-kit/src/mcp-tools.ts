@@ -135,7 +135,7 @@ export function makeSetupTool<TCreds = string>(
   // ── multi-field path ──────────────────────────────────────────────
 
   if (fields && fields.length > 0) {
-    const shape: Record<string, z.ZodString> = {
+    const shape: Record<string, z.ZodTypeAny> = {
       slug: z.string().describe("Adapter slug to configure"),
     }
     const sensitiveNames = new Set<string>()
@@ -146,18 +146,19 @@ export function makeSetupTool<TCreds = string>(
         sensitiveNames.add(f.name)
         desc = `${desc} SENSITIVE — never logged and never echoed back in tool results.`
       }
-      shape[f.name] = (f.required !== false
-        ? z.string().min(1, `${f.name} is required`)
-        : z.string()
-      ).describe(desc)
+      // Every field is optional at the schema level: one tool spans providers
+      // with disjoint fields, and the per-provider required check runs in
+      // `onSetup` (family.setup) once the slug is known.
+      shape[f.name] = z.string().optional().describe(desc)
     }
 
     server.tool(
       toolName,
       description,
       shape,
-      async (args: Record<string, string>) => {
-        const slug = args.slug ?? ""
+      async (args: object) => {
+        const a = args as Record<string, unknown>
+        const slug = typeof a.slug === "string" ? a.slug : ""
         if (!valid.has(slug)) {
           return {
             content: [
@@ -175,7 +176,8 @@ export function makeSetupTool<TCreds = string>(
         // Collect field values into a record — NEVER echo any field value.
         const fieldValues: Record<string, string> = {}
         for (const f of fields) {
-          fieldValues[f.name] = args[f.name] ?? ""
+          const v = a[f.name]
+          fieldValues[f.name] = typeof v === "string" ? v : ""
         }
 
         const setupFn = onSetup as (

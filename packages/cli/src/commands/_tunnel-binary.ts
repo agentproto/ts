@@ -19,7 +19,8 @@ export function providerNeedsCloudflared(provider: string | undefined): boolean 
     slug === "named" ||
     slug === "cloudflare-named" ||
     slug === "cloudflare-managed" ||
-    slug === "cloudflare-provisioned"
+    slug === "cloudflare-provisioned" ||
+    slug === "cloudflare-token"
   )
 }
 

@@ -369,9 +369,19 @@ const isFolder = (path: string): boolean => {
 }
 
 /** What a home keeps closed by its place alone, known or not. */
-function closedByPlace(real: string, rest: readonly string[], why: string, ownLedger: boolean): boolean {
+function closedByPlace(
+  real: string,
+  rest: readonly string[],
+  why: string,
+  ownLedger: boolean,
+  allowHomeFile = false,
+): boolean {
   if (why === NOT_WRITTEN) return !writable(rest, ownLedger)
   const name = rest[0]!
+  // A caller with a dedicated purpose may read one unlisted regular file
+  // directly in a home (e.g. the owner-only connector token file); named
+  // secrets and records are still checked against `held` by the caller.
+  if (allowHomeFile && rest.length === 1 && !isFolder(real)) return false
   if (READABLE_FOLDERS.has(name)) return false
   return rest.length > 1 || isFolder(real) || !READABLE_FILES.has(name)
 }
@@ -381,6 +391,8 @@ interface Act {
   readonly ownLedger?: boolean
   /** The path is to be an app's data dir. */
   readonly appData?: boolean
+  /** Reading a dedicated unlisted regular file directly in a home. */
+  readonly allowHomeFile?: boolean
 }
 
 function refuse(path: string, held: readonly string[], act: Act, why: string): void {
@@ -399,7 +411,7 @@ function refuse(path: string, held: readonly string[], act: Act, why: string): v
     const rest = inHome(target)
     // The home itself is judged by what it contains, below.
     for (const view of [...(rest?.length ? [rest] : []), ...throughLinks(target)]) {
-      if (closedByPlace(real, view, why, ownLedger)) throw new ProtectedPathError(path, why)
+      if (closedByPlace(real, view, why, ownLedger, act.allowHomeFile === true)) throw new ProtectedPathError(path, why)
       // An app writes all it likes below its data dir: never where runs and ledgers are kept.
       if (act.appData === true && (view[0] === "runs" || view[0] === "app-state")) throw new ProtectedPathError(path, why)
       if (act.subtree === true && why === NOT_WRITTEN && holdsJournal(real, view)) throw new ProtectedPathError(path, why)
@@ -436,8 +448,13 @@ export function refuseProtectedPath(path: string, opts: Act = {}): void {
 }
 
 /** The same for reading or copying a secret. `subtree`: everything below `path` is read. */
-export function refuseSecretRead(path: string, opts: { subtree?: boolean } = {}): void {
-  refuse(path, secretPaths(), opts, NOT_READ)
+export function refuseSecretRead(
+  path: string,
+  opts: { subtree?: boolean; allowHomeFile?: boolean } = {},
+): void {
+  // With allowHomeFile, also hold every named secret and record: an unlisted
+  // direct regular file passes `closedByPlace`, but a protected name never does.
+  refuse(path, opts.allowHomeFile ? protectedPaths() : secretPaths(), opts, NOT_READ)
 }
 
 /** For an act that answers with a result: why it may not read all of this folder, if it may not. */
