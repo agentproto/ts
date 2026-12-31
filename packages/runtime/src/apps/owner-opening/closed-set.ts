@@ -272,7 +272,7 @@ const pageGroup = (where: OwnerRefusalWhere, reason: string, tools: readonly str
  * Each still needs the applicable page declaration, tool gates and argument checks.
  */
 export const OWNER_PAGE_SESSION_ARGS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ["agent_start", new Set("harness adapter presetId workspaceSlug cwd prompt label labelAddressing exclusiveLabel mode boardId taskId idempotencyKey dedupe permissionHold sentinel allowSharedCwd keepAlive skills bundles bundleValidation daemonMount model effort route inference access posture contextProfile wait maxCostUsd full fields".split(" "))],
+  ["agent_start", new Set("harness adapter presetId workspaceSlug cwd prompt label labelAddressing exclusiveLabel mode boardId taskId idempotencyKey dedupe permissionHold sentinel allowSharedCwd keepAlive skills bundles bundleValidation daemonMount model effort route inference access posture contextProfile wait maxCostUsd full fields origin worktree sandbox orchestrator".split(" "))],
   ["agent_prompt", new Set("sessionId id prompt interrupt queue steer deliverWithin deliverWithinVia dedupeKey".split(" "))],
   ["agent_kill", new Set("sessionId id reason outcome".split(" "))],
   ["agent_interrupt", new Set("sessionId id".split(" "))],
