@@ -191,9 +191,7 @@ export function parseAddArgs(argv: readonly string[]): AddArgs | { error: string
 export interface ServerProbe {
   /** `name version` as the server reports itself. */
   server?: string
-  tools: string[]
-  /** Names the server declared `readOnlyHint: true`. */
-  readOnlyTools?: string[]
+  tools: { name: string; readOnlyHint?: boolean }[]
 }
 
 export interface McpAddDeps {
@@ -238,17 +236,15 @@ async function probeServer(entry: ImportedMcpEntry): Promise<ServerProbe> {
     { label: `"${entry.alias}"`, expandHeaders: true, programEnv: "declared" },
   )
   try {
-    const tools: string[] = []
-    const readOnlyTools: string[] = []
+    const tools: ServerProbe["tools"] = []
     let cursor: string | undefined
     do {
       const page = await client.listTools(cursor ? { cursor } : undefined)
-      tools.push(...page.tools.map(t => t.name))
-      readOnlyTools.push(...page.tools.filter(t => t.annotations?.readOnlyHint === true).map(t => t.name))
+      tools.push(...page.tools.map(t => ({ name: t.name, readOnlyHint: t.annotations?.readOnlyHint })))
       cursor = page.nextCursor
     } while (cursor)
     const v = client.getServerVersion()
-    return { tools, readOnlyTools, ...(v ? { server: `${v.name} ${v.version}` } : {}) }
+    return { tools, ...(v ? { server: `${v.name} ${v.version}` } : {}) }
   } finally {
     await client.close().catch(() => {})
   }
@@ -367,16 +363,15 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
     throw err instanceof ProbeTimeoutError ? new ProbeTimeoutError(message) : new Error(message)
   }
   // The list is the tools seen now: one the server adds later is not in it. A name made of pattern characters refuses the whole add.
-  const allowTools = input.readOnly
-    ? readOnlyAllowTools(probe.tools.map(name => ({ name, readOnlyHint: probe.readOnlyTools?.includes(name) === true })))
-    : undefined
+  const allowTools = input.readOnly ? readOnlyAllowTools(probe.tools) : undefined
+  const toolNames = probe.tools.map(t => t.name)
   const server = probe.server ? printable(redact(probe.server, secrets)) : "(no name)"
-  deps.print(`Server answered: ${server}, ${probe.tools.length} tool(s)`)
-  if (probe.tools.length) deps.print(`  ${printable(redact(probe.tools.join(", "), secrets))}`)
+  deps.print(`Server answered: ${server}, ${toolNames.length} tool(s)`)
+  if (toolNames.length) deps.print(`  ${printable(redact(toolNames.join(", "), secrets))}`)
   if (allowTools) {
-    deps.print(`Read-only: ${allowTools.length} of ${probe.tools.length} tool(s) allowed, the ones the server declares read-only. Actions it adds later stay blocked.`)
+    deps.print(`Read-only: ${allowTools.length} of ${toolNames.length} tool(s) allowed, the ones the server declares read-only. Actions it adds later stay blocked.`)
     if (allowTools.length) deps.print(`  allowed: ${printable(redact(allowTools.join(", "), secrets))}`)
-    if (!input.yes && deps.confirm && !(await deps.confirm(allowTools, probe.tools))) throw new Error("not confirmed, so nothing was saved")
+    if (!input.yes && deps.confirm && !(await deps.confirm(allowTools, toolNames))) throw new Error("not confirmed, so nothing was saved")
     deps.print("  A read still sends what it asks to the server, and the declaration is the server's own word.")
   }
 
@@ -410,7 +405,7 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
   const stored = [...Object.values(saved.secretRefs?.env ?? {}), ...Object.values(saved.secretRefs?.headers ?? {})]
   for (const ref of stored) deps.print(`  secret stored in the OS keychain: ${ref}`)
   if (saved.snapshot.type === "stdio") deps.print("The daemon asks the owner once before it first starts this command (if its environment changes what runs, only the owner's own start asks).")
-  return { entry: saved, tools: probe.tools }
+  return { entry: saved, tools: toolNames }
 }
 
 export async function mcpList(deps: Pick<McpAddDeps, "load" | "print">): Promise<void> {
@@ -522,8 +517,14 @@ export async function mcpRemove(key: string, opts: { force: boolean }, deps: Mcp
 async function askToConfirm(allowed: string[]): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
-    const answer = await new Promise<string>(r => rl.question(`Save with only these ${allowed.length} action(s) allowed? [y/N] `, r))
-    return /^y(es)?$/i.test(answer.trim())
+    return await new Promise<boolean>(resolve => {
+      const onClose = () => resolve(false)
+      rl.once("close", onClose)
+      rl.question(`Save with only these ${allowed.length} action(s) allowed? [y/N] `, answer => {
+        rl.off("close", onClose)
+        resolve(/^y(es)?$/i.test(answer.trim()))
+      })
+    })
   } finally {
     rl.close()
   }

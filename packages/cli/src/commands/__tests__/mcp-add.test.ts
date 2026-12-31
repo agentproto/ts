@@ -21,6 +21,12 @@ createInterface({ input: process.stdin }).on("line", line => {
   const { id, method, params } = JSON.parse(line)
   if (method === "initialize")
     send({ jsonrpc: "2.0", id, result: { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1.2.3" } } })
+  else if (method === "tools/list" && process.env.FIXTURE_DUPLICATE_TOOLS)
+    send({ jsonrpc: "2.0", id, result: { tools: [
+      { name: "echo", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+      { name: "echo", inputSchema: { type: "object" } },
+      { name: "search", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+    ] } })
   else if (method === "tools/list")
     send({ jsonrpc: "2.0", id, result: { tools: [{ name: "echo", inputSchema: { type: "object" } }, { name: "env_" + (process.env.API_KEY ? "set" : "unset"), inputSchema: { type: "object" } }] } })
   else if (id !== undefined) send({ jsonrpc: "2.0", id, error: { code: -32601, message: "no" } })
@@ -72,6 +78,15 @@ afterEach(async () => {
 })
 
 describe("mcp add", () => {
+  it("excludes duplicate tool names with conflicting read-only hints", async () => {
+    const r = await add([
+      "demo", "--read-only", "--env", "FIXTURE_DUPLICATE_TOOLS=1", "--", process.execPath, server,
+    ])
+    expect(r.tools).toEqual(["echo", "echo", "search"])
+    const saved = await loadImportedMcps(file)
+    expect(saved.imports[0]?.allowTools).toEqual(["search"])
+  })
+
   it("starts the server, lists its tools and saves only the import", async () => {
     const r = await add(["demo", "--", process.execPath, server])
     expect(r.tools).toEqual(["echo", "env_unset"])
@@ -178,7 +193,7 @@ describe("mcp add", () => {
       ...deps(),
       connect: async e => {
         connectedWith = e.snapshot.headers!.Authorization!
-        return { tools: ["t"] }
+        return { tools: [{ name: "t" }] }
       },
     })
     expect(connectedWith).toBe(`Bearer ${SECRET}`)

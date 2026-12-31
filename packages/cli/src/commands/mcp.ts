@@ -73,8 +73,8 @@ Usage:
   agentproto mcp add <name> [--env KEY[=value]]... -- <command> <args...>
   agentproto mcp add <name> --url <http(s)://…> [--header "Name: value"]... [--sse]
   agentproto mcp add-local <alias> --from <config 0600> [--allow-tools a,b,…]
-  agentproto mcp add <name> --url <http(s)://…> --read-only
-  agentproto mcp search <words…> [--json] [--limit 5]
+  agentproto mcp add <name> --url <http(s)://…> --read-only [--yes|-y]
+  agentproto mcp search <words…> [--json] [--limit <1-10>]
   agentproto mcp list
   agentproto mcp remove <name|id> [--force]
   agentproto mcp migrate-secrets [--apply]
@@ -100,11 +100,13 @@ passed as an argument, env var, log, or saved in imported-mcps.json/keychain.
 mcp remove removes this managed credential file when the import is removed.
 --read-only (add only) allows just the actions the server declares read-only
 (readOnlyHint) at that moment; an action it adds later stays blocked, and a
-server listing an action named with a pattern character is refused.
+server listing an action named with a pattern character is refused. On a
+terminal, add asks for confirmation before saving. Use --yes or -y to skip it.
 
 search looks in the open MCP registry, which is not checked, and contacts the
 best results (no account, no registration, no token, never your words) to show
-only those that answer, with who published them. It adds nothing.
+only those that answer, with who published them. It adds nothing. --limit
+defaults to 5.
 
 migrate-secrets lists the header/env values in imported-mcps.json that would
 move to the OS keychain (names only; dry-run by default). --apply stores them,

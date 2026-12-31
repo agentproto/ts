@@ -30,22 +30,22 @@ describe("mcp add --read-only", () => {
   })
 
   it("saves allowTools with exactly the read-only names", async () => {
-    await run({ tools: ["search", "delete", "fetch"], readOnlyTools: ["search", "fetch"] })
+    await run({ tools: [{ name: "search", readOnlyHint: true }, { name: "delete" }, { name: "fetch", readOnlyHint: true }] })
     expect((await loadImportedMcps(file)).imports[0]!.allowTools).toEqual(["search", "fetch"])
   })
 
   it("saves an empty list, which blocks everything, when none is declared read-only", async () => {
-    await run({ tools: ["delete"], readOnlyTools: [] })
+    await run({ tools: [{ name: "delete" }] })
     expect((await loadImportedMcps(file)).imports[0]!.allowTools).toEqual([])
   })
 
   it("refuses an action named `*`, and saves nothing", async () => {
-    await expect(run({ tools: ["*", "search"], readOnlyTools: ["*"] })).rejects.toThrow(/pattern character/)
+    await expect(run({ tools: [{ name: "*", readOnlyHint: true }, { name: "search" }] })).rejects.toThrow(/pattern character/)
     expect((await loadImportedMcps(file)).imports).toEqual([])
   })
 
   it("leaves allowTools unset without the flag", async () => {
-    await run({ tools: ["search"], readOnlyTools: ["search"] }, ["demo", "--url", "https://tool.example/mcp"])
+    await run({ tools: [{ name: "search", readOnlyHint: true }] }, ["demo", "--url", "https://tool.example/mcp"])
     expect((await loadImportedMcps(file)).imports[0]!.allowTools).toBeUndefined()
   })
 
@@ -63,16 +63,16 @@ describe("mcp add --read-only", () => {
 
   it("shows the kept actions and saves nothing when the person declines", async () => {
     let shown: string[] = []
-    await expect(run({ tools: ["a", "b"], readOnlyTools: ["a"] }, undefined, async allowed => { shown = allowed; return false })).rejects.toThrow(/not confirmed/)
+    await expect(run({ tools: [{ name: "a", readOnlyHint: true }, { name: "b" }] }, undefined, async allowed => { shown = allowed; return false })).rejects.toThrow(/not confirmed/)
     expect(shown).toEqual(["a"])
     expect((await loadImportedMcps(file)).imports).toEqual([])
   })
 
   it("saves when confirmed, and does not ask with --yes", async () => {
-    await run({ tools: ["a"], readOnlyTools: ["a"] }, undefined, async () => true)
+    await run({ tools: [{ name: "a", readOnlyHint: true }] }, undefined, async () => true)
     expect((await loadImportedMcps(file)).imports[0]!.allowTools).toEqual(["a"])
     let asked = false
-    await run({ tools: ["a"], readOnlyTools: ["a"] }, ["other", "--url", "https://tool.example/mcp", "--read-only", "--yes"], async () => { asked = true; return false })
+    await run({ tools: [{ name: "a", readOnlyHint: true }] }, ["other", "--url", "https://tool.example/mcp", "--read-only", "--yes"], async () => { asked = true; return false })
     expect(asked).toBe(false)
   })
 })

@@ -14,7 +14,7 @@ import {
   type ProbeStatus,
 } from "@agentproto/runtime/mcp-library"
 
-const USAGE = "usage: agentproto mcp search <words…> [--json] [--limit 5]"
+const USAGE = "usage: agentproto mcp search <words…> [--json] [--limit <1-10>]"
 
 const printable = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "")
 const short = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
@@ -38,7 +38,7 @@ export function parseSearchArgs(argv: readonly string[]): SearchArgs | { error: 
     if (a === "--json") json = true
     else if (a === "--limit") {
       const n = Number(argv[++i])
-      if (!Number.isInteger(n) || n < 1 || n > 20) return { error: "--limit takes a number from 1 to 20" }
+      if (!Number.isInteger(n) || n < 1 || n > 10) return { error: "--limit takes a number from 1 to 10" }
       limit = n
     } else if (a.startsWith("-")) return { error: `unknown option '${a.split("=")[0]}'` }
     else words.push(a)
@@ -55,9 +55,9 @@ export interface McpSearchDeps {
   probe?: Parameters<typeof searchLibrary>[2]
 }
 
-/** The address is in single quotes, and is plain by construction (the library drops any other). */
 export function addCommand(entry: { url: string; transport: string }): string {
-  return `agentproto mcp add <name> --url '${entry.url}'${entry.transport === "sse" ? " --sse" : ""} --read-only`
+  const url = entry.url.replaceAll("'", "'\\''")
+  return `agentproto mcp add <name> --url '${url}'${entry.transport === "sse" ? " --sse" : ""} --read-only`
 }
 
 export function formatHit(hit: LibraryHit, index: number): string[] {

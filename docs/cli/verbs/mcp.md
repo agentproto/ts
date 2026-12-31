@@ -3,6 +3,7 @@
 ```text
 agentproto mcp add <name> [--env KEY[=value]]... -- <command> <args...>
 agentproto mcp add <name> --url <http(s)://…> [--header "Name: value"]... [--sse]
+agentproto mcp add <name> --url <http(s)://…> --read-only [--yes|-y]
 agentproto mcp list
 agentproto mcp remove <name|id> [--force]
 agentproto mcp migrate-secrets [--apply]
@@ -47,6 +48,10 @@ Imports a server without a `.mcp.json` or a registered workspace. It prints the
 exact command and package version (with a warning when an `npx` / `bunx` / `dlx`
 package is not pinned to an exact version), starts the server, lists its tools,
 and only then saves the import. If the server does not start, nothing is saved.
+
+With `--read-only`, `add` allows only the tools the server declares read-only
+when imported. On a terminal, it asks for confirmation before saving. Use
+`--yes` (or `-y`) to skip the prompt in scripts.
 
 Secrets:
 

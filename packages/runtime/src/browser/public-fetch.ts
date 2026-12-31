@@ -110,7 +110,7 @@ function send(url: URL, address: string, signal: AbortSignal, init: PublicReques
       const chunks: Buffer[] = []
       let size = 0
       let done = false
-      const encoded = (res.headers["content-encoding"] ?? "").trim() !== ""
+      const encoded = /^(?:gzip|x-gzip|deflate|br)$/i.test(res.headers["content-encoding"]?.trim() ?? "")
       res.on("data", (c: Buffer) => {
         if (done) return
         size += c.length
@@ -143,11 +143,16 @@ export async function requestPublic(target: string, signal: AbortSignal, init: P
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const res = await send(url, await addressOf(url, signal, deps), signal, current)
     if (res.location === undefined) return { status: res.status, url: url.href, body: res.body, headers: res.headers }
+    const next = new URL(res.location, url)
+    if (next.origin !== url.origin) {
+      const { headers: _headers, ...rest } = current
+      current = rest
+    }
     if (res.status !== 307 && res.status !== 308) {
       const { body: _body, method: _method, ...rest } = current
       current = { ...rest, method: "GET", headers: Object.fromEntries(Object.entries(rest.headers ?? {}).filter(([k]) => !/^content-/i.test(k))) }
     }
-    url = new URL(res.location, url)
+    url = next
   }
   throw new Error("too many redirects")
 }
