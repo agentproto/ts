@@ -491,7 +491,8 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
       "model, access profile and sandbox provider unless overridden. Fails " +
       "with a clear `code` when the session is not a sandbox session, has no " +
       "work branch / workspace git remote, or has no checkpoint that reached " +
-      "the remote; the old session is untouched on any failure.",
+      "the remote (or reports uncommitted files that were not delivered); " +
+      "the old session is untouched on any failure.",
     {
       ...sessionRefSchema(z),
       sandbox: z
@@ -509,10 +510,17 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
         .min(1)
         .optional()
         .describe("Auth profile (billing wallet) for the new session. Default: the old session's."),
+      discardUncommitted: z
+        .boolean()
+        .optional()
+        .describe(
+          "Proceed even when the latest checkpoint reports uncommitted files that never reached the remote; " +
+            "the new box restores only the pushed commits and the uncommitted work is not carried over.",
+        ),
     },
     async input => {
-      const fail = (error: string, code?: string) => ({
-        content: [{ type: "text" as const, text: JSON.stringify({ error, ...(code ? { code } : {}) }) }],
+      const fail = (error: string, code?: string, details?: Record<string, unknown>) => ({
+        content: [{ type: "text" as const, text: JSON.stringify({ error, ...(code ? { code } : {}), ...(details ? { details } : {}) }) }],
         isError: true,
       })
       if (!resolveAgentAdapter) return fail("session_migrate requires an adapter resolver; none is configured.")
@@ -524,14 +532,15 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
           ...(input.sandbox !== undefined ? { sandbox: input.sandbox } : {}),
           ...(input.model !== undefined ? { model: input.model } : {}),
           ...(input.profile !== undefined ? { access: { profileRef: input.profile } } : {}),
+          ...(input.discardUncommitted === true ? { discardUncommitted: true } : {}),
           sources: checkpointSources,
         })
         return {
           content: [{ type: "text" as const, text: JSON.stringify(summarizeMigration(result), null, 2) }],
         }
       } catch (err) {
-        if (err instanceof SessionMigrateError) return fail(err.message, err.code)
-        if (err instanceof ContinueFreshSpawnError) return fail(err.message, err.code)
+        if (err instanceof SessionMigrateError) return fail(err.message, err.code, err.details)
+        if (err instanceof ContinueFreshSpawnError) return fail(err.message, err.code, err.details)
         return fail(`migrate failed: ${err instanceof Error ? err.message : String(err)}`)
       }
     },

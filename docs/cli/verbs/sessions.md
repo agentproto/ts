@@ -81,7 +81,7 @@ agentproto sessions handoff  <id-or-name> --to <harness> [--model <id>]
                                            [--profile <ref>] [--note "<text>"]
                                            [--keep-source] [--dry-run] [--json]
 agentproto sessions migrate  <id-or-name> [--sandbox <provider>] [--model <id>]
-                                           [--profile <ref>] [--json]
+                                           [--profile <ref>] [--discard-uncommitted] [--json]
 agentproto sessions report   [--since 12h] [--topN 5] [--json]
                                            fleet-wide stats over a start-time window
 ```
@@ -1355,14 +1355,18 @@ sessions). In order:
 | `--sandbox <provider>` | Provider for the new box. Default: the old session's. |
 | `--model <id>` | Model for the new session. Default: carried over. |
 | `--profile <ref>` | Auth profile (billing wallet) for the new session. |
+| `--discard-uncommitted` | Migrate even if uncommitted files were not delivered, restoring only pushed commits. |
 | `--json` | Print the daemon's full response. |
 
 Refused with a clear error when the session isn't a sandbox session, when the
 workspace has no git remote, when no checkpoint exists, or when the last state
-never reached the remote (`checkpoint_not_delivered`).
+never reached the remote (`checkpoint_not_delivered`). When the checkpoint
+reports uncommitted files that never reached the remote, it refuses with
+`uncommitted_not_delivered`, names the files, and leaves the old box running;
+the error also reports where a private host copy was saved (or that none was).
 
 HTTP twin: `POST /sessions/:id/migrate` with body
-`{ sandbox?, model?, profile?, notes? }` → `201 { migratedFrom, migratedTo,
+`{ sandbox?, model?, profile?, notes?, discardUncommitted? }` → `201 { migratedFrom, migratedTo,
 sandboxId, branch, restore, oldSessionKilled, session }`. MCP: `session_migrate`.
 
 ### `report`

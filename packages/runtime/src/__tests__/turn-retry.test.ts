@@ -219,6 +219,14 @@ describe("decideTurnRetry", () => {
       expect(decideTurnRetry(desc({ status }), errEnd("429 status code"))).toMatchObject({ action: "skip" })
     }
   })
+  it("names the session's lastError when a dead session is not retried", () => {
+    expect(
+      decideTurnRetry(desc({ status: "error", lastError: "adapter exited: missing API key" }), errEnd("429 status code")),
+    ).toMatchObject({
+      action: "skip",
+      skipReason: "session error: adapter exited: missing API key",
+    })
+  })
   it("never retries an interrupted turn", () => {
     expect(decideTurnRetry(desc(), errEnd("429 status code", { interrupted: true }))).toMatchObject({
       action: "skip",

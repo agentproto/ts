@@ -938,7 +938,7 @@ describe("provider-limit classification", () => {
     const after = reg.get(desc.id)
     expect(after?.status).toBe("error")
     expect(after?.endedReason).toBeUndefined()
-    expect(after?.lastError).toBeUndefined()
+    expect(after?.lastError).toContain("subprocess exited with ENOBUFS")
     reg.shutdown()
   })
 

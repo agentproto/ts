@@ -65,7 +65,7 @@ Options:
 
 export const MIGRATE_USAGE = `Usage:
   agentproto sessions migrate <id-or-name> [--sandbox <provider>] [--model <id>]
-                              [--profile <ref>] [--json]
+                              [--profile <ref>] [--discard-uncommitted] [--json]
 
 Resume a sandbox session on a NEW box. The daemon takes a final checkpoint of
 the old box when it is still alive (else uses the last recorded one), boots a
@@ -74,10 +74,16 @@ uncommitted snapshot, carries the transcript over via a context checkpoint,
 and finally stops the old box. Adapter, model and profile are kept unless
 overridden.
 
+When the checkpoint reports uncommitted files that never reached the remote,
+migrate refuses and leaves the old box running (the error names the files and
+where any private host copy was saved). Pass --discard-uncommitted to migrate
+anyway, restoring only the commits that reached the remote.
+
 Options:
   --sandbox <provider>   provider for the new box (default: same as the old one)
   --model <id>           model for the new session (default: carried over)
   --profile <ref>        auth profile (billing wallet) for the new session
+  --discard-uncommitted  migrate even if uncommitted files were not delivered
   --json                 print the full daemon response
 `
 
@@ -119,6 +125,7 @@ function parseMigrateArgs(args: readonly string[]) {
       sandbox: { type: "string" },
       model: { type: "string" },
       profile: { type: "string" },
+      "discard-uncommitted": { type: "boolean" },
       json: { type: "boolean" },
     },
   })
@@ -310,6 +317,7 @@ export async function runMigrate(args: readonly string[]): Promise<number> {
     ...(values.sandbox ? { sandbox: values.sandbox } : {}),
     ...(values.model ? { model: values.model } : {}),
     ...(values.profile ? { profile: values.profile } : {}),
+    ...(values["discard-uncommitted"] ? { discardUncommitted: true } : {}),
   }
   try {
     const r = await httpPostJson<Record<string, unknown>>(

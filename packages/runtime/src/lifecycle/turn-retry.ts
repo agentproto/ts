@@ -314,7 +314,7 @@ export function decideTurnRetry(
   const error = echo(message)
   const skip = (skipReason: string): TurnRetryDecision => ({ action: "skip", errorClass, skipReason, error })
 
-  if (desc.status !== "running") return skip(`session ${desc.status}`)
+  if (desc.status !== "running") return skip(desc.lastError?.trim() ? `session ${desc.status}: ${echo(desc.lastError!.trim())}` : `session ${desc.status}`)
   if (trigger.kind === "turn-end" && trigger.interrupted) return skip("turn was interrupted")
   if (opts.halted) return skip("a governance policy failed for this session")
   if (errorClass === "auth") return skip("auth error (rejected key or credential), retrying cannot fix it")

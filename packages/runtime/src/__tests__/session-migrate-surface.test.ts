@@ -132,6 +132,9 @@ describe("session_migrate over MCP and HTTP", () => {
       const bad = await h.post(`/sessions/${h.source.id}/migrate`, { sandbox: 3 })
       expect(bad.status).toBe(400)
       expect(((await bad.json()) as { error: string }).error).toBe("invalid_sandbox")
+      const badDiscard = await h.post(`/sessions/${h.source.id}/migrate`, { discardUncommitted: "yes" })
+      expect(badDiscard.status).toBe(400)
+      expect(((await badDiscard.json()) as { error: string }).error).toBe("invalid_discardUncommitted")
 
       const res = await h.post(`/sessions/${h.source.id}/migrate`, { sandbox: "e2b" })
       expect(res.status).toBe(400)
@@ -153,6 +156,7 @@ describe("session_migrate over MCP and HTTP", () => {
       const tool = tools.tools.find(t => t.name === "session_migrate")
       expect(tool).toBeDefined()
       expect(Object.keys((tool?.inputSchema.properties ?? {}) as object).sort()).toEqual([
+        "discardUncommitted",
         "idOrName",
         "model",
         "profile",
@@ -168,6 +172,36 @@ describe("session_migrate over MCP and HTTP", () => {
       const local = await client.callTool({ name: "session_migrate", arguments: { sessionId: h.source.id } })
       expect(local.isError).toBe(true)
       expect(payload(local).code).toBe("not_sandbox_session")
+    } finally {
+      await client.close()
+      await h.stop()
+    }
+  })
+
+  it("forwards structured migration error details over HTTP and MCP", async () => {
+    const h = await boot()
+    const client = await mcpClient(h.registry, true)
+    try {
+      const desc = h.registry.get(h.source.id)!
+      Object.assign(desc, {
+        remote: true,
+        workspaceSlug: "missing-workspace",
+        sandboxProvider: "e2b",
+        sandboxDeliveryTarget: { checkoutDir: "/tmp/repo", branch: "wt/feat", baseSha: "b".repeat(40) },
+        contextContinuity: { mode: "auto" } as SessionDescriptor["contextContinuity"],
+      })
+
+      const res = await h.post(`/sessions/${h.source.id}/migrate`)
+      expect(res.status).toBe(409)
+      const body = (await res.json()) as Record<string, unknown>
+      expect(body).toMatchObject({ error: "no_workspace_remote", workspaceSlug: "missing-workspace" })
+
+      const r = await client.callTool({ name: "session_migrate", arguments: { sessionId: h.source.id } })
+      expect(r.isError).toBe(true)
+      expect(payload(r)).toMatchObject({
+        code: "no_workspace_remote",
+        details: { workspaceSlug: "missing-workspace" },
+      })
     } finally {
       await client.close()
       await h.stop()

@@ -1257,8 +1257,10 @@ describe("createSessionsRegistry", () => {
       const ends = turnEndLines(reg, desc.id)
       expect(ends).toHaveLength(1)
       expect(ends[0]).toContain("── turn-end (error)")
-      // Genuine error marks the session errored + stamps completion.
+      // Genuine error marks the session errored + stamps completion and a
+      // readable lastError so the death is never reported as a bare "error".
       expect(reg.get(desc.id)?.status).toBe("error")
+      expect(reg.get(desc.id)?.lastError).toContain("ENOBUFS")
       expect(reg.get(desc.id)?.turnsCompleted).toBe(1)
       expect(handler).toHaveBeenCalledTimes(1)
       expect(handler).toHaveBeenCalledWith(

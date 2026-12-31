@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -20,7 +20,9 @@ import {
   PROVENANCE_COMMIT_SUBJECT,
   DELIVERY_BUNDLE_FILE,
   DELIVERY_RECORD_FILE,
+  CHECKPOINT_PATCH_FILE,
   buildBundleCommand,
+  buildUncommittedPatchCommand,
   buildProbeCommand,
   buildSnapshotCommand,
   buildCheckpointPushCommand,
@@ -93,6 +95,11 @@ describe("delivery decisions", () => {
   it("parses the probe output and rejects output without an ahead count", () => {
     expect(parseProbe("ahead=3\nuncommitted=2\n")).toEqual({ ahead: 3, uncommitted: 2 })
     expect(parseProbe("ahead=0\n")).toEqual({ ahead: 0, uncommitted: 0 })
+    expect(parseProbe("ahead=0\nuncommitted=2\nuncommitted-file=src/a.ts\nuncommitted-file=notes.md\n")).toEqual({
+      ahead: 0,
+      uncommitted: 2,
+      uncommittedPaths: ["src/a.ts", "notes.md"],
+    })
     expect(parseProbe("fatal: bad revision")).toBeUndefined()
   })
 })
@@ -107,6 +114,13 @@ describe("delivery commands", () => {
       expect(command).not.toContain(FAKE_TOKEN)
       expect(command).not.toMatch(/https?:\/\//)
     }
+  })
+
+  it("builds a binary patch command from the snapshot parent to the snapshot", () => {
+    const cmd = buildUncommittedPatchCommand(target)
+    expect(cmd).toContain("git -C '/home/user/agentproto' diff --binary 'refs/agentproto/checkpoint^' 'refs/agentproto/checkpoint'")
+    expect(cmd).toContain("/tmp/agentproto-checkpoint.patch")
+    expect(cmd).toContain("wc -c <")
   })
 
   it("skip client-side hooks on every push, so a repo's pre-push gate cannot block a checkpoint", () => {
@@ -434,11 +448,15 @@ describe("uncommitted-work snapshot", () => {
       return result(1)
     }
     const seen: string[] = []
+    const records: SandboxDeliveryRecord[] = []
     const checkpointer = createSandboxCheckpointer({
       exec,
       target,
       outDir,
-      onCheckpoint: r => seen.push(r.checkpoint?.status ?? (r.unchanged ? "unchanged" : "none")),
+      onCheckpoint: r => {
+        records.push(r)
+        seen.push(r.unchanged ? "unchanged" : (r.checkpoint?.status ?? "none"))
+      },
     })
     await checkpointer.run()
     checkpointPushExit = 0
@@ -447,7 +465,41 @@ describe("uncommitted-work snapshot", () => {
     tree = "f".repeat(40)
     await checkpointer.run() // new content
     expect(seen).toEqual(["failed", "pushed", "unchanged", "pushed"])
+    expect(records[2]).toMatchObject({
+      unchanged: true,
+      checkpoint: { status: "pushed", ref: "agentproto-checkpoint/wt/x", sha: SNAP },
+    })
     expect(commands.filter(c => c.includes(" push ")).length).toBe(3)
+  })
+
+  it("does not advance the checkpointer past a withheld snapshot that only saved a host patch", async () => {
+    const pushes: string[] = []
+    const exec = async (o: SandboxExecOpts): Promise<SandboxExecResult> => {
+      if (o.command.includes("rev-list")) {
+        return result(0, `ahead=0\nuncommitted=1\nhead=${HEAD}\nsnapshot=${SNAP}\ntree=${TREE}\n`)
+      }
+      if (o.command.includes("refs/agentproto/checkpoint:")) {
+        pushes.push(o.command)
+        return result(0, `${CHECKPOINT_PUSH_WITHHELD_MARKER}: repository visibility is public\n`)
+      }
+      if (o.command.includes("diff --binary")) return result(0, "4\n")
+      if (o.command.includes("bundle create")) return result(0, "4\n")
+      return result(1)
+    }
+    const records: SandboxDeliveryRecord[] = []
+    const checkpointer = createSandboxCheckpointer({
+      exec,
+      readFile: async () => new Uint8Array([1, 2, 3, 4]),
+      target,
+      outDir,
+      onCheckpoint: r => records.push(r),
+    })
+    await checkpointer.run()
+    await checkpointer.run()
+    expect(records.map(r => r.unchanged === true)).toEqual([false, false])
+    expect(records.every(r => r.checkpoint?.status === "skipped")).toBe(true)
+    expect(records[1]?.patch?.status).toBe("saved")
+    expect(pushes).toHaveLength(2)
   })
 
   it("concurrent checkpoint runs share one in-flight run", async () => {
@@ -1269,6 +1321,7 @@ describe("checkpoint push visibility gate", () => {
         return result(0, `ahead=0\nuncommitted=2\nhead=${HEAD}\nsnapshot=${SNAP}\ntree=${TREE}\n`)
       }
       if (o.command.includes("refs/agentproto/checkpoint:")) return result(0, checkpointStdout)
+      if (o.command.includes("diff --binary")) return result(0, "4\n")
       if (o.command.includes("bundle create")) return result(0, "4\n")
       return result(1, "", "unexpected command")
     }
@@ -1284,19 +1337,59 @@ describe("checkpoint push visibility gate", () => {
     expect(buildCheckpointPushCommand(target, undefined, "always")).not.toContain("api.github.com")
   })
 
-  it("keeps the snapshot as a host bundle, and records it skipped, when the push is withheld", async () => {
+  it("saves the snapshot as a private host patch and bundle, and records it skipped, when the push is withheld", async () => {
     const box = dirtyBox(`${CHECKPOINT_PUSH_WITHHELD_MARKER}: repository visibility is public\n`)
+    const patchBytes = new TextEncoder().encode("PRIVATE PATCH CONTENT")
     const record = await runSandboxDelivery({
       exec: box.exec,
-      readFile: async () => new Uint8Array([1, 2, 3, 4]),
+      readFile: async () => patchBytes,
       target,
       outDir,
       mode: "checkpoint",
     })
     expect(record.checkpoint).toMatchObject({ status: "skipped" })
     expect(record.checkpoint?.detail).toContain("visibility is public")
+    expect(record.checkpoint?.detail).toContain("not pushed to the remote")
+    expect(record.checkpoint?.detail).not.toContain("kept on the host")
     expect(record.bundle.status).toBe("saved")
+    const patchPath = join(outDir, CHECKPOINT_PATCH_FILE)
+    expect(record.patch).toMatchObject({ status: "saved", path: patchPath, bytes: patchBytes.byteLength })
+    expect((await stat(patchPath)).mode & 0o777).toBe(0o600)
+    expect(await readFile(patchPath)).toEqual(Buffer.from(patchBytes))
+    const notice = formatDeliveryNotice(record)
+    expect(notice).toContain(patchPath)
+    expect(notice).not.toContain("PRIVATE PATCH CONTENT")
+    expect(notice).not.toContain("kept on the host")
     expect(isFullyDelivered(record)).toBe(true)
+  })
+
+  it("says no private patch was saved when the provider cannot download the snapshot", async () => {
+    const box = dirtyBox(`${CHECKPOINT_PUSH_WITHHELD_MARKER}: repository visibility is public\n`)
+    const record = await runSandboxDelivery({ exec: box.exec, target, outDir, mode: "checkpoint" })
+    expect(record.checkpoint?.status).toBe("skipped")
+    expect(record.patch).toMatchObject({ status: "skipped" })
+    expect(record.patch?.detail).toContain("no private patch was saved on the host")
+    expect(record.bundle.status).toBe("skipped")
+    const notice = formatDeliveryNotice(record)
+    expect(notice).toContain("2 uncommitted file(s) NOT delivered")
+    expect(notice).toContain("no private copy of the uncommitted work was saved on the host")
+    expect(notice).not.toContain("kept on the host")
+    expect(isFullyDelivered(record)).toBe(false)
+  })
+
+  it("records a failed private patch when the box-side diff fails, without throwing", async () => {
+    const box = dirtyBox(`${CHECKPOINT_PUSH_WITHHELD_MARKER}: repository visibility is public\n`)
+    const failingExec: typeof box.exec = async opts =>
+      opts.command.includes("diff --binary") ? result(1, "", "fatal: bad revision") : box.exec(opts)
+    const record = await runSandboxDelivery({
+      exec: failingExec,
+      readFile: async () => new Uint8Array([1]),
+      target,
+      outDir,
+      mode: "checkpoint",
+    })
+    expect(record.patch?.status).toBe("failed")
+    expect(record.patch?.detail).toContain("no private patch was saved on the host")
   })
 
   it("never pushes the snapshot when the policy is \"never\"", async () => {
