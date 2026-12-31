@@ -23,7 +23,7 @@ test("stores metadata separately from the private key and refuses escaped profil
     expect(await profiles.connect(profile, pem)).toEqual({ ...profile, enabled: true })
     expect(await profiles.privateKey(profile.ref)).toBe(pem)
     expect(await profiles.list()).toEqual([{ ...profile, enabled: true }])
-    const [file] = await readdir(directory)
+    const file = (await readdir(directory)).find(name => name.endsWith(".json"))
     const path = join(directory, file!)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ ...profile, enabled: true })

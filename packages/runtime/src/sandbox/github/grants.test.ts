@@ -92,6 +92,7 @@ test("records a revocation cut before a concurrent renewal can install a token",
   await startedMint
   const revocation = kernel.revoke(request.sandboxId)
   await vi.waitFor(async () => expect((await store.read(request.sandboxId))?.phase).toBe("revocation-pending"))
+  await vi.waitFor(() => expect(provider.destroyGithubSecrets).toHaveBeenCalledTimes(1))
   finishMint({ ...issued, expiresAt: issued.expiresAt + 60 * 60_000 })
   await renewalResult
   await expect(revocation).resolves.toBe("revoked")
@@ -147,4 +148,20 @@ test("refuses providers without egress credentials before minting", async () => 
   })
   await expect(unsupported.grant(request)).rejects.toMatchObject({ code: "sandbox_egress_credential_unsupported" })
   expect(issuer.mint).not.toHaveBeenCalled()
+})
+
+
+test("refuses a second repository for a sandbox and coalesces due renewals", async () => {
+  const { kernel, issuer, issued, advance } = fixture()
+  await kernel.grant(request)
+  await expect(kernel.grant({
+    ...request, repository: { id: 99, name: "another/project" },
+  })).rejects.toMatchObject({ code: "github_grant_exists" })
+  advance(46 * 60_000)
+  issuer.mint.mockResolvedValueOnce({ ...issued, expiresAt: issued.expiresAt + 60 * 60_000 })
+  const a = kernel.renew(request.sandboxId)
+  const b = kernel.renew(request.sandboxId)
+  expect(a).toBe(b)
+  await Promise.all([a, b])
+  expect(issuer.mint).toHaveBeenCalledTimes(2)
 })

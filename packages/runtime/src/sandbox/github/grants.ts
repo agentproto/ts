@@ -37,6 +37,7 @@ export interface GithubGrant {
   tokenRefs: TokenReference[]
   installed: boolean
   installationAttempted?: boolean
+  secretsDestroyed?: boolean
   renewAt?: number
   retryAt?: number
 }
@@ -178,6 +179,9 @@ export function createGithubGrantKernel(deps: {
         await deps.vault.put(tokenRef.ref, issued.token)
         untrackedToken = undefined
         rejectionRef = tokenRef
+        if (current.phase !== "active" || current.expiresAt <= now()) {
+          throw new GithubGrantError("github_grant_inactive", "The GitHub grant is inactive or expired.")
+        }
       })
       if (!Number.isFinite(issued.expiresAt) || issued.expiresAt <= now() + expiryMargin ||
         issued.expiresAt > grant.expiresAt ||
@@ -262,26 +266,28 @@ export function createGithubGrantKernel(deps: {
       return pending
     })
     if (!cut || cut.phase === "revoked") return "revoked"
+    await mutate(sandboxId, async () => {
+      const current = await deps.store.read(sandboxId)
+      if (!current || current.phase !== "revocation-pending" ||
+        !current.installationAttempted || current.secretsDestroyed) return
+      try {
+        const provider = await deps.provider(sandboxId)
+        await provider.destroyGithubSecrets(sandboxId, current.id)
+        await deps.store.write({ ...current, secretsDestroyed: true })
+      } catch {
+        // Token revocation proceeds independently of provider availability.
+      }
+    })
     await flights.get(sandboxId)?.catch(() => undefined)
     const finish = () => mutate(sandboxId, async () => {
       const grant = await deps.store.read(sandboxId)
       if (!grant || grant.phase === "revoked") return "revoked"
-      let provider: SandboxEgressCredentials | undefined
-      let destroyed = false
-      if (grant.installationAttempted) {
-        try {
-          provider = await deps.provider(sandboxId)
-          await provider.destroyGithubSecrets(sandboxId, grant.id)
-          destroyed = true
-        } catch {
-          // Token revocation proceeds independently of provider availability.
-        }
-      }
       const revokedTokens = await Promise.allSettled(grant.tokenRefs.map(ref => revokeToken(ref)))
       const remaining = grant.tokenRefs.filter((_, index) => revokedTokens[index]?.status !== "fulfilled")
       let rulesRemoved = !grant.installationAttempted
-      if (destroyed && provider) {
+      if (grant.secretsDestroyed) {
         try {
+          const provider = await deps.provider(sandboxId)
           rulesRemoved = await provider.removeGithubRules(sandboxId, grant.id) === "removed"
         } catch {
           // A later wake or retry can finish removing the rules.
@@ -297,7 +303,7 @@ export function createGithubGrantKernel(deps: {
   }
 
   return {
-    async grant(request: Omit<GithubGrant, "id" | "phase" | "tokenRefs" | "installed" | "installationAttempted" | "renewAt" | "retryAt">) {
+    async grant(request: Omit<GithubGrant, "id" | "phase" | "tokenRefs" | "installed" | "installationAttempted" | "secretsDestroyed" | "renewAt" | "retryAt">) {
       const age = request.expiresAt - now()
       if (!Number.isFinite(age) || age <= 0 || age > maximumGrantAge ||
         !/^[a-z0-9](?:[a-z0-9-]{0,38})\/[a-z0-9_.-]{1,100}$/i.test(request.repository.name) ||

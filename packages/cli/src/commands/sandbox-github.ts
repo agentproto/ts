@@ -7,6 +7,18 @@ type Verb = "grant-github" | "revoke-github"
 export const sandboxGithubUsage = `agentproto sandbox grant-github <sandbox-id> --profile <ref> --repo <owner/repo> --repo-id <id> [--json]
 agentproto sandbox revoke-github <sandbox-id> [--json]`
 
+
+const messages: Record<string, string> = {
+  github_grant_exists: "This sandbox already has a GitHub grant. Revoke it before granting another repository.",
+  github_legacy_access_present: "The sandbox already has legacy GitHub credentials.",
+  github_legacy_check_failed: "The sandbox could not be checked for legacy GitHub credentials.",
+  github_profile_not_found: "The GitHub App profile was not found.",
+  github_profile_disabled: "The GitHub App profile is disabled.",
+  github_repo_not_allowed: "The requested repository is not allowed.",
+  github_token_scope_unverified: "GitHub token scope or expiry could not be verified.",
+  sandbox_egress_credential_unsupported: "This sandbox provider does not support egress credentials.",
+}
+
 export async function runSandboxGithub(
   verb: Verb, argv: readonly string[], operations: GithubGrantOps,
 ): Promise<number> {
@@ -48,6 +60,6 @@ export async function runSandboxGithub(
     const code = (error as { code?: unknown } | null)?.code
     const safeCode = typeof code === "string" && /^(?:github_|sandbox_egress_credential_)[a-z_]+$/.test(code)
       ? code : "github_grant_operation_failed"
-    return fail(safeCode, "The sandbox GitHub grant operation failed.", 1)
+    return fail(safeCode, messages[safeCode] ?? "The sandbox GitHub grant operation failed.", 1)
   }
 }

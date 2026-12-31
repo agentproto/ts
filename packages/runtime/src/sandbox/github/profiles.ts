@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, randomUUID } from "node:crypto"
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { withConfigLock } from "../../config/config-lock.js"
 import type { GithubAppProfile } from "./app-client.js"
 import { GithubGrantError } from "./grants.js"
 
@@ -72,24 +73,26 @@ export function createGithubProfileStore(directory: string, keys: GithubProfileK
         ref: input.ref, owner: input.owner, appId: input.appId,
         installationId: input.installationId, enabled: false,
       }
-      await mkdir(directory, { mode: 0o700, recursive: true })
-      try {
-        await writeFile(path, JSON.stringify(profile), { mode: 0o600, flag: "wx", flush: true })
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-          throw new GithubGrantError("github_profile_exists", "The GitHub App profile already exists.")
+      return withConfigLock(path, async () => {
+        await mkdir(directory, { mode: 0o700, recursive: true })
+        try {
+          await writeFile(path, JSON.stringify(profile), { mode: 0o600, flag: "wx", flush: true })
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+            throw new GithubGrantError("github_profile_exists", "The GitHub App profile already exists.")
+          }
+          throw error
         }
-        throw error
-      }
-      try {
-        await keys.put(profile.ref, encoded)
-        const connected = { ...profile, enabled: true }
-        await update(connected)
-        return connected
-      } catch {
-        // Keep the disabled record so a failed key-store action can be retried through remove.
-        throw new GithubGrantError("github_app_key_unavailable", "The GitHub App private key could not be stored.")
-      }
+        try {
+          await keys.put(profile.ref, encoded)
+          const connected = { ...profile, enabled: true }
+          await update(connected)
+          return connected
+        } catch {
+          // Keep the disabled record so a failed key-store action can be retried through remove.
+          throw new GithubGrantError("github_app_key_unavailable", "The GitHub App private key could not be stored.")
+        }
+      })
     },
     async list() {
       const files = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
@@ -101,16 +104,18 @@ export function createGithubProfileStore(directory: string, keys: GithubProfileK
       return profiles.sort((a, b) => a.ref.localeCompare(b.ref))
     },
     async remove(ref: string) {
-      const profile = await read(ref)
-      if (!profile) return false
-      await update({ ...profile, enabled: false })
-      try {
-        await keys.remove(ref)
-      } catch {
-        throw new GithubGrantError("github_app_key_unavailable", "The GitHub App private key could not be removed.")
-      }
-      await rm(filename(ref), { force: true })
-      return true
+      return withConfigLock(filename(ref), async () => {
+        const profile = await read(ref)
+        if (!profile) return false
+        await update({ ...profile, enabled: false })
+        try {
+          await keys.remove(ref)
+        } catch {
+          throw new GithubGrantError("github_app_key_unavailable", "The GitHub App private key could not be removed.")
+        }
+        await rm(filename(ref), { force: true })
+        return true
+      })
     },
   }
 }
