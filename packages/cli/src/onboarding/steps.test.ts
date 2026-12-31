@@ -496,14 +496,16 @@ describe("agents", () => {
   })
 
   it("zero harnesses warns with the exact install command (no agents is a next step, not a failed setup)", async () => {
-    const checks = await agentsStep.detect(
-      createFakeContext({
-        exec: () => ({ code: 1, stdout: "", stderr: "" }),
-        sources: { resolveAdapterHandle: async (slug) => {
-          throw new Error(slug === "hermes" ? "broken build" : `could not load adapter '${slug}'. Tried '@agentproto/adapter-${slug}'`)
-        } },
-      }),
-    )
+    const checks = (
+      await agentsStep.detect(
+        createFakeContext({
+          exec: () => ({ code: 1, stdout: "", stderr: "" }),
+          sources: { resolveAdapterHandle: async (slug) => {
+            throw new Error(slug === "hermes" ? "broken build" : `could not load adapter '${slug}'. Tried '@agentproto/adapter-${slug}'`)
+          } },
+        }),
+      )
+    ).filter(c => c.id !== "agents.env-keys")
     expect(checks).toHaveLength(1)
     expect(checks[0]).toMatchObject({ id: "agents.none", status: "warn", fix: "agentproto install opencode" })
     expect(checks[0]?.detail).toContain("agentproto install claude-code")
