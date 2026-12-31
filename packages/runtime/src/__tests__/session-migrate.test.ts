@@ -12,7 +12,8 @@ import {
   summarizeMigration,
   type SessionMigrateDeps,
 } from "../lifecycle/migrate.js"
-import type { SandboxDeliveryRecord } from "../sandbox/delivery.js"
+import { runSandboxDelivery, type SandboxDeliveryRecord } from "../sandbox/delivery.js"
+import type { SandboxExecOpts, SandboxExecResult } from "@agentproto/sandbox"
 import type { SessionDescriptor } from "../sessions/sessions.js"
 import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { WorkspacesConfig } from "../config/workspaces-config.js"
@@ -91,7 +92,10 @@ const workspaces: WorkspacesConfig = {
 describe("isRemoteDelivered / restoreSnapshotFor", () => {
   it("accepts only a state that reached the remote (a bundle alone is not enough)", () => {
     expect(isRemoteDelivered(record())).toBe(true)
-    expect(isRemoteDelivered(record({ unchanged: true, checkpoint: undefined, key: undefined }))).toBe(true)
+    expect(isRemoteDelivered(record({ unchanged: true }))).toBe(true)
+    expect(isRemoteDelivered(record({ unchanged: true, checkpoint: undefined, key: undefined }))).toBe(false)
+    expect(isRemoteDelivered(record({ unchanged: true, checkpoint: undefined }))).toBe(false)
+    expect(isRemoteDelivered(record({ unchanged: true, checkpoint: undefined, uncommittedFiles: 0 }))).toBe(true)
     expect(isRemoteDelivered(record({ push: { status: "failed" } }))).toBe(false)
     expect(isRemoteDelivered(record({ ahead: 0, push: { status: "skipped" } }))).toBe(true)
     expect(isRemoteDelivered(record({ checkpoint: { status: "failed", ref: "x" } }))).toBe(false)
@@ -105,6 +109,7 @@ describe("isRemoteDelivered / restoreSnapshotFor", () => {
 
   it("pins the pushed snapshot sha, 'none' for a clean checkout, 'any' otherwise", () => {
     expect(restoreSnapshotFor(record())).toEqual({ sha: SHA })
+    expect(restoreSnapshotFor(record({ unchanged: true }))).toEqual({ sha: SHA })
     expect(restoreSnapshotFor(record({ checkpoint: undefined, uncommittedFiles: 0 }))).toBe("none")
     expect(restoreSnapshotFor(record({ checkpoint: undefined, uncommittedFiles: undefined }))).toBe("any")
     expect(restoreSnapshotFor(record({ unchanged: true, checkpoint: undefined }))).toBe("any")
@@ -513,6 +518,65 @@ describe("migrateSandboxSession", () => {
     expect(kill).not.toHaveBeenCalled()
   })
 
+  it("migrates from an unchanged checkpoint that retained a pushed snapshot", async () => {
+    prevRow = makePrev({ status: "exited", sandboxCheckpoint: record({ unchanged: true }) })
+    const result = await migrateSandboxSession(deps(), prevRow, { baseDir })
+    expect(result.restore).toMatchObject({ source: "recorded", snapshot: { sha: SHA } })
+  })
+
+  it("refuses a recorded unchanged checkpoint that retained a withheld snapshot, even with a host patch", async () => {
+    const target = { checkoutDir: "/home/user/repo", branch: "wt/feat", baseSha: "b".repeat(40) }
+    const exec = async (o: SandboxExecOpts): Promise<SandboxExecResult> => {
+      if (o.command.includes("rev-list")) {
+        return {
+          exitCode: 0,
+          stdout:
+            `ahead=1\nuncommitted=2\nuncommitted-file=src/a.ts\nuncommitted-file=notes.md\n` +
+            `head=${"c".repeat(40)}\nsnapshot=${"d".repeat(40)}\ntree=${"e".repeat(40)}\n`,
+          stderr: "",
+          durationMs: 1,
+        }
+      }
+      if (o.command.includes("refs/agentproto/checkpoint:")) {
+        return { exitCode: 0, stdout: "checkpoint-push-withheld: repository visibility is public\n", stderr: "", durationMs: 1 }
+      }
+      if (o.command.includes(" push ")) return { exitCode: 0, stdout: "", stderr: "", durationMs: 1 }
+      if (o.command.includes("diff --binary")) return { exitCode: 0, stdout: "12\n", stderr: "", durationMs: 1 }
+      if (o.command.includes("bundle create")) return { exitCode: 0, stdout: "12\n", stderr: "", durationMs: 1 }
+      return { exitCode: 1, stdout: "", stderr: "unexpected command", durationMs: 1 }
+    }
+    const delivery = {
+      exec,
+      readFile: async () => new Uint8Array(12),
+      target,
+      outDir: baseDir,
+      mode: "checkpoint" as const,
+      checkpointPush: "always" as const,
+    }
+    const first = await runSandboxDelivery(delivery)
+    expect(first.checkpoint?.status).toBe("skipped")
+    expect(first.patch?.status).toBe("saved")
+    const patchPath = first.patch?.path
+    expect(patchPath).toBeTruthy()
+    const unchanged = await runSandboxDelivery({ ...delivery, previousKey: first.key, previousRecord: first })
+    expect(unchanged).toMatchObject({ unchanged: true, uncommittedFiles: 2 })
+    expect(unchanged.checkpoint?.status).toBe("skipped")
+
+    prevRow = makePrev({ status: "exited", sandboxDelivery: undefined, sandboxCheckpoint: unchanged })
+    const err = await migrateSandboxSession(deps(), prevRow, { baseDir }).catch(e => e)
+    expect(err).toBeInstanceOf(SessionMigrateError)
+    expect(err.code).toBe("uncommitted_not_delivered")
+    expect(err.message).toContain("src/a.ts")
+    expect(err.message).toContain(patchPath)
+    expect(err.details).toMatchObject({
+      uncommittedFiles: 2,
+      files: ["src/a.ts", "notes.md"],
+      patch: patchPath,
+    })
+    expect(spawnAgentSession).not.toHaveBeenCalled()
+    expect(kill).not.toHaveBeenCalled()
+  })
+
   it("does not fall back to an older delivered checkpoint while newer uncommitted work was not delivered", async () => {
     const older = record({ at: "2026-10-13T10:00:00.000Z" })
     const newer = record({
@@ -545,6 +609,7 @@ describe("migrateSandboxSession", () => {
     const result = await migrateSandboxSession(deps(), prevRow, { baseDir, discardUncommitted: true })
     expect(result.restore).toMatchObject({ source: "live", snapshot: "none" })
     expect(vi.mocked(spawnAgentSession).mock.calls[0]![1].sandboxCheckpointRestore).toBe("none")
+    expect(summarizeMigration(result).restore).toMatchObject({ snapshot: "none", uncommittedFiles: 0 })
     expect(kill).toHaveBeenCalledWith(prevRow.id, "SIGTERM", "restarted")
   })
 

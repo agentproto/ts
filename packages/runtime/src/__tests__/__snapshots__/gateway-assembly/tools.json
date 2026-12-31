@@ -4442,7 +4442,7 @@
   },
   {
     "name": "session_migrate",
-    "description": "Resume a SANDBOX session on a NEW box from its checkpoint. Boots a fresh box from the session's workspace git remote, fetches the work branch and the uncommitted-work snapshot the session pushed (commits come back as commits, the snapshot's changes as uncommitted changes), carries the transcript over as the new session's first prompt, then stops the old session and its box if still alive. Same adapter, model, access profile and sandbox provider unless overridden. Fails with a clear `code` when the session is not a sandbox session, has no work branch / workspace git remote, or has no checkpoint that reached the remote; the old session is untouched on any failure.",
+    "description": "Resume a SANDBOX session on a NEW box from its checkpoint. Boots a fresh box from the session's workspace git remote, fetches the work branch and the uncommitted-work snapshot the session pushed (commits come back as commits, the snapshot's changes as uncommitted changes), carries the transcript over as the new session's first prompt, then stops the old session and its box if still alive. Same adapter, model, access profile and sandbox provider unless overridden. Fails with a clear `code` when the session is not a sandbox session, has no work branch / workspace git remote, or has no checkpoint that reached the remote (or reports uncommitted files that were not delivered); the old session is untouched on any failure.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4469,6 +4469,10 @@
           "description": "Auth profile (billing wallet) for the new session. Default: the old session's.",
           "type": "string",
           "minLength": 1
+        },
+        "discardUncommitted": {
+          "description": "Proceed even when the latest checkpoint reports uncommitted files that never reached the remote; the new box restores only the pushed commits and the uncommitted work is not carried over.",
+          "type": "boolean"
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#"

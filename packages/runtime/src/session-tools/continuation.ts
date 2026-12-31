@@ -519,8 +519,8 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
         ),
     },
     async input => {
-      const fail = (error: string, code?: string) => ({
-        content: [{ type: "text" as const, text: JSON.stringify({ error, ...(code ? { code } : {}) }) }],
+      const fail = (error: string, code?: string, details?: Record<string, unknown>) => ({
+        content: [{ type: "text" as const, text: JSON.stringify({ error, ...(code ? { code } : {}), ...(details ? { details } : {}) }) }],
         isError: true,
       })
       if (!resolveAgentAdapter) return fail("session_migrate requires an adapter resolver; none is configured.")
@@ -539,8 +539,8 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
           content: [{ type: "text" as const, text: JSON.stringify(summarizeMigration(result), null, 2) }],
         }
       } catch (err) {
-        if (err instanceof SessionMigrateError) return fail(err.message, err.code)
-        if (err instanceof ContinueFreshSpawnError) return fail(err.message, err.code)
+        if (err instanceof SessionMigrateError) return fail(err.message, err.code, err.details)
+        if (err instanceof ContinueFreshSpawnError) return fail(err.message, err.code, err.details)
         return fail(`migrate failed: ${err instanceof Error ? err.message : String(err)}`)
       }
     },

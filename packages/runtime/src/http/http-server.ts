@@ -7459,8 +7459,7 @@ code { color: #9ad; }
           ...(typeof b.sandbox === "string" ? { sandbox: b.sandbox } : {}),
           ...(typeof b.model === "string" ? { model: b.model } : {}),
           ...(typeof b.profile === "string" ? { access: { profileRef: b.profile } } : {}),
-          ...(typeof b.notes === "string" ? { notes: b.notes } : {}),
-          ...(b.discardUncommitted === true ? { discardUncommitted: true } : {}),
+          ...(typeof b.notes === "string" ? { notes: b.notes } : {}), ...(b.discardUncommitted === true ? { discardUncommitted: true } : {}),
         },
       )
       json(201, {
@@ -7470,11 +7469,7 @@ code { color: #9ad; }
       })
     } catch (err) {
       if (err instanceof SessionMigrateError) {
-        json(err.code === "not_sandbox_session" || err.code === "unsupported_sandbox" || err.code === "no_work_branch" ? 400 : 409, {
-          error: err.code,
-          message: err.message,
-          id: prev.id,
-        })
+        json(err.code === "not_sandbox_session" || err.code === "unsupported_sandbox" || err.code === "no_work_branch" ? 400 : 409, { error: err.code, message: err.message, id: prev.id, ...err.details })
         return true
       }
       if (err instanceof ContinueFreshSpawnError) {

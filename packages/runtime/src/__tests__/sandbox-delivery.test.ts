@@ -448,11 +448,15 @@ describe("uncommitted-work snapshot", () => {
       return result(1)
     }
     const seen: string[] = []
+    const records: SandboxDeliveryRecord[] = []
     const checkpointer = createSandboxCheckpointer({
       exec,
       target,
       outDir,
-      onCheckpoint: r => seen.push(r.checkpoint?.status ?? (r.unchanged ? "unchanged" : "none")),
+      onCheckpoint: r => {
+        records.push(r)
+        seen.push(r.unchanged ? "unchanged" : (r.checkpoint?.status ?? "none"))
+      },
     })
     await checkpointer.run()
     checkpointPushExit = 0
@@ -461,7 +465,41 @@ describe("uncommitted-work snapshot", () => {
     tree = "f".repeat(40)
     await checkpointer.run() // new content
     expect(seen).toEqual(["failed", "pushed", "unchanged", "pushed"])
+    expect(records[2]).toMatchObject({
+      unchanged: true,
+      checkpoint: { status: "pushed", ref: "agentproto-checkpoint/wt/x", sha: SNAP },
+    })
     expect(commands.filter(c => c.includes(" push ")).length).toBe(3)
+  })
+
+  it("does not advance the checkpointer past a withheld snapshot that only saved a host patch", async () => {
+    const pushes: string[] = []
+    const exec = async (o: SandboxExecOpts): Promise<SandboxExecResult> => {
+      if (o.command.includes("rev-list")) {
+        return result(0, `ahead=0\nuncommitted=1\nhead=${HEAD}\nsnapshot=${SNAP}\ntree=${TREE}\n`)
+      }
+      if (o.command.includes("refs/agentproto/checkpoint:")) {
+        pushes.push(o.command)
+        return result(0, `${CHECKPOINT_PUSH_WITHHELD_MARKER}: repository visibility is public\n`)
+      }
+      if (o.command.includes("diff --binary")) return result(0, "4\n")
+      if (o.command.includes("bundle create")) return result(0, "4\n")
+      return result(1)
+    }
+    const records: SandboxDeliveryRecord[] = []
+    const checkpointer = createSandboxCheckpointer({
+      exec,
+      readFile: async () => new Uint8Array([1, 2, 3, 4]),
+      target,
+      outDir,
+      onCheckpoint: r => records.push(r),
+    })
+    await checkpointer.run()
+    await checkpointer.run()
+    expect(records.map(r => r.unchanged === true)).toEqual([false, false])
+    expect(records.every(r => r.checkpoint?.status === "skipped")).toBe(true)
+    expect(records[1]?.patch?.status).toBe("saved")
+    expect(pushes).toHaveLength(2)
   })
 
   it("concurrent checkpoint runs share one in-flight run", async () => {

@@ -6522,14 +6522,8 @@ export function createSessionsRegistry(opts?: {
         if (providerLimitMessage) {
           providerLimitThisTurn = true
           rt.desc.endedReason = "provider-limit"
-          rt.desc.lastError = providerLimitMessage
-        } else {
-          // Every turn that ends in status:"error" must say why: session
-          // summaries, migration/restart diagnostics and turn-retry all read
-          // `lastError` (an unset value left a migrated session dying at
-          // start with only "not retrying: session error").
-          rt.desc.lastError = message
         }
+        rt.desc.lastError = providerLimitMessage ?? message // every errored turn says why; migration/retry read it
         recordExitUsageSnapshot(rt)
         schedulePersist()
         emitExited(rt)
@@ -7481,9 +7475,7 @@ export function createSessionsRegistry(opts?: {
         schedulePersist()
       })
       child.once("error", err => {
-        desc.status = "error"
-        desc.endedAt = new Date().toISOString()
-        desc.lastError = `spawn error: ${err.message}`
+        desc.status = "error"; desc.endedAt = new Date().toISOString(); desc.lastError = `spawn error: ${err.message}`
         appendLine(rt, `[spawn error] ${err.message}`, "stderr")
         rt.emitter.emit("status", desc.status)
         schedulePersist()

@@ -178,6 +178,36 @@ describe("session_migrate over MCP and HTTP", () => {
     }
   })
 
+  it("forwards structured migration error details over HTTP and MCP", async () => {
+    const h = await boot()
+    const client = await mcpClient(h.registry, true)
+    try {
+      const desc = h.registry.get(h.source.id)!
+      Object.assign(desc, {
+        remote: true,
+        workspaceSlug: "missing-workspace",
+        sandboxProvider: "e2b",
+        sandboxDeliveryTarget: { checkoutDir: "/tmp/repo", branch: "wt/feat", baseSha: "b".repeat(40) },
+        contextContinuity: { mode: "auto" } as SessionDescriptor["contextContinuity"],
+      })
+
+      const res = await h.post(`/sessions/${h.source.id}/migrate`)
+      expect(res.status).toBe(409)
+      const body = (await res.json()) as Record<string, unknown>
+      expect(body).toMatchObject({ error: "no_workspace_remote", workspaceSlug: "missing-workspace" })
+
+      const r = await client.callTool({ name: "session_migrate", arguments: { sessionId: h.source.id } })
+      expect(r.isError).toBe(true)
+      expect(payload(r)).toMatchObject({
+        code: "no_workspace_remote",
+        details: { workspaceSlug: "missing-workspace" },
+      })
+    } finally {
+      await client.close()
+      await h.stop()
+    }
+  })
+
   it("MCP: refuses without an adapter resolver", async () => {
     const h = await boot()
     const client = await mcpClient(h.registry, false)

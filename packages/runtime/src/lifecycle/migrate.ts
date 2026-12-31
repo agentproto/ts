@@ -32,6 +32,7 @@ import { execSandboxCommand } from "../sandbox/exec.js"
 import {
   checkpointBranchOf,
   formatDeliveryNotice,
+  isRemoteDelivered,
   resolveSandboxCheckpointConfig,
   runSandboxDelivery,
   type ResolvedSandboxCheckpointConfig,
@@ -88,18 +89,7 @@ export class SessionMigrateError extends Error {
   }
 }
 
-/** Whether the work the record saw reached the REMOTE (a host-side bundle
- *  or private patch alone is not enough: the new box can only clone). */
-export function isRemoteDelivered(record: SandboxDeliveryRecord): boolean {
-  if (record.unchanged) return true
-  if (record.key === undefined) return false
-  const commitsSafe = (record.ahead ?? 0) <= 0 || record.push.status === "pushed"
-  const snapshotSafe =
-    record.checkpoint !== undefined
-      ? record.checkpoint.status === "pushed"
-      : (record.uncommittedFiles ?? 0) === 0
-  return commitsSafe && snapshotSafe
-}
+export { isRemoteDelivered }
 
 interface UndeliveredUncommitted {
   count: number
@@ -107,10 +97,9 @@ interface UndeliveredUncommitted {
 }
 
 /** Uncommitted work the record says exists in the box but never reached the
- *  remote. `unchanged` means an earlier fully-delivered checkpoint already
- *  carries it; a pushed snapshot means it is on the remote. */
+ *  remote. An unchanged record only says the box did not change since the last
+ *  checkpoint, so it must retain the prior pushed snapshot to prove delivery. */
 function undeliveredUncommitted(record: SandboxDeliveryRecord): UndeliveredUncommitted | undefined {
-  if (record.unchanged) return undefined
   if (record.checkpoint?.status === "pushed") return undefined
   const count = record.uncommittedFiles ?? 0
   if (count <= 0) return undefined
@@ -128,7 +117,6 @@ function hostCopyOf(record: SandboxDeliveryRecord): { patch?: string; bundle?: s
 
 /** Which snapshot the new box may restore for work described by `record`. */
 export function restoreSnapshotFor(record: SandboxDeliveryRecord): CheckpointRestoreSnapshot {
-  if (record.unchanged) return "any"
   if (record.checkpoint?.status === "pushed" && record.checkpoint.sha) return { sha: record.checkpoint.sha }
   // A clean checkout: a snapshot left on the remote by an earlier checkpoint
   // is stale and must not resurface.
@@ -483,9 +471,7 @@ export async function migrateSandboxSession(
   if (!chosen && blocked) {
     if (!opts.discardUncommitted) throw uncommittedUndeliveredError(prev, blocked.record)
     const rec = blocked.record
-    const commitsSafe =
-      rec.unchanged === true ||
-      (rec.key !== undefined && ((rec.ahead ?? 0) <= 0 || rec.push.status === "pushed"))
+    const commitsSafe = rec.key !== undefined && ((rec.ahead ?? 0) <= 0 || rec.push.status === "pushed")
     if (!commitsSafe) throw undeliveredError(prev, undelivered ?? rec)
     chosen = {
       source: blocked.source,
@@ -592,7 +578,7 @@ export function summarizeMigration(result: MigrateSandboxSessionResult): Record<
       snapshot: typeof restore.snapshot === "string" ? restore.snapshot : restore.snapshot.sha,
       at: restore.record.at,
       ahead: restore.record.ahead,
-      uncommittedFiles: restore.record.uncommittedFiles,
+      uncommittedFiles: restore.snapshot === "none" ? 0 : restore.record.uncommittedFiles,
       ...(restore.record.patch ? { patch: restore.record.patch } : {}),
     },
     oldSessionKilled: result.oldSessionKilled,
