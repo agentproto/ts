@@ -403,6 +403,22 @@ describe("memory pressure", () => {
     expect(r.ran).toBe(true)
     expect(journal()[0]).toMatchObject({ decision: "allow", swapPercent: 91, memAvailablePercent: 41 })
   })
+
+  it("on macOS, refuses on low free memory even when the swap probe fails", () => {
+    writeFileSync(join(realDir, "sysctl"), "#!/bin/sh\nexit 1\n")
+    writeFileSync(join(realDir, "memory_pressure"), "#!/bin/sh\necho 'System-wide memory free percentage: 3%'\n")
+    for (const tool of ["sysctl", "memory_pressure"]) chmodSync(join(realDir, tool), 0o755)
+    const r = run("pnpm", ["build"], {
+      ...ACTIVE,
+      ...CALM,
+      ...platformEnv("darwin"),
+      AGENTPROTO_COMMAND_GUARD_MEMORY: "",
+    })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+    expect(r.stderr).toContain("mémoire libre")
+    expect(journal()[0]).toMatchObject({ decision: "deny", reasons: ["memory"], swapPercent: null, memAvailablePercent: 3 })
+  })
 })
 
 describe("queue", () => {

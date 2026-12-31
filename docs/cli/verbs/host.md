@@ -99,7 +99,7 @@ session attribution is lost.
 | | macOS | Linux |
 |-|-------|-------|
 | CPU, disks | `iostat -c 2 -w 1` | two `/proc/stat` and `/proc/diskstats` reads |
-| Memory | `vm_stat` | `/proc/meminfo` |
+| Memory | `vm_stat` + `memory_pressure` | `/proc/meminfo` |
 | Swap | `sysctl vm.swapusage` | `/proc/meminfo` |
 | Process table | `ps` | `ps` |
 | Footprint | `top -l 1 -o mem -stats pid,mem,cmprs` | `/proc/<pid>/smaps_rollup` |
@@ -171,7 +171,7 @@ swap CRIT limit (95%) is deliberately **not**: it is decoupled from the runtime'
 | `load`: 1-minute load / cores | `>= 2` | `>= 4` | `--warn-load` `--crit-load` |
 | `ram`: available / total (free + reclaimable) | `< 15%` | never alone | `--warn-mem` |
 | `swap`: used percent | `>= 50%` | never alone | `--warn-swap` |
-| `mem pressure`: RAM exhausted (plus swap on Linux) | - | Linux: swap `>= 95%` and RAM available `<= 5%`; macOS: RAM available `<= 5%` | `--crit-swap` `--crit-mem` |
+| `mem pressure`: RAM exhausted (plus swap on Linux) | - | Linux: swap `>= 95%` and RAM available `<= 5%`; macOS: `memory_pressure` free `<= 5%` | `--crit-swap` `--crit-mem` |
 | `daemon`: `GET /health` | uptime `< 60 s` (just restarted) | unreachable | `--warn-uptime` |
 | `daemon mem`: memory held by the daemon process | `>= 3 GB` | never | `--warn-daemon-mem` (GB) |
 | `sessions`: live agent sessions | `>= 30` | `>= 60` | `--warn-sessions` `--crit-sessions` |
@@ -185,8 +185,11 @@ release swap after a spike, so 91% swap with 59% of the RAM free is not an
 emergency (and `host guard` would otherwise block every gate for hours). On
 Linux, only swap and RAM being at their limit at the same moment makes
 `mem pressure` (and the verdict) `CRIT`. On macOS swap is reported only and the
-free-memory limit alone makes `mem pressure` `CRIT` (together with load as a
-separate check). `--crit-swap` and `--crit-mem` set those limits.
+free-memory percentage reported by `memory_pressure` alone makes `mem pressure`
+`CRIT` (together with load as a separate check). `host health` probes
+`memory_pressure` on macOS and grades the same measure as the command guard, so
+the two agree; it falls back to the `vm_stat` available split when the probe
+fails. `--crit-swap` and `--crit-mem` set those limits.
 
 \* **Busy sessions are advisory on their own.** A high busy-session count usually
 means sessions are waiting on a remote model, not that the host is under local

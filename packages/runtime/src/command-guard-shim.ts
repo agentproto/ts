@@ -504,8 +504,10 @@ function memoryFacts() {
         const avail = memParsers.vmStatAvailable(String(spawnSync("vm_stat", [], opt).stdout || ""))
         if (avail !== undefined && total) freePercent = (avail / total) * 100
       }
-      if (!sw || freePercent === undefined || !total) return null
-      const swapPercent = sw.totalBytes > 0 ? (sw.usedBytes / sw.totalBytes) * 100 : 100
+      // Swap is reported only on macOS, so it must not gate the memory check
+      // (a failed sysctl probe leaves swapPercent null, not memory unmeasured).
+      if (freePercent === undefined || !total) return null
+      const swapPercent = sw ? (sw.totalBytes > 0 ? (sw.usedBytes / sw.totalBytes) * 100 : 100) : null
       return { swapPercent: swapPercent, memAvailablePercent: freePercent, level: level ? Number(level[0]) : null }
     }
   } catch { /* fail-open: unmeasured memory never saturates */ }
@@ -528,7 +530,7 @@ function health(now) {
     if (process.platform === "darwin") {
       reasons.push("mémoire libre (memory_pressure free) " + mem.memAvailablePercent.toFixed(1) + "% (<= " + MEM_LIMITS.memAvailablePercent + "%)")
     } else {
-      reasons.push("mémoire épuisée (swap " + Math.round(mem.swapPercent) + "%, RAM dispo " + mem.memAvailablePercent.toFixed(1) + "%)")
+      reasons.push("mémoire épuisée (swap " + Math.round(mem.swapPercent ?? 0) + "%, RAM dispo " + mem.memAvailablePercent.toFixed(1) + "%)")
     }
   }
   return { verdict: verdict, perCore: perCore, mem: mem, reasons: reasons, codes: codes, saturated: reasons.length > 0 }
@@ -717,7 +719,7 @@ async function admitAndRun() {
           ...facts,
           verdict: h ? h.verdict : null,
           loadPerCore: h ? Math.round(h.perCore * 100) / 100 : null,
-          swapPercent: h && h.mem ? Math.round(h.mem.swapPercent) : null,
+          swapPercent: h && h.mem ? (h.mem.swapPercent === null ? null : Math.round(h.mem.swapPercent)) : null,
           memAvailablePercent: h && h.mem ? Math.round(h.mem.memAvailablePercent * 10) / 10 : null,
           memPressureLevel: h && h.mem ? h.mem.level : null,
           reasons: h ? h.codes : [],
@@ -827,7 +829,7 @@ async function admitAndRun() {
           const memoryDetail = h.codes.indexOf("memory") >= 0 && h.mem
             ? (process.platform === "darwin"
                 ? "Mémoire libre (memory_pressure) : " + h.mem.memAvailablePercent.toFixed(1) + "%. "
-                : "Mémoire : swap " + Math.round(h.mem.swapPercent) + "%, RAM dispo " + h.mem.memAvailablePercent.toFixed(1) + "%. ")
+                : "Mémoire : swap " + Math.round(h.mem.swapPercent ?? 0) + "%, RAM dispo " + h.mem.memAvailablePercent.toFixed(1) + "%. ")
             : ""
           process.stderr.write(
             "agentproto command guard: refusé après " + Math.round(limitMs / 1000) + " s : " + command + " (" + waitReason + "). " +

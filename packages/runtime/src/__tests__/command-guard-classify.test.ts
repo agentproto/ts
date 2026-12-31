@@ -303,6 +303,8 @@ describe("hostMemoryParsers", () => {
     expect(p.memoryExhausted(96, 40, HOST_MEM_PRESSURE_LIMITS, "darwin")).toBe(false)
     expect(p.memoryExhausted(20, 3, HOST_MEM_PRESSURE_LIMITS, "darwin")).toBe(true)
     expect(p.memoryExhausted(96, 5, HOST_MEM_PRESSURE_LIMITS, "darwin")).toBe(true)
+    expect(p.memoryExhausted(null, 3, HOST_MEM_PRESSURE_LIMITS, "darwin")).toBe(true)
+    expect(p.memoryExhausted(null, 3, HOST_MEM_PRESSURE_LIMITS, "linux")).toBe(false)
   })
 
   it("references nothing outside its own body (the shim embeds its source)", () => {

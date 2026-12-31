@@ -80,7 +80,7 @@ below it ("below" rows). Defaults, each overridable by the flag shown:
   load          >=${D.warnLoadPerCore}x/core    >=${D.critLoadPerCore}x/core    --warn-load <x>  --crit-load <x>      (1m load / cores)
   ram           <${D.warnMemAvailablePercent}% avail   (never CRIT alone) --warn-mem <%>  (available / total)
   swap          >=${D.warnSwapPercent}% used   (never CRIT alone) --warn-swap <%>
-  mem pressure  -           linux: swap >=${D.critSwapPercent}% AND ram <=${D.critMemAvailablePercent}% avail; macos: ram <=${D.critMemAvailablePercent}% avail   --crit-swap <%>  --crit-mem <%>
+  mem pressure  -           linux: swap >=${D.critSwapPercent}% AND ram <=${D.critMemAvailablePercent}% avail; macos: memory_pressure free <=${D.critMemAvailablePercent}%   --crit-swap <%>  --crit-mem <%>
   daemon        up <${D.warnDaemonUptimeSec}s      unreachable --warn-uptime <s>     (unreachable = CRIT)
   daemon mem    >=${D.warnDaemonMemGb} GB     (never CRIT)  --warn-daemon-mem <GB>
   sessions      >=${D.warnSessions} live     >=${D.critSessions} live     --warn-sessions <n>  --crit-sessions <n>

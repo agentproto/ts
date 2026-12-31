@@ -37,9 +37,9 @@ export interface HostMemoryParsers {
   meminfo(text: string):
     | { totalBytes: number; freeBytes: number; cachedBytes: number; availableBytes: number; swapTotalBytes?: number; swapUsedBytes?: number }
     | undefined
-  /** True when the platform's memory-pressure limits are met. On darwin swap is ignored; elsewhere both swap and available RAM must trip. */
+  /** True when the platform's memory-pressure limits are met. On darwin swap is ignored (may be null); elsewhere both swap and available RAM must trip. */
   memoryExhausted(
-    swapPercent: number,
+    swapPercent: number | null,
     memAvailablePercent: number,
     limits: { swapPercent: number; memAvailablePercent: number },
     platform?: string,
@@ -100,13 +100,13 @@ export function hostMemoryParsers(): HostMemoryParsers {
     }
   }
   function memoryExhausted(
-    swapPercent: number,
+    swapPercent: number | null,
     memAvailablePercent: number,
     limits: { swapPercent: number; memAvailablePercent: number },
     platform?: string,
   ): boolean {
     if (platform === "darwin") return memAvailablePercent <= limits.memAvailablePercent
-    return swapPercent >= limits.swapPercent && memAvailablePercent <= limits.memAvailablePercent
+    return swapPercent !== null && swapPercent >= limits.swapPercent && memAvailablePercent <= limits.memAvailablePercent
   }
   return { sizeToBytes, swapUsage, vmStatAvailable, memoryPressureFreePercent, meminfo, memoryExhausted }
 }

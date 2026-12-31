@@ -191,6 +191,29 @@ describe("computeHostHealth", () => {
         input({ report: { ...noSwap, memory: { ...HEALTHY.memory, availableBytes: 3 * GB } } }),
       )
       expect(check(h, "memory-pressure").status).toBe("CRIT")
+      expect(check(h, "memory-pressure").detail).toContain("swap unavailable (reported only)")
+    })
+
+    it("macOS: grades the memory_pressure free percentage over vm_stat available", () => {
+      const h = computeHostHealth(
+        withReport({
+          platform: "darwin",
+          memory: { ...HEALTHY.memory, availableBytes: 10 * GB },
+          memoryPressureFreePercent: 3,
+          swap: { ...HEALTHY.swap!, percent: 20 },
+        }),
+      )
+      const mp = check(h, "memory-pressure")
+      expect(mp.status).toBe("CRIT")
+      expect(mp.detail).toContain("memory_pressure free 3.0%")
+      const ok = computeHostHealth(
+        withReport({
+          platform: "darwin",
+          memory: { ...HEALTHY.memory, availableBytes: 3 * GB },
+          memoryPressureFreePercent: 40,
+        }),
+      )
+      expect(check(ok, "memory-pressure").status).toBe("OK")
     })
 
     it("Linux: RAM 3% available with swap 20% is OK for swap, WARN overall, not CRIT", () => {
@@ -309,11 +332,12 @@ describe("computeHostHealth", () => {
     expect(h.verdict).toBe("CRIT")
   })
 
-  it("combined memory critical alone => CRIT", () => {
+  it("Linux combined memory critical alone => CRIT", () => {
     const h = computeHostHealth(
       input({
         report: {
           ...HEALTHY,
+          platform: "linux",
           memory: { totalBytes: 100, freeBytes: 2, availableBytes: 2, usedBytes: 98 },
           swap: { totalBytes: 100, usedBytes: 96, freeBytes: 4, percent: 96 },
         },
