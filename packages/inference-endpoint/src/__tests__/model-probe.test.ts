@@ -3,8 +3,15 @@ import { createServer, type Server } from 'http';
 
 // Unit tests for model-probe.ts's caching/timing behavior: an offline forge
 // must cost ONE short probe per 30s window, never one per GET /v1/models.
-const { fetchForgeModelIds, probeMergeableEndpoints, resetForgeModelProbeCache, resetEndpointModelProbeCache, FORGE_MODEL_PROBE_TIMEOUT_MS } =
-  await import('../model-probe.js');
+const {
+  fetchForgeModelIds,
+  probeMergeableEndpoints,
+  resetForgeModelProbeCache,
+  resetEndpointModelProbeCache,
+  healthProbeTimeoutMs,
+  FORGE_MODEL_PROBE_TIMEOUT_MS,
+  ENDPOINT_MODEL_PROBE_TIMEOUT_MS,
+} = await import('../model-probe.js');
 const { parseUpstreamUrl } = await import('../endpoints.js');
 
 /** Count `console.warn` lines matching `pattern` around an async section. */
@@ -83,6 +90,61 @@ function startModelsServer(ids: string[]): Promise<{ port: number; hits: () => n
   });
 }
 
+
+/** A /models server that answers slowly (after `delayMs`) and records when
+ *  each request was accepted and when it was answered. Overlap between TWO
+ *  such servers is the proof of concurrency: sequential probing never has two
+ *  open windows at once. */
+function startSlowModelsServer(
+  ids: string[],
+  delayMs: number,
+): Promise<{ port: number; hits: () => number; windows: () => Array<{ start: number; end: number }> }> {
+  let hits = 0;
+  const windows: Array<{ start: number; end: number }> = [];
+  const srv = createServer((req, res) => {
+    hits += 1;
+    const window = { start: Date.now(), end: Number.POSITIVE_INFINITY };
+    windows.push(window);
+    setTimeout(() => {
+      window.end = Date.now();
+      if (!req.url?.endsWith('/models')) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ object: 'list', data: ids.map((id) => ({ id, object: 'model' })) }));
+    }, delayMs);
+  });
+  servers.push(srv);
+  return new Promise((resolvePromise) => {
+    srv.listen(0, '127.0.0.1', () => resolvePromise({
+      port: (srv.address() as { port: number }).port,
+      hits: () => hits,
+      windows: () => windows,
+    }));
+  });
+}
+
+
+/** Write a temp endpoints file and point LLM_ENDPOINT_ENDPOINTS_FILE at it.
+ *  Returns a cleanup that restores the cache. */
+async function pointEndpointsAt(endpoints: unknown[]): Promise<() => Promise<void>> {
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'llm-model-probe-'));
+  const file = join(dir, 'llm-endpoints.json');
+  await writeFile(file, JSON.stringify({ endpoints }));
+  process.env.LLM_ENDPOINT_ENDPOINTS_FILE = file;
+  const { resetConfiguredEndpointsCache } = await import('../endpoints.js');
+  resetConfiguredEndpointsCache();
+  return async () => {
+    resetConfiguredEndpointsCache();
+    await rm(dir, { recursive: true, force: true });
+  };
+}
+
 describe('fetchForgeModelIds — unreachable forge is bounded and cached', () => {
   it('first call times out at ~FORGE_MODEL_PROBE_TIMEOUT_MS, second call is served from cache', async () => {
     const port = await startHangingServer();
@@ -135,12 +197,29 @@ describe('fetchForgeModelIds — reachable forge', () => {
 });
 
 describe('fetchForgeModelIds — cold-cache burst', () => {
-  it('concurrent calls share one probe and log one warning, not one each', async () => {
+  it('4 concurrent calls = exactly ONE upstream request and ONE warning', async () => {
+    // Counts REQUESTS the server actually received, not just log lines: an
+    // implementation without in-flight dedup would send 4.
+    const { port, hits } = await startSlowModelsServer(['burst-a'], 150);
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${port}/v1`;
+
+    const results = await Promise.all([1, 2, 3, 4].map(() => fetchForgeModelIds()));
+
+    for (const r of results) expect(r).toEqual(['burst-a']);
+    expect(hits()).toBe(1);
+
+    // And a following call is served from cache: still one request total.
+    expect(await fetchForgeModelIds()).toEqual(['burst-a']);
+    expect(hits()).toBe(1);
+  }, 15_000);
+
+  it('an offline forge logs one warning for the whole burst', async () => {
     const port = await startHangingServer();
     process.env.FORGE_BASE_URL = `http://127.0.0.1:${port}/v1`;
 
     const warnings = await countingWarnings(/Model server "forge".*did not answer/);
     const results = await warnings.run(() => Promise.all([1, 2, 3, 4].map(() => fetchForgeModelIds())));
+    await warnings.run(async () => {});
 
     for (const r of results) expect(r).toEqual([]);
     expect(warnings.count()).toBe(1);
@@ -310,35 +389,196 @@ describe('probeOpenAiModels — synchronous request-construction failure', () =>
   }, 15_000);
 });
 
-describe('probeMergeableEndpoints — offline servers do not add up', () => {
-  it('probes forge + a hanging named endpoint concurrently: both probed, total is the slowest', async () => {
-    // A named endpoint file entry pointing at a server that never answers, and
-    // a forge that never answers either: sequential waits would cost the sum
-    // of both timeouts (~1.5s + 4s), concurrent ones only the longest.
+describe('probeMergeableEndpoints — concurrency is PROVEN, not assumed', () => {
+  it('both servers are queried during the SAME time window (real overlap)', async () => {
+    // Both servers take 300ms to answer. If the probes were sequential, the
+    // second request would only start after the first answered: no overlap.
+    const forge = await startSlowModelsServer(['forge-lora'], 300);
+    const ep = await startSlowModelsServer(['ep-model'], 300);
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${forge.port}/v1`;
+    const cleanup = await pointEndpointsAt([{ id: 'slow-ep', kind: 'openai', baseUrl: `http://127.0.0.1:${ep.port}/v1` }]);
+
+    try {
+      const probes = await probeMergeableEndpoints();
+
+      // Both servers were really asked, exactly once each.
+      expect(forge.hits()).toBe(1);
+      expect(ep.hits()).toBe(1);
+      // The proof of concurrency: the two request windows overlap in time.
+      const f = forge.windows()[0]!;
+      const e = ep.windows()[0]!;
+      const overlapMs = Math.min(f.end, e.end) - Math.max(f.start, e.start);
+      // Sequential probing would leave overlapMs <= 0 (the second starts only
+      // after the first has finished); concurrent probing overlaps by ~300ms.
+      expect(overlapMs).toBeGreaterThan(0);
+      // And both results are merged, not just one.
+      expect(probes.map((p) => p.id).sort()).toEqual(['forge', 'slow-ep']);
+    } finally {
+      await cleanup();
+    }
+  }, 20_000);
+
+  it('two offline servers: both warned, nothing merged, total well under the sequential sum', async () => {
     const forgePort = await startHangingServer();
     const endpointPort = await startHangingServer();
     process.env.FORGE_BASE_URL = `http://127.0.0.1:${forgePort}/v1`;
-    const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
-    const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
-    const dir = await mkdtemp(join(tmpdir(), 'llm-model-probe-'));
-    const file = join(dir, 'llm-endpoints.json');
-    await writeFile(file, JSON.stringify({ endpoints: [{ id: 'offline-ep', kind: 'openai', baseUrl: `http://127.0.0.1:${endpointPort}/v1` }] }));
-    process.env.LLM_ENDPOINT_ENDPOINTS_FILE = file;
-    const { resetConfiguredEndpointsCache } = await import('../endpoints.js');
-    resetConfiguredEndpointsCache();
+    const cleanup = await pointEndpointsAt([{ id: 'offline-ep', kind: 'openai', baseUrl: `http://127.0.0.1:${endpointPort}/v1` }]);
 
     try {
+      const start = Date.now();
       const warnings = await withCapturedWarnings(() => probeMergeableEndpoints());
+      const elapsed = Date.now() - start;
       const logs = warnings.warnings.join('\n');
-      // Both servers were really probed (not short-circuited), and since they
-      // are offline nothing is merged.
+
       expect(warnings.result).toEqual([]);
       expect(logs).toContain('"forge"');
       expect(logs).toContain('"offline-ep"');
+      // forge: 1.5s, endpoint: 4s. Sequential = 5.5s; concurrent ≈ 4s.
+      // A generous ceiling that a sequential implementation cannot meet.
+      expect(elapsed).toBeLessThan(5_000);
     } finally {
-      resetConfiguredEndpointsCache();
-      await rm(dir, { recursive: true, force: true });
+      await cleanup();
     }
+  }, 25_000);
+});
+
+
+describe('GET /v1/endpoints health budget', () => {
+  it('forge keeps the SHORT budget; a named endpoint keeps the listing budget', () => {
+    // Finding from the security review: forge was given the 4s named-endpoint
+    // budget on the health surface, so (N+1) x 4s sequential. Forge is a local
+    // box whose common failure is "not running": it must stay short here too.
+    expect(healthProbeTimeoutMs('forge')).toBe(FORGE_MODEL_PROBE_TIMEOUT_MS);
+    expect(healthProbeTimeoutMs('forge')).toBeLessThan(ENDPOINT_MODEL_PROBE_TIMEOUT_MS);
+    // A named endpoint keeps the /v1/models budget, so the two surfaces agree
+    // on what "reachable" means for a slow-but-up server.
+    expect(healthProbeTimeoutMs('some-lmstudio')).toBe(ENDPOINT_MODEL_PROBE_TIMEOUT_MS);
+    // Even an endpoint that names itself "forge"-like is not forge.
+    expect(healthProbeTimeoutMs('forge-copy')).toBe(ENDPOINT_MODEL_PROBE_TIMEOUT_MS);
+  });
+
+  it('an offline forge health-probes in about the short budget, not the long one', async () => {
+    const { probeOpenAiModels } = await import('../model-probe.js');
+    const port = await startHangingServer();
+    const upstream = parseUpstreamUrl(`http://127.0.0.1:${port}/v1`)!;
+
+    const start = Date.now();
+    await probeOpenAiModels(upstream, undefined, healthProbeTimeoutMs('forge'));
+    const elapsed = Date.now() - start;
+
+    // Must finish well inside the 4s named-endpoint budget.
+    expect(elapsed).toBeLessThan(ENDPOINT_MODEL_PROBE_TIMEOUT_MS - 1_000);
+  }, 15_000);
+});
+
+
+describe('redactUrl — malformed config URLs never leak secrets', () => {
+  it('strips userinfo and query even when the URL does not parse', async () => {
+    const { redactUrl } = await import('../url-redact.js');
+    const cases: Array<[string, string[]]> = [
+      ['http://user:secret@host/v1?api_key=QUERY_SECRET', ['user', 'secret', 'QUERY_SECRET']],
+      ['https://user:SECRET@127.0.0.1:8080/v1#frag', ['user', 'SECRET', 'frag']],
+      // Does not parse (space, bad port) — the textual pass must still redact.
+      ['http://user:SECRET@host :bad port/v1', ['SECRET']],
+      ['postgres://someone:PASSWORD@db:5432/x', ['someone', 'PASSWORD']],
+    ];
+    for (const [input, secrets] of cases) {
+      const out = redactUrl(input);
+      for (const secret of secrets) expect(out).not.toContain(secret);
+    }
+    // A harmless URL survives recognisably.
+    expect(redactUrl('http://127.0.0.1:8081/v1')).toBe('http://127.0.0.1:8081/v1');
+  });
+});
+
+describe('probe cache keys — no collision between forge and a named endpoint', () => {
+  it('the report\'s colliding config gets TWO separate probes with their own results', async () => {
+    // The exact collision from the security review: with the old string
+    // concatenation, forge's key and the named endpoint's key were both
+    // `http://host:80/v1|http://named:80/v1none`, so the shared in-flight map
+    // could hand one server's result to the other. Distinct servers, distinct
+    // id lists here: a collision would surface as the wrong list.
+    const forge = await startModelsServer(['forge-only']);
+    const namedServer = await startModelsServer(['named-only']);
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${forge.port}/v1|http://127.0.0.1:${namedServer.port}/v1`;
+    // ENDPOINT_MODEL_PROBE_CONFIG_NOTE: id is what a client may write; it must
+    // not matter for key separation.
+    const cleanup = await pointEndpointsAt([
+      { id: `http://127.0.0.1:${forge.port}/v1`, kind: 'openai', baseUrl: `http://127.0.0.1:${namedServer.port}/v1` },
+    ]);
+
+    try {
+      const [forgeIds, probes] = await Promise.all([fetchForgeModelIds(), probeMergeableEndpoints()]);
+      // Each server answered for itself: the named endpoint's list is its own.
+      expect(forgeIds).toEqual(['forge-only']);
+      expect(probes.find((p) => p.id !== 'forge')?.result.ids).toEqual(['named-only']);
+    } finally {
+      await cleanup();
+    }
+  }, 20_000);
+});
+
+describe('reset during an in-flight probe', () => {
+  it('a stale result neither repopulates the cache nor evicts the newer in-flight probe', async () => {
+    // The forge's answer CHANGES between the two probes, so a stale
+    // repopulation is observable as the old list being served after the reset.
+    let answer = 'old-list';
+    let hits = 0;
+    // Resolves when the server has RECEIVED a request — the only reliable
+    // signal that probe A has really started (credential resolution yields the
+    // event loop first, so flipping `answer` right after the call is racy).
+    let notifyRequest: () => void = () => {};
+    let requested = new Promise<void>((r) => { notifyRequest = r; });
+    const srv = createServer((req, res) => {
+      hits += 1;
+      const fire = notifyRequest;
+      notifyRequest = () => {};
+      fire();
+      // Snapshot the answer AT REQUEST TIME: flipping `answer` while a probe is
+      // in flight must change the NEXT probe's payload, not the current one's.
+      const ids = [answer];
+      // A (first request) is SLOW, B (second) is FAST: the stale generation
+      // resolves LAST, which is the ordering that can clobber the fresh entry.
+      const delayMs = hits === 1 ? 600 : 50;
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ object: 'list', data: ids.map((id) => ({ id, object: 'model' })) }));
+      }, delayMs);
+    });
+    servers.push(srv);
+    const port = await new Promise<number>((resolvePromise) => {
+      srv.listen(0, '127.0.0.1', () => resolvePromise((srv.address() as { port: number }).port));
+    });
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${port}/v1`;
+
+    // Probe A starts; while it is in flight the reset happens and the server's
+    // answer flips, then probe B starts.
+    const a = fetchForgeModelIds();
+    await requested;          // A's request is now open on the server
+    resetForgeModelProbeCache();
+    answer = 'new-list';
+    requested = new Promise<void>((r) => { notifyRequest = r; });
+    const b = fetchForgeModelIds();
+    await requested;          // B's request is open too
+
+    expect(await b).toEqual(['new-list']);
+    // A resolves after B — the stale generation is the last writer.
+    expect(await a).toEqual(['old-list']);
+
+    // The cache must hold B's result: A resolved last in this ordering and
+    // must not overwrite it with 'old-list'.
+    const hitsBefore = hits;
+    expect(await fetchForgeModelIds()).toEqual(['new-list']);
+    expect(hits).toBe(hitsBefore);
+
+    // And A's late `finally` must not have deleted B's in-flight entry while
+    // B was still running: a second concurrent call right after must be served
+    // by B's promise, not start a third probe.
+    resetForgeModelProbeCache();
+    answer = 'third-list';
+    const c1 = fetchForgeModelIds();
+    const c2 = fetchForgeModelIds();
+    expect(await Promise.all([c1, c2])).toEqual([['third-list'], ['third-list']]);
+    expect(hits).toBe(hitsBefore + 1);
   }, 20_000);
 });

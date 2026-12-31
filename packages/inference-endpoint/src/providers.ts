@@ -1,4 +1,5 @@
 import { IncomingMessage, request as httpRequest } from 'http';
+import { redactUrl } from './url-redact.js';
 import { request as httpsRequest, RequestOptions } from 'https';
 import { KNOWN_TRANSPARENT_PROVIDERS, isRecord } from './packs.js';
 import {
@@ -119,11 +120,11 @@ function parseConfigurableUpstreamUrl(value: string, provider: string): Configur
   try {
     parsed = new URL(value);
   } catch {
-    warnUpstreamOnce(`${provider}:bad-url`, `[Proxy][${provider}] "${value}" is not a valid URL; ${provider} provider disabled.`);
+    warnUpstreamOnce(`${provider}:bad-url`, `[Proxy][${provider}] "${redactUrl(value)}" is not a valid URL; ${provider} provider disabled.`);
     return null;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    warnUpstreamOnce(`${provider}:bad-scheme`, `[Proxy][${provider}] "${value}" must use http:// or https://; ${provider} provider disabled.`);
+    warnUpstreamOnce(`${provider}:bad-scheme`, `[Proxy][${provider}] "${redactUrl(value)}" must use http:// or https://; ${provider} provider disabled.`);
     return null;
   }
   return parseUpstreamUrl(value);

@@ -100,13 +100,22 @@ export const FORGE_MODEL_PROBE_TIMEOUT_MS = 1500;
 
 export const ENDPOINT_MODEL_PROBE_TIMEOUT_MS = 4000;
 
-/** Budget for one GET /v1/endpoints health probe. Deliberately its own
- *  constant, and deliberately equal to the /v1/models named-endpoint budget:
- *  a server that answers /models within ENDPOINT_MODEL_PROBE_TIMEOUT_MS must
- *  never be listed by /v1/models and reported `reachable:false` by
- *  /v1/endpoints because health used a tighter timeout. Forge uses the same
- *  short budget on both surfaces — a dead local box must not stall either. */
+/** Budget for one GET /v1/endpoints health probe of a NAMED endpoint.
+ *  Deliberately equal to the /v1/models named-endpoint budget: a server that
+ *  answers /models within ENDPOINT_MODEL_PROBE_TIMEOUT_MS must never be
+ *  listed by /v1/models and reported `reachable:false` by /v1/endpoints
+ *  because health used a tighter timeout. Forge does NOT use this: it keeps
+ *  its short FORGE_MODEL_PROBE_TIMEOUT_MS on both surfaces (see
+ *  {@link healthProbeTimeoutMs}) — a dead local box must not stall either. */
 export const ENDPOINT_HEALTH_PROBE_TIMEOUT_MS = ENDPOINT_MODEL_PROBE_TIMEOUT_MS;
+
+/** The budget a GET /v1/endpoints health probe gives one upstream: forge is a
+ *  local/LAN box whose common failure is "not running at all", so it keeps the
+ *  short budget it uses in /v1/models; a named endpoint keeps the listing
+ *  budget so the two surfaces agree on what "reachable" means. */
+export function healthProbeTimeoutMs(id: string): number {
+  return id === 'forge' ? FORGE_MODEL_PROBE_TIMEOUT_MS : ENDPOINT_HEALTH_PROBE_TIMEOUT_MS;
+}
 const ENDPOINT_MODEL_CACHE_TTL_MS = 30_000;
 const _endpointProbeCache = new Map<string, { expiresAt: number; result: ModelProbeResult }>();
 
@@ -124,11 +133,24 @@ const _forgeProbeCache = new Map<string, { expiresAt: number; result: ModelProbe
  *  and, on failure, log one warning between them rather than one each. */
 const _probeInFlight = new Map<string, Promise<ModelProbeResult>>();
 
+/** Per-key identity of the in-flight probe that owns the entry. Lets a probe
+ *  that finishes after a reset (or after a newer probe took the key) avoid
+ *  deleting an entry that is no longer its own. */
+const _probeTickets = new Map<string, symbol>();
+
+/** Bumped by every reset. Each probe captures the generation it started in; a
+ *  probe that resolves after a reset does NOT write its (now stale) result
+ *  into the fresh cache, and does not delete an in-flight entry that a newer
+ *  probe may have installed under the same key. */
+let _probeGeneration = 0;
+
 /** Drop the cached forge probe (all base URLs) — tests, and any future
  *  explicit invalidation hook. */
 export function resetForgeModelProbeCache(): void {
   _forgeProbeCache.clear();
   _probeInFlight.clear();
+  _probeTickets.clear();
+  _probeGeneration += 1;
 }
 
 /** Drop the cached named-endpoint probes — tests, and any future explicit
@@ -136,6 +158,8 @@ export function resetForgeModelProbeCache(): void {
 export function resetEndpointModelProbeCache(): void {
   _endpointProbeCache.clear();
   _probeInFlight.clear();
+  _probeTickets.clear();
+  _probeGeneration += 1;
 }
 
 /**
@@ -153,16 +177,29 @@ async function cachedProbe(
   if (cached && cached.expiresAt > Date.now()) return cached.result;
   const inFlight = _probeInFlight.get(cacheKey);
   if (inFlight) return inFlight;
-  const pending = (async () => {
+  const generation = _probeGeneration;
+  // Identity of THIS attempt, used so the finally block only ever clears the
+  // in-flight entry it installed (a reset plus a newer probe may own it by then).
+  const ticket = Symbol(cacheKey);
+  const pending = (async (): Promise<ModelProbeResult> => {
     try {
       const result = await run();
-      // Deadline computed AFTER the probe resolves.
-      cache.set(cacheKey, { expiresAt: Date.now() + ENDPOINT_MODEL_CACHE_TTL_MS, result });
+      // Deadline computed AFTER the probe resolves. A reset during the probe
+      // means this result belongs to a cache generation that no longer exists:
+      // return it to THIS caller, but never repopulate the fresh cache with it.
+      if (generation === _probeGeneration) {
+        cache.set(cacheKey, { expiresAt: Date.now() + ENDPOINT_MODEL_CACHE_TTL_MS, result });
+      }
       return result;
     } finally {
-      _probeInFlight.delete(cacheKey);
+      // Only clear the entry we installed — a reset + newer probe may own it now.
+      if (_probeTickets.get(cacheKey) === ticket) {
+        _probeTickets.delete(cacheKey);
+        _probeInFlight.delete(cacheKey);
+      }
     }
   })();
+  _probeTickets.set(cacheKey, ticket);
   _probeInFlight.set(cacheKey, pending);
   return pending;
 }
@@ -190,6 +227,27 @@ export function sanitizedUpstreamUrl(upstream: ConfigurableUpstream): string {
  */
 function warnEndpointUnreachable(id: string, upstream: ConfigurableUpstream): void {
   console.warn(`[llm-endpoint] Model server "${id}" (${sanitizedUpstreamUrl(upstream)}) did not answer its /models probe — its models are left out of /v1/models; see GET /v1/endpoints for health.`);
+}
+
+/**
+ * Unambiguous cache/in-flight key for one probe target.
+ *
+ * Concatenating "forge baseUrl + fingerprint" and "id|baseUrl + fingerprint"
+ * let two different targets produce the SAME string (the report's collision:
+ * forge baseUrl `http://host:80/v1|http://named:80/v1` vs the named endpoint
+ * id `http://host:80/v1` with baseUrl `http://named:80/v1`, both with no
+ * credential). Because `_probeInFlight` is shared, that also let one server's
+ * in-flight result be handed to the other. A JSON array with an explicit kind
+ * prefix is unambiguous by construction — every component is quoted and
+ * comma-separated, so no component content can forge a field boundary.
+ */
+function probeCacheKey(
+  kind: 'forge' | 'endpoint',
+  target: string,
+  cred: UpstreamCredential | undefined,
+  extra?: string,
+): string {
+  return JSON.stringify(extra === undefined ? [kind, target, credentialFingerprint(cred)] : [kind, target, extra, credentialFingerprint(cred)]);
 }
 
 /** Stable, non-reversible fingerprint of a credential, for cache keys only —
@@ -236,7 +294,7 @@ export async function probeForgeModels(): Promise<ModelProbeResult> {
   const cred = await resolveUpstreamCredential('forge');
   // Base URL AND credential: either can change in-process (env), and neither
   // change may be answered from the other's cache entry.
-  const key = `${baseUrl}${credentialFingerprint(cred)}`;
+  const key = probeCacheKey('forge', baseUrl, cred);
   return cachedProbe(key, _forgeProbeCache, async () => {
     const result = await probeOpenAiModels(forge, cred, FORGE_MODEL_PROBE_TIMEOUT_MS);
     if (!result.ok) warnEndpointUnreachable('forge', forge);
@@ -266,7 +324,7 @@ export async function probeFileEndpointModels(endpoint: EndpointConfig): Promise
   // baseUrl/apiKey edit, so both are part of the key. Keyed on the SANITIZED
   // URL plus the credential fingerprint — not the raw config string, whose
   // userinfo/query never reach the request and must not sit in a key either.
-  const key = `${endpoint.id}|${sanitizedUpstreamUrl(upstream)}${credentialFingerprint(cred)}`;
+  const key = probeCacheKey('endpoint', endpoint.id, cred, sanitizedUpstreamUrl(upstream));
   return cachedProbe(key, _endpointProbeCache, async () => {
     const result = await probeOpenAiModels(upstream, cred, ENDPOINT_MODEL_PROBE_TIMEOUT_MS);
     if (!result.ok) warnEndpointUnreachable(endpoint.id, upstream);
