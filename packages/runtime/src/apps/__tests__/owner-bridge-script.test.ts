@@ -42,7 +42,7 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   const backs: number[] = []
   const loc: any = {
     hash: opts.hash ?? "", pathname: "/apps/x/ui", search: "", href: `${ORIGIN}/apps/x/ui`, origin: ORIGIN,
-    hostname: opts.hostname ?? "h.example", protocol: "https:", ancestorOrigins: opts.ancestor === undefined ? undefined : [opts.ancestor], assign: (u: string) => assigned.push(u),
+    hostname: opts.hostname ?? "h.example", protocol: "https:", ancestorOrigins: opts.ancestor === undefined ? undefined : [opts.ancestor], assign: (u: string) => assigned.push(u), reload: () => assigned.push("reload"), replace: (u: string) => assigned.push(`replace ${u}`),
   }
   const history: any = {
     state: null, length: 1,
@@ -670,7 +670,7 @@ describe("moving to another page of the same app", () => {
     expect(JSON.parse(hand.init.body!)).toEqual({})
     expect(hand.url).not.toContain(KEY)
     expect(hand.init.body).not.toContain(KEY)
-    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/page2#tab=3&ownerCode=${CODE2}&tgPlatform=ios&tgVersion=8.0&tgBg=%2317212b`])
+    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/page2#tab=3&ownerCode=${CODE2}&tgPlatform=ios&tgVersion=8.0&tgBg=%2317212b&ownerTrail=%5B%22%2Fapps%2Fx%2Fui%22%5D`])
     expect(h.assigned[0]).not.toContain(KEY)
     expect(JSON.stringify(h.history.state)).not.toContain(KEY)
     for (const k of Object.keys(h.win)) if (k !== "parent" && k !== "history") expect(JSON.stringify(h.win[k] ?? null) ?? "", k).not.toContain(KEY)
@@ -722,10 +722,62 @@ describe("moving to another page of the same app", () => {
     await tick()
     expect(ev.defaultPrevented).toBe(true)
     expect(h.seen.at(-1)!.url).toBe(`${ORIGIN}/apps/x/open/telegram/handover`)
-    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/page2#x=1&ownerCode=${CODE2}`])
+    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/page2#x=1&ownerCode=${CODE2}&ownerTrail=%5B%22%2Fapps%2Fx%2Fui%22%5D`])
   })
 
-  it("with window.navigation: leaves reloads, downloads, back/forward, non-cancelable, same-document and other pages untouched", async () => {
+  it("with window.navigation: a reload of the open page gets a code too, then loads for real", async () => {
+    const h = load({ hash: hashOf(), nav: true, replies: [keyReply, handoverReply] })
+    await h.conn()
+    const reload = (url: string): any => {
+      const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "reload", downloadRequest: null, destination: { url, sameDocument: false }, preventDefault() { ev.defaultPrevented = true } }
+      return ev
+    }
+    const first = reload(`${ORIGIN}/apps/x/ui`)
+    h.navEvent(first)
+    await tick()
+    await tick()
+    expect(first.defaultPrevented).toBe(true)
+    expect(h.replaced.at(-1)).toBe(`${ORIGIN}/apps/x/ui#ownerCode=${CODE2}`)
+    expect(h.assigned).toEqual(["reload"])
+    const second = reload(`${ORIGIN}/apps/x/ui#ownerCode=${CODE2}`)
+    h.navEvent(second)
+    expect(second.defaultPrevented).toBe(false)
+  })
+
+  it("the Telegram back button goes back to the page just left, with a code, in place of the current one", async () => {
+    const first = load({ hash: hashOf("&tgVersion=8.0"), replies: [keyReply, handoverReply] })
+    expect(first.types()).not.toContain("web_app_setup_back_button")
+    await (await first.conn()).navigate("/apps/x/ui/game?view=1#secret")
+    const href = first.assigned[0]!
+    expect(new URLSearchParams(href.split("#")[1]).get("ownerTrail")).toBe('["/apps/x/ui"]')
+
+    const second = load({ hash: `#ownerCode=${CODE}&tgVersion=8.0&ownerTrail=${encodeURIComponent('["/apps/x/ui"]')}`, replies: [keyReply, handoverReply] })
+    second.loc.pathname = "/apps/x/ui/game"
+    expect(second.replaced).toEqual(["/apps/x/ui"]) // nothing of ours stays in the address
+    expect(second.events).toContainEqual(["web_app_setup_back_button", { is_visible: true }])
+    const press = () => second.win.Telegram.WebView.receiveEvent("back_button_pressed", "")
+    press()
+    second.flushTimers()
+    press() // still leaving: once only
+    await tick()
+    await tick()
+    expect(second.backs).toHaveLength(0)
+    expect(second.assigned).toEqual([`replace ${ORIGIN}/apps/x/ui#ownerCode=${CODE2}&tgVersion=8.0`])
+  })
+
+  it("tells the page whether it was opened by its owner from a chat", () => {
+    expect(load({ hash: hashOf() }).win.McpApp.ownerOpening).toBe(true)
+    expect(load().win.McpApp.ownerOpening).toBe(false)
+  })
+
+  it("a trail naming another app, another origin or something else is ignored", () => {
+    for (const t of ['["/apps/other/ui"]', '["//evil.example/apps/x/ui"]', '["https://evil.example/"]', '["/apps/x/ui/../../y/ui"]', '{"a":1}', "not json", "[1]"]) {
+      const h = load({ hash: hashOf(`&tgVersion=8.0&ownerTrail=${encodeURIComponent(t)}`) })
+      expect(h.types(), t).not.toContain("web_app_setup_back_button")
+    }
+  })
+
+  it("with window.navigation: leaves downloads, back/forward, non-cancelable, same-document and other pages untouched", async () => {
     const h = load({ hash: hashOf(), nav: true })
     await h.conn()
     const make = (over: Record<string, unknown> = {}): any => {
@@ -733,11 +785,11 @@ describe("moving to another page of the same app", () => {
       return ev
     }
     const cases: Array<[string, any]> = [
-      ["reload", make({ navigationType: "reload" })],
-      ["traverse", make({ navigationType: "traverse" })],
       ["download", make({ downloadRequest: "file.bin" })],
       ["destination download", make({ destination: { url: `${ORIGIN}/apps/x/ui/page2`, sameDocument: false, download: "file.bin" } })],
+      ["traverse", make({ navigationType: "traverse" })],
       ["not cancelable", make({ cancelable: false })],
+      ["posted form", make({ formData: {} })],
       ["same document", make({ destination: { url: `${ORIGIN}/apps/x/ui/page2`, sameDocument: true } })],
       ["other origin", make({ destination: { url: "https://evil.example/apps/x/ui/page2", sameDocument: false } })],
       ["other app", make({ destination: { url: `${ORIGIN}/apps/y/ui/page2`, sameDocument: false } })],
@@ -753,17 +805,13 @@ describe("moving to another page of the same app", () => {
     expect(h.seen).toHaveLength(1)
   })
 
-  it("with window.navigation and no owner key: uses the plain browser path once and lets its own navigation through", async () => {
+  it("with window.navigation and no owner key: never touches the browser's own navigation", async () => {
     const h = load({ hash: "#view=2", nav: true })
     await h.conn()
-    const dest = `${ORIGIN}/apps/x/ui/page2`
-    const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "push", downloadRequest: null, destination: { url: dest, sameDocument: false }, preventDefault() { ev.defaultPrevented = true } }
+    const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "push", downloadRequest: null, destination: { url: `${ORIGIN}/apps/x/ui/page2`, sameDocument: false }, preventDefault() { ev.defaultPrevented = true } }
     h.navEvent(ev)
-    expect(ev.defaultPrevented).toBe(true)
-    expect(h.assigned).toEqual([dest])
-    const again: any = { ...ev, defaultPrevented: false, preventDefault() { again.defaultPrevented = true } }
-    h.navEvent(again)
-    expect(again.defaultPrevented).toBe(false) // the navigation this bridge started is not intercepted again
+    expect(ev.defaultPrevented).toBe(false)
+    expect(h.assigned).toEqual([])
   })
 })
 
