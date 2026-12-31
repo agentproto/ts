@@ -237,12 +237,17 @@ describe("app registry: local install whose APP.md changed in place", () => {
     expect(reg.getApp("@t/renamed")).toBeUndefined()
   })
 
-  it("forwards workspacesConfigPath, forbids ui.build, keeps the source, and rebinds imports", async () => {
+  it("forwards workspacesConfigPath and ensureServices, forbids ui.build, keeps the source, and rebinds imports", async () => {
     const { reg, dir, appMd } = await installed()
     await emitApp("@t/fx", dir, "second")
     await utimes(appMd, future(), future())
     const seen: PerformInstallOptions[] = []
     const bound: string[] = []
+    let ensured = 0
+    const ensureServices: NonNullable<PerformInstallOptions["ensureServices"]> = async () => {
+      ensured++
+      return { spawned: [], kept: [], errors: [], removed: [] }
+    }
     const out = await resyncStaleLocalApps(
       reg,
       (d, o) => {
@@ -253,11 +258,17 @@ describe("app registry: local install whose APP.md changed in place", () => {
         bound.push(rec.appId)
         return { bound: [], warnings: [] }
       },
-      { workspacesConfigPath: join(root, "ws.json") },
+      { workspacesConfigPath: join(root, "ws.json"), ensureServices },
     )
     expect(out).toEqual(["@t/fx"])
     expect(seen).toHaveLength(1)
-    expect(seen[0]).toMatchObject({ workspacesConfigPath: join(root, "ws.json"), allowUiBuild: false, skipDaemonChecks: true })
+    expect(seen[0]).toMatchObject({
+      workspacesConfigPath: join(root, "ws.json"),
+      allowUiBuild: false,
+      skipDaemonChecks: true,
+      ensureServices,
+    })
+    expect(ensured).toBe(1)
     expect(bound).toEqual(["@t/fx"])
   })
 

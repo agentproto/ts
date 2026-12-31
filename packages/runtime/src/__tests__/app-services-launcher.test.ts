@@ -12,7 +12,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import matter from "gray-matter"
@@ -21,7 +21,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
-import { registerAppTools } from "../apps/tools.js"
+import { buildAppServiceEnsurer, performInstall, registerAppTools } from "../apps/tools.js"
 import { reensureInstalledAppServicesOnBoot } from "../apps/reconcile-boot.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { initDataRoot } from "../apps/data-markers.js"
@@ -46,7 +46,7 @@ async function buildServiceApp(dir: string, services: unknown, opts: { id?: stri
     ],
   }).emit(dir)
   const appMd = join(dir, ".agentproto", "APP.md")
-  const parsed = matter(await readFile(appMd, "utf8"))
+  const parsed = matter(await readFile(appMd, "utf8"), {})
   parsed.data.services = services
   await writeFile(appMd, matter.stringify(parsed.content, parsed.data))
 }
@@ -240,14 +240,125 @@ describe("service-owner launcher via app_install", () => {
     expect(owner).toBeDefined()
 
     const manifest = join(dir, ".agentproto", "APP.md")
-    const parsed = matter(await readFile(manifest, "utf8"))
+    const parsed = matter(await readFile(manifest, "utf8"), {})
     delete parsed.data.services
     await writeFile(manifest, matter.stringify(parsed.content, parsed.data))
     const args = name === "app_install" ? { dir } : { appId: APP_ID }
     const result = await client.callTool({ name, arguments: args })
     expect(isError(result), JSON.stringify(result)).toBe(false)
+    expect(parseToolJson(result).services).toEqual({ removed: ["web"] })
     expect(killServiceOwner).toHaveBeenCalledExactlyOnceWith(owner)
     expect(serviceStore.listForApp(APP_ID)).toEqual([])
+    expect(spawnServiceOwner).toHaveBeenCalledTimes(1)
+  })
+
+  it("stops only the removed owner when a reinstall drops one of two services and keeps the unchanged one", async () => {
+    const LONG = `node -e "setInterval(()=>{},60000)"`
+    await buildServiceApp(dir, [
+      { name: "web", entry: LONG, port: 4321 },
+      { name: "worker", entry: LONG },
+    ])
+    const { client, registry, serviceStore } = await setup()
+    expect(isError(await client.callTool({ name: "app_install", arguments: { dir } }))).toBe(false)
+    const before = serviceStore.listForApp(APP_ID)
+    expect(before.map(o => o.name).sort()).toEqual(["web", "worker"])
+    const web = before.find(o => o.name === "web")!
+    const worker = before.find(o => o.name === "worker")!
+
+    const manifest = join(dir, ".agentproto", "APP.md")
+    const parsed = matter(await readFile(manifest, "utf8"), {})
+    parsed.data.services = [{ name: "web", entry: LONG, port: 4321 }]
+    await writeFile(manifest, matter.stringify(parsed.content, parsed.data))
+    const result = await client.callTool({ name: "app_install", arguments: { dir } })
+    expect(isError(result), JSON.stringify(result)).toBe(false)
+    expect(parseToolJson(result).services).toEqual({ removed: ["worker"] })
+    // The unchanged service keeps its original owner (same session and pid).
+    expect(serviceStore.listForApp(APP_ID)).toEqual([web])
+    expect(registry.get(web.sessionId)).toBeDefined()
+    // The unchanged service is still running under the same pid.
+    expect(registry.get(web.sessionId)?.status).toBe("running")
+    if (web.pid !== undefined) expect(() => process.kill(web.pid!, 0)).not.toThrow()
+    // The removed service's recorded owner is stopped and dropped.
+    expect(registry.get(worker.sessionId)?.status).toBe("killed")
+    if (worker.pid !== undefined) {
+      await vi.waitFor(() => expect(() => process.kill(worker.pid!, 0)).toThrow())
+    }
+
+    await client.callTool({ name: "app_uninstall", arguments: { appId: APP_ID } })
+  })
+
+  it.each(["app_install", "app_resync"])("%s keeps the previous services running when reinstall fails", async name => {
+    await buildServiceApp(dir, [{ name: "web", entry: "node server.js" }])
+    const spawnServiceOwner = vi.fn(async () => ({ ok: true as const, sessionId: "owner_sess_web" }))
+    const killServiceOwner = vi.fn()
+    const { client, serviceStore } = await setup({ spawnServiceOwner, killServiceOwner })
+    expect(isError(await client.callTool({ name: "app_install", arguments: { dir } }))).toBe(false)
+    const [owner] = serviceStore.listForApp(APP_ID)
+    expect(owner).toBeDefined()
+
+    const manifest = join(dir, ".agentproto", "APP.md")
+    const parsed = matter(await readFile(manifest, "utf8"), {})
+    delete parsed.data.services
+    // The manifest no longer declares the service, but this install fails validation.
+    parsed.data.agents = [{ path: "agents/missing.agent.md" }]
+    await writeFile(manifest, matter.stringify(parsed.content, parsed.data))
+    const result = await client.callTool({ name, arguments: name === "app_install" ? { dir } : { appId: APP_ID } })
+    expect(isError(result)).toBe(true)
+    expect(killServiceOwner).not.toHaveBeenCalled()
+    expect(serviceStore.listForApp(APP_ID)).toEqual([owner])
+    expect(spawnServiceOwner).toHaveBeenCalledTimes(1)
+  })
+
+  it("startup local resync reconciles services when APP.md drops the last one", async () => {
+    await buildServiceApp(dir, [{ name: "web", entry: "node server.js" }])
+    initDataRoot(join(homedir(), ".agentproto", "app-data"))
+    const registry = createSessionsRegistry({ persist: false })
+    const serviceStore = createAppServiceStore({ persist: false })
+    const stateDir = join(dir, "state")
+    await mkdir(stateDir, { recursive: true })
+    const persistPath = join(stateDir, "apps.json")
+    const stateRoot = join(stateDir, "app-state")
+    const firstRegistry = createAppRegistry({ persistPath, stateRoot })
+    const spawnServiceOwner = vi.fn(async () => ({ ok: true as const, sessionId: "owner_sess_web" }))
+    const killServiceOwner = vi.fn()
+    const ensureServices = buildAppServiceEnsurer({
+      registry,
+      serviceStore,
+      appRegistry: firstRegistry,
+      spawnServiceOwner,
+      killServiceOwner,
+    })
+    const installed = await performInstall(dir, firstRegistry, async () => [], undefined, { ensureServices })
+    expect(installed).toMatchObject({ ok: true })
+    const [owner] = serviceStore.listForApp(APP_ID)
+    expect(owner).toBeDefined()
+
+    const manifest = join(dir, ".agentproto", "APP.md")
+    const parsed = matter(await readFile(manifest, "utf8"), {})
+    delete parsed.data.services
+    await writeFile(manifest, matter.stringify(parsed.content, parsed.data))
+    const future = new Date(Date.now() + 60_000)
+    await utimes(manifest, future, future)
+
+    // A fresh registry, loaded from disk like the next daemon boot, sees the
+    // old record as stale; registerAppTools' startup resync must re-install it
+    // with the same service reconciler the install tools use.
+    const bootRegistry = createAppRegistry({ persistPath, stateRoot })
+    const server = new McpServer({ name: "app-services-startup-resync-test", version: "0.0.0" })
+    registerAppTools(server, {
+      registry,
+      appRegistry: bootRegistry,
+      listRegisteredToolIds: async () => [],
+      resolveAgentAdapter: async () => null,
+      waitForSessionTerminal: async () => {},
+      serviceStore,
+      spawnServiceOwner,
+      killServiceOwner,
+    })
+    await vi.waitFor(() => {
+      expect(killServiceOwner).toHaveBeenCalledExactlyOnceWith(owner)
+      expect(serviceStore.listForApp(APP_ID)).toEqual([])
+    })
     expect(spawnServiceOwner).toHaveBeenCalledTimes(1)
   })
 
@@ -482,7 +593,7 @@ describe("app-service boot re-ensure (reensureAppServicesOnBoot)", () => {
     expect(owner).toBeDefined()
 
     const manifest = join(dir, ".agentproto", "APP.md")
-    const parsed = matter(await readFile(manifest, "utf8"))
+    const parsed = matter(await readFile(manifest, "utf8"), {})
     delete parsed.data.services
     await writeFile(manifest, matter.stringify(parsed.content, parsed.data))
 

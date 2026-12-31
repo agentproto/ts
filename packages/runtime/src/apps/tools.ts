@@ -1814,12 +1814,15 @@ async function copySeedIntoDataDir(sourceDir: string, dataDir: string): Promise<
 export interface AppServiceInstallReport {
   errors?: Array<{ name: string; error: string }>
   exposures?: AppServiceExposure[]
+  /** Services the manifest no longer declares, stopped and dropped by this install/update. */
+  removed?: string[]
 }
 
 function serviceInstallReport(result: EnsureAppServiceOwnersResult): AppServiceInstallReport | undefined {
   const report: AppServiceInstallReport = {
     ...(result.errors.length > 0 ? { errors: result.errors } : {}),
     ...(result.exposures !== undefined && result.exposures.length > 0 ? { exposures: result.exposures } : {}),
+    ...(result.removed.length > 0 ? { removed: result.removed } : {}),
   }
   return Object.keys(report).length > 0 ? report : undefined
 }
@@ -2345,7 +2348,7 @@ export function registerAppTools(
     const heal = appRegistry.listIssues().some(i => i.kind === "incomplete" || i.kind === "dir-missing")
     void (async () => {
       if (heal) { await repairIncompleteApps(appRegistry, listRegisteredToolIds, resolveAgentAdapter).catch(() => []); await repairWorktreeMissingApps(appRegistry, listRegisteredToolIds, resolveAgentAdapter, wsOpts).catch(() => []) }
-      await resyncStaleLocalApps(appRegistry, installLocal, bindImportsAfterInstall, { ...wsOpts, onAppsChanged: opts.onAppsChanged })
+      await resyncStaleLocalApps(appRegistry, installLocal, bindImportsAfterInstall, { ...wsOpts, ensureServices, onAppsChanged: opts.onAppsChanged })
     })().catch(() => {})
   }
 

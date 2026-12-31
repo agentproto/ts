@@ -80,18 +80,22 @@ export function recordFingerprint(app: InstalledApp): string {
 /**
  * Re-install, from the same dir, every local install whose APP.md is not the
  * one its record was written from, so the record follows the manifest without
- * a manual `app_install`. Services are not touched: the boot re-ensure owns
- * them. Fail-closed: a manifest that no longer loads (caught mid-edit), that
- * now declares a different `appId`, or that declares a `ui.build` (the daemon
- * runs no build command on its own at startup: `app_resync` does) leaves the
- * previous record exactly as it was, with a log line. Returns the app ids
- * re-synced.
+ * a manual `app_install`. The injected installer reconciles services when
+ * `ensureServices` is provided. Fail-closed: a manifest that no longer loads
+ * (caught mid-edit), that now declares a different `appId`, or that declares
+ * a `ui.build` (the daemon runs no build command on its own at startup:
+ * `app_resync` does) leaves the previous record exactly as it was, with a
+ * log line. Returns the app ids re-synced.
  */
 export async function resyncStaleLocalApps(
   appRegistry: AppRegistry,
   install: LocalInstaller,
   bindImports?: ImportBinder,
-  opts: { workspacesConfigPath?: string; onAppsChanged?: (() => void) | undefined } = {},
+  opts: {
+    workspacesConfigPath?: string
+    ensureServices?: PerformInstallOptions["ensureServices"]
+    onAppsChanged?: (() => void) | undefined
+  } = {},
 ): Promise<string[]> {
   const resynced: string[] = []
   for (const app of appRegistry.listApps()) {
@@ -112,6 +116,7 @@ export async function resyncStaleLocalApps(
       allowUiBuild: false,
       ...(app.source !== undefined ? { source: app.source } : {}),
       ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
+      ...(opts.ensureServices !== undefined ? { ensureServices: opts.ensureServices } : {}),
     }).catch(err => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }))
     if (result.ok) {
       await bindImports?.(result.record).catch(() => undefined)
@@ -162,6 +167,7 @@ export async function resyncLocalApp(
         changed: recordFingerprint(result.record) !== before,
         dir: app.dir,
         ...(result.record.version !== undefined ? { version: result.record.version } : {}),
+        ...(result.services !== undefined ? { services: result.services } : {}),
         ...(result.unmetRequires !== undefined ? { unmetRequires: result.unmetRequires } : {}),
         ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
         ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}),
