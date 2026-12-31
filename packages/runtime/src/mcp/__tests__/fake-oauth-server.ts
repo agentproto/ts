@@ -40,6 +40,10 @@ export interface FakeOAuthServer {
   expireAccessTokens(): void
   /** Make refresh grants fail with `code` (e.g. `invalid_client`). */
   refuseRefreshAs(code: string): void
+  /** Query parameters of every /authorize request, in order. */
+  authorizeQueries: URLSearchParams[]
+  /** How each accepted token request authenticated the client (own-client mode). */
+  tokenClientAuth: Array<"basic" | "post">
   /** Toggle whether /authorize denies the request. */
   setDeny(deny: boolean): void
   /** Make `/mcp` answer this response instead of serving MCP (undefined clears it). */
@@ -58,7 +62,14 @@ const json = (res: ServerResponse, status: number, value: unknown): void => {
 }
 
 export async function startFakeOAuthServer(
-  opts: { deny?: boolean; tool?: string; tokenPath?: string; sse?: boolean } = {}
+  opts: {
+    deny?: boolean
+    tool?: string
+    tokenPath?: string
+    sse?: boolean
+    /** Own-client mode: no registration endpoint, a confidential client is required at /token. */
+    requireClient?: { id: string; secret: string }
+  } = {}
 ): Promise<FakeOAuthServer> {
   const pending = new Map<string, { challenge: string; redirect: string }>()
   const valid = new Set<string>()
@@ -81,6 +92,8 @@ export async function startFakeOAuthServer(
     origin: "",
     issued: [],
     codes: [],
+    authorizeQueries: [],
+    tokenClientAuth: [],
     counts: { metadata: 0, register: 0, authorize: 0, token: 0, mcp: 0 },
     revokeRefreshTokens() {
       refreshes.clear()
@@ -117,11 +130,13 @@ export async function startFakeOAuthServer(
         issuer: state.origin,
         authorization_endpoint: `${state.origin}/authorize`,
         token_endpoint: `${state.origin}${tokenPath}`,
-        registration_endpoint: `${state.origin}/register`,
+        ...(opts.requireClient ? {} : { registration_endpoint: `${state.origin}/register` }),
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
         code_challenge_methods_supported: ["S256"],
-        token_endpoint_auth_methods_supported: ["none"],
+        token_endpoint_auth_methods_supported: opts.requireClient
+          ? ["client_secret_basic", "client_secret_post"]
+          : ["none"],
       })
     }
     if (u.pathname === "/register" && req.method === "POST") {
@@ -131,6 +146,7 @@ export async function startFakeOAuthServer(
     }
     if (u.pathname === "/authorize") {
       state.counts.authorize++
+      state.authorizeQueries.push(new URLSearchParams(u.searchParams))
       const redirect = u.searchParams.get("redirect_uri") ?? ""
       const back = new URL(redirect)
       back.searchParams.set("state", u.searchParams.get("state") ?? "")
@@ -155,6 +171,22 @@ export async function startFakeOAuthServer(
         return
       }
       const form = new URLSearchParams(await readBody(req))
+      if (opts.requireClient) {
+        const basic = /^Basic (.+)$/.exec(req.headers.authorization ?? "")?.[1]
+        let id: string | null = form.get("client_id")
+        let secret: string | null = form.get("client_secret")
+        let method: "basic" | "post" = "post"
+        if (basic) {
+          const [i, ...rest] = Buffer.from(basic, "base64").toString("utf8").split(":")
+          id = decodeURIComponent(i ?? "")
+          secret = decodeURIComponent(rest.join(":"))
+          method = "basic"
+        }
+        if (id !== opts.requireClient.id || secret !== opts.requireClient.secret) {
+          return json(res, 401, { error: "invalid_client" })
+        }
+        state.tokenClientAuth.push(method)
+      }
       const grant = form.get("grant_type")
       if (grant === "authorization_code") {
         const rec = pending.get(form.get("code") ?? "")
