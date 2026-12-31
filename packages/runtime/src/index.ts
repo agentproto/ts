@@ -204,6 +204,8 @@ import { migrateSandboxSession } from "./lifecycle/migrate.js"
 import { createCheckpointSources } from "./lifecycle/checkpoint-extract.js"
 import { sweepAppRuns } from "./apps/run-liveness.js"
 import { deliverToFeedWatchers, wireDeliverySupervision } from "./messaging/delivery-supervision-wiring.js"
+import { allowAutomaticAccess, classifyAutomaticAccess } from "./lifecycle/automatic-access.js"
+import { defaultApprovalsHomeDir } from "./approvals/store.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./messaging/session-message.js"; import { startMemoryGuard } from "./host/memory-guard-wiring.js"; import { startOsDenials } from "./host/os-denials/start.js"
@@ -3540,22 +3542,9 @@ export async function createGateway(
     isSandboxBoxGone: desc => isSandboxBoxGone(desc, { resolveSandboxProvider: resolveSandboxProviderResolved }),
   })
 
-  // Turn retry (opt-in per session via `agent_start.turnRetry`) — re-prompts
-  // a live session whose turn failed on a 429/5xx or stalled silently while
-  // the provider retried. Inert for sessions without the policy. Disposed in
-  // stop().
-  // `modelCooldowns` is the daemon-wide "this model is rate-limited right now"
-  // map (the free-tier limit is per model per IP): the controller fills it and
-  // `turnRetry.rotate` reads it for every session; read-only in `daemon_health`.
+  // Turn retries share daemon-wide cooldowns. Migrations reuse the normal
+  // orchestration path and read its dependencies when a retry fires.
   const modelCooldowns = createModelCooldowns()
-  // `turnRetry.action: "migrate"`'s orchestration arm: PR 2's
-  // `migrateSandboxSession`, called in-process (no MCP round-trip) with the
-  // same spawn deps the `session_migrate` tool threads. Absent without an
-  // adapter resolver — a migrate decision then falls back to a normal retry
-  // with a notice (turn-retry.ts's "no migration orchestrator" path).
-  // `supervisor` / `taskLedger` / `orchestratorInjector` are declared further
-  // down this file, so the closure reads them at CALL time — a turn-retry
-  // migration only ever fires long after boot.
   const turnRetryMigrateSession: MigrateSessionFn | undefined = opts.resolveAgentAdapter
     ? prev =>
         migrateSandboxSession(
@@ -3584,9 +3573,10 @@ export async function createGateway(
     ...(opts.listCatalogModels ? { listCatalogModels: opts.listCatalogModels } : {}),
   })
   const turnRetryFallbackRestart: FallbackRestartFn | undefined = opts.resolveAgentAdapter
-    ? async (prev, overrides) => {
+    ? async (prev, overrides, recheckAccess, accessSlot) => {
         const restarted = await restartAgentSession(sessions, opts.resolveAgentAdapter!, prev, {
           overrides,
+          ...(recheckAccess ? { recheckAccess, ...(accessSlot ? { pinnedAccessSlot: accessSlot } : {}) } : {}),
           resolveSandboxProvider: resolveSandboxProviderResolved,
           daemonMcpUrl,
           ...(opts.listCatalogModels ? { listCatalogModels: opts.listCatalogModels } : {}),
@@ -3595,10 +3585,12 @@ export async function createGateway(
       }
     : undefined
   const turnRetryFallbackHandoff: FallbackHandoffFn | undefined = opts.resolveAgentAdapter
-    ? async (prev, target) => {
+    ? async (prev, target, recheckAccess, accessSlot) => {
+        await recheckAccess?.(target.access?.profileRef)
         const result = await continueAgentSessionFresh(
           {
             registry: sessions,
+            ...(recheckAccess ? { recheckAccess } : {}),
             resolveAgentAdapter: opts.resolveAgentAdapter!,
             daemonMcpUrl,
             resolveSandboxProvider: resolveSandboxProviderResolved,
@@ -3616,7 +3608,7 @@ export async function createGateway(
               ...(taskLedger ? { taskLedger } : {}),
             }),
             spawn: {
-              ...(prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
+              ...(recheckAccess && accessSlot ? { accessSlot } : {}), ...(prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
             },
           },
         )
@@ -3629,6 +3621,13 @@ export async function createGateway(
     sessionEvents,
     cooldowns: modelCooldowns,
     checkRotationTarget: rotationTargetCheck,
+    classifyAutomaticAccess,
+    allowAutomaticAccess: (desc, change) => allowAutomaticAccess(
+      change,
+      CONFIG_FILE_PATH(),
+      approvalsHomeDir ?? defaultApprovalsHomeDir(),
+      attestedOperatorOf(desc.id, desc),
+    ),
     ...(turnRetryMigrateSession ? { migrateSession: turnRetryMigrateSession } : {}),
     ...(turnRetryFallbackRestart ? { restartSession: turnRetryFallbackRestart } : {}),
     ...(turnRetryFallbackHandoff ? { handoffSession: turnRetryFallbackHandoff } : {}),

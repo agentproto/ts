@@ -6,6 +6,7 @@
  * re-drifting from) the same behaviour.
  */
 
+import { AutomaticAccessPending } from "../lifecycle/automatic-access.js"
 import { costCapFields, type CostCapFields } from "../sessions/cost-cap.js"
 import { resolveSpawnIntake, resolveSpawnCloudAndPresets, resolveSpawnCwd, resolveSpawnWorktreeAndAgent } from "./session-spawn/spawn-steps-intake.js"
 import { resolveSpawnRoleAndGates, resolveSpawnMcpMounts } from "./session-spawn/spawn-steps-gates.js"
@@ -101,6 +102,7 @@ export type SandboxSpecInput = SandboxSpec & {
 }
 
 export interface SpawnAgentSessionDeps {
+  recheckAccess?: import("../lifecycle/turn-retry.js").RecheckAutomaticAccess
   registry: SessionsRegistry
   /** Blind-secrets provider for `agent_start.secrets`. Defaults to the one the
    *  daemon installed at boot (`installSecretSessionProvider`); tests inject a stub. */
@@ -1250,12 +1252,12 @@ async function spawnAgentSessionOnce(
         onActivity,
       }
     }
-    // Start the local driver with `localStartOptions`, shared by both branches. `resumed` only when the adapter took the resume id; when it
-    // rejected it or its transport died mid-load, retry once without it, with a warning (as restart-core.ts). Never retried without one.
+    // Try a fresh session if the adapter cannot load the prior conversation.
     const startLocalAgentSession = async (
       startArgs: Awaited<ReturnType<typeof localStartOptions>>,
     ): Promise<{ agentSession: AgentSessionLike; resumed: boolean }> => {
       try {
+        await deps.recheckAccess?.(accessProfileEcho?.profileRef, true, authEcho?.authMode, ctx.accessIdentity)
         return { agentSession: await resolved!.startSession(startArgs), resumed: !!resumeTarget }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
@@ -1269,8 +1271,8 @@ async function spawnAgentSessionOnce(
         const { resumeSessionId: _dropped, env: { [SESSION_TOKEN_FILE_ENV]: _oldFile, ...envNoFile }, ...freshStartArgs } = startArgs
         const resumeDir = sessionConfigDir
         sessionConfigDir = adapterConfigDirFor(mintedSessionId)
-        // The session now records a new dir: its token file goes there (a new mint; the failed start held the old token).
         const again = sessionConfigDir === resumeDir ? undefined : adapterMcpServersForStart(sessionConfigDir, startArgs.cwd)
+        await deps.recheckAccess?.(accessProfileEcho?.profileRef, true, authEcho?.authMode, ctx.accessIdentity)
         const agentSession = await resolved!.startSession({ ...freshStartArgs, env: again ? { ...envNoFile, ...again.env } : startArgs.env, ...(again?.mcpServers ? { mcpServers: again.mcpServers } : {}), configDir: sessionConfigDir })
         return { agentSession, resumed: false }
       }
@@ -1726,11 +1728,6 @@ async function spawnAgentSessionOnce(
     let hostSessionId: string | undefined
     let hostFingerprint: string | undefined
 
-    // Global `defaults.sandbox.checkpoint` → per-spawn `agent_start.
-    // sandboxCheckpoint` resolution — see `resolveSandboxCheckpointConfig`.
-    // Computed here (rather than inside `bootSandboxAgentSession`) so it can
-    // feed BOTH the workspace-checkout plan's `checkpointRefPrefix` and the
-    // checkpoint/delivery wiring below from one resolved value.
     const checkpointConfig = resolveSandboxCheckpointConfig(configDefaults?.sandbox?.checkpoint, ctx.input.sandboxCheckpoint)
 
     if (ctx.input.sandbox !== undefined) {
@@ -1783,6 +1780,7 @@ async function spawnAgentSessionOnce(
         return finish({ ok: false, code: "secrets_open_failed", message: blind.message, details: { errorRowId: pendingSandbox.id } })
       }
       const booted = await bootSandboxAgentSession({
+        ...(deps.recheckAccess ? { beforeAgentStart: () => deps.recheckAccess!(accessProfileEcho?.profileRef, true, authEcho?.authMode, ctx.accessIdentity) } : {}),
         ...(blind.box ? { blindSecrets: blind.box } : {}),
         sandbox: ctx.input.sandbox,
         resolveSandboxProvider,
@@ -2331,6 +2329,7 @@ async function spawnAgentSessionOnce(
       revokeSessionTokens(mintedSessionId)
       void releaseSecretSession(mintedSessionId)
     }
+    if (err instanceof AutomaticAccessPending) throw err
     return finish({
       ok: false,
       code: err instanceof SecretSessionOpenError ? "secrets_open_failed" : isNativeToolsRefusal(err) ? err.code : "agent_spawn_failed",

@@ -648,6 +648,7 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
     if (modeConflict) return modeConflict
     const ignoredSettings = authSettingsIgnoredByProfile(ctx.requestedAuth, result.accessProfileEcho.profileRef)
     if (ignoredSettings !== undefined) ctx.spawnWarnings.push(`agent_start: ${ignoredSettings}`)
+    if (result.accessIdentity !== undefined) ctx.accessIdentity = result.accessIdentity
     ctx.authSpec = result.authSpec
     authEcho = result.authEcho
     accessProfileEcho = result.accessProfileEcho

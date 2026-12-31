@@ -7,16 +7,19 @@
  * key (auth) and a multi-account slot with nothing left all leave it alone.
  */
 
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions/sessions.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
-import { createSessionEventBus, type SessionFallbackEvent } from "../sessions/event-bus.js"
+import { createSessionEventBus, type SessionFallbackEvent, type SessionTurnRetryEvent, type AutomaticAccessKind } from "../sessions/event-bus.js"
 import { createTurnRetryController } from "../lifecycle/turn-retry.js"
 import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import { createAccountHealthStore } from "../accounts/health.js"
+import { allowAutomaticAccess, automaticAccessApprovalTarget } from "../lifecycle/automatic-access.js"
+import { sealRules } from "../approvals/rules/seal.js"
+import { createHumanProof } from "../approvals/rules/human-proof.js"
 import type { AccountSlots } from "../accounts/slots.js"
 
 const T0 = Date.parse("2026-11-15T10:00:00Z")
@@ -62,9 +65,16 @@ describe("turnRetry implicit slot step", () => {
   function harness(opts: {
     slots: AccountSlots
     slot?: string
-    profileRef?: string
+    profileRef?: string | null
     message?: string
-    fallback?: Array<{ model?: string; access?: { profileRef: string } }>
+    fallback?: Array<{ harness?: string; model?: string; access?: { profileRef: string } }>
+    protectAutomaticAccess?: boolean
+    rotate?: boolean
+    kinds?: Record<string, AutomaticAccessKind>
+    allow?: (profile: string | undefined, kind: AutomaticAccessKind) => boolean
+    checkFallbackTarget?: () => Promise<string | undefined>
+    beforeRestart?: () => void
+    replacementProfile?: string
     on?: Array<"usage-limit">
   }) {
     const health = createAccountHealthStore({ dir, now: () => T0 })
@@ -73,7 +83,11 @@ describe("turnRetry implicit slot step", () => {
     const notices: string[] = []
     const restarts: Array<{ id: string; overrides: { model?: string; access?: { profileRef: string } } }> = []
     const prompts: string[] = []
+    const handoffs: Array<{ profileRef: string; accessSlot?: string }> = []
+    const restartSlots: Array<string | undefined> = []
     const fallbackEvents: SessionFallbackEvent[] = []
+    const pendingEvents: SessionTurnRetryEvent[] = []
+    sessionEvents.on("session:turn-retry", ev => { if (ev.phase === "access-pending") pendingEvents.push(ev) })
     sessionEvents.on("session:fallback", ev => fallbackEvents.push(ev))
     const controller = createTurnRetryController({
       registry: {
@@ -84,7 +98,7 @@ describe("turnRetry implicit slot step", () => {
           return registry.enqueuePrompt(id, message, o)
         },
         patchTurnRetry: registry.patchTurnRetry,
-        setModel: registry.setModel,
+        setModel: opts.rotate ? async () => ({ applied: false, reason: "requires-restart" }) : registry.setModel,
         interruptSession: registry.interruptSession,
         recordNotice: (id, text) => {
           notices.push(text)
@@ -96,8 +110,29 @@ describe("turnRetry implicit slot step", () => {
       loadAccountSlots: async () => opts.slots,
       getAuthProfile: async () => ({}),
       now: () => T0,
-      restartSession: async (prev: SessionDescriptor, overrides) => {
+      classifyAutomaticAccess: async ref => ({ kind: opts.kinds?.[ref] ?? "unknown", identity: ref }),
+      allowAutomaticAccess: async (_desc, change) => opts.allow?.(change.to.profileRef, change.to.kind) ?? false,
+      ...(opts.checkFallbackTarget ? { checkFallbackTarget: async () => opts.checkFallbackTarget!() } : {}),
+      handoffSession: async (prev, target, recheckAccess, accessSlot) => {
+        const profile = target.access?.profileRef
+        if (recheckAccess) await recheckAccess(profile, true, "api-key", profile)
+        if (profile) handoffs.push({ profileRef: profile, ...(accessSlot ? { accessSlot } : {}) })
+        return registry.spawnAgent({
+          workspaceSlug: "default",
+          cwd: "/tmp",
+          agentSession: scripted([[{ kind: "turn-end", reason: "completed" }]]),
+          adapterSlug: target.harness,
+          accessProfile: { profileRef: profile ?? "next", endpoint: "example", method: "api-key" },
+          turnRetry: prev.turnRetry,
+        })
+      },
+      restartSession: async (prev: SessionDescriptor, overrides, recheckAccess, accessSlot) => {
+        opts.beforeRestart?.()
+        const actualProfile = opts.replacementProfile ?? overrides.access?.profileRef
+        if (recheckAccess) await recheckAccess(actualProfile, true,
+          opts.kinds?.[actualProfile ?? ""] === "subscription" ? "subscription" : "api-key", actualProfile)
         restarts.push({ id: prev.id, overrides })
+        restartSlots.push(accessSlot)
         // the real hook mints a new session on the account the slot resolves to
         return registry.spawnAgent({
           workspaceSlug: "default",
@@ -105,7 +140,7 @@ describe("turnRetry implicit slot step", () => {
           agentSession: scripted([[{ kind: "turn-end", reason: "completed" }]]),
           adapterSlug: "opencode",
           model: overrides.model ?? prev.model,
-          accessProfile: { profileRef: "next", endpoint: "opencode-go", method: "api-key" },
+          accessProfile: { profileRef: overrides.access?.profileRef ?? "next", endpoint: "opencode-go", method: "api-key" },
           turnRetry: prev.turnRetry,
         })
       },
@@ -117,11 +152,13 @@ describe("turnRetry implicit slot step", () => {
       agentSession: scripted([fail(opts.message ?? GO_EMPTY)]),
       adapterSlug: "opencode",
       model: MODEL,
-      accessProfile: { profileRef: opts.profileRef ?? "ws01", endpoint: "opencode-go", method: "api-key" },
+      ...(opts.profileRef === null ? {} : { accessProfile: { profileRef: opts.profileRef ?? "ws01", endpoint: "opencode-go", method: "api-key" } }),
       ...(opts.slot ? { accessSlot: opts.slot } : {}),
       turnRetry: resolveTurnRetryPolicy({
         on: opts.on ?? ["usage-limit"],
         ...(opts.fallback ? { fallback: opts.fallback } : {}),
+        ...(opts.rotate ? { rotate: [{ model: "opencode-go/other-model" }] } : {}),
+        ...(opts.protectAutomaticAccess ? { protectAutomaticAccess: true } : {}),
         baseDelayMs: 5,
         factor: 1,
         maxDelayMs: 5,
@@ -133,8 +170,11 @@ describe("turnRetry implicit slot step", () => {
       desc,
       notices,
       restarts,
+      restartSlots,
+      handoffs,
       prompts,
       fallbackEvents,
+      pendingEvents,
       done: () => {
         controller.dispose()
         registry.shutdown()
@@ -159,6 +199,201 @@ describe("turnRetry implicit slot step", () => {
     expect(h.notices.join("\n")).toMatch(/slot "opencode-go": account "ws01" is exhausted, continuing on "ws003"/)
     await until(() => h.prompts.some(p => p.includes("Continue where you stopped")), "continuation prompt")
     h.done()
+  })
+
+  it.each([
+    ["pool", "unknown"], ["pool", "personal-key"], ["pool", "credits"],
+    ["fallback", "personal-key"], ["rotation", "credits"],
+  ] as const)("holds a protected %s change targeting %s access", async (path, kind) => {
+    const h = harness({
+      slots: { pool: ["ws01", "ws003"] },
+      ...(path === "pool" ? { slot: "pool" } : {}),
+      ...(path === "fallback" ? { fallback: [{ access: { profileRef: "ws003" } }] } : {}),
+      ...(path === "rotation" ? { rotate: true } : {}),
+      kinds: { ws01: path === "rotation" ? kind : "subscription", ws003: kind },
+      protectAutomaticAccess: true,
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.notices.some(n => n.includes("automatic access change pending")) || h.restarts.length > 0, "change decision")
+      expect(h.restarts).toHaveLength(0)
+      expect(h.prompts).toHaveLength(0)
+      expect(h.pendingEvents).toHaveLength(1)
+      expect(h.pendingEvents[0]?.accessChange?.to.kind).toBe(kind)
+    } finally {
+      h.done()
+    }
+  })
+
+  it.each(["subscription", "personal-key"] as const)("pins the authorized %s profile", async kind => {
+    const h = harness({
+      slots: { pool: ["ws01", "ws003"] },
+      slot: "pool",
+      protectAutomaticAccess: true,
+      kinds: { ws01: "subscription", ws003: kind },
+      allow: (id, type) => id === "ws003" && type === "personal-key",
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.fallbackEvents.length === 1, "applied change")
+      expect(h.restarts[0]?.overrides.access?.profileRef).toBe("ws003")
+      expect(h.fallbackEvents[0]?.to.accessProfileRef).toBe("ws003")
+    } finally {
+      h.done()
+    }
+  })
+
+  it("holds the change when the approval is withdrawn before start", async () => {
+    let approved = true
+    const h = harness({
+      slots: { pool: ["ws01", "ws003"] },
+      slot: "pool",
+      protectAutomaticAccess: true,
+      kinds: { ws01: "subscription", ws003: "credits" },
+      allow: (id, kind) => approved && id === "ws003" && kind === "credits",
+      beforeRestart: () => { approved = false },
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.pendingEvents.length === 1, "revoked access decision")
+      expect(h.restarts).toHaveLength(0)
+      expect(h.prompts).toHaveLength(0)
+    } finally {
+      h.done()
+    }
+  })
+
+  it("passes the exact approved account to a cross-harness handoff", async () => {
+    const h = harness({
+      slots: { other: "ws003" },
+      fallback: [{ harness: "other-harness", access: { profileRef: "slot:other" } }],
+      protectAutomaticAccess: true,
+      kinds: { ws01: "subscription", ws003: "credits" },
+      allow: (id, kind) => id === "ws003" && kind === "credits",
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.fallbackEvents.length === 1, "approved handoff")
+      expect(h.restarts).toHaveLength(0)
+      expect(h.handoffs).toEqual([{ profileRef: "ws003", accessSlot: "other" }])
+      expect(h.fallbackEvents[0]?.to.accessProfileRef).toBe("ws003")
+    } finally {
+      h.done()
+    }
+  })
+
+  it("passes the exact fallback profile and its slot to a restart", async () => {
+    const h = harness({
+      slots: { other: "ws003" }, fallback: [{ access: { profileRef: "slot:other" } }],
+      protectAutomaticAccess: true, kinds: { ws01: "subscription", ws003: "subscription" },
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.restarts.length === 1, "fallback restart")
+      expect(h.restarts[0]?.overrides.access?.profileRef).toBe("ws003")
+      expect(h.restartSlots).toEqual(["other"])
+    } finally { h.done() }
+  })
+
+  it("allows a profileless rotation restart that keeps its access", async () => {
+    const h = harness({ slots: {}, profileRef: null, rotate: true, protectAutomaticAccess: true })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.restarts.length + h.pendingEvents.length > 0, "rotation decision")
+      expect(h.pendingEvents).toHaveLength(0)
+      expect(h.restarts[0]?.overrides).toEqual({ model: "opencode-go/other-model" })
+    } finally { h.done() }
+  })
+
+  it("still holds an unapproved paid target for an ambient session", async () => {
+    const h = harness({
+      slots: {}, profileRef: null,
+      fallback: [{ access: { profileRef: "paid" } }],
+      protectAutomaticAccess: true, kinds: { paid: "credits" },
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.pendingEvents.length === 1 || h.restarts.length > 0, "ambient paid decision")
+      expect(h.restarts).toHaveLength(0)
+      expect(h.pendingEvents).toHaveLength(1)
+      expect(h.pendingEvents[0]?.accessChange?.to).toMatchObject({ profileRef: "paid", kind: "credits" })
+    } finally { h.done() }
+  })
+
+  it("holds an ambient protected fallback whose slot cannot resolve", async () => {
+    const h = harness({
+      slots: {}, profileRef: null,
+      fallback: [{ access: { profileRef: "slot:missing" } }],
+      protectAutomaticAccess: true,
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.pendingEvents.length === 1 || h.restarts.length > 0, "unresolved slot decision")
+      expect(h.restarts).toHaveLength(0)
+      expect(h.pendingEvents).toHaveLength(1)
+      expect(h.notices.join("\n")).toContain("automatic access change pending")
+    } finally { h.done() }
+  })
+
+  it("holds an ambient protected fallback whose eligibility check throws", async () => {
+    const h = harness({
+      slots: {}, profileRef: null,
+      fallback: [{ model: "opencode-go/other-model" }],
+      protectAutomaticAccess: true,
+      checkFallbackTarget: async () => { throw new Error("eligibility unavailable") },
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.pendingEvents.length === 1 || h.restarts.length > 0, "throwing check decision")
+      expect(h.restarts).toHaveLength(0)
+      expect(h.pendingEvents).toHaveLength(1)
+      expect(h.notices.join("\n")).toContain("automatic access change pending")
+    } finally { h.done() }
+  })
+
+  it("holds the change when the launch resolves a different profile", async () => {
+    const h = harness({
+      slots: { pool: ["ws01", "ws003"] },
+      slot: "pool",
+      protectAutomaticAccess: true,
+      kinds: { ws01: "subscription", ws003: "subscription", replacement: "credits" },
+      replacementProfile: "replacement",
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.pendingEvents.length === 1, "changed launch profile")
+      expect(h.restarts).toHaveLength(0)
+      expect(h.prompts).toHaveLength(0)
+    } finally {
+      h.done()
+    }
+  })
+
+  it("accepts only the owner's exact sealed access rule and reads revocation live", async () => {
+    const configPath = join(dir, "config.json")
+    const approvalTarget = automaticAccessApprovalTarget("credits", "wallet")
+    const change = {
+      id: "change", from: { kind: "subscription" as const },
+      to: { profileRef: "next", kind: "credits" as const }, approvalTarget,
+    }
+    const proof = () => createHumanProof({ channel: "ui_card", actor: "owner", decidedAt: new Date().toISOString() })
+    const approve = () => allowAutomaticAccess(change, configPath, dir, "operator:worker")
+    const setRule = async (target: string) => {
+      const rules = { defaults: { rules: { [target]: "allow" } } }
+      await writeFile(configPath, JSON.stringify({ approvals: { rules } }))
+      return rules
+    }
+    await setRule(approvalTarget)
+    expect(await approve()).toBe(false)
+    await sealRules(dir, await setRule("action:automatic-access/*"), proof())
+    expect(await approve()).toBe(false)
+    await sealRules(dir, await setRule(approvalTarget), proof())
+    expect(await approve()).toBe(true)
+    for (const other of [automaticAccessApprovalTarget("credits", "other"), automaticAccessApprovalTarget("personal-key", "wallet")]) {
+      expect(await allowAutomaticAccess({ ...change, approvalTarget: other }, configPath, dir, "operator:worker")).toBe(false)
+    }
+    await sealRules(dir, await setRule("action:automatic-access/*"), proof())
+    expect(await approve()).toBe(false)
   })
 
   it("works for a session that never opted into usage-limit (the account cap is not retryable, the slot step still runs)", async () => {

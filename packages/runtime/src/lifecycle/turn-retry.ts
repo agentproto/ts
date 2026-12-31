@@ -78,6 +78,9 @@
  * daemon restart is the continue-interrupted path's job, not this one's.
  */
 
+import { randomUUID } from "node:crypto"
+import { AutomaticAccessPending, automaticAccessApprovalTarget } from "./automatic-access.js"
+import type { AutomaticAccessChange, AutomaticAccessKind } from "../sessions/event-bus.js"
 import type { AuthProfile } from "@agentproto/auth"
 import type { SessionDescriptor } from "../sessions/types.js"
 import type {
@@ -87,7 +90,9 @@ import type {
   SessionTurnRetryEvent,
 } from "../sessions/event-bus.js"
 import type { MigrateSandboxSessionResult } from "./migrate.js"
-import { isProviderLimitError } from "./end-reason.js"; import { buildSessionErrorDetail, formatNotRetryingNotice, redactErrorText, redactEventError, resolveTurnErrorDetail } from "./error-detail.js"
+import { buildSessionErrorDetail, formatNotRetryingNotice, redactErrorText, redactEventError, resolveTurnErrorDetail } from "./error-detail.js"
+import { classifyTurnError, extractRetryAfterMs, isCreditExhaustedMessage, NO_OUTPUT_STALL_MARKER, type TurnErrorClass } from "./turn-error.js"
+export { classifyTurnError, extractHttpStatus, extractRetryAfterMs, isCreditExhaustedMessage, NO_OUTPUT_STALL_MARKER, type TurnErrorClass } from "./turn-error.js"
 import { createModelCooldowns, type ModelCooldowns } from "../model-cooldowns.js"
 import {
   createAccountHealthStore,
@@ -116,126 +121,10 @@ import {
   type TurnRetryRotateTarget,
 } from "./turn-retry-policy.js"
 
-/** Must equal `NO_OUTPUT_STALL_TURN_ERROR` in `sessions.ts` — duplicated (and
- *  pinned by a test) so this module needs no runtime import of the registry. */
-export const NO_OUTPUT_STALL_MARKER = "no output since prompt — provider retrying?"
-
 /** Transcript provenance of the continuation prompt. */
 export const TURN_RETRY_PROMPT_SOURCE = "daemon:turn-retry"
 
-/** Classes a turn error can fall into. The retryable ones (`TurnRetryClass`)
- *  act only when listed in `turnRetry.on`; `auth` and `other` never do. */
-export type TurnErrorClass = TurnRetryClass | "auth" | "usage-limit" | "other"
-
 const MAX_ERROR_ECHO = 300
-
-/** Pull an HTTP status code out of an error string, when it names one in a
- *  recognisable position ("429 status code", "status: 503", "HTTP 502",
- *  `"status":401`, "503 Service Unavailable", or leading the message as
- *  "402: {...}" the way the pi adapter prints it). A bare number elsewhere in
- *  the message ("max_tokens 500") is deliberately NOT read as a status. */
-export function extractHttpStatus(message: string): number | undefined {
-  const patterns = [
-    /^\s*([1-5]\d\d)\s*:/,
-    /\b(?:status(?:[ _-]?code)?|http(?:[ _-]?status)?|statuscode)\b["']?\s*[:=]?\s*["']?([1-5]\d\d)\b/i,
-    /\b([1-5]\d\d)\s+(?:status\b|unauthorized|forbidden|payment required|too many requests|internal server error|bad gateway|service unavailable|gateway time-?out|overloaded)/i,
-    /\b(?:error|code)\s*[:=]?\s*\(?([45]\d\d)\)?(?=[\s:,.)\]]|$)/i,
-  ]
-  for (const re of patterns) {
-    const m = re.exec(message)
-    if (m?.[1]) return Number(m[1])
-  }
-  return undefined
-}
-
-/** A key or credential the provider refuses: the account is BROKEN, not spent.
- *  Never retried, never rotated away from in silence (the operator is told). */
-const AUTH_RE =
-  /\bunauthori[sz]ed\b|\bforbidden\b|\binvalid[ _-]?(?:api[ _-]?key|x-api-key|token|credentials?)\b|\bauthentication (?:failed|error|required)\b|\bpermission[ _-]denied\b/i
-/** An empty wallet: the account is fine but has no credit left. Same meaning as
- *  a provider usage cap ("this account is closed until it is topped up or
- *  reset"), so it classifies as `usage-limit`, not `auth`.
- *
- *  Forms seen in the wild: OpenCode Go
- *  `AI_APICallError: Insufficient balance. Top up at https://opencode.ai/console/<org>/billing?credits=1.`
- *  (sessions of 2026-11-14, `providerID=opencode-go`), OpenCode Zen
- *  `402: {"type":"server_error","message":"Upstream request failed: Insufficient account funds"}`,
- *  Anthropic `Your credit balance is too low`, OpenAI `insufficient_quota`,
- *  OpenRouter / Moonshot `Insufficient credits` / `Insufficient wallet balance`. */
-const CREDIT_EXHAUSTED_RE =
-  /\bpayment required\b|\binsufficient(?:[ _-](?!(?:to|for|of|in|on|at|and|or|the)\b)[a-z]+){0,2}[ _-](?:credits?|balance|quota|funds)\b|\bcredit balance\b|\b(?:out of|no) (?:credits?|funds)(?: left| remaining)?\b|\btop up\b[^.]{0,40}\bcredits?\b/i
-const RATE_LIMIT_RE =
-  /\brate[ _-]?limit(?:ed|ing)?\b|\btoo many requests\b|\bresource[ _-]exhausted\b|\bthrottl(?:ed|ing)\b/i
-const UPSTREAM_5XX_RE =
-  /\binternal server error\b|\bbad gateway\b|\bservice unavailable\b|\bgateway time-?out\b|\boverloaded(?:_error)?\b|\bupstream (?:error|connect|request timeout)\b|\bserver_error\b|\bendpoint (?:is )?(?:currently )?unavailable\b/i
-/** A provider refusing new work while its serving capacity is full ("the cell
- *  is at capacity; retry shortly", OpenCode Go's `ttft_admission_refused`):
- *  a temporary server-side refusal, retried like a 5xx. */
-const CAPACITY_RE = /\bttft_admission_refused\b|\b(?:at|over) capacity\b|\bretry shortly\b/i
-/** A network-level failure between the harness and the provider: a one-off
- *  TLS handshake failure, a reset / timed-out / broken socket, a transient DNS
- *  miss. Observed 2026-11-04 on opencode executors (`opencode-go/...`): the
- *  `stream error` stderr line carried `error.error="TypeError: EPROTO: The TLS
- *  handshake failed. Does the server speak TLS on this port?"` and the turn
- *  was dropped as non-transient. Nothing reached the provider, so a retry
- *  with backoff is safe; it is retried like a 5xx. `ENOTFOUND` and
- *  `ECONNREFUSED` are left out on purpose: they usually mean a wrong host or
- *  port, which no backoff fixes. */
-const NETWORK_RE =
-  /\b(?:EPROTO|ECONNRESET|ECONNABORTED|ETIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)\b|\bTLS handshake (?:failed|timed? ?out)\b|\bsocket hang up\b|\bconnection reset(?: by peer)?\b|\bnetwork socket disconnected\b|\bother side closed\b/i
-
-/**
- * Classify a turn's error text. Order matters: the stall marker is exact;
- * a usage cap and an empty wallet (both `usage-limit`: the account is closed
- * until it resets or is topped up) are checked, then auth (401/403/bad key:
- * the account is broken), all BEFORE rate-limit because some providers report
- * "insufficient quota" with a 429.
- */
-export function classifyTurnError(message: string | undefined): TurnErrorClass {
-  if (!message) return "other"
-  if (message === NO_OUTPUT_STALL_MARKER) return "no-output-stall"
-  if (isProviderLimitError(message)) return "usage-limit"
-  const status = extractHttpStatus(message)
-  // An empty wallet is checked BEFORE auth: a billing refusal can ride a 401,
-  // 403 or 429 status, and it is the account being spent, not broken.
-  if (status === 402 || CREDIT_EXHAUSTED_RE.test(message)) return "usage-limit"
-  if (status === 401 || status === 403 || AUTH_RE.test(message)) return "auth"
-  if (status === 429 || RATE_LIMIT_RE.test(message)) return "rate-limit"
-  if (
-    (status !== undefined && status >= 500 && status <= 599) ||
-    UPSTREAM_5XX_RE.test(message) ||
-    CAPACITY_RE.test(message) ||
-    NETWORK_RE.test(message)
-  ) {
-    return "upstream-5xx"
-  }
-  return "other"
-}
-
-/** True when the message says the account's wallet is empty (HTTP 402,
- *  "insufficient balance / credits / funds", "payment required"). */
-export function isCreditExhaustedMessage(message: string | undefined): boolean {
-  if (!message) return false
-  return extractHttpStatus(message) === 402 || CREDIT_EXHAUSTED_RE.test(message)
-}
-
-/** Provider "retry after" hint in ms, when the message carries one
- *  ("retry after 30s", "Retry-After: 12", "try again in 2 minutes",
- *  "retry shortly (after 8 s)"). */
-export function extractRetryAfterMs(message: string | undefined): number | undefined {
-  if (!message) return undefined
-  const m =
-    /\b(?:retry[ -]after|try again in|retry in|retry shortly\s*\(?\s*after)\b["':\s]*(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?)?\b/i.exec(
-      message,
-    )
-  if (!m?.[1]) return undefined
-  const n = Number(m[1])
-  if (!Number.isFinite(n) || n < 0) return undefined
-  const unit = (m[2] ?? "s").toLowerCase()
-  if (unit.startsWith("ms") || unit.startsWith("milli")) return Math.round(n)
-  if (unit.startsWith("m")) return Math.round(n * 60_000)
-  return Math.round(n * 1_000)
-}
 
 /** Backoff for the `attempt`-th retry (0-indexed), raised to the provider's
  *  retry-after hint when one is given, and capped at `maxDelayMs`. */
@@ -508,15 +397,22 @@ export interface TurnRetryFallbackEffective extends SessionFallbackConfig {
 
 /** Apply a restart transition for a fallback step. The returned descriptor is
  *  the restarted session, which carries a NEW session id. */
+export type RecheckAutomaticAccess = (profileRef?: string, starting?: boolean, authMode?: "subscription" | "api-key", identity?: string) => Promise<void>
+
+
 export type FallbackRestartFn = (
   prev: SessionDescriptor,
   overrides: { model?: string; access?: { profileRef: string } },
+  recheckAccess?: RecheckAutomaticAccess,
+  accessSlot?: string,
 ) => Promise<SessionDescriptor>
 
 /** Apply a cross-harness handoff for a fallback step (new session id). */
 export type FallbackHandoffFn = (
   prev: SessionDescriptor,
   opts: { harness: string; model?: string; access?: { profileRef: string } },
+  recheckAccess?: RecheckAutomaticAccess,
+  accessSlot?: string,
 ) => Promise<SessionDescriptor>
 
 /** Async eligibility verdict for a rotation target: `undefined` = eligible,
@@ -597,6 +493,8 @@ export function createTurnRetryController(opts: {
   accountHealth?: AccountHealthStore
   /** Extra async eligibility gate for rotation targets (adapter/route + profile allow-list). */
   checkRotationTarget?: RotationTargetCheck
+  classifyAutomaticAccess?: (profileRef: string, model?: string) => Promise<{ kind: AutomaticAccessKind; identity: string }>
+  allowAutomaticAccess?: (desc: SessionDescriptor, change: AutomaticAccessChange) => Promise<boolean>
   /** Box-migration orchestration for `turnRetry.action: "migrate"`. Absent ⇒ a
    *  migration decision falls back to a normal retry with a notice. */
   migrateSession?: MigrateSessionFn
@@ -686,6 +584,60 @@ export function createTurnRetryController(opts: {
     }
   }
 
+  const automaticAccessGate = async (
+    desc: SessionDescriptor,
+    p: PendingRetry,
+    profileRef?: string, model?: string,
+    unresolvedTarget = false,
+  ): Promise<RecheckAutomaticAccess | false | undefined> => {
+    if (!desc.turnRetry?.protectAutomaticAccess) return undefined
+    const source = desc.accessProfile?.profileRef
+    // Ambient → ambient is no access change; unresolved targets still hold.
+    if (!unresolvedTarget && source === undefined && profileRef === undefined) return undefined
+    const change: AutomaticAccessChange = {
+      id: randomUUID(),
+      from: { ...(source ? { profileRef: source } : {}), kind: "unknown" },
+      to: { ...(profileRef ? { profileRef } : {}), kind: "unknown" },
+    }
+    const reportPending = () => {
+      const from = change.from
+      const to = change.to
+      registry.recordNotice(desc.id, `[turn-retry] automatic access change pending (${change.id}): ${from.profileRef ?? "unknown"} (${from.kind}) → ${to.profileRef ?? "unknown"} (${to.kind})`)
+      emit(desc, { phase: "access-pending", errorClass: p.errorClass, attempt: p.attempt, accessChange: change })
+    }
+    let targetIdentity: string | undefined
+    const allowed = async () => {
+      try {
+        if (source) change.from.kind = (await opts.classifyAutomaticAccess?.(source, desc.model))?.kind ?? "unknown"
+        const target = profileRef ? await opts.classifyAutomaticAccess?.(profileRef, model) : undefined
+        if (!target) return false
+        change.to.kind = target.kind
+        targetIdentity = target.identity
+        change.approvalTarget = automaticAccessApprovalTarget(target.kind, target.identity)
+        if (change.to.kind === "subscription") return true
+        return profileRef !== undefined && await opts.allowAutomaticAccess?.(desc, change) === true
+      } catch {
+        return false
+      }
+    }
+    if (!await allowed()) {
+      reportPending()
+      return false
+    }
+    const selectedKind = change.to.kind
+    const selectedIdentity = targetIdentity
+    return async (actualProfile, starting, authMode, identity) => {
+      const bound = !starting || (identity === selectedIdentity && authMode !== undefined &&
+        (selectedKind === "unknown" || (selectedKind === "subscription") === (authMode === "subscription")))
+      if (bound && profileRef === actualProfile && await allowed() && change.to.kind === selectedKind && targetIdentity === selectedIdentity) {
+        if (starting && p.kind === "stall") await registry.interruptSession?.(desc.id)
+        return
+      }
+      reportPending()
+      throw new AutomaticAccessPending("Automatic access change is pending")
+    }
+  }
+
   /** Switch the session to the first eligible `turnRetry.rotate` target, if
    *  the policy rotates for this class. Resolves an object when the model was
    *  switched (`restarted` is set when that took a restart, which mints a NEW
@@ -697,7 +649,7 @@ export function createTurnRetryController(opts: {
     desc: SessionDescriptor,
     p: PendingRetry,
     rotateOpts: { allowRestart?: boolean } = {},
-  ): Promise<false | { restarted?: SessionDescriptor }> => {
+  ): Promise<false | { restarted?: SessionDescriptor; accessPending?: true }> => {
     const policy = desc.turnRetry
     if (!policy?.rotate?.length) return false
     if (!(policy.rotateOn ?? TURN_ROTATE_DEFAULTS.rotateOn).includes(p.errorClass as TurnRetryClass)) {
@@ -728,7 +680,7 @@ export function createTurnRetryController(opts: {
       }
       try {
         // A stalled turn is still running — cut it before changing the model.
-        if (p.kind === "stall" && !interrupted) {
+        if (p.kind === "stall" && !interrupted && !desc.turnRetry?.protectAutomaticAccess) {
           interrupted = true
           await registry.interruptSession?.(id)
         }
@@ -746,9 +698,16 @@ export function createTurnRetryController(opts: {
           }
           // A sandbox proxy has no live model switch: re-attach the box and
           // re-spawn the adapter on the new model, as a new session.
-          restarted = await opts.restartSession!(desc, { model: target.model })
+          const restartProfile = desc.turnRetry?.protectAutomaticAccess ? desc.accessProfile?.profileRef : undefined
+          const recheckAccess = await automaticAccessGate(desc, p, restartProfile, target.model)
+          if (recheckAccess === false) return { accessPending: true }
+          restarted = await opts.restartSession!(desc, {
+            model: target.model,
+            ...(restartProfile ? { access: { profileRef: restartProfile } } : {}),
+          }, recheckAccess, desc.accessSlot)
         }
       } catch (err) {
+        if (err instanceof AutomaticAccessPending) return { accessPending: true }
         rejected.push(`${target.model}: ${err instanceof Error ? err.message : String(err)}`)
         continue
       }
@@ -837,7 +796,10 @@ export function createTurnRetryController(opts: {
       }
       if (target.accessProfileRef !== undefined && opts.getAuthProfile) {
         const profile = await opts.getAuthProfile(target.accessProfileRef)
-        if (!profile) return `profile "${target.accessProfileRef}" is missing`
+        if (!profile) {
+          if (desc.turnRetry?.protectAutomaticAccess) throw new Error("Cannot verify the fallback profile")
+          return `profile "${target.accessProfileRef}" is missing`
+        }
         if (profile.disabled) return `profile "${target.accessProfileRef}" is disabled`
       }
       if (target.model !== undefined) {
@@ -863,6 +825,7 @@ export function createTurnRetryController(opts: {
       }
       return await opts.checkFallbackTarget(checked, target)
     } catch (err) {
+      if (desc.turnRetry?.protectAutomaticAccess) throw err
       return err instanceof Error ? err.message : String(err)
     }
   }
@@ -886,7 +849,7 @@ export function createTurnRetryController(opts: {
   /** Run only the implicit slot step, under the same single-flight guard as the
    *  fallback walk (a duplicate trigger is ignored, not doubled). */
   const applyingSlotStepOnly = async (desc: SessionDescriptor, p: PendingRetry): Promise<boolean> => {
-    if (applyingFallback.has(desc.id) || !(await canAdvanceSlot(desc, p))) return false
+    if (applyingFallback.has(desc.id)) return false
     applyingFallback.add(desc.id)
     try {
       return await advanceSlot(desc, p)
@@ -895,14 +858,7 @@ export function createTurnRetryController(opts: {
     }
   }
 
-  /** Single-flight entry point: one fallback walk per session at a time. A
-   *  duplicate trigger while a step is in flight is ignored with a notice. */
-  /** The session sits on an account slot (a slot listing several accounts,
-   *  one of them the account it bills) and failed on an account cap: the next
-   *  account of the same slot, same model, is a move that needs no preset
-   *  line. A single-account slot is not a multi-account slot (its re-pointing is the
-   *  `fallback` list's job, as before). Never for `auth` (a broken account is
-   *  an alert, not a silent swap). */
+  // An implicit slot step is only considered for account caps in a pool.
   const canAdvanceSlot = async (desc: SessionDescriptor, p: PendingRetry): Promise<boolean> => {
     if (
       p.errorClass !== "usage-limit" ||
@@ -917,18 +873,11 @@ export function createTurnRetryController(opts: {
       const target = slots[desc.accessSlot]
       return target !== undefined && slotMembers(target).length > 1
     } catch {
-      return false
+      return desc.turnRetry?.protectAutomaticAccess === true
     }
   }
 
-  /**
-   * Implicit step BEFORE `turnRetry.fallback`: the account the session bills is
-   * now `exhausted` (the health write of the failing turn), so re-resolve its
-   * slot for the same model and restart, with context, on the next account.
-   * Returns true when the session moved (continuation sent). False when the
-   * slot has nothing else (every account spent, or the failure was not an
-   * account cap): the caller goes on to rotate / the fallback list.
-   */
+  // This step consumes the fallback attempt when it moves or holds a session.
   const advanceSlot = async (desc: SessionDescriptor, p: PendingRetry): Promise<boolean> => {
     if (p.slotStepTried || !(await canAdvanceSlot(desc, p))) return false
     p.slotStepTried = true
@@ -941,6 +890,10 @@ export function createTurnRetryController(opts: {
     try {
       next = await resolveSlot(slotRef(slot), { ...(desc.model !== undefined ? { model: desc.model } : {}) })
     } catch (err) {
+      if (desc.turnRetry?.protectAutomaticAccess) {
+        await automaticAccessGate(desc, p, undefined, undefined, true)
+        return true
+      }
       registry.recordNotice(
         id,
         `[turn-retry] slot "${slot}" has no other account: ${err instanceof Error ? err.message : String(err)}`,
@@ -954,11 +907,14 @@ export function createTurnRetryController(opts: {
       )
       return false
     }
+    const recheckAccess = await automaticAccessGate(desc, p, next.profileRef, desc.model)
+    if (recheckAccess === false) return true
     let targetDesc: SessionDescriptor
     try {
-      if (p.kind === "stall") await registry.interruptSession?.(id)
-      targetDesc = await opts.restartSession!(desc, { access: { profileRef: slotRef(slot) } })
+      if (p.kind === "stall" && !recheckAccess) await registry.interruptSession?.(id)
+      targetDesc = await opts.restartSession!(desc, { access: { profileRef: desc.turnRetry?.protectAutomaticAccess ? next.profileRef : slotRef(slot) } }, recheckAccess, slot)
     } catch (err) {
+      if (err instanceof AutomaticAccessPending) return true
       registry.recordNotice(
         id,
         `[turn-retry] slot "${slot}": moving to "${next.profileRef}" failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -1015,10 +971,6 @@ export function createTurnRetryController(opts: {
     }
   }
 
-  /** Walk `turnRetry.fallback` forward from `fallbackStep`, apply the first
-   *  eligible overlay with the least disruptive transition, then re-prompt.
-   *  Returns false when the chain is exhausted (the caller reports the last
-   *  failure and leaves the session idle — never a loop). */
   const walkFallback = async (desc: SessionDescriptor, p: PendingRetry): Promise<boolean> => {
     const chain = desc.turnRetry?.fallback
     if (!chain?.length) return false
@@ -1029,29 +981,33 @@ export function createTurnRetryController(opts: {
     const rejected: string[] = []
     for (let step = start; step < chain.length; step++) {
       const overlay = chain[step]!
-      // `requested` may carry a `slot:<name>` access (from the overlay or the
-      // frozen base); `target` is the same config with the slot resolved NOW,
-      // against the current `accountSlots`. Eligibility and the "did anything
-      // change" test read `target`; the restart/handoff is handed the slot
-      // ref so the successor records its `accessSlot`.
+      // Pin the resolved profile and retain its slot separately for successors.
       const requested = mergeOverlay(base, overlay)
       let target = requested
+      let accessSlot: string | undefined
       if (isSlotRef(requested.accessProfileRef)) {
         try {
-          target = {
-            ...requested,
-            accessProfileRef: (
-              await resolveSlot(requested.accessProfileRef, {
-                ...(requested.model !== undefined ? { model: requested.model } : {}),
-              })
-            ).profileRef,
-          }
+          const picked = await resolveSlot(requested.accessProfileRef, {
+            ...(requested.model !== undefined ? { model: requested.model } : {}),
+          })
+          target = { ...requested, accessProfileRef: picked.profileRef }
+          accessSlot = picked.slot
         } catch (err) {
+          if (desc.turnRetry?.protectAutomaticAccess) {
+            await automaticAccessGate(desc, p, undefined, undefined, true)
+            return true
+          }
           rejected.push(`fallback[${step}]: ${err instanceof Error ? err.message : String(err)}`)
           continue
         }
       }
-      const why = await fallbackRejection(desc, target)
+      let why: string | undefined
+      try {
+        why = await fallbackRejection(desc, target)
+      } catch {
+        await automaticAccessGate(desc, p, undefined, undefined, true)
+        return true
+      }
       if (why) {
         rejected.push(`fallback[${step}]: ${why}`)
         continue
@@ -1065,10 +1021,14 @@ export function createTurnRetryController(opts: {
         continue
       }
 
+      const protectedAccess = desc.turnRetry?.protectAutomaticAccess === true
+      const recheckAccess = await automaticAccessGate(desc, p, target.accessProfileRef, target.model)
+      if (recheckAccess === false) return true
+      const launchRef = protectedAccess ? target.accessProfileRef : requested.accessProfileRef
       let transition: SessionFallbackEvent["transition"] = "live"
       let targetDesc: SessionDescriptor | undefined
       try {
-        if (p.kind === "stall") await registry.interruptSession?.(id)
+        if (p.kind === "stall" && !recheckAccess) await registry.interruptSession?.(id)
 
         if (harnessChanged) {
           if (!opts.handoffSession) {
@@ -1079,10 +1039,10 @@ export function createTurnRetryController(opts: {
           targetDesc = await opts.handoffSession(desc, {
             harness: target.harness!,
             ...(target.model !== undefined ? { model: target.model } : {}),
-            ...(requested.accessProfileRef !== undefined
-              ? { access: { profileRef: requested.accessProfileRef } }
+            ...(launchRef !== undefined
+              ? { access: { profileRef: launchRef } }
               : {}),
-          })
+          }, recheckAccess, accessSlot)
         } else if (accessChanged) {
           if (!opts.restartSession) {
             rejected.push(`fallback[${step}]: restart is not configured`)
@@ -1091,8 +1051,8 @@ export function createTurnRetryController(opts: {
           transition = "restart"
           targetDesc = await opts.restartSession(desc, {
             ...(modelChanged ? { model: target.model } : {}),
-            access: { profileRef: requested.accessProfileRef! },
-          })
+            access: { profileRef: launchRef! },
+          }, recheckAccess, accessSlot)
         } else if (registry.setModel) {
           const res = await registry.setModel(id, target.model!)
           if (res.applied) {
@@ -1110,7 +1070,7 @@ export function createTurnRetryController(opts: {
               continue
             }
             transition = "restart"
-            targetDesc = await opts.restartSession(desc, { model: target.model! })
+            targetDesc = await opts.restartSession(desc, { model: target.model!, ...(protectedAccess && launchRef ? { access: { profileRef: launchRef } } : {}) }, recheckAccess, accessSlot)
           } else {
             rejected.push(
               `fallback[${step}]: live switch not applied${res.reason ? ` (${res.reason})` : ""}`,
@@ -1123,9 +1083,10 @@ export function createTurnRetryController(opts: {
             continue
           }
           transition = "restart"
-          targetDesc = await opts.restartSession(desc, { model: target.model! })
+          targetDesc = await opts.restartSession(desc, { model: target.model!, ...(protectedAccess && launchRef ? { access: { profileRef: launchRef } } : {}) }, recheckAccess, accessSlot)
         }
       } catch (err) {
+        if (err instanceof AutomaticAccessPending) return true
         rejected.push(`fallback[${step}]: ${err instanceof Error ? err.message : String(err)}`)
         continue
       }
@@ -1143,7 +1104,7 @@ export function createTurnRetryController(opts: {
         type: "session:fallback",
         sessionId: id,
         from,
-        to: target,
+        to: protectedAccess && targetDesc ? configOf(targetDesc) : target,
         transition,
         failure: { errorClass: p.errorClass, ...(p.error ? { error: redactErrorText(p.error) } : {}) },
         ...(targetId !== id ? { newSessionId: targetId } : {}),
@@ -1253,6 +1214,7 @@ export function createTurnRetryController(opts: {
     try {
       const rotated = await rotateIfConfigured(desc, p, { allowRestart: true })
       if (rotated) {
+        if (rotated.accessPending) return
         const next = rotated.restarted
         if (next && next.id !== id) {
           // A restart minted a new session and closed this one: the attempt is

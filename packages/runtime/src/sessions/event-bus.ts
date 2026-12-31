@@ -1096,10 +1096,20 @@ export interface WorkflowSuspendResumedEvent {
  * The same transitions are also stamped as `notice` lines in the session's
  * own transcript, so `session_story` shows them in place.
  */
+export type AutomaticAccessKind = "subscription" | "personal-key" | "credits" | "unknown"
+
+export interface AutomaticAccessChange {
+  id: string
+  approvalTarget?: string
+  from: { profileRef?: string; kind: AutomaticAccessKind }
+  to: { profileRef?: string; kind: AutomaticAccessKind }
+}
+
 export interface SessionTurnRetryEvent {
+  accessChange?: AutomaticAccessChange
   type: "session:turn-retry"
   sessionId: string
-  phase: "scheduled" | "rotated" | "sent" | "cancelled" | "exhausted" | "skipped" | "migrated" | "migrate-failed"
+  phase: "scheduled" | "rotated" | "sent" | "cancelled" | "exhausted" | "skipped" | "migrated" | "migrate-failed" | "access-pending"
   /** The failure class: `rate-limit`, `upstream-5xx`, `no-output-stall`,
    *  `usage-limit` (opt-in; diverted to rotate / fallback / migrate rather
    *  than retried, and otherwise skipped), or `auth` / `other` (skipped). */

@@ -21,6 +21,7 @@ import { ApprovalError, type ResponderStepRecord } from "../types.js"
 import type { ApprovalControl, ApprovalHostFacts, ApprovalSource } from "../classification.js"
 import { buildRefusal, codeOfResolution } from "./refusal.js"
 import { holdForApproval, type HoldEngine, type HoldOptions, type HoldResult } from "./hold.js"
+import { readRulesNow } from "./rules-read.js"
 import type { NoticeInput } from "../notices.js"
 import type { AssessCall, GateAssessment, GateCall, GateDecision, GateOpen, PassVerdict } from "./types.js"
 
@@ -137,6 +138,25 @@ export function resolveLoaded(
     if (resolution?.verdict !== "deny" && resolution?.final !== true) resolution = askOrRefusePolicy(call, reports)
   }
   return { resolution, reports }
+}
+
+/** Whether one exact target is allowed by a single sealed rule; fails closed on an unreadable config, a missing seal or any report. */
+export async function allowSealedRule(
+  target: string | undefined,
+  configPath: string,
+  stateDir: string,
+  operator?: string,
+): Promise<boolean> {
+  if (target === undefined) return false
+  const loaded = await readRulesNow(configPath, stateDir)
+  if (loaded === "unreadable" || loaded.sealMissing || loaded.input.reports?.length) return false
+  const decision = resolvePolicy({
+    agent: operator ? { operator } : {},
+    call: { target },
+    rules: loaded.input,
+  })
+  return decision.verdict === "allow" && decision.source === "sealed" &&
+    decision.ruleIds.length === 1 && decision.ruleIds[0]?.endsWith(`:${target}`) === true
 }
 
 export function createCallGate(deps: CallGateDeps): CallGate {

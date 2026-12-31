@@ -8944,6 +8944,9 @@
                     ]
                   }
                 },
+                "protectAutomaticAccess": {
+                  "type": "boolean"
+                },
                 "action": {
                   "type": "string",
                   "enum": [
@@ -9281,6 +9284,9 @@
                     ]
                   }
                 },
+                "protectAutomaticAccess": {
+                  "type": "boolean"
+                },
                 "action": {
                   "type": "string",
                   "enum": [
@@ -9571,6 +9577,9 @@
                           "quota-exhausted"
                         ]
                       }
+                    },
+                    "protectAutomaticAccess": {
+                      "type": "boolean"
                     },
                     "action": {
                       "type": "string",
