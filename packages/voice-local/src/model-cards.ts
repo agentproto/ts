@@ -27,7 +27,7 @@ export const PHONON_40M_FR: ModelCard = {
     { label: "Marius", gender: "male", id: "biuhvu17TxVKOcyy" },
   ],
   license: "CC-BY-NC-4.0",
-  downloadSizeMb: 229,
+  downloadSizeMb: 74.6,
   sourceUrl: "https://huggingface.co/gradium/phonon-40m-fr",
   gated: true,
   sampleRate: 24_000,

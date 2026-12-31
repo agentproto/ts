@@ -18,7 +18,8 @@ The default provider pairs the [`ptts`](https://pypi.org/project/ptts/) engine
 the Hugging Face card [`gradium/phonon-40m-fr`](https://huggingface.co/gradium/phonon-40m-fr):
 
 - 15 French voices (9 female, 6 male), mono 24 kHz WAV output
-- about 229 MB one-time download, never bundled here
+- about 75 MB one-time download (74.6 MB q8 weights; peak memory is around 229 MB), never bundled here
+- voices are fetched from the separate `gradium/phonon-voices` catalogue
 - licence CC-BY-NC-4.0; the model is gated on Hugging Face
 - numbers, currency, dates, emails and units are spelled out by the engine for
   the synthesis language (`fr`)

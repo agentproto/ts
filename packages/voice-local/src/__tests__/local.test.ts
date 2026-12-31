@@ -82,7 +82,7 @@ describe("Phonon 40m French model card", () => {
     expect(PHONON_40M_FR.engine).toBe("ptts")
     expect(PHONON_40M_FR.languages).toEqual(["fr"])
     expect(PHONON_40M_FR.license).toMatch(/CC-BY-NC/)
-    expect(PHONON_40M_FR.downloadSizeMb).toBe(229)
+    expect(PHONON_40M_FR.downloadSizeMb).toBe(74.6)
     expect(PHONON_40M_FR.sourceUrl).toBe("https://huggingface.co/gradium/phonon-40m-fr")
     expect(PHONON_40M_FR.gated).toBe(true)
     expect(PHONON_40M_FR.sampleRate).toBe(24_000)
@@ -107,7 +107,7 @@ describe("Phonon 40m French model card", () => {
   it("prints size, licence, source and voice count for setup", () => {
     const text = describeModelCard(PHONON_40M_FR)
     expect(text).toContain("gradium/phonon-40m-fr")
-    expect(text).toContain("229 MB")
+    expect(text).toContain("74.6 MB")
     expect(text).toContain("CC-BY-NC-4.0")
     expect(text).toContain("https://huggingface.co/gradium/phonon-40m-fr")
     expect(text).toContain("15 (9 female, 6 male)")
@@ -352,7 +352,7 @@ describe("ptts engine adapter", () => {
         }),
       )
       expect(err.code).toBe("MODEL_NOT_DOWNLOADED")
-      expect(err.message).toContain("229 MB")
+      expect(err.message).toContain("74.6 MB")
       expect(err.message).toContain("CC-BY-NC")
       expect(err.message).toContain("prepare({ acknowledge: true })")
       expect(calls).toHaveLength(0)
