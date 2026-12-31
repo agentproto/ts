@@ -29,6 +29,7 @@ import {
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
+import { readOnlyAllowTools } from "@agentproto/runtime/mcp-library"
 import { mcpOAuthClientRef, mcpOAuthRef } from "@agentproto/runtime/mcp-oauth"
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
 
@@ -133,6 +134,8 @@ export interface AddArgs {
   /** `undefined` value = take it from the caller's environment. */
   env: Array<[string, string | undefined]>
   headers: Array<[string, string]>
+  /** Only the actions the server declares read-only, as listed now, may be called. */
+  readOnly: boolean
 }
 
 /** Errors never repeat what was typed beyond an option's name: it may be a secret. */
@@ -140,11 +143,12 @@ export function parseAddArgs(argv: readonly string[]): AddArgs | { error: string
   const dashes = argv.indexOf("--")
   const own = dashes < 0 ? argv : argv.slice(0, dashes)
   const server = dashes < 0 ? [] : argv.slice(dashes + 1)
-  const out: AddArgs = { name: "", sse: false, args: server.slice(1), env: [], headers: [] }
+  const out: AddArgs = { name: "", sse: false, args: server.slice(1), env: [], headers: [], readOnly: false }
   if (server[0] !== undefined) out.command = server[0]
   for (let i = 0; i < own.length; i++) {
     const a = own[i]!
     if (a === "--sse") out.sse = true
+    else if (a === "--read-only") out.readOnly = true
     else if (a === "--url" || a === "--env" || a === "--header") {
       const v = own[++i]
       if (!v) return { error: `${a} needs a value` }
@@ -184,6 +188,8 @@ export interface ServerProbe {
   /** `name version` as the server reports itself. */
   server?: string
   tools: string[]
+  /** Names the server declared `readOnlyHint: true`. */
+  readOnlyTools?: string[]
 }
 
 export interface McpAddDeps {
@@ -227,14 +233,16 @@ async function probeServer(entry: ImportedMcpEntry): Promise<ServerProbe> {
   )
   try {
     const tools: string[] = []
+    const readOnlyTools: string[] = []
     let cursor: string | undefined
     do {
       const page = await client.listTools(cursor ? { cursor } : undefined)
       tools.push(...page.tools.map(t => t.name))
+      readOnlyTools.push(...page.tools.filter(t => t.annotations?.readOnlyHint === true).map(t => t.name))
       cursor = page.nextCursor
     } while (cursor)
     const v = client.getServerVersion()
-    return { tools, ...(v ? { server: `${v.name} ${v.version}` } : {}) }
+    return { tools, readOnlyTools, ...(v ? { server: `${v.name} ${v.version}` } : {}) }
   } finally {
     await client.close().catch(() => {})
   }
@@ -349,9 +357,18 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
     const message = `'${name}' did not start, nothing was saved: ${why}${oauth}`
     throw err instanceof ProbeTimeoutError ? new ProbeTimeoutError(message) : new Error(message)
   }
+  // The list is the tools seen now: one the server adds later is not in it. A name made of pattern characters refuses the whole add.
+  const allowTools = input.readOnly
+    ? readOnlyAllowTools(probe.tools.map(name => ({ name, readOnlyHint: probe.readOnlyTools?.includes(name) === true })))
+    : undefined
   const server = probe.server ? printable(redact(probe.server, secrets)) : "(no name)"
   deps.print(`Server answered: ${server}, ${probe.tools.length} tool(s)`)
   if (probe.tools.length) deps.print(`  ${printable(redact(probe.tools.join(", "), secrets))}`)
+  if (allowTools) {
+    deps.print(`Read-only: ${allowTools.length} of ${probe.tools.length} tool(s) allowed, the ones the server declares read-only. Actions it adds later stay blocked.`)
+    if (allowTools.length) deps.print(`  allowed: ${printable(redact(allowTools.join(", "), secrets))}`)
+    deps.print("  A read still sends what it asks to the server, and the declaration is the server's own word.")
+  }
 
   const saved = await deps.lock(async () => {
     const config = await deps.load()
@@ -370,8 +387,9 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
         const keys = refs.map(r => r.slice(r.lastIndexOf("#") + 1)).join(", ")
         throw new Error(`could not store a value in the OS keychain (tried ${keys}); nothing was saved`)
       }
-      await deps.save({ ...config, imports: [...config.imports, moved.entry] })
-      return moved.entry
+      const withList = allowTools ? { ...moved.entry, allowTools } : moved.entry
+      await deps.save({ ...config, imports: [...config.imports, withList] })
+      return withList
     } catch (err) {
       for (const ref of refs) await deps.secrets.remove(ref).catch(() => {})
       throw err

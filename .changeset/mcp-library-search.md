@@ -1,0 +1,7 @@
+---
+"@agentproto/runtime": minor
+"@agentproto/cli": minor
+"@agentproto/connector": minor
+---
+
+Open MCP library: `agentproto mcp search <words>` looks in the official MCP registry (exported as `@agentproto/runtime/mcp-library`), ranks the results, and tests the best ones from this machine before showing them, to public addresses only, with no registration, no token and never the search words. `agentproto mcp add --read-only` allows only the actions the server declares read-only at that moment, and refuses a server that lists an action named with a pattern character. `public-fetch` can now POST. `ExternalConnectorMcp` gains an optional `transport` ("http" or "sse").

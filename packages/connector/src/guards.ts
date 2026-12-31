@@ -62,6 +62,7 @@ const externalSchema = z.object({
   slug: z.string().min(1),
   oauthProvider: z.string().optional(),
   serverUrl: z.string().optional(),
+  transport: z.enum(["http", "sse"]).optional(),
 })
 
 const localDaemonSchema = z.object({

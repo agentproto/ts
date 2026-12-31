@@ -65,6 +65,7 @@ import {
 } from "@agentproto/runtime/mcp-imports"
 import { runMcpServers } from "./mcp-add.js"
 import { runMcpAddLocal } from "./mcp-add-local.js"
+import { runMcpSearch } from "./mcp-search.js"
 
 const USAGE = `agentproto mcp — imported MCP servers
 
@@ -72,6 +73,8 @@ Usage:
   agentproto mcp add <name> [--env KEY[=value]]... -- <command> <args...>
   agentproto mcp add <name> --url <http(s)://…> [--header "Name: value"]... [--sse]
   agentproto mcp add-local <alias> --from <config 0600> [--allow-tools a,b,…]
+  agentproto mcp add <name> --url <http(s)://…> --read-only
+  agentproto mcp search <words…> [--json] [--limit 5]
   agentproto mcp list
   agentproto mcp remove <name|id> [--force]
   agentproto mcp migrate-secrets [--apply]
@@ -95,6 +98,13 @@ its Authorization header as a local credential file managed by add-local
 (host-file:<alias>, under ~/.agentproto/mcp-credentials/). The secret is never
 passed as an argument, env var, log, or saved in imported-mcps.json/keychain.
 mcp remove removes this managed credential file when the import is removed.
+--read-only (add only) allows just the actions the server declares read-only
+(readOnlyHint) at that moment; an action it adds later stays blocked, and a
+server listing an action named with a pattern character is refused.
+
+search looks in the open MCP registry, which is not checked, and contacts the
+best results (no account, no registration, no token, never your words) to show
+only those that answer, with who published them. It adds nothing.
 
 migrate-secrets lists the header/env values in imported-mcps.json that would
 move to the OS keychain (names only; dry-run by default). --apply stores them,
@@ -757,6 +767,7 @@ export async function runMcp(argv: readonly string[]): Promise<number> {
   }
   if (verb === "add" || verb === "list" || verb === "remove") return runMcpServers(verb, rest)
   if (verb === "add-local") return runMcpAddLocal(rest)
+  if (verb === "search") return runMcpSearch(rest)
   if (verb === "login" || verb === "logout") return runLoginLogout(verb, rest)
   if (verb === "mount-default") {
     const [adapter, ...ids] = rest

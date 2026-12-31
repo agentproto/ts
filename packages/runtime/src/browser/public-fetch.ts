@@ -18,6 +18,19 @@ const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 
 export interface PublicFetchResult { status: number; url: string; body: string }
 
+/** What a request may carry beyond a plain page read. */
+export interface PublicRequestInit {
+  method?: "GET" | "POST"
+  headers?: Record<string, string>
+  body?: string
+  /** Fail instead of reading more than this many bytes (default 10 MiB). */
+  maxBytes?: number
+  /** Stop reading, and answer with what came, once this accepts the text read so far (an event stream that never ends). Only for an unencoded body. */
+  settled?: (text: string) => boolean
+}
+
+export interface PublicRequestResult extends PublicFetchResult { headers: Record<string, string | string[] | undefined> }
+
 export interface PublicFetchDeps {
   /** Every address of a name. Tests replace it. */
   resolve?: (host: string) => Promise<readonly string[]>
@@ -69,7 +82,10 @@ function decode(body: Buffer, encoding: string | undefined): string {
   }
 }
 
-function get(url: URL, address: string, signal: AbortSignal): Promise<{ status: number; location: string | undefined; body: string }> {
+interface Hop { status: number; location: string | undefined; body: string; headers: PublicRequestResult["headers"] }
+
+function send(url: URL, address: string, signal: AbortSignal, init: PublicRequestInit): Promise<Hop> {
+  const limit = init.maxBytes ?? MAX_BODY_BYTES
   return new Promise((resolve, reject) => {
     const secure = url.protocol === "https:"
     const name = url.hostname.replace(/^\[|\]$/g, "")
@@ -78,37 +94,65 @@ function get(url: URL, address: string, signal: AbortSignal): Promise<{ status: 
       port: url.port !== "" ? Number(url.port) : secure ? 443 : 80,
       path: `${url.pathname}${url.search}`,
       // The checked address is what is connected to; the name stays in the Host header and in the certificate check.
-      headers: { host: url.host, accept: "text/html,application/xhtml+xml,*/*;q=0.8", "accept-encoding": "gzip, deflate, br", "user-agent": "node" },
+      method: init.method ?? "GET",
+      headers: {
+        host: url.host, accept: "text/html,application/xhtml+xml,*/*;q=0.8", "accept-encoding": "gzip, deflate, br", "user-agent": "node",
+        ...init.headers,
+        ...(init.body !== undefined ? { "content-length": String(Buffer.byteLength(init.body)) } : {}),
+      },
       ...(secure && isIP(name) === 0 ? { servername: name } : {}),
       agent: false,
       signal,
     }, res => {
       const status = res.statusCode ?? 0
       const location = REDIRECTS.has(status) ? res.headers.location : undefined
-      if (location !== undefined) { res.resume(); req.destroy(); resolve({ status, location, body: "" }); return }
+      if (location !== undefined) { res.resume(); req.destroy(); resolve({ status, location, body: "", headers: res.headers }); return }
       const chunks: Buffer[] = []
       let size = 0
+      let done = false
+      const encoded = (res.headers["content-encoding"] ?? "").trim() !== ""
       res.on("data", (c: Buffer) => {
+        if (done) return
         size += c.length
-        if (size > MAX_BODY_BYTES) { req.destroy(); reject(new Error("the page is too large")); return }
+        if (size > limit) { done = true; req.destroy(); reject(new Error("the page is too large")); return }
         chunks.push(c)
+        if (init.settled && !encoded) {
+          const text = Buffer.concat(chunks).toString("utf8")
+          if (init.settled(text)) { done = true; req.destroy(); resolve({ status, location: undefined, body: text, headers: res.headers }) }
+        }
       })
-      res.on("error", reject)
+      res.on("error", err => { if (!done) reject(err) })
       res.on("end", () => {
-        try { resolve({ status, location: undefined, body: decode(Buffer.concat(chunks), res.headers["content-encoding"]) }) } catch (err) { reject(err as Error) }
+        if (done) return
+        try { resolve({ status, location: undefined, body: decode(Buffer.concat(chunks), res.headers["content-encoding"]), headers: res.headers }) } catch (err) { reject(err as Error) }
       })
     })
-    req.on("error", reject)
+    req.on("error", err => reject(err))
+    if (init.body !== undefined) req.write(init.body)
     req.end()
   })
 }
 
-export async function fetchPublicPage(target: string, signal: AbortSignal, deps: PublicFetchDeps = {}): Promise<PublicFetchResult> {
+/**
+ * A request that only connects to public addresses, redirects included. A 307 or 308 keeps the method and body; any other redirect becomes a
+ * bodiless GET, as a browser does. Nothing is sent to a hop that was not checked first.
+ */
+export async function requestPublic(target: string, signal: AbortSignal, init: PublicRequestInit = {}, deps: PublicFetchDeps = {}): Promise<PublicRequestResult> {
   let url = new URL(target)
+  let current = init
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const res = await get(url, await addressOf(url, signal, deps), signal)
-    if (res.location === undefined) return { status: res.status, url: url.href, body: res.body }
+    const res = await send(url, await addressOf(url, signal, deps), signal, current)
+    if (res.location === undefined) return { status: res.status, url: url.href, body: res.body, headers: res.headers }
+    if (res.status !== 307 && res.status !== 308) {
+      const { body: _body, method: _method, ...rest } = current
+      current = { ...rest, method: "GET", headers: Object.fromEntries(Object.entries(rest.headers ?? {}).filter(([k]) => !/^content-/i.test(k))) }
+    }
     url = new URL(res.location, url)
   }
   throw new Error("too many redirects")
+}
+
+export async function fetchPublicPage(target: string, signal: AbortSignal, deps: PublicFetchDeps = {}): Promise<PublicFetchResult> {
+  const { status, url, body } = await requestPublic(target, signal, {}, deps)
+  return { status, url, body }
 }
