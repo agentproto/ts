@@ -284,6 +284,10 @@ import { persistBeforeTurn } from "./persist-before-turn.js"
 import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "../automation/session-retirement.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import { emptyTurnWarningLine } from "../lifecycle/turn-retry.js"
+import {
+  buildSessionErrorDetail,
+  redactErrorText,
+} from "../lifecycle/error-detail.js"
 import type { ModelPolicy } from "../model-policy.js"
 import { checkModelPolicy } from "../model-policy.js"
 import { getModelListSource } from "../model-list-store.js"
@@ -4491,7 +4495,17 @@ export function createSessionsRegistry(opts?: {
     rt.desc.endedAt = new Date().toISOString()
     rt.desc.endedReason = providerLimitMessage ? "provider-limit" : "crashed"
     rt.desc.crashedAt = rt.desc.endedAt
-    rt.desc.lastError = detail
+    rt.desc.lastError = redactErrorText(detail)
+    // The crash reason supersedes any prior turn-error detail: report the
+    // provider cap when that is what killed the process, otherwise leave the
+    // crash detail to `lastError` (not a stale error from an earlier turn).
+    if (providerLimitMessage) {
+      rt.desc.lastTurnErrorMessage = redactErrorText(providerLimitMessage)
+      rt.desc.lastTurnErrorDetail = buildSessionErrorDetail(providerLimitMessage)
+    } else {
+      delete rt.desc.lastTurnErrorMessage
+      delete rt.desc.lastTurnErrorDetail
+    }
     if (rt.agentSession) {
       releaseOutOfTurnEvents(rt)
       delete rt.desc.backgroundTasks
@@ -6523,7 +6537,17 @@ export function createSessionsRegistry(opts?: {
           providerLimitThisTurn = true
           rt.desc.endedReason = "provider-limit"
         }
-        rt.desc.lastError = providerLimitMessage ?? message // every errored turn says why; migration/retry read it
+        // Capture the thrown message too so the terminal turn-end event and
+        // the redacted error detail are never blank just because the failure
+        // arrived as a throw rather than an in-band `error` event. Stamp the
+        // descriptor detail BEFORE `emitExited` — the crash notice is built
+        // synchronously by that listener, before this turn's `finally` runs.
+        const crashMessage = providerLimitMessage ?? message
+        const crashDetail = buildSessionErrorDetail(crashMessage)
+        turnErrorMessage = crashMessage
+        rt.desc.lastError = redactErrorText(crashMessage) // every errored turn says why; migration/retry read it
+        rt.desc.lastTurnErrorMessage = redactErrorText(crashMessage)
+        rt.desc.lastTurnErrorDetail = crashDetail
         recordExitUsageSnapshot(rt)
         schedulePersist()
         emitExited(rt)
@@ -6581,7 +6605,7 @@ export function createSessionsRegistry(opts?: {
         turnErrorMessage = providerLimitFromText
         if (rt.desc.endedReason !== "provider-limit") {
           rt.desc.endedReason = "provider-limit"
-          rt.desc.lastError = providerLimitFromText
+          rt.desc.lastError = redactErrorText(providerLimitFromText)
           appendLine(rt, `[provider-limit] ${providerLimitFromText}`, "stderr")
           void suggestHandoff(rt, "provider-limit", "turn")
         }
@@ -6615,6 +6639,15 @@ export function createSessionsRegistry(opts?: {
         sawTurnEnd = true
         turnEndReason = reason
       }
+
+      // Short, redacted error detail shared by the descriptor, the bus event,
+      // the outcome and parent notices. On an errored turn it is always set —
+      // an adapter that gave no message reads "the harness gave no reason".
+      // Computed after the synthetic turn-end so thrown/aborted turns get it too.
+      const redactedTurnError =
+        turnErrorMessage !== undefined ? redactErrorText(turnErrorMessage) : undefined
+      const turnErrorDetail =
+        turnEndReason === "error" ? buildSessionErrorDetail(turnErrorMessage) : undefined
 
       if (adoptConversationId(rt.desc, rt.agentSession?.sessionId)) {
         schedulePersist()
@@ -6680,15 +6713,18 @@ export function createSessionsRegistry(opts?: {
         // as `resumeAttempts`/`restartAttempts` above.
         if (turnEndReason === "error") {
           rt.desc.lastTurnErroredAt = new Date().toISOString()
-          if (turnErrorMessage !== undefined) {
-            rt.desc.lastTurnErrorMessage = turnErrorMessage
+          if (redactedTurnError !== undefined) {
+            rt.desc.lastTurnErrorMessage = redactedTurnError
           } else {
             delete rt.desc.lastTurnErrorMessage
           }
+          if (turnErrorDetail !== undefined) rt.desc.lastTurnErrorDetail = turnErrorDetail
+          else delete rt.desc.lastTurnErrorDetail
           schedulePersist()
         } else if (rt.desc.lastTurnErroredAt !== undefined || rt.desc.endedReason === "provider-limit") {
           delete rt.desc.lastTurnErroredAt
           delete rt.desc.lastTurnErrorMessage
+          delete rt.desc.lastTurnErrorDetail
           // A cap stamped on a still-live row is spent once a turn succeeds
           // again (the quota reset), so it must not outlive the failure. But
           // a cap classified for THIS turn stays even when the adapter's own
@@ -6787,6 +6823,17 @@ export function createSessionsRegistry(opts?: {
         } else if (rt.desc.lastTurnReason !== undefined) {
           delete rt.desc.lastTurnReason
         }
+        if (turnEndReason === "error") {
+          rt.desc.lastTurnErroredAt = new Date().toISOString()
+          if (redactedTurnError !== undefined) {
+            rt.desc.lastTurnErrorMessage = redactedTurnError
+          } else {
+            delete rt.desc.lastTurnErrorMessage
+          }
+          if (turnErrorDetail !== undefined) rt.desc.lastTurnErrorDetail = turnErrorDetail
+          else delete rt.desc.lastTurnErrorDetail
+          schedulePersist()
+        }
         // Device-spawn first-turn failure — see `firstTurnFailed`'s doc.
         if (
           rt.desc.remote === true &&
@@ -6826,7 +6873,9 @@ export function createSessionsRegistry(opts?: {
           sessionEvents.emit({
             type: "session:turn-end", sessionId: rt.desc.id, awaitingInput: rt.desc.awaitingInput ?? false, label: rt.desc.label, ts,
             ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}), ...(turnEndReason ? { reason: turnEndReason } : {}),
-            ...(emptyTurn ? { empty: true } : {}), ...(silentTurn ? { silent: true } : {}), ...(turnErrorMessage !== undefined ? { error: turnErrorMessage } : {}),
+            ...(emptyTurn ? { empty: true } : {}), ...(silentTurn ? { silent: true } : {}),
+            ...(redactedTurnError !== undefined ? { error: redactedTurnError } : {}),
+            ...(turnErrorDetail !== undefined ? { errorDetail: turnErrorDetail } : {}),
             ...(interruptedBy ? { interrupted: true } : {}), ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
             ...(lastMessage ? { lastMessage } : {}),
           })
@@ -6913,7 +6962,8 @@ export function createSessionsRegistry(opts?: {
             label: rt.desc.label,
             ts: new Date().toISOString(),
             ...(turnEndReason ? { reason: turnEndReason } : {}),
-            ...(turnErrorMessage !== undefined ? { error: turnErrorMessage } : {}),
+            ...(redactedTurnError !== undefined ? { error: redactedTurnError } : {}),
+            ...(turnErrorDetail !== undefined ? { errorDetail: turnErrorDetail } : {}),
             ...(interruptedBy ? { interrupted: true } : {}),
             ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
             ...(lastMessage ? { lastMessage } : {}),

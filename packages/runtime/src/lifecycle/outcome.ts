@@ -20,6 +20,7 @@
 import { closeSync, openSync, readSync, fstatSync } from "node:fs"
 import type { SessionDescriptor } from "../sessions/types.js"
 import type { SessionEndReason } from "./end-reason.js"
+import { buildSessionErrorDetail, type SessionErrorDetail } from "./error-detail.js"
 import { isOutcomeCompleted } from "../sessions/status.js"
 
 /** Hard cap on `outcome.summary`, in characters. */
@@ -166,6 +167,11 @@ export interface SessionOutcome extends OutcomeDetail {
    *  {@link OUTCOME_SUMMARY_MAX} chars (the TAIL is kept — the conclusion,
    *  not the preamble). Absent when the session never said anything. */
   summary?: string
+  /** Short, redacted error detail when the session ended on an error (or its
+   *  last turn errored): kind + truncated provider message, or the explicit
+   *  "the harness gave no reason" fallback. Additive to `summary`; never
+   *  populated for a clean session. */
+  error?: SessionErrorDetail
   /** Copy of the descriptor's end state at the moment the outcome was
    *  recorded — the termination axis, never mixed into `status`. */
   termination: {
@@ -203,6 +209,8 @@ export interface SessionOutcomeCompact {
   verdict?: SessionOutcome["verdict"]
   /** First {@link OUTCOME_COMPACT_SUMMARY_MAX} chars of the recorded `reason`. */
   reason?: string
+  /** Short, redacted error detail when the session ended on an error. */
+  error?: SessionErrorDetail
   errorKind?: OutcomeErrorKind
   by?: OutcomeBy
 }
@@ -272,6 +280,18 @@ export function deriveSessionOutcome(desc: SessionDescriptor, input: DeriveSessi
   }
   if (desc.parentSessionId) links.push({ rel: "parent", ref: desc.parentSessionId })
 
+  const errored =
+    desc.status === "error" ||
+    desc.endedReason === "crashed" ||
+    desc.endedReason === "provider-limit" ||
+    desc.lastTurnReason === "error" ||
+    desc.lastTurnErrorMessage !== undefined ||
+    desc.lastTurnErrorDetail !== undefined
+  const error = errored
+    ? (desc.lastTurnErrorDetail ??
+      buildSessionErrorDetail(desc.lastTurnErrorMessage ?? desc.lastError))
+    : undefined
+
   const cost: NonNullable<SessionOutcome["cost"]> = {}
   if (typeof desc.costUsd === "number") cost.usd = desc.costUsd
   if (typeof desc.tokensIn === "number") cost.tokensIn = desc.tokensIn
@@ -284,6 +304,7 @@ export function deriveSessionOutcome(desc: SessionDescriptor, input: DeriveSessi
     source: "derived",
     status: summary || artifacts.length > 0 ? "produced" : "empty",
     ...(summary ? { summary } : {}),
+    ...(error ? { error } : {}),
     termination: {
       status: desc.status,
       ...(desc.endedReason ? { reason: desc.endedReason } : {}),
@@ -299,7 +320,7 @@ export function deriveSessionOutcome(desc: SessionDescriptor, input: DeriveSessi
 
 /** Rough richness score, for "a later richer write MAY replace a partial one". */
 function richness(o: SessionOutcome): number {
-  return (o.summary ? 1 : 0) + (o.artifacts?.length ?? 0) + (o.links?.length ?? 0)
+  return (o.summary ? 1 : 0) + (o.error ? 1 : 0) + (o.artifacts?.length ?? 0) + (o.links?.length ?? 0)
 }
 
 /**
@@ -331,6 +352,7 @@ export function compactOutcome(o: SessionOutcome | undefined): SessionOutcomeCom
     ...(summary ? { summary } : {}),
     ...(o.verdict ? { verdict: o.verdict } : {}),
     ...(reason ? { reason } : {}),
+    ...(o.error ? { error: o.error } : {}),
     ...(o.errorKind ? { errorKind: o.errorKind } : {}),
     ...(o.by ? { by: o.by } : {}),
   }

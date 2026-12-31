@@ -36,6 +36,11 @@ import type { SessionDescriptor } from "../sessions/types.js"
 import type { NotifyParentEvent } from "../sessions/notify-parent.js"
 import { formatCostCapNotice } from "../sessions/cost-cap.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
+import {
+  buildSessionErrorDetail,
+  formatSessionErrorDetail,
+  HARNESS_GAVE_NO_REASON,
+} from "../lifecycle/error-detail.js"
 import type {
   SessionAwaitingInputEvent,
   SessionEventBus,
@@ -141,7 +146,26 @@ function describeLastStatus(child: SessionDescriptor): string {
 function formatCrashNotice(child: SessionDescriptor, ev: SessionExitedEvent): string {
   const who = child.label ?? child.id
   const reason = ev.reason ?? "crashed"
-  const detail = child.lastError ? ` — ${child.lastError}` : ""
+  const lastErrorDetail = child.lastError ? buildSessionErrorDetail(child.lastError) : undefined
+  const turnDetail =
+    child.lastTurnErrorDetail ??
+    (child.lastTurnErrorMessage ? buildSessionErrorDetail(child.lastTurnErrorMessage) : undefined)
+  const parts: string[] = []
+  if (turnDetail) {
+    parts.push(formatSessionErrorDetail(turnDetail))
+    if (
+      lastErrorDetail &&
+      lastErrorDetail.message !== turnDetail.message &&
+      !lastErrorDetail.message.includes(turnDetail.message) &&
+      !turnDetail.message.includes(lastErrorDetail.message)
+    ) {
+      parts.push(formatSessionErrorDetail(lastErrorDetail))
+    }
+  } else if (lastErrorDetail) {
+    parts.push(formatSessionErrorDetail(lastErrorDetail))
+  }
+  if (parts.length === 0) parts.push(HARNESS_GAVE_NO_REASON)
+  const detail = ` — ${parts.join("; ")}`
   const named = child.label ? `${child.label} (session ${child.id})` : `session ${child.id}`
   return (
     `[child-crashed] ${who}: ${reason}${detail}. ` +
@@ -154,13 +178,21 @@ function formatTurnEndNotice(child: SessionDescriptor, ev: SessionTurnEndEvent):
   const who = child.label ?? child.id
   const reason = ev.reason ?? "turn-end"
   const said = firstLine(ev.lastMessage) ?? firstLine(child.activitySummary?.text)
+  const hasError = ev.error !== undefined || ev.errorDetail !== undefined || ev.reason === "error"
   const flags = [
-    ev.error ? "error" : undefined,
+    hasError ? "error" : undefined,
     ev.empty ? "empty turn" : undefined,
     ev.silent ? "silent no-op" : undefined,
   ].filter((x): x is string => Boolean(x))
   const suffix = flags.length > 0 ? ` (${flags.join(", ")})` : ""
-  return `[child-done] ${who}: ${reason}${suffix}${said ? ` — ${said}` : ""}`
+  const errorText = hasError
+    ? ev.errorDetail
+      ? formatSessionErrorDetail(ev.errorDetail)
+      : ev.error !== undefined
+        ? formatSessionErrorDetail(buildSessionErrorDetail(ev.error))
+        : HARNESS_GAVE_NO_REASON
+    : undefined
+  return `[child-done] ${who}: ${reason}${suffix}${errorText ? ` — ${errorText}` : ""}${said ? ` — ${said}` : ""}`
 }
 
 function formatBlockedNotice(child: SessionDescriptor, ev: SessionAwaitingInputEvent): string {

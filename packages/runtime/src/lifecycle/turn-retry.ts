@@ -88,6 +88,12 @@ import type {
 } from "../sessions/event-bus.js"
 import type { MigrateSandboxSessionResult } from "./migrate.js"
 import { isProviderLimitError } from "./end-reason.js"
+import {
+  buildSessionErrorDetail,
+  formatSessionErrorDetail,
+  redactErrorText,
+  type SessionErrorDetail,
+} from "./error-detail.js"
 import { createModelCooldowns, type ModelCooldowns } from "../model-cooldowns.js"
 import {
   createAccountHealthStore,
@@ -259,6 +265,8 @@ export type TurnRetryTrigger =
       kind: "turn-end"
       reason?: string
       error?: string
+      /** Short, redacted error detail carried by the turn-end event. */
+      errorDetail?: SessionErrorDetail
       interrupted?: boolean
       toolCalls?: readonly string[]
     }
@@ -657,12 +665,13 @@ export function createTurnRetryController(opts: {
       "type" | "sessionId" | "label" | "ts" | "maxRetries" | "maxMigrations"
     >,
   ): void => {
+    const safeEv = ev.error !== undefined ? { ...ev, error: redactErrorText(ev.error) } : ev
     sessionEvents.emit({
       type: "session:turn-retry",
       sessionId: desc.id,
       maxRetries: desc.turnRetry?.maxRetries ?? 0,
       maxMigrations: desc.turnRetry?.maxMigrations ?? 0,
-      ...ev,
+      ...safeEv,
       ...(desc.label ? { label: desc.label } : {}),
       ts: new Date(now()).toISOString(),
     })
@@ -981,7 +990,7 @@ export function createTurnRetryController(opts: {
       from,
       to,
       transition: "restart",
-      failure: { errorClass: p.errorClass, ...(p.error ? { error: p.error } : {}) },
+      failure: { errorClass: p.errorClass, ...(p.error ? { error: redactErrorText(p.error) } : {}) },
       ...(targetId !== id ? { newSessionId: targetId } : {}),
       ...(desc.label ? { label: desc.label } : {}),
       ts: new Date(now()).toISOString(),
@@ -1145,7 +1154,7 @@ export function createTurnRetryController(opts: {
         from,
         to: target,
         transition,
-        failure: { errorClass: p.errorClass, ...(p.error ? { error: p.error } : {}) },
+        failure: { errorClass: p.errorClass, ...(p.error ? { error: redactErrorText(p.error) } : {}) },
         ...(targetId !== id ? { newSessionId: targetId } : {}),
         ...(desc.label ? { label: desc.label } : {}),
         ts: new Date(now()).toISOString(),
@@ -1288,7 +1297,18 @@ export function createTurnRetryController(opts: {
       skipReason,
       ...(p.error ? { error: p.error } : {}),
     })
-    registry.recordNotice(id, `[turn-retry] not retrying: ${skipReason}`)
+    const capDetail = p.error
+      ? buildSessionErrorDetail(p.error)
+      : p.kind === "turn-end"
+        ? (desc.lastTurnErrorDetail ?? buildSessionErrorDetail(undefined))
+        : undefined
+    registry.recordNotice(
+      id,
+      redactErrorText(
+        `[turn-retry] not retrying: ${skipReason}` +
+          (capDetail ? ` — ${formatSessionErrorDetail(capDetail)}` : ""),
+      ),
+    )
   }
 
   /**
@@ -1573,6 +1593,12 @@ export function createTurnRetryController(opts: {
     if (desc) noteEgressThrottle(desc, trigger)
     if (!desc?.turnRetry) return
     const decision = decideTurnRetry(desc, trigger, { halted: halted.has(id) })
+    // The notice a person reads gets the same short, redacted detail the
+    // other error surfaces carry; retry decisions themselves stay unchanged.
+    const triggerErrorDetail =
+      trigger.kind === "turn-end" && trigger.reason === "error"
+        ? (trigger.errorDetail ?? desc?.lastTurnErrorDetail ?? buildSessionErrorDetail(trigger.error))
+        : undefined
     if (decision.action !== "ignore") noteThrottle(desc, trigger, decision.errorClass)
     // `turnRetry.action: "migrate"` composes on top of the plain decision: a
     // retry-eligible failure on a sandbox session migrates the session to a
@@ -1610,7 +1636,11 @@ export function createTurnRetryController(opts: {
             skipReason: plan.skipReason,
             ...(plan.error ? { error: plan.error } : {}),
           })
-          registry.recordNotice(id, `[turn-retry] not retrying: ${plan.skipReason}`)
+          const detailText =
+            triggerErrorDetail && !plan.skipReason.includes(triggerErrorDetail.message)
+              ? ` — ${formatSessionErrorDetail(triggerErrorDetail)}`
+              : ""
+          registry.recordNotice(id, redactErrorText(`[turn-retry] not retrying: ${plan.skipReason}${detailText}`))
         }
         // AIP-46: a CLASSIFIED failure walks the fallback chain even when it
         // is not retryable. Auth and usage-limit go straight to the chain (no
@@ -1800,6 +1830,7 @@ export function createTurnRetryController(opts: {
           kind: "turn-end",
           reason: ev.reason,
           ...(ev.error !== undefined ? { error: ev.error } : {}),
+          ...(ev.errorDetail !== undefined ? { errorDetail: ev.errorDetail } : {}),
           ...(ev.interrupted ? { interrupted: true } : {}),
           ...(ev.toolCalls ? { toolCalls: ev.toolCalls } : {}),
         })

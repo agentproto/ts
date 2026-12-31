@@ -57,6 +57,13 @@ import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedP
 import { isExternalInboxOpen, isRetired, resolveDeliverySuccessor, staysStopped } from "../automation/session-retirement.js"
 import { DELIBERATE_END_REASONS } from "../lifecycle/end-reason.js"
 import {
+  buildSessionErrorDetail,
+  formatSessionErrorDetail,
+  HARNESS_GAVE_NO_REASON,
+  redactErrorText,
+  type SessionErrorDetail,
+} from "../lifecycle/error-detail.js"
+import {
   createSessionLifecycleClassifier,
   evaluateFollowEvent,
   followEnvelopeType,
@@ -204,7 +211,7 @@ export interface Signal {
   taskId?: string
   /** The turn-end / exit reason (`cancelled`, `error`, `operator-stopped`, …). */
   reason?: string
-  error?: string; question?: unknown; interrupted?: boolean; lastMessage?: string; toolCalls?: string[]
+  error?: string; errorDetail?: SessionErrorDetail; question?: unknown; interrupted?: boolean; lastMessage?: string; toolCalls?: string[]
   /** The delivery envelope this signal produces, with `floor` pinned. */
   envelope: Envelope
 }
@@ -232,6 +239,7 @@ function followEnvelopeOf(signal: Omit<Signal, "envelope">): Envelope {
       ...(signal.awaitingInput ? { awaitingInput: true } : {}),
       ...(signal.empty ? { empty: true } : {}),
       ...(signal.reason ? { reason: signal.reason } : {}),
+      ...(signal.errorDetail ? { errorDetail: signal.errorDetail } : {}),
     },
     terminal: signal.event === "exited" || signal.event === "crashed",
     ...(floor !== undefined ? { floor } : {}),
@@ -254,8 +262,16 @@ function followEnvelopeForEntry(signal: Signal, event: FollowEvent): Envelope {
 function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "envelope"> | undefined {
   switch (ev.type) {
     case "session:turn-end": {
+      const errorText =
+        ev.errorDetail
+          ? formatSessionErrorDetail(ev.errorDetail)
+          : ev.error !== undefined
+            ? formatSessionErrorDetail(buildSessionErrorDetail(ev.error))
+            : ev.reason === "error"
+              ? HARNESS_GAVE_NO_REASON
+              : undefined
       const detail =
-        ev.error ??
+        errorText ??
         (ev.awaitingInput && ev.question?.text ? ev.question.text : undefined) ??
         (ev.reason && ev.reason !== "completed" ? `turn ended: ${ev.reason}` : undefined)
       return {
@@ -268,7 +284,9 @@ function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "enve
         ...(ev.label ? { label: ev.label } : {}),
         ...(detail ? { detail } : {}),
         ...(ev.reason ? { reason: ev.reason } : {}),
-        ...(ev.error !== undefined ? { error: ev.error } : {}), ...(ev.interrupted ? { interrupted: true } : {}),
+        ...(ev.error !== undefined ? { error: redactErrorText(ev.error) } : {}),
+        ...(ev.errorDetail !== undefined ? { errorDetail: ev.errorDetail } : {}),
+        ...(ev.interrupted ? { interrupted: true } : {}),
         ...(ev.question !== undefined ? { question: ev.question } : {}), ...(ev.lastMessage ? { lastMessage: ev.lastMessage } : {}), ...(ev.toolCalls?.length ? { toolCalls: ev.toolCalls } : {}),
       }
     }
@@ -885,7 +903,16 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     const d = registry.get(entry.sessionId)
     if (entry.event === "pr-opened" || entry.event === "pr-merged") return entry.detail
     if (entry.event === "crashed") {
-      return [entry.detail, d?.lastError].filter(Boolean).join(": ") || undefined
+      const lastErrorDetail = d?.lastError ? buildSessionErrorDetail(d.lastError) : undefined
+      const lastError = lastErrorDetail ? formatSessionErrorDetail(lastErrorDetail) : undefined
+      const detail = d?.lastTurnErrorDetail
+      const detailText =
+        detail && !(lastError && lastError.includes(detail.message))
+          ? formatSessionErrorDetail(detail)
+          : undefined
+      const reasons = [lastError, detailText].filter(Boolean)
+      if (reasons.length === 0) reasons.push(HARNESS_GAVE_NO_REASON)
+      return [entry.detail, ...reasons].filter(Boolean).join(": ")
     }
     if (entry.event === "exited") {
       const body = d?.outcome?.summary ?? (d ? readLastOutput(d) : undefined)
