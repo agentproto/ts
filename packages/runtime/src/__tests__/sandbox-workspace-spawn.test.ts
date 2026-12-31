@@ -8,6 +8,7 @@
  * adapter's start args.
  */
 
+import { deferred } from "./helpers/deferred.js"
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { readFileSync as readFileSyncSync, rmSync } from "node:fs"
@@ -566,8 +567,8 @@ describe("agent_start sandbox — workspace remote checkout + delivery", () => {
       vi.stubEnv("AGENTPROTO_SANDBOX_LEDGER", join(hostDir, "sandboxes.json"))
       const sandboxId = "sbx_fake_ws"
       recordSandboxBoot({ sandboxId, provider: "fake", state: "booted" })
-      const entered = Promise.withResolvers<void>()
-      const resume = Promise.withResolvers<void>()
+      const entered = deferred<void>()
+      const resume = deferred<void>()
       const repository = { id: 42, name: "example/project" }
       const mint = vi.fn(async () => ({
         token: "synthetic.app.token", expiresAt: Date.now() + 60 * 60_000,

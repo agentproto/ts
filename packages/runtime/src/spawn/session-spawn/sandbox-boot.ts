@@ -487,7 +487,7 @@ export async function bootSandboxAgentSession(opts: {
       if (!reserved) {
         return {
           ok: false, code: "github_legacy_access_conflict",
-          message: "Legacy GitHub access requires a registered sandbox without an active grant or a different workspace owner.",
+          message: "Legacy GitHub access requires a registered sandbox with no active grant and no other workspace owner.",
         }
       }
     } catch {

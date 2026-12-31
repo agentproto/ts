@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises"
+import { deferred } from "../../__tests__/helpers/deferred.js"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
@@ -58,8 +59,8 @@ function fixture() {
 
 test("a legacy launch starting during approval cannot hand its token to the sandbox", async () => {
   const { kernel, legacyAccess, attachGithub, connectWithToken, launchLegacy } = fixture()
-  const inspecting = Promise.withResolvers<void>()
-  const allowInspection = Promise.withResolvers<boolean>()
+  const inspecting = deferred<void>()
+  const allowInspection = deferred<boolean>()
   legacyAccess.mockImplementationOnce(() => {
     inspecting.resolve()
     return allowInspection.promise
@@ -76,8 +77,8 @@ test("a legacy launch starting during approval cannot hand its token to the sand
 
 test("approval during a legacy provider launch cannot mint a token", async () => {
   const { kernel, store, mint, attachGithub, connectWithToken, launchLegacy } = fixture()
-  const connecting = Promise.withResolvers<void>()
-  const finishConnect = Promise.withResolvers<void>()
+  const connecting = deferred<void>()
+  const finishConnect = deferred<void>()
   connectWithToken.mockImplementationOnce(async () => {
     connecting.resolve()
     await finishConnect.promise
