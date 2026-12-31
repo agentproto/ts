@@ -47,6 +47,7 @@ const multi = {
   sandbox: "./SANDBOX.md",
   protocol: "acp",
   acp: "./multi.ACP.md",
+  options: [{ id: "model", type: "string", description: "Model." }],
   models: {
     default: "openai/gpt-x",
     env: { openai: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY" },
@@ -60,7 +61,7 @@ async function launchedEnv(mode: string, opts: { env?: Record<string, string>; m
   vi.stubEnv("NPM_TOKEN", "ambient-npm")
   vi.stubEnv("E2B_API_KEY", "ambient-e2b")
   vi.spyOn(console, "warn").mockImplementation(() => {})
-  await createAgentCliRuntime(multi).start({ cwd: "/tmp", ...(opts.model ? { model: opts.model } : {}), ...(opts.env ? { env: opts.env } : {}) })
+  await createAgentCliRuntime(multi).start({ cwd: "/tmp", ...(opts.model ? { config: { options: { model: opts.model } } } : {}), ...(opts.env ? { env: opts.env } : {}) })
   return (vi.mocked(spawn).mock.calls.at(-1)?.[2] as { env: Record<string, string> }).env
 }
 

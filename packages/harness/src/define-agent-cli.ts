@@ -334,7 +334,7 @@ export function createAgentCliRuntime(
           mode: resolveAgentEnvFilterMode(),
           keep: [
             ...routeKeyNames(definition, {
-              model: opts?.model,
+              model: config?.options?.model,
               routeKey: opts?.auth?.setEnv || undefined,
             }),
           ],

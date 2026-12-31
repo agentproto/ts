@@ -77,9 +77,9 @@ export function filterAgentEnv(
  */
 export function routeKeyNames(
   definition: AgentCliDefinition,
-  input: { model?: string | undefined; routeKey?: string | undefined },
+  input: { model?: unknown; routeKey?: string | undefined },
 ): string[] {
-  const provider = modelProvider(definition, input.model)
+  const provider = modelProvider(definition, typeof input.model === "string" ? input.model : undefined)
   const names = new Set<string>(ambientKeyNames(definition, input.model, input.routeKey))
   if (input.routeKey) names.add(input.routeKey)
   if (definition.stateHome) names.add(definition.stateHome.env)
