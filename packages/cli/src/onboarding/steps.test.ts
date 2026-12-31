@@ -462,6 +462,30 @@ describe("globalNodeModulesDir", () => {
 })
 
 describe("agents", () => {
+  it("reports the secret-looking variables by name, per filter mode, without writing anything", async () => {
+    const env = { NPM_TOKEN: "x", E2B_API_KEY: "y", PATH: "/usr/bin" }
+    const observe = byId(await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_AGENT_ENV_FILTER: "observe" } })), "agents.env-keys")
+    expect(observe).toMatchObject({ status: "warn", data: { count: 2, mode: "observe", names: ["E2B_API_KEY", "NPM_TOKEN"] } })
+    expect(observe.fix).toContain("unset AGENTPROTO_AGENT_ENV_FILTER")
+    const markerFs = createFakeFs({ "/h/agent-env-filter.json": '{"mode":"observe"}' })
+    const marked = byId(
+      await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_HOME: "/h" }, fs: markerFs })),
+      "agents.env-keys",
+    )
+    expect(marked).toMatchObject({ status: "warn", data: { mode: "observe" } })
+    expect(marked.fix).toContain("/h/agent-env-filter.json")
+    expect(markerFs.writes).toEqual([])
+    const broken = byId(await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_HOME: "/h" }, fs: createFakeFs({ "/h/agent-env-filter.json": "{not json" }) })), "agents.env-keys")
+    expect(broken).toMatchObject({ data: { mode: "undecided" } })
+    const undecided = byId(await agentsStep.detect(createFakeContext({ env })), "agents.env-keys")
+    expect(undecided).toMatchObject({ status: "warn", data: { mode: "undecided" } })
+    expect(JSON.stringify(observe)).not.toContain('"x"')
+    const on = byId(await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_AGENT_ENV_FILTER: "on" } })), "agents.env-keys")
+    expect(on.status).toBe("ok")
+    const none = byId(await agentsStep.detect(createFakeContext({ env: { PATH: "/usr/bin", AGENTPROTO_AGENT_ENV_FILTER: "off" } })), "agents.env-keys")
+    expect(none).toMatchObject({ status: "ok", data: { count: 0 } })
+  })
+
   it("lists installed harnesses and one skipped line for the rest", async () => {
     const checks = await agentsStep.detect(createFakeContext())
     expect(byId(checks, "agents.claude-code")).toMatchObject({ status: "ok", detail: "v2.0.0" })
@@ -472,14 +496,16 @@ describe("agents", () => {
   })
 
   it("zero harnesses warns with the exact install command (no agents is a next step, not a failed setup)", async () => {
-    const checks = await agentsStep.detect(
-      createFakeContext({
-        exec: () => ({ code: 1, stdout: "", stderr: "" }),
-        sources: { resolveAdapterHandle: async (slug) => {
-          throw new Error(slug === "hermes" ? "broken build" : `could not load adapter '${slug}'. Tried '@agentproto/adapter-${slug}'`)
-        } },
-      }),
-    )
+    const checks = (
+      await agentsStep.detect(
+        createFakeContext({
+          exec: () => ({ code: 1, stdout: "", stderr: "" }),
+          sources: { resolveAdapterHandle: async (slug) => {
+            throw new Error(slug === "hermes" ? "broken build" : `could not load adapter '${slug}'. Tried '@agentproto/adapter-${slug}'`)
+          } },
+        }),
+      )
+    ).filter(c => c.id !== "agents.env-keys")
     expect(checks).toHaveLength(1)
     expect(checks[0]).toMatchObject({ id: "agents.none", status: "warn", fix: "agentproto install opencode" })
     expect(checks[0]?.detail).toContain("agentproto install claude-code")

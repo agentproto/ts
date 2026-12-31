@@ -5,6 +5,10 @@ import { join } from "node:path"
 import { setDataLocationTempRoots } from "./src/apps/data-temp-roots.js"
 import { initDataRoot } from "./src/apps/data-markers.js"
 
+// The agent env filter decides from the (hermetic, hence fresh) home: tests that need the ambient
+// environment to reach a child must not depend on that. A test of the filter itself sets its own mode.
+process.env.AGENTPROTO_AGENT_ENV_FILTER ??= "off"
+
 // Package-wide hermetic gate: every `~/.agentproto/*` store in this package
 // (harness-preset-store, llm-endpoint-links-store, workspace-buckets,
 // routes-config, tunnel-registry, …) resolves its path under `os.homedir()`,
