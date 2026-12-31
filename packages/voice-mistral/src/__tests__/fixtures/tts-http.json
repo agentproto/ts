@@ -1,12 +1,12 @@
 {
   "kind": "http",
   "provider": "mistral",
-  "source": "docs.mistral.ai/studio/audio/text-to-speech/generate-speech response shape (base64 audio_data), read 2026-12-31",
+  "source": "docs.mistral.ai/studio/audio/text-to-speech/generate-speech response shape (base64 audio_data); id and shape confirmed by live API 2026-12-31",
   "request": {
     "method": "POST",
     "url": "https://api.mistral.ai/v1/audio/speech",
     "body": {
-      "model": "voxtral-mini-tts-3-0",
+      "model": "voxtral-mini-tts-3-1",
       "input": "Bonjour, ceci est un test de la voix.",
       "voice_id": "voice_478",
       "language": "fr",

@@ -140,12 +140,12 @@ describe("STT over a simulated transport", () => {
 
   it("maps an mpeg mime type to the mp3 file name and supports model override", async () => {
     const { f, requests } = fakeFetch(200, sttBody)
-    await makeMistralStt({ apiKey: KEY, fetch: f, modelId: "voxtral-small-transcribe-3" }).transcribe(
+    await makeMistralStt({ apiKey: KEY, fetch: f, modelId: "voxtral-small-transcribe-3-1" }).transcribe(
       { bytes: new Uint8Array(8), mimeType: "audio/mpeg" },
     )
     const form = requests[0]!.body as FormData
     expect((form.get("file") as File).name).toBe("audio.mp3")
-    expect(form.get("model")).toBe("voxtral-small-transcribe-3")
+    expect(form.get("model")).toBe("voxtral-small-transcribe-3-1")
   })
 
   it("reads the key lazily, fails clearly without one, and never puts the key in an error", async () => {
@@ -263,11 +263,22 @@ describe("TTS over a simulated transport", () => {
 })
 
 describe("catalog model metadata", () => {
-  it("advertises the documented Voxtral models", () => {
-    expect(DEFAULT_STT_MODEL).toBe("voxtral-mini-transcribe-3")
-    expect(DEFAULT_TTS_MODEL).toBe("voxtral-mini-tts-3-0")
+  it("advertises the 3.1 Voxtral models by default", () => {
+    expect(DEFAULT_STT_MODEL).toBe("voxtral-mini-transcribe-3-1")
+    expect(DEFAULT_TTS_MODEL).toBe("voxtral-mini-tts-3-1")
     const p = createMistralProvider()
-    expect(p.stt!.models).toEqual({ file: "voxtral-mini-transcribe-3" })
-    expect(p.tts!.model).toBe("voxtral-mini-tts-3-0")
+    expect(p.stt!.models).toEqual({ file: "voxtral-mini-transcribe-3-1" })
+    expect(p.tts!.model).toBe("voxtral-mini-tts-3-1")
+  })
+
+  it("keeps the 3.0 ids, the transcript alias and the small model selectable through modelId", () => {
+    const legacy = createMistralProvider({
+      stt: { modelId: "voxtral-mini-transcribe-3" },
+      tts: { modelId: "voxtral-mini-tts-3-0" },
+    })
+    expect(legacy.stt!.models).toEqual({ file: "voxtral-mini-transcribe-3" })
+    expect(legacy.tts!.model).toBe("voxtral-mini-tts-3-0")
+    const small = createMistralProvider({ stt: { modelId: "voxtral-small-transcribe-3-1" } })
+    expect(small.stt!.models).toEqual({ file: "voxtral-small-transcribe-3-1" })
   })
 })
