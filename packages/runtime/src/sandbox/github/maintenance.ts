@@ -13,10 +13,10 @@ export async function maintainGithubGrants(
   const due = new Map<GithubGrant, { cutoff: boolean; dueAt: number }>()
   for (const grant of await store.list()) {
     if (grant.phase === "revoked") continue
-    const expired = grant.expiresAt <= now
+    const expired = grant.expiresAt <= now || (grant.providerSlug !== undefined && grant.installation === undefined)
     const cutoff = expired || grant.phase === "revocation-pending"
     const dueAt = cutoff
-      ? (grant.phase === "active" ? grant.expiresAt : grant.retryAt ?? 0)
+      ? (grant.phase === "active" ? Math.min(grant.expiresAt, now) : grant.retryAt ?? 0)
       : Math.max(grant.renewAt ?? 0, grant.retryAt ?? 0)
     if (dueAt <= now) due.set(grant, { cutoff, dueAt })
   }

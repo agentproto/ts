@@ -40,6 +40,7 @@ export interface GithubGrant {
   secretsDestroyed?: boolean
   renewAt?: number
   retryAt?: number
+  revocationAttempts?: number
 }
 
 export interface GithubGrantStore {
@@ -154,7 +155,8 @@ export function createGithubGrantKernel(deps: {
 
   async function renewOne(sandboxId: string): Promise<void> {
     const grant = await deps.store.read(sandboxId)
-    if (!grant || grant.phase !== "active" || grant.expiresAt <= now()) {
+    if (!grant || grant.phase !== "active" || grant.expiresAt <= now() ||
+      (grant.providerSlug !== undefined && grant.installation === undefined)) {
       throw new GithubGrantError("github_grant_inactive", "The GitHub grant is inactive or expired.")
     }
     if (grant.renewAt !== undefined && grant.renewAt > now()) return
@@ -168,15 +170,15 @@ export function createGithubGrantKernel(deps: {
       untrackedToken = issued.token
       const tokenRef: TokenReference = {
         ref: randomUUID(),
-        ...(Number.isFinite(issued.expiresAt) ? { expiresAt: issued.expiresAt } : {}),
+        expiresAt: Number.isFinite(issued.expiresAt) ? issued.expiresAt : now() + 65 * 60_000,
       }
       await mutate(sandboxId, async () => {
         const current = await deps.store.read(sandboxId)
         if (!current || current.id !== grant.id) {
           throw new GithubGrantError("github_grant_inactive", "The GitHub grant is inactive or expired.")
         }
-        await deps.store.write({ ...current, tokenRefs: [...current.tokenRefs, tokenRef] })
         await deps.vault.put(tokenRef.ref, issued.token)
+        await deps.store.write({ ...current, tokenRefs: [...current.tokenRefs, tokenRef] })
         untrackedToken = undefined
         rejectionRef = tokenRef
         if (current.phase !== "active" || current.expiresAt <= now()) {
@@ -285,7 +287,7 @@ export function createGithubGrantKernel(deps: {
       const revokedTokens = await Promise.allSettled(grant.tokenRefs.map(ref => revokeToken(ref)))
       const remaining = grant.tokenRefs.filter((_, index) => revokedTokens[index]?.status !== "fulfilled")
       let rulesRemoved = !grant.installationAttempted
-      if (grant.secretsDestroyed) {
+      if (grant.installationAttempted) {
         try {
           const provider = await deps.provider(sandboxId)
           rulesRemoved = await provider.removeGithubRules(sandboxId, grant.id) === "removed"
@@ -293,17 +295,20 @@ export function createGithubGrantKernel(deps: {
           // A later wake or retry can finish removing the rules.
         }
       }
-      const phase = rulesRemoved && remaining.length === 0 ? "revoked" : "revocation-pending"
-      await deps.store.write({ ...grant, phase, tokenRefs: remaining, retryAt: now() + 60_000 })
-      if (phase === "revocation-pending") await event(grant, "failure", "pending")
-      else await event(grant, "revoke")
+      const phase = rulesRemoved && (!grant.installationAttempted || grant.secretsDestroyed) &&
+        remaining.length === 0 ? "revoked" : "revocation-pending"
+      const attempts = (grant.revocationAttempts ?? 0) + 1
+      const delay = 60_000 * 2 ** Math.min(attempts - 1, 6)
+      await deps.store.write({ ...grant, phase, tokenRefs: remaining, retryAt: now() + delay, revocationAttempts: attempts })
+      if (phase === "revoked") await event(grant, "revoke")
+      else if (attempts === 1) await event(grant, "failure", "pending")
       return phase
     })
     return deps.store.renewalLock ? deps.store.renewalLock(sandboxId, finish) : finish()
   }
 
   return {
-    async grant(request: Omit<GithubGrant, "id" | "phase" | "tokenRefs" | "installed" | "installationAttempted" | "secretsDestroyed" | "renewAt" | "retryAt">) {
+    async grant(request: Omit<GithubGrant, "id" | "phase" | "tokenRefs" | "installed" | "installationAttempted" | "secretsDestroyed" | "renewAt" | "retryAt" | "revocationAttempts">) {
       const age = request.expiresAt - now()
       if (!Number.isFinite(age) || age <= 0 || age > maximumGrantAge ||
         !/^[a-z0-9](?:[a-z0-9-]{0,38})\/[a-z0-9_.-]{1,100}$/i.test(request.repository.name) ||

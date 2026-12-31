@@ -1,5 +1,6 @@
 /** Host-only capability. Implementations must scope each credential to one
- * sandbox instance and must never return the token or its placeholders. */
+ * sandbox instance and must never return the raw token. Only
+ * processEnvironment returns placeholders, which callers must treat as sensitive. */
 export interface SandboxEgressCredentials {
   attachGithub(sandboxId: string, credentialId: string, token: string): Promise<void>
   rotateGithub(sandboxId: string, credentialId: string, token: string): Promise<void>

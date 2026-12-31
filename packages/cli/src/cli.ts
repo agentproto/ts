@@ -90,6 +90,7 @@ const USAGE = `agentproto — AIP-45 agent CLI host
 
 ${NEW_HERE_BLOCK}
 Usage:
+  agentproto github    <connect|list|verify|remove> [args]
   agentproto auth      <provider|profile|discover|phone-connect|login|status|logout|…> [args]
                                            provider API keys, auth profiles, host login
   agentproto config    <show|path|get|set|unset|edit> [args]
@@ -319,6 +320,7 @@ Examples:
 `
 
 const VERBS = new Set([
+  "github",
   "auth",
   "config",
   "tool-modes",

@@ -35,3 +35,28 @@ test("stores metadata separately from the private key and refuses escaped profil
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test("verifies the stored profile through the composed host client", async () => {
+  const { createHostGithubProfiles } = await import("./host-profiles.js")
+  const directory = await mkdtemp(join(tmpdir(), "github-host-profiles-"))
+  try {
+    const secrets = new Map<string, string>()
+    const profiles = createHostGithubProfiles({
+      directory,
+      keys: {
+        put: async (ref, value) => { secrets.set(ref, value) },
+        get: async ref => secrets.get(ref),
+        remove: async ref => { secrets.delete(ref) },
+      },
+      fetch: async (url, opts) => {
+        expect(String(url)).toBe("https://api.github.com/app/installations/456")
+        expect(new Headers(opts?.headers).get("Authorization")).toMatch(/^Bearer /)
+        return Response.json({ id: 456, app_id: 123, account: { login: "example" }, suspended_at: null })
+      },
+    })
+    await profiles.connect(profile, pem)
+    expect(await profiles.verify(profile.ref)).toEqual({ ...profile, enabled: true })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

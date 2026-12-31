@@ -1,5 +1,5 @@
-import { join } from "node:path"
 import { deleteKeychainToken, readKeychainToken, writeKeychainToken } from "@agentproto/auth"
+import { join } from "node:path"
 import { agentprotoHome } from "../../agentproto-home.js"
 import { createGithubAppClient } from "./app-client.js"
 import { createGithubProfileStore, type GithubProfileKeychain } from "./profiles.js"
@@ -12,11 +12,13 @@ function keychain(service: string): GithubProfileKeychain {
   }
 }
 
-export function createHostGithubProfiles() {
+export function createHostGithubProfiles(opts: { directory?: string; keys?: GithubProfileKeychain; fetch?: typeof globalThis.fetch } = {}) {
   const profiles = createGithubProfileStore(
-    join(agentprotoHome(), "github-app-profiles"), keychain("agentproto.github.app"),
+    opts.directory ?? join(agentprotoHome(), "github-app-profiles"), opts.keys ?? keychain("agentproto.github.app"),
   )
-  const issuer = createGithubAppClient({ profile: profiles.read, privateKey: profiles.privateKey })
+  const issuer = createGithubAppClient({
+    profile: profiles.read, privateKey: profiles.privateKey, ...(opts.fetch ? { fetch: opts.fetch } : {}),
+  })
   return { ...profiles, verify: issuer.verify, issuer }
 }
 

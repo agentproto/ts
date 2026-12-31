@@ -316,8 +316,18 @@ export async function execSandboxCommand(
   // Only then does a cancel apply. It is never handed to connect(), whose
   // failure path may destroy the box on some providers.
   const githubStore = hostGithubGrantStore()
-  const githubGrant = opts.sandboxId === undefined ? undefined : await githubStore.read(opts.sandboxId)
   const legacyGithubEnv = hasLegacyGithubEnv(env)
+  let githubGrant: Awaited<ReturnType<typeof githubStore.read>>
+  try {
+    githubGrant = opts.sandboxId === undefined ? undefined : await githubStore.read(opts.sandboxId)
+  } catch {
+    // Ordinary exec can proceed without egress credentials. A legacy token
+    // must not enter a sandbox whose grant state cannot be verified.
+    if (legacyGithubEnv) return {
+      ok: false, code: "github_legacy_access_conflict",
+      message: "The host could not verify that this sandbox allows legacy GitHub credentials.",
+    }
+  }
   const legacyConflict = {
     ok: false, code: "github_legacy_access_conflict",
     message: "Revoke the sandbox GitHub grant before passing legacy GitHub credentials.",

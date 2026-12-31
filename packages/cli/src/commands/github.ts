@@ -22,7 +22,6 @@ export async function runGithub(argv: string[], profiles: GithubProfiles): Promi
         "installation-id": { type: "string" },
         owner: { type: "string" },
         "key-file": { type: "string" },
-        json: { type: "boolean" },
       },
     })
     const [ref] = parsed.positionals
