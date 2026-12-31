@@ -23,7 +23,7 @@ import {
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
-import { mcpOAuthRef } from "@agentproto/runtime/mcp-oauth"
+import { mcpOAuthClientRef, mcpOAuthRef } from "@agentproto/runtime/mcp-oauth"
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
 
 const HIDDEN = "<hidden>"
@@ -435,7 +435,7 @@ export async function mcpRemove(key: string, opts: { force: boolean }, deps: Mcp
   const refs = [...Object.values(removed.secretRefs?.env ?? {}), ...Object.values(removed.secretRefs?.headers ?? {})]
     // A `host-file:` reference is the operator's own file, never ours to delete.
     .filter(ref => ref.startsWith("agentproto/mcp-import/"))
-  if (removed.auth?.type === "oauth") refs.push(mcpOAuthRef(removed.id))
+  if (removed.auth?.type === "oauth") refs.push(mcpOAuthRef(removed.id), mcpOAuthClientRef(removed.id))
   for (const ref of refs) {
     try {
       await deps.secrets.remove(ref)

@@ -257,6 +257,15 @@ client registration. `login` runs the whole consent:
 | `--manual` (`--paste`) | off | Also accept the callback URL pasted on stdin (see below). |
 | `--client-metadata-url <url>` | `https://agentproto.sh/oauth/client-metadata.json` | HTTPS URL of the SEP-991 Client ID Metadata Document to present when the server advertises support. |
 | `--client-id <id>` | — | Use a client_id already registered at the server instead (mutually exclusive with `--client-metadata-url`). |
+| `--client-file <path>` | — | Use your own OAuth client (`client_id` + `client_secret`) from the JSON file your provider lets you download: the `installed` section, else `web`, else the top level. Requires `--scope`; exclusive with `--client-id` and `--client-metadata-url`. An error never quotes the file. |
+| `--auth-param key=value` | — | Add a parameter to the authorization URL (repeatable), e.g. `access_type=offline`. Saved on the import (not secret), so a reconnection repeats it. `client_id`, `client_secret`, `redirect_uri`, `state`, `code_challenge`, `code_challenge_method`, `response_type`, `scope` and `resource` are refused. |
+| `--allow-tool <name>` | — | Set the import's tool allow-list in the same write as the login (repeatable). Without it the existing list is kept. |
+
+`--client-secret` is refused on purpose: an argument stays in your shell history. The
+secret lives only in the OS keychain (a separate item beside the login, never in
+`imported-mcps.json`), so a reconnection does not ask for it again. `logout` keeps that
+client; `mcp remove` deletes it. Once the login works, delete the downloaded client file. The stored client is tied to the exact server URL and the authorization server it was made for: if either changes, it is not used and you are asked for the client again. The imports file is re-read and written under its lock,
+so an edit made while you approved is kept.
 
 **Manual mode.** When the browser is on another machine (SSH, remote box), the
 loopback redirect can't reach the listener. After consent the browser lands on

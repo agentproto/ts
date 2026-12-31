@@ -35,6 +35,7 @@ import { withConfigLock } from "../config/config-lock.js"
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { dirname, resolve as resolvePath } from "node:path"
+import { removeMcpOAuthItemsBestEffort } from "./oauth.js"
 import type { DiscoveredMcp } from "./discovery.js"
 import type { SessionDescriptor } from "../sessions/types.js"
 
@@ -124,6 +125,8 @@ export interface ImportedMcpAuth {
   type: "oauth"
   /** Scope to request; omitted = the server's advertised default. */
   scope?: string
+  /** Extra authorization-request parameters (not secret), e.g. `access_type=offline`. */
+  authorizationParams?: Record<string, string>
 }
 
 /** Value written into `snapshot.headers[K]` / `snapshot.env[K]` in place of a
@@ -432,6 +435,14 @@ export function removeImport(
   return { ...config, imports: config.imports.filter(e => e.id !== id) }
 }
 
+/** Remove an import from the file (under the lock) and then its OAuth login
+ *  and own client from the daemon's secret store. The one removal the HTTP
+ *  route and the session tool share. */
+export async function removeImportedMcp(id: string): Promise<void> {
+  await withImportsLock(async () => saveImportedMcps(removeImport(await loadImportedMcps(), id)))
+  await removeMcpOAuthItemsBestEffort(id)
+}
+
 export function findImport(
   config: ImportedMcpsConfig,
   id: string
@@ -491,7 +502,12 @@ function parseAuth(v: unknown): ImportedMcpAuth | undefined {
   if (!v || typeof v !== "object") return undefined
   const o = v as Record<string, unknown>
   if (o.type !== "oauth") return undefined
-  return { type: "oauth", ...(typeof o.scope === "string" && o.scope ? { scope: o.scope } : {}) }
+  const params = parseStringMap(o.authorizationParams)
+  return {
+    type: "oauth",
+    ...(typeof o.scope === "string" && o.scope ? { scope: o.scope } : {}),
+    ...(params ? { authorizationParams: params } : {}),
+  }
 }
 
 function parseOrigin(v: unknown): ImportedMcpOrigin | undefined {

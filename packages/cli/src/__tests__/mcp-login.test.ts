@@ -13,6 +13,7 @@ import {
   mcpLogout,
   parseLoginArgs,
   parseLoginTimeout,
+  readClientFile,
   readPastedCallback,
 } from "../commands/mcp.js"
 
@@ -436,5 +437,150 @@ describe("readPastedCallback", () => {
     expect(settled).toBe(false)
     ac.abort()
     await expect(p).rejects.toThrow(/aborted/)
+  })
+})
+
+describe("own OAuth client options", () => {
+  const SECRET = "WITNESS-cli-s3cr3t-77Qz"
+  const file = (content: unknown) => async () => JSON.stringify(content)
+
+  it("reads installed, then web, then the top level", async () => {
+    const inner = { client_id: "id-1", client_secret: SECRET }
+    expect(await readClientFile("/x.json", file({ installed: inner }))).toEqual({ clientId: "id-1", clientSecret: SECRET })
+    expect(await readClientFile("/x.json", file({ web: inner }))).toEqual({ clientId: "id-1", clientSecret: SECRET })
+    expect(await readClientFile("/x.json", file(inner))).toEqual({ clientId: "id-1", clientSecret: SECRET })
+    expect(
+      await readClientFile("/x.json", file({ installed: inner, web: { client_id: "w", client_secret: "w" } }))
+    ).toEqual({ clientId: "id-1", clientSecret: SECRET })
+  })
+
+  it("errors never quote the file's content", async () => {
+    const bad = [
+      async () => `{"installed":{"client_id":"id-1","client_secret":"${SECRET}`,
+      file({ installed: { client_id: "id-1" }, note: SECRET }),
+      file({ installed: { client_id: "", client_secret: SECRET } }),
+      async () => {
+        throw new Error(`EACCES ${SECRET}`)
+      },
+    ]
+    for (const read of bad) {
+      const err = await readClientFile("/x.json", read).then(
+        () => undefined,
+        (e: Error) => e
+      )
+      expect(err).toBeInstanceOf(Error)
+      expect(err!.message).not.toContain(SECRET)
+      expect(err!.message).toContain("--client-file")
+    }
+  })
+
+  it("parses the new options and refuses the incompatible ones", () => {
+    const ok = parseLoginArgs([
+      "drive",
+      "--client-file",
+      "/c.json",
+      "--auth-param",
+      "access_type=offline",
+      "--auth-param",
+      "prompt=consent",
+      "--allow-tool",
+      "a",
+      "--allow-tool",
+      "b",
+    ])
+    expect(ok.error).toBeUndefined()
+    expect(ok.clientFile).toBe("/c.json")
+    expect(ok.authParams).toEqual({ access_type: "offline", prompt: "consent" })
+    expect(ok.allowTools).toEqual(["a", "b"])
+    expect(parseLoginArgs(["d", "--client-file", "/c", "--client-id", "x"]).error).toMatch(/cannot be combined/)
+    expect(parseLoginArgs(["d", "--client-file", "/c", "--client-metadata-url", "https://a.b/c"]).error).toMatch(
+      /cannot be combined/
+    )
+    expect(parseLoginArgs(["d", "--auth-param", "novalue"]).error).toMatch(/key=value/)
+  })
+
+  it("refuses --client-secret in both forms, pointing to --client-file, without echoing it", () => {
+    for (const argv of [["d", "--client-secret", SECRET], ["d", `--client-secret=${SECRET}`]]) {
+      const r = parseLoginArgs(argv)
+      expect(r.error).toMatch(/--client-file/)
+      expect(r.error).not.toContain(SECRET)
+    }
+  })
+
+  it("records the allow-list and the parameters in the same write, and keeps the list without --allow-tool", async () => {
+    const h = harness()
+    await mcpLogin(
+      "drive",
+      {
+        url: URL_RO,
+        scope: "s",
+        clientId: "id-1",
+        clientSecret: SECRET,
+        authorizationParams: { access_type: "offline" },
+        allowTools: ["search_files", "read_file_content"],
+      },
+      h.deps
+    )
+    expect(h.calls[0]).toMatchObject({ clientId: "id-1", clientSecret: SECRET, authorizationParams: { access_type: "offline" } })
+    const [e] = h.config.imports
+    expect(e!.allowTools).toEqual(["search_files", "read_file_content"])
+    expect(e!.auth).toEqual({ type: "oauth", scope: "s", authorizationParams: { access_type: "offline" } })
+    expect(JSON.stringify(h.config)).not.toContain(SECRET)
+    await mcpLogin("drive", {}, h.deps)
+    expect(h.config.imports[0]!.allowTools).toEqual(["search_files", "read_file_content"])
+    expect(h.config.imports[0]!.auth).toEqual({
+      type: "oauth",
+      scope: "s",
+      authorizationParams: { access_type: "offline" },
+    })
+  })
+
+  it("keeps a change made to the imports file while the person was approving", async () => {
+    const h = harness()
+    await mcpLogin("drive", { url: URL_RO, scope: "s" }, h.deps)
+    const other = { ...h.config.imports[0]!, id: "manual:cli:other", alias: "other" }
+    const deps = {
+      ...h.deps,
+      login: (async () => {
+        // someone else edits the file during the consent
+        await h.deps.save({ ...h.config, imports: [...h.config.imports, other] })
+        return {}
+      }) as never,
+    }
+    await mcpLogin("drive", {}, deps)
+    expect(h.config.imports.map(e => e.alias).sort()).toEqual(["drive", "other"])
+  })
+
+  it("a failed verification of a new import erases the login and the client", async () => {
+    const h = harness()
+    h.secrets.set("agentproto/mcp-import/manual:cli:drive#oauth:state", "state")
+    h.secrets.set("agentproto/mcp-import/manual:cli:drive#oauth:client", SECRET)
+    const deps = {
+      ...h.deps,
+      verify: async () => {
+        throw new Error("boom")
+      },
+      revoke: (async () => ({ status: "skipped", reason: "x" })) as never,
+    }
+    await expect(mcpLogin("drive", { url: URL_RO, scope: "s" }, deps)).rejects.toThrow("boom")
+    expect(h.secrets.get("agentproto/mcp-import/manual:cli:drive#oauth:state")).toBe("")
+    expect(h.secrets.get("agentproto/mcp-import/manual:cli:drive#oauth:client")).toBe("")
+    expect(h.config.imports).toEqual([])
+  })
+
+  it("does not write back an import removed during approval, and discards the new login", async () => {
+    const h = harness()
+    await mcpLogin("drive", { url: URL_RO, scope: "s" }, h.deps)
+    const deps = {
+      ...h.deps,
+      revoke: (async () => ({ status: "skipped", reason: "x" })) as never,
+      login: (async () => {
+        await h.deps.save({ version: 1, imports: [] })
+        return {}
+      }) as never,
+    }
+    await expect(mcpLogin("drive", {}, deps)).rejects.toThrow(/removed or changed/)
+    expect(h.config.imports).toEqual([])
+    expect(h.secrets.get("agentproto/mcp-import/manual:cli:drive#oauth:client")).toBe("")
   })
 })
