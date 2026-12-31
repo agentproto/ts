@@ -20,6 +20,7 @@ export interface GithubGrant {
   id: string
   sandboxId: string
   profileRef: string
+  providerSlug?: string
   repository: GithubRepository
   approver: string
   expiresAt: number
@@ -34,6 +35,8 @@ export interface GithubGrantStore {
   read(sandboxId: string): Promise<GithubGrant | undefined>
   write(grant: GithubGrant): Promise<void>
   journal(event: GithubGrantEvent): Promise<void>
+  lock?<T>(sandboxId: string, action: () => Promise<T>): Promise<T>
+  renewalLock?<T>(sandboxId: string, action: () => Promise<T>): Promise<T>
 }
 
 type GithubGrantEvent = {
@@ -106,7 +109,8 @@ export function createGithubGrantKernel(deps: {
   const mutations = new Map<string, Promise<unknown>>()
 
   function mutate<T>(id: string, action: () => Promise<T>): Promise<T> {
-    const next = (mutations.get(id) ?? Promise.resolve()).catch(() => undefined).then(action)
+    const next = (mutations.get(id) ?? Promise.resolve()).catch(() => undefined)
+      .then(() => deps.store.lock ? deps.store.lock(id, action) : action())
     mutations.set(id, next)
     return next.finally(() => {
       if (mutations.get(id) === next) mutations.delete(id)
@@ -187,7 +191,9 @@ export function createGithubGrantKernel(deps: {
   function renew(sandboxId: string): Promise<void> {
     const inFlight = flights.get(sandboxId)
     if (inFlight) return inFlight
-    const next = renewOne(sandboxId).finally(() => flights.delete(sandboxId))
+    const attempt = () => renewOne(sandboxId)
+    const next = (deps.store.renewalLock ? deps.store.renewalLock(sandboxId, attempt) : attempt())
+      .finally(() => flights.delete(sandboxId))
     flights.set(sandboxId, next)
     return next
   }
@@ -203,7 +209,7 @@ export function createGithubGrantKernel(deps: {
     })
     if (!cut || cut.phase === "revoked") return "revoked"
     await flights.get(sandboxId)?.catch(() => undefined)
-    return mutate(sandboxId, async () => {
+    const finish = () => mutate(sandboxId, async () => {
       const grant = await deps.store.read(sandboxId)
       if (!grant || grant.phase === "revoked") return "revoked"
       let provider: SandboxEgressCredentials | undefined
@@ -232,6 +238,7 @@ export function createGithubGrantKernel(deps: {
       if (phase === "revocation-pending") await event(grant, "failure")
       return phase
     })
+    return deps.store.renewalLock ? deps.store.renewalLock(sandboxId, finish) : finish()
   }
 
   return {

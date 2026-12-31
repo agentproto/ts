@@ -7004,3 +7004,4 @@ export {
 
 export { createHostGithubProfiles } from "./sandbox/github/host-profiles.js"
 export { GithubGrantError } from "./sandbox/github/grants.js"
+export { createHostGithubGrants } from "./sandbox/github/host-grants.js"

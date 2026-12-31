@@ -56,6 +56,7 @@ import {
   type SandboxOrphanCandidate,
 } from "@agentproto/runtime"
 import { parseDuration } from "../util/duration.js"
+import { runSandboxGithub, sandboxGithubUsage } from "./sandbox-github.js"
 import { runSandboxWatch } from "./sandbox-watch.js"
 import { repoRootOf } from "./worktree.js"
 import {
@@ -71,6 +72,7 @@ import { harnessFlag } from "../util/harness-flag.js"
 const USAGE = `agentproto sandbox — connect to sandbox providers
 
 Usage:
+  ${sandboxGithubUsage.replace("\n", "\n  ")}
   agentproto sandbox list [--json] [--no-probe] [--reconcile]
   agentproto sandbox attach <provider> <sandboxId> [--config-json <json>] [--keep-alive] [--json]
   agentproto sandbox protect <sandboxId> [--json]
@@ -299,6 +301,10 @@ export async function runSandbox(
   }
 
   const sub = args[0]
+  if (sub === "grant-github" || sub === "revoke-github") {
+    const { createHostGithubGrants } = await import("@agentproto/runtime")
+    return runSandboxGithub(sub, args.slice(1), createHostGithubGrants())
+  }
   if (sub === "attach") return runAttach(args.slice(1))
   if (sub === "protect") return runProtect(args.slice(1))
   if (sub === "list") return runList(args.slice(1))

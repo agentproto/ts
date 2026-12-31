@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { appendFile, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { withConfigLock } from "../../config/config-lock.js"
 import type { GithubGrant, GithubGrantStore } from "./grants.js"
 
 export function createGithubGrantStore(directory: string): GithubGrantStore {
@@ -11,6 +12,8 @@ export function createGithubGrantStore(directory: string): GithubGrantStore {
   const ensureDirectory = () => mkdir(directory, { mode: 0o700, recursive: true })
 
   return {
+    lock: (id, action) => withConfigLock(grantFile(id), action, { waitMs: 30_000 }),
+    renewalLock: (id, action) => withConfigLock(`${grantFile(id)}.renewal`, action, { waitMs: 60_000 }),
     async read(sandboxId) {
       try {
         const grant: GithubGrant = JSON.parse(await readFile(grantFile(sandboxId), "utf8"))
