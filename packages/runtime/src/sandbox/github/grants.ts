@@ -8,7 +8,7 @@ export const githubGrantPermissions = {
 } as const
 
 const maximumGrantAge = 7 * 24 * 60 * 60_000
-const renewalInterval = 45 * 60_000
+const renewalInterval = 40 * 60_000
 const expiryMargin = 5 * 60_000
 
 export interface GithubRepository {
@@ -29,10 +29,12 @@ export interface GithubGrant {
   installed: boolean
   installationAttempted?: boolean
   renewAt?: number
+  retryAt?: number
 }
 
 export interface GithubGrantStore {
   read(sandboxId: string): Promise<GithubGrant | undefined>
+  list?(): Promise<GithubGrant[]>
   write(grant: GithubGrant): Promise<void>
   journal(event: GithubGrantEvent): Promise<void>
   lock?<T>(sandboxId: string, action: () => Promise<T>): Promise<T>
@@ -140,6 +142,7 @@ export function createGithubGrantKernel(deps: {
 
     let untrackedToken: string | undefined
     let rejectionRef: string | undefined
+    let retiredRefs: string[] = []
     try {
       const provider = await deps.provider(sandboxId)
       const issued = await deps.issuer.mint(grant.profileRef, grant.repository.id, githubGrantPermissions)
@@ -156,6 +159,7 @@ export function createGithubGrantKernel(deps: {
         rejectionRef = tokenRef
       })
       if (!Number.isFinite(issued.expiresAt) || issued.expiresAt <= now() + expiryMargin ||
+        issued.expiresAt > grant.expiresAt ||
         !samePermissions(issued.permissions) ||
         !oneRepository(issued.repositories, grant.repository) ||
         !oneRepository(await deps.issuer.visibleRepositories(issued.token), grant.repository)) {
@@ -172,16 +176,33 @@ export function createGithubGrantKernel(deps: {
         await deps.store.write({ ...current, installationAttempted: true })
         const install = current.installed ? provider.rotateGithub : provider.attachGithub
         await install.call(provider, sandboxId, grant.id, issued.token)
+        retiredRefs = current.tokenRefs.filter(ref => ref !== tokenRef)
         await deps.store.write({
-          ...current, installed: true, installationAttempted: true,
+          ...current, installed: true, installationAttempted: true, retryAt: 0,
           renewAt: Math.min(now() + renewalInterval, issued.expiresAt - expiryMargin),
         })
       })
       rejectionRef = undefined
+      const retired = await Promise.allSettled(retiredRefs.map(revokeToken))
+      const gone = new Set(retiredRefs.filter((_, index) => retired[index]?.status === "fulfilled"))
+      if (gone.size > 0) {
+        await mutate(sandboxId, async () => {
+          const current = await deps.store.read(sandboxId)
+          if (current?.id === grant.id) {
+            await deps.store.write({ ...current, tokenRefs: current.tokenRefs.filter(ref => !gone.has(ref)) })
+          }
+        })
+      }
       await event(grant, grant.installed ? "renew" : "mint")
     } catch (error) {
       if (untrackedToken) await deps.issuer.revoke(untrackedToken).catch(() => undefined)
       if (rejectionRef) await revokeToken(rejectionRef).catch(() => undefined)
+      await mutate(sandboxId, async () => {
+        const current = await deps.store.read(sandboxId)
+        if (current?.id === grant.id && current.phase === "active") {
+          await deps.store.write({ ...current, retryAt: now() + 5 * 60_000 })
+        }
+      })
       await event(grant, "failure")
       if (error instanceof GithubGrantError) throw error
       throw new GithubGrantError("github_grant_renewal_failed", "GitHub credential renewal failed.")
@@ -234,7 +255,7 @@ export function createGithubGrantKernel(deps: {
         }
       }
       const phase = rulesRemoved && remaining.length === 0 ? "revoked" : "revocation-pending"
-      await deps.store.write({ ...grant, phase, tokenRefs: remaining })
+      await deps.store.write({ ...grant, phase, tokenRefs: remaining, retryAt: now() + 60_000 })
       if (phase === "revocation-pending") await event(grant, "failure")
       return phase
     })
@@ -242,7 +263,7 @@ export function createGithubGrantKernel(deps: {
   }
 
   return {
-    async grant(request: Omit<GithubGrant, "id" | "phase" | "tokenRefs" | "installed" | "installationAttempted" | "renewAt">) {
+    async grant(request: Omit<GithubGrant, "id" | "phase" | "tokenRefs" | "installed" | "installationAttempted" | "renewAt" | "retryAt">) {
       const age = request.expiresAt - now()
       if (!Number.isFinite(age) || age <= 0 || age > maximumGrantAge ||
         !/^[a-z0-9](?:[a-z0-9-]{0,38})\/[a-z0-9_.-]{1,100}$/i.test(request.repository.name) ||

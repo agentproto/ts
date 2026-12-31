@@ -22,6 +22,7 @@
  * truncate the streams for display before returning.
  */
 
+import { hostGithubGrantStore } from "./github/host-grants.js"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { SandboxSpec } from "@agentproto/sandbox"
@@ -312,6 +313,9 @@ export async function execSandboxCommand(
   // Ephemeral ownership: a box booted here is stopped before every return.
   // Only then does a cancel apply. It is never handed to connect(), whose
   // failure path may destroy the box on some providers.
+  const githubGrant = opts.sandboxId === undefined ? undefined : await hostGithubGrantStore().read(opts.sandboxId)
+  const githubEgress = githubGrant?.phase === "active" && githubGrant.installed &&
+    githubGrant.expiresAt > Date.now() && githubGrant.providerSlug === opts.provider
   const ephemeral = opts.sandboxId === undefined
   const signal = ephemeral ? deps.signal : undefined
   const cancelled: SandboxExecResult = {
@@ -423,6 +427,7 @@ export async function execSandboxCommand(
     const result = await orAborted(
       booted.exec({
         command: opts.command,
+        ...(githubEgress ? { githubEgress: true } : {}),
         ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
         ...(env !== undefined ? { env } : {}),
         ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),

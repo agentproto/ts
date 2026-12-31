@@ -14,6 +14,8 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
+import { createHostGithubGrants, hostGithubGrantStore } from "./sandbox/github/host-grants.js"
+import { startGithubGrantMaintenance } from "./sandbox/github/maintenance.js"
 import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
@@ -6330,6 +6332,9 @@ export async function createGateway(
   })
 
   heartbeat.start()
+  const githubGrants = persist
+    ? startGithubGrantMaintenance(hostGithubGrantStore(), createHostGithubGrants(resolveSandboxProviderResolved))
+    : undefined
   // Idle agent-session reaper (PR-6). Only armed when the knob is on
   // (`idleReapAfterMs > 0`); off by default. Sweeps on a fixed cadence —
   // min(threshold, 60s) so a short threshold still gets a timely sweep and a
@@ -6798,6 +6803,7 @@ export async function createGateway(
       // before stop() resolves, or it keeps writing under $HOME afterwards.
       await Promise.all([stopRegistryRetry(port), stopGhReconciler(), runtimeMetaWrite, pageCalls.flush(), stopGatewayBatchService(batchService)])
       heartbeat.stop()
+      await githubGrants?.stop()
       // Stop the AIP-53 availability sweep before anything else tears down
       // state its tick reads (the registry, the service store).
       appDataAvailabilitySweep.stop()
@@ -7004,4 +7010,4 @@ export {
 
 export { createHostGithubProfiles } from "./sandbox/github/host-profiles.js"
 export { GithubGrantError } from "./sandbox/github/grants.js"
-export { createHostGithubGrants } from "./sandbox/github/host-grants.js"
+export { createHostGithubGrants }

@@ -111,3 +111,29 @@ test("retries provider and issuer revocation independently after restart", async
   expect(await restarted.revoke(request.sandboxId)).toBe("revoked")
   expect(issuer.revoke).toHaveBeenCalledTimes(2)
 })
+
+test("isolates grants by sandbox and refuses a token that outlives approval", async () => {
+  const { kernel, issuer, provider, issued, store, advance } = fixture()
+  await kernel.grant(request)
+  await kernel.grant({ ...request, sandboxId: "other" })
+  const first = await store.read("box")
+  const second = await store.read("other")
+  expect(first?.id).not.toBe(second?.id)
+  await kernel.revoke("box")
+  expect((await store.read("other"))?.phase).toBe("active")
+  advance(46 * 60_000)
+  issuer.mint.mockResolvedValueOnce({ ...issued, expiresAt: request.expiresAt + 1 })
+  await expect(kernel.renew("other")).rejects.toMatchObject({ code: "github_token_scope_unverified" })
+  expect(provider.rotateGithub).not.toHaveBeenCalled()
+})
+
+test("refuses providers without egress credentials before minting", async () => {
+  const { deps, issuer } = fixture()
+  const unsupported = createGithubGrantKernel({
+    ...deps, provider: async () => { throw Object.assign(new Error("Unsupported"), {
+      code: "sandbox_egress_credential_unsupported",
+    }) },
+  })
+  await expect(unsupported.grant(request)).rejects.toMatchObject({ code: "sandbox_egress_credential_unsupported" })
+  expect(issuer.mint).not.toHaveBeenCalled()
+})
