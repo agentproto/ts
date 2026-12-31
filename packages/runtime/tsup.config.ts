@@ -39,6 +39,7 @@ export default createTsupConfig({
     "mcp-oauth": "src/mcp/oauth.ts",
     "mcp-client-pool": "src/mcp/client-pool.ts",
     "mcp-credential-deps": "src/mcp/credential-deps.ts",
+    "default-agent-model": "src/agent-defaults/default-model.ts",
     "skill-imports": "src/skill-imports.ts",
     "resume-strategies": "src/lifecycle/resume-strategies.ts",
     "session-presence": "src/sessions/presence.ts",

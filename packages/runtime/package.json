@@ -160,6 +160,11 @@
       "import": "./dist/mcp-client-pool.mjs",
       "default": "./dist/mcp-client-pool.mjs"
     },
+    "./default-agent-model": {
+      "types": "./dist/default-agent-model.d.ts",
+      "import": "./dist/default-agent-model.mjs",
+      "default": "./dist/default-agent-model.mjs"
+    },
     "./mcp-credential-deps": {
       "types": "./dist/mcp-credential-deps.d.ts",
       "import": "./dist/mcp-credential-deps.mjs",

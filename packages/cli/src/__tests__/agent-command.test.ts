@@ -20,7 +20,16 @@ async function mktmp(prefix = "cli-agent-"): Promise<string> {
   return dir
 }
 
+/** The installation's settings: a temp `$AGENTPROTO_HOME` with a default agent model. */
+let home: string
+beforeEach(async () => {
+  home = await mktmp("cli-agent-home-")
+  process.env.AGENTPROTO_HOME = home
+  await writeFile(join(home, "config.json"), JSON.stringify({ models: { "agent.default": "openai/gpt-5.5" } }), "utf8")
+})
+
 afterEach(async () => {
+  delete process.env.AGENTPROTO_HOME
   vi.restoreAllMocks()
   for (const p of tmpRoots) await rm(p, { recursive: true, force: true })
   tmpRoots.length = 0
@@ -57,7 +66,7 @@ describe("agentproto agent create", () => {
     expect(fm.schema).toBe("agent/v1")
     expect(fm.id).toBe("reviewer")
     expect(fm.description).toBe("Agent reviewer.")
-    expect(typeof fm.model).toBe("string")
+    expect(fm.model).toBe("openai/gpt-5.5")
     // No `tools` key: a key is a declaration, and an empty one would give the agent no daemon tool.
     expect(Object.hasOwn(fm, "tools")).toBe(false)
     expect(fm.skills).toEqual([])
@@ -90,6 +99,42 @@ describe("agentproto agent create", () => {
     const { code, stderr } = await capture(() => runAgentCreate(["BAD ID", dir]))
     expect(code).toBe(1)
     expect(stderr).toMatch(/defineAgent/i)
+  })
+})
+
+describe("agentproto agent create without a model setting", () => {
+  it("falls back to the former built-in model with a warning on stderr and exit 0", async () => {
+    await writeFile(join(home, "config.json"), "{}", "utf8")
+    const dir = await mktmp()
+    const { code, stdout, stderr } = await capture(() => runAgentCreate(["reviewer", dir]))
+    expect(code).toBe(0)
+    const fm = matter(await readFile(join(dir, ".agents", "reviewer", "AGENT.md"), "utf8")).data as Record<string, unknown>
+    expect(fm.model).toBe("claude-sonnet-5")
+    expect(stdout).toContain("created agent 'reviewer'")
+    expect(stderr).toMatch(/no default model is set/)
+    expect(stderr).toContain("claude-sonnet-5")
+    expect(stderr).toContain("agentproto config set models.agent.default <model-id>")
+  })
+
+  it("falls back and names the presets when they disagree", async () => {
+    await writeFile(join(home, "config.json"), "{}", "utf8")
+    await writeFile(
+      join(home, "harness-presets.json"),
+      JSON.stringify({
+        version: 1,
+        presets: [
+          { id: "p0", name: "P0", harnessSlug: "opencode", defaultModel: "opencode/kimi", isDefault: true },
+          { id: "p1", name: "P1", harnessSlug: "codex", defaultModel: "gpt-5.5", isDefault: true },
+        ],
+      }),
+      "utf8",
+    )
+    const dir = await mktmp()
+    const { code, stderr } = await capture(() => runAgentCreate(["reviewer", dir]))
+    expect(code).toBe(0)
+    const fm = matter(await readFile(join(dir, ".agents", "reviewer", "AGENT.md"), "utf8")).data as Record<string, unknown>
+    expect(fm.model).toBe("claude-sonnet-5")
+    expect(stderr).toMatch(/name different models \(.*opencode\/kimi.*gpt-5\.5/s)
   })
 })
 

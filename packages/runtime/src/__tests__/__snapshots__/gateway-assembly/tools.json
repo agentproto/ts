@@ -32,7 +32,7 @@
           "type": "string"
         },
         "model": {
-          "description": "Model id string. Defaults to \"claude-sonnet-5\".",
+          "description": "Model id string. Omit for this installation's default.",
           "type": "string"
         },
         "force": {

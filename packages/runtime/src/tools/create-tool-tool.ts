@@ -170,10 +170,27 @@ function grantNames(granted: readonly unknown[] | undefined): string[] {
   return names
 }
 
-function deniedByGrant(verb: string, id: string): Error {
+/**
+ * What the operator does about a `create_tool` refusal. Words only: nothing here
+ * grants anything. Empty for the other grants `create_agent` checks through here.
+ */
+function howToGetTheGrant(verb: string, workspace: string): string {
+  if (verb !== GRANT_VERB) return ""
+  // An agent id resolves under the session's cwd, so the launch names it.
+  const cwd = /^[\w/.@:~-]+$/.test(workspace) ? workspace : `'${workspace.replace(/'/g, `'\\''`)}'`
+  return (
+    `\nTo allow it, the operator runs, in ${cwd}: \`agentproto agent create <name> --grant ${GRANT_VERB}\` ` +
+    `(add \`--model <id>\` if this installation sets no default model), ` +
+    `then starts the session with that agent: \`agentproto sessions start <adapter> --agent <name> --cwd ${cwd}\`. ` +
+    `Each call of a tool created this way still asks for a human approval.`
+  )
+}
+
+function deniedByGrant(verb: string, id: string, workspace: string): Error {
   return new Error(
     `${verb}: agent '${id}' does not grant '${verb}' — add it to the manifest's ` +
-      `\`actions.granted\` list (default-granted to nobody).`,
+      `\`actions.granted\` list (default-granted to nobody).` +
+      howToGetTheGrant(verb, workspace),
   )
 }
 
@@ -197,12 +214,13 @@ export async function assertActionGranted(
     if (!existsSync(path)) {
       throw new Error(
         `${verb}: caller manifest '${path}' (session '${caller.sessionId ?? "<unknown>"}') not found. ` +
-          `Default is DENY — an agent must exist and grant '${verb}'.`,
+          `Default is DENY — an agent must exist and grant '${verb}'.` +
+          howToGetTheGrant(verb, workspace),
       )
     }
     const { handle } = await loadAgent(path)
     if (!grantNames(handle.actions?.granted).includes(verb)) {
-      throw deniedByGrant(verb, stripOwner(handle.id))
+      throw deniedByGrant(verb, stripOwner(handle.id), workspace)
     }
     return stripOwner(handle.id)
   }
@@ -225,20 +243,22 @@ export async function assertActionGranted(
       if (!existsSync(candidate)) continue
       const { handle } = await loadAgent(candidate)
       if (!grantNames(handle.actions?.granted).includes(verb)) {
-        throw deniedByGrant(verb, id)
+        throw deniedByGrant(verb, id, workspace)
       }
       return stripOwner(handle.id)
     }
     throw new Error(
       `${verb}: no AGENT.md found for caller agent '${id}' at any of: ${candidates.join(", ")}. ` +
-        `Default is DENY — an agent must exist and grant '${verb}'.`,
+        `Default is DENY — an agent must exist and grant '${verb}'.` +
+        howToGetTheGrant(verb, workspace),
     )
   }
 
   throw new Error(
     `${verb}: no authenticated caller identity — refusing (default DENY). Caller session ` +
       `'${caller.sessionId ?? "<none>"}' carries no resolvable AIP-42 manifest granting '${verb}'. ` +
-      `Spawn the caller with a manifest (agentId/agentPath) that lists '${verb}' in \`actions.granted\`.`,
+      `Spawn the caller with a manifest (agentId/agentPath) that lists '${verb}' in \`actions.granted\`.` +
+      howToGetTheGrant(verb, workspace),
   )
 }
 

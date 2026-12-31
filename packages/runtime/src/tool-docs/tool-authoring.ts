@@ -24,8 +24,8 @@ export const toolAuthoringToolDoc = defineToolFamilyDoc({
   cliCommands: [
     {
       verb: "agent",
-      command: "agentproto agent create reviewer --model claude-sonnet-5 --description \"Reviews pull requests\"",
-      note: "Operator-side twin of `create_agent`; `--grant <action>` lets the operator grant freely.",
+      command: "agentproto agent create reviewer --description \"Reviews pull requests\"",
+      note: "Operator-side twin of `create_agent`; `--grant <action>` lets the operator grant freely. Without `--model` the agent takes the installation's default.",
     },
   ],
   seeAlso: ["approvals", "ap-apps"],
@@ -51,7 +51,7 @@ export const toolAuthoringToolDoc = defineToolFamilyDoc({
       ],
       returns: "`id` for `created_tool_call` and `delete_tool`, and the two file paths.",
       pitfalls: [
-        "Default-denied: a caller whose AGENT.md lacks `create_tool` in `actions.granted`, or that has no manifest, is refused.",
+        "Default-denied: a caller whose AGENT.md lacks `create_tool` in `actions.granted`, or that has no manifest, is refused. The refusal names the operator's way out (`agentproto agent create <name> --grant create_tool`, then a session started with that agent); relay it, you cannot grant it yourself.",
         "`id` must match `^[a-z][a-z0-9._-]{1,63}$`. A `cli` driver needs `bin` and a non-empty `argv` (stdout must be JSON; `${input.<name>}` is replaced by that input); an `http` driver needs `baseUrl`.",
         "A tool cannot be overwritten before it is 1 hour old, and `force: true` only overwrites a tool this verb wrote, never a hand-written one.",
         "Writes are serialised: one create or delete at a time.",
@@ -89,12 +89,13 @@ export const toolAuthoringToolDoc = defineToolFamilyDoc({
     create_agent: {
       effect: "write",
       examples: [
-        { label: "A plain agent", args: { id: "reviewer", description: "Reviews pull requests." }, outcome: "Writes `.agents/reviewer/AGENT.md` with the default model (`claude-sonnet-5`) and returns `{id, path}`." },
-        { label: "An agent that may author tools", args: { id: "toolsmith", model: "claude-sonnet-5", grants: ["create_tool"] }, outcome: "Same, with `actions.granted: [create_tool]`; works only if the caller's own manifest holds that grant." },
+        { label: "A plain agent", args: { id: "reviewer", description: "Reviews pull requests." }, outcome: "Writes `.agents/reviewer/AGENT.md` with this installation's default model and returns `{id, path}` (plus `warnings` when the fallback model was used)." },
+        { label: "An agent that may author tools", args: { id: "toolsmith", grants: ["create_tool"] }, outcome: "Same, with `actions.granted: [create_tool]`; works only if the caller's own manifest holds that grant." },
       ],
       returns: "`id` and the manifest `path`.",
       pitfalls: [
         "An existing manifest is not overwritten unless `force: true`.",
+        "Without `model`, the installation's default is used: the model role `agent.default` (`agentproto config set models.agent.default <model-id>`), else the model the default harness presets agree on. With neither, the agent gets `claude-sonnet-5` and the result carries a `warnings` entry naming the fix.",
         "`grants` defaults to none, and a caller can only grant what its own manifest holds, so an agent cannot mint one more privileged than itself; a call with no caller identity can grant nothing.",
         "A grant such as `create_tool` lets the new agent add code the daemon runs: grant it deliberately.",
       ],
