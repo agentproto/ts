@@ -1695,6 +1695,30 @@ describe("spawnAgentSession — implicit dedupe default (spawn.dedupe policy, WP
     nowSpy.mockRestore()
   })
 
+  it("a dedupe hit whose session has DIED since (killed/exited) spawns a new session instead of returning the dead row (#3648)", async () => {
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const { registry, deps } = baseDeps({
+      resolveAgentAdapter: makeResolver(startSession),
+      resolveSpawnDedupe: alwaysDedupe,
+    })
+    const input = { adapter: "mock", cwd: "/tmp", label: "worker", prompt: "do the thing" }
+
+    const first = await spawnAgentSession(deps, input)
+    if (!first.ok) throw new Error("expected success")
+    // Inside the implicit window, but the claimed session is now dead: the
+    // cached spawn result is a validation claim (spawn one session for one
+    // intent), not a lease on a corpse.
+    expect(registry.kill(first.descriptor.id, "SIGKILL", "operator-stopped")).toBe(true)
+
+    const second = await spawnAgentSession(deps, input)
+
+    expect(startSession).toHaveBeenCalledTimes(2)
+    if (!second.ok) throw new Error("expected success")
+    expect(second.descriptor.id).not.toBe(first.descriptor.id)
+    expect(second.deduped).toBeUndefined()
+    expect(registry.get(second.descriptor.id)?.status).toMatch(/running|starting/)
+  })
+
   it("integration: the default policy supersedes the label+cwd warning backstop for its own incident shape — the second call is DEDUPED, not just warned", async () => {
     const startSession = vi.fn(async () => fakeAgentSession())
     const { registry, deps } = baseDeps({
