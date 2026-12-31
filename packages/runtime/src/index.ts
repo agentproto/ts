@@ -7001,3 +7001,6 @@ export {
   type ProcessGroupRow,
   type ReapOptions,
 } from "./host/process-guard.js"
+
+export { createHostGithubProfiles } from "./sandbox/github/host-profiles.js"
+export { GithubGrantError } from "./sandbox/github/grants.js"

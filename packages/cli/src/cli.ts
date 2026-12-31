@@ -78,6 +78,7 @@ import { runDevices } from "./commands/devices.js"
 import { runReach } from "./commands/reach.js"
 import { runRendezvous } from "./commands/rendezvous.js"
 import { runSandbox } from "./commands/sandbox.js"
+import { runGithub } from "./commands/github.js"
 import { runLlm } from "./commands/llm.js"
 import { runSettings } from "./commands/settings.js"
 import { runMcp } from "./commands/mcp.js"
@@ -555,6 +556,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return runRendezvous(rest)
     case "sandbox":
       return runSandbox(rest)
+    case "github":
+      return runGithub(rest, (await import("@agentproto/runtime")).createHostGithubProfiles())
     case "llm":
       return runLlm(rest)
     case "settings":
