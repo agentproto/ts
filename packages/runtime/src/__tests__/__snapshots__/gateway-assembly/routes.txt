@@ -108,6 +108,7 @@ GET /catalog/models
 GET /conversations
 GET /conversations/*
 GET /cron/runs
+GET /daemon/env-status
 GET /debug/heap
 GET /devices
 GET /events
