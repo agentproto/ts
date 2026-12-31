@@ -23,7 +23,9 @@ import {
   type SandboxSpecInput,
   type SpawnAgentSessionDeps,
 } from "../spawn/session-spawn.js"
-import { readSandboxLedger } from "../sandbox/ledger.js"
+import { createGithubGrantKernel, githubGrantPermissions } from "../sandbox/github/grants.js"
+import { hostGithubGrantStore } from "../sandbox/github/host-grants.js"
+import { readSandboxLedger, recordSandboxBoot } from "../sandbox/ledger.js"
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
@@ -544,6 +546,7 @@ describe("agent_start sandbox — workspace remote checkout + delivery", () => {
       opts.command.includes("git clone")
         ? { exitCode: 128, stdout: "", stderr: "fatal: unable to access", durationMs: 1 }
         : ok()
+    recordSandboxBoot({ sandboxId: "sbx_prior_box", provider: "fake", state: "booted" })
     const result = await spawnAgentSession(makeDeps(), {
       adapter: "fake-cli",
       sandbox: { provider: "fake", config: {}, reuse: "sbx_prior_box" },
@@ -556,6 +559,79 @@ describe("agent_start sandbox — workspace remote checkout + delivery", () => {
     expect(pauseSpy).toHaveBeenCalledTimes(1)
     expect(stopSpy).not.toHaveBeenCalled()
   })
+
+  for (const first of ["grant", "legacy"] as const) {
+    it(`excludes the competing GitHub credential path when ${first} starts first`, async () => {
+      vi.stubEnv("AGENTPROTO_HOME", hostDir)
+      vi.stubEnv("AGENTPROTO_SANDBOX_LEDGER", join(hostDir, "sandboxes.json"))
+      const sandboxId = "sbx_fake_ws"
+      recordSandboxBoot({ sandboxId, provider: "fake", state: "booted" })
+      const entered = Promise.withResolvers<void>()
+      const resume = Promise.withResolvers<void>()
+      const repository = { id: 42, name: "example/project" }
+      const mint = vi.fn(async () => ({
+        token: "synthetic.app.token", expiresAt: Date.now() + 60 * 60_000,
+        permissions: githubGrantPermissions, repositories: [repository],
+      }))
+      const attachGithub = vi.fn(async () => {})
+      const kernel = createGithubGrantKernel({
+        store: hostGithubGrantStore(),
+        async legacyAccess() {
+          if (first === "grant" && mint.mock.calls.length === 0) {
+            entered.resolve()
+            await resume.promise
+          }
+          return readSandboxLedger().some(row => row.sandboxId === sandboxId && row.gitTokenWorkspace !== undefined)
+        },
+        issuer: { mint, visibleRepositories: async () => [repository], revoke: async () => {} },
+        vault: { put: async () => {}, get: async () => undefined, remove: async () => {} },
+        provider: async () => ({
+          attachGithub, rotateGithub: async () => {}, destroyGithubSecrets: async () => {},
+          removeGithubRules: async () => "removed",
+          processEnvironment: async () => ({}), assertForkAllowed: async () => {},
+        }),
+      })
+      const createGrant = () => kernel.grant({
+        sandboxId, profileRef: "example-app", repository,
+        approver: "operator", expiresAt: Date.now() + 24 * 60 * 60_000,
+      })
+      const launch = () => spawnAgentSession(makeDeps(), {
+        adapter: "fake-cli", sandbox: { provider: "fake", config: {}, reuse: sandboxId },
+        workspaceSlug: "agentproto", worktree: { slug: "race" },
+      })
+      try {
+        if (first === "grant") {
+          const grant = createGrant()
+          await Promise.race([entered.promise, grant.then(() => { throw new Error("Grant skipped inspection") })])
+          const legacy = launch()
+          resume.resolve()
+          await expect(legacy).resolves.toMatchObject({ ok: false, code: "github_legacy_access_conflict" })
+          await grant
+          expect(provider.connect).not.toHaveBeenCalled()
+          expect(attachGithub).toHaveBeenCalledOnce()
+        } else {
+          const connect = vi.mocked(provider.connect!).getMockImplementation()!
+          vi.mocked(provider.connect!).mockImplementationOnce(async (...args) => {
+            entered.resolve()
+            await resume.promise
+            return connect(...args)
+          })
+          const legacy = launch()
+          await Promise.race([entered.promise, legacy.then(() => { throw new Error("Legacy launch did not reach provider connect") })])
+          try {
+            await expect(createGrant()).rejects.toMatchObject({ code: "github_legacy_access_present" })
+            expect(mint).not.toHaveBeenCalled()
+          } finally {
+            resume.resolve()
+            await expect(legacy).resolves.toMatchObject({ ok: true })
+          }
+        }
+      } finally {
+        resume.resolve()
+        vi.unstubAllEnvs()
+      }
+    })
+  }
 
   describe("reusing a box that holds a workspace's git token", () => {
     const secondWorkspace = {

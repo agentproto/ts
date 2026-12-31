@@ -1,9 +1,27 @@
 import type { SandboxExecOpts, SandboxExecResult } from "@agentproto/sandbox"
 
-import type { GithubGrant } from "./grants.js"
+import { readSandboxLedger, upsertSandboxLedger } from "../ledger.js"
+import type { GithubGrant, GithubGrantStore } from "./grants.js"
 
 export function grantsBlockLegacyAccess(grant: Pick<GithubGrant, "phase"> | undefined): boolean {
   return grant !== undefined && grant.phase !== "revoked"
+}
+
+
+/** Reserve the legacy workspace before any credential can reach a reused box. */
+export async function reserveLegacyGithubWorkspace(
+  store: GithubGrantStore, sandboxId: string, workspace: string, ledgerPath?: string,
+): Promise<boolean> {
+  if (!store.lock) return false
+  return store.lock(sandboxId, async () => {
+    if (grantsBlockLegacyAccess(await store.read(sandboxId))) return false
+    const entry = readSandboxLedger(ledgerPath).find(row => row.sandboxId === sandboxId)
+    if (!entry || (entry.gitTokenWorkspace !== undefined && entry.gitTokenWorkspace !== workspace)) return false
+    upsertSandboxLedger({ ...entry, gitTokenWorkspace: workspace }, ledgerPath)
+    return readSandboxLedger(ledgerPath).some(row =>
+      row.sandboxId === sandboxId && row.gitTokenWorkspace === workspace,
+    )
+  })
 }
 
 export function hasLegacyGithubEnv(env: Record<string, unknown> | undefined): boolean {
