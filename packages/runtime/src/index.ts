@@ -19,6 +19,8 @@ import { ensureGithubDeliveryRulesRegistered } from "./git/github-delivery-wirin
 import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
+import { createHostGrantLauncher, deviceSpawnHttpOptions, type HostGrantGatewayHandle, type HostGrantGatewayOptions } from "./devices/host-grant-gateway.js"
+export { createHostGrantPolicy, parseHostGrantStatus, readDeviceSpawnAllow, DEVICE_SPAWN_ALLOW_KEY, touchesDeviceSpawnAllow } from "./devices/host-grant-gateway.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
@@ -1900,7 +1902,7 @@ export function makeRestartForRouting(
   }
 }
 
-export interface CreateGatewayOptions {
+export interface CreateGatewayOptions extends HostGrantGatewayOptions {
   /** Maximum wait for a bundled tool approval, in milliseconds (default 45 seconds). */
   appToolApprovalTimeoutMs?: number
   /** Absolute path to the workspace dir. */
@@ -2292,12 +2294,6 @@ export interface CreateGatewayOptions {
    *  gates `/device-inference/*` (see http-server.ts's `HOST_SCOPE_HEADER`
    *  doc comment for the full scope-gate story). */
   deviceInferenceShare?: boolean
-  /** Mirrors `config.features.deviceSpawnAllow` (DEVICES-PLAN PR-D). Default
-   *  false. Passed straight through to `startHttpServer`'s
-   *  `deviceSpawnAllow`, which gates `/device-spawn/*` — this daemon acting
-   *  as the RECEIVING end of an `agent_start({ sandbox: "device:<name>" })`
-   *  spawn driven from a paired controller. */
-  deviceSpawnAllow?: boolean
 }
 
 import { DEFAULT_CRASH_DETECT_INTERVAL_MS, DEFAULT_SANDBOX_GONE_RESTART_SWEEP_MS, DEFAULT_TURN_STALL_AFTER_MS } from "./lifecycle/default-timing.js"
@@ -2348,7 +2344,7 @@ export const DEFAULT_ALWAYS_ON_TOOLS: readonly string[] = [
   "quota_status",
 ]
 
-export interface GatewayHandle {
+export interface GatewayHandle extends HostGrantGatewayHandle {
   url: string
   /** Active decision surfaces for this gateway, with their proof requirements. */
   approvalSurfaces: readonly ApprovalSurfaceRegistration[]
@@ -5072,7 +5068,7 @@ export async function createGateway(
       // pair_list's records. device_revoke has the exact effect of
       // pair_revoke; both surfaces stay live.
       registerDeviceTools(server, {
-        registry: createDeviceRegistry(opts.pairingRegistry, opts.hostRegistry, getDeviceAccessStore()),
+        registry: createDeviceRegistry(opts.pairingRegistry, opts.hostRegistry, getDeviceAccessStore(), opts.readLocalHostGrantStatus),
         ...(opts.hostRegistry ? { hosts: opts.hostRegistry } : {}),
         // BOOTSTRAP P7a — controller→host id resolution for `device_prompt`
         // (issue #1637). The gateway-scoped registry, not the caller's scope:
@@ -6153,7 +6149,7 @@ export async function createGateway(
     },
     ...(llmEndpoint ? { llmEndpoint } : {}),
     ...(opts.deviceInferenceShare ? { deviceInferenceShare: true } : {}),
-    ...(opts.deviceSpawnAllow ? { deviceSpawnAllow: true } : {}),
+    ...deviceSpawnHttpOptions(opts),
     remote,
     ...(opts.pairingRegistry ? { pairings: opts.pairingRegistry } : {}),
     ...(opts.hostRegistry ? { hostRegistry: opts.hostRegistry } : {}),
@@ -6684,6 +6680,7 @@ export async function createGateway(
     ...(opts.hostRegistry ? { hosts: opts.hostRegistry } : {}),
     ...(opts.joinTokens ? { joinTokens: opts.joinTokens } : {}),
     token,
+    startGrantedHostSession: createHostGrantLauncher(sessions, opts),
     internalMcpServer: async () => {
       if (!internalToolServerPromise) internalToolServerPromise = mcpServerFactory()
       return internalToolServerPromise

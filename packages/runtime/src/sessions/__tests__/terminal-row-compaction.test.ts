@@ -14,6 +14,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
+import { spawnAgentSession } from "../../spawn/session-spawn.js"
 
 const HOUR = 60 * 60_000
 
@@ -71,6 +72,28 @@ describe("terminal row compaction", () => {
     }
     return ids
   }
+
+  it("keeps the host pairing owner after restart and refuses delegated child starts", async () => {
+    const registry = makeRegistry({ persist: true })
+    const session = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: tmp,
+      agentSession: idleAgent(),
+      adapterSlug: "fake",
+      hostGrantFingerprint: "controller-fingerprint",
+    })
+    const resolveAgentAdapter = vi.fn(async () => { throw new Error("The agent must not be resolved") })
+    expect(await spawnAgentSession({
+      registry,
+      resolveAgentAdapter,
+      callerCredentialSessionId: session.id,
+    }, { adapter: "fake", cwd: tmp })).toMatchObject({ ok: false, code: "delegation_denied" })
+    expect(resolveAgentAdapter).not.toHaveBeenCalled()
+    registry.kill(session.id)
+    registry.shutdown()
+    const restarted = makeRegistry({ persist: true })
+    expect(restarted.get(session.id)?.hostGrantFingerprint).toBe("controller-fingerprint")
+  })
 
   it("shrinks the hot map to the boot budget once the sweep runs past the grace period", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })

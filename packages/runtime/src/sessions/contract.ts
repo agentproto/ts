@@ -50,6 +50,10 @@ export function mintSessionId(): string {
   return `sess_${randomUUID().slice(0, 8)}`
 }
 
+export function spawnedSessionIdentity(id: string, hostGrantFingerprint?: string): { id: string; hostGrantFingerprint?: string } {
+  return { id, ...(hostGrantFingerprint ? { hostGrantFingerprint } : {}) }
+}
+
 /**
  * Canonical persistent location for a session's isolated adapter-config dir
  * (`SessionDescriptor.adapterConfigDir` / `startSession({ configDir })`).

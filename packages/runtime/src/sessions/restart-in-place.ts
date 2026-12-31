@@ -7,8 +7,16 @@ import { canResume, isProviderBoxSession, isResumable, type SessionDescriptor, t
 import { staysStopped } from "../automation/session-retirement.js"
 import { isLiveSession } from "../orchestration/lineage-handover.js"
 import type { RestartOverrides } from "../lifecycle/restart-core.js"
+import { SessionRestartError } from "../lifecycle/restart-errors.js"
 
 const restarting = new WeakMap<SessionsRegistry, Set<string>>()
+
+export function liveRestartAfterHostGrantCheck(registry: SessionsRegistry, previous: SessionDescriptor): SessionDescriptor | undefined {
+  if (previous.hostGrantFingerprint) {
+    throw new SessionRestartError("unsupported_strategy", "Start a new session through the linked host to apply its current permissions.", { status: 403 })
+  }
+  return liveRestart(registry, previous.id)
+}
 
 /** In-place eligibility: an ENDED row, no override axes, not a deliberate
  *  end unless an explicit operator action, and the registry's resume gates. */

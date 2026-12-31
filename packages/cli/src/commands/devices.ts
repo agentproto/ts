@@ -35,6 +35,8 @@ import {
   httpDelete,
 } from "./_daemon-helpers.js"
 import { loadConfigStrict, ConfigUnreadableError, updateConfig, setConfigKey } from "@agentproto/runtime/config"
+import { parseHostGrantStatus } from "@agentproto/runtime"
+import { writeDeviceSpawnSetting } from "./device-spawn-config.js"
 
 const USAGE = `agentproto devices — manage devices known to this daemon
 
@@ -64,8 +66,7 @@ Usage:
            \`agentproto pair offer --host\` on the other machine. Refused if
            the offer isn't host-scoped (a plain \`pair offer\` only grants
            remote-control, not host registration).
-  status   Probe a registered host's /health over its E2E channel — proof the
-           host is reachable and driveable.
+  status   Show a registered host's session permissions over its E2E channel.
   share-inference
            Opt THIS daemon in (or out) of exposing its own local inference
            endpoint(s) — the llm-endpoint sidecar's /v1/models and
@@ -81,8 +82,8 @@ Usage:
            sessions here from a paired controller, over the same HOST-scoped
            pairing requirement as share-inference (a plain remote-control
            pairing never gets it). Default off. Writes
-           features.deviceSpawnAllow to config.json — restart \`agentproto
-           serve\` (or the daemon) for a change to take effect.
+           features.deviceSpawnAllow using operator proof. The change takes
+           effect on the next request.
    sessions Read-only: a registered host's own session list, or (with
             --session) a tail of one session's output — forwarded live over
             the host's E2E channel.
@@ -384,11 +385,18 @@ async function runStatus(args: readonly string[]): Promise<number> {
 
   let result: { status: number; headers: Record<string, string>; bodyBase64: string }
   try {
+    const url = `${report.found.url}/devices/${encodeURIComponent(target)}/exec`
     result = await httpPostJson(
-      `${report.found.url}/devices/${encodeURIComponent(target)}/exec`,
-      { path: "/health" },
+      url,
+      { path: "/device-spawn/status" },
       report.found.token,
     )
+    const status = result.status === 200 && parseHostGrantStatus(Buffer.from(result.bodyBase64, "base64"))
+    if (status) {
+      process.stdout.write(JSON.stringify(status, null, 2) + "\n")
+      return 0
+    }
+    result = await httpPostJson(url, { path: "/health" }, report.found.token)
   } catch (err) {
     process.stderr.write(
       `agentproto devices status: ${err instanceof Error ? err.message : String(err)}\n`,
@@ -404,7 +412,7 @@ async function runStatus(args: readonly string[]): Promise<number> {
     /* not JSON — print raw */
   }
   process.stdout.write(
-    `HTTP ${result.status}\n${typeof parsed === "string" ? parsed : JSON.stringify(parsed, null, 2)}\n`,
+    `HTTP ${result.status}\n${JSON.stringify({ startAllowed: null, actions: [], confinement: null, health: parsed }, null, 2)}\n`,
   )
   return result.status >= 200 && result.status < 300 ? 0 : 1
 }
@@ -474,8 +482,15 @@ async function runAllowSpawn(args: readonly string[]): Promise<number> {
   }
   const enabled = mode === "on"
 
-  const next = await setFeature("features.deviceSpawnAllow", enabled)
-  if (next === undefined) return 1
+  let result: number
+  try {
+    result = await writeDeviceSpawnSetting({ value: enabled }, "agentproto devices allow-spawn")
+  } catch (error) {
+    if (!(error instanceof ConfigUnreadableError)) throw error
+    process.stderr.write(`agentproto devices allow-spawn: ${error.message}\n`)
+    return 1
+  }
+  if (result !== 0) return result
 
   process.stdout.write(
     `Device spawn allow: ${enabled ? "on" : "off"}.\n` +
@@ -486,7 +501,7 @@ async function runAllowSpawn(args: readonly string[]): Promise<number> {
           "`agentproto devices add` there); a plain remote-control pairing never gets it,\n" +
           "whatever this is set to.\n"
         : "") +
-      "\nRestart `agentproto serve` (or the daemon) for this to take effect.\n",
+      "\nThis takes effect on the next request.\n",
   )
   return 0
 }

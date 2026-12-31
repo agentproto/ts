@@ -31,6 +31,8 @@ import {
   CONFIG_FILE_PATH,
 } from "@agentproto/runtime/config"
 import { findConfigKey, validateConfigKeyType } from "@agentproto/runtime/config-schema"
+import { DEVICE_SPAWN_ALLOW_KEY, touchesDeviceSpawnAllow } from "@agentproto/runtime"
+import { writeDeviceSpawnSetting } from "./device-spawn-config.js"
 
 const USAGE = `agentproto config: manage ~/.agentproto/config.json
 
@@ -156,6 +158,13 @@ async function runSet(args: readonly string[]): Promise<number> {
     process.stderr.write(`agentproto config set: ${validation.error}\n`)
     return 2
   }
+  if (key === DEVICE_SPAWN_ALLOW_KEY && typeof parsed === "boolean") {
+    return writeDeviceSpawnSetting({ value: parsed }, "agentproto config set")
+  }
+  if (touchesDeviceSpawnAllow(key)) {
+    process.stderr.write(`Change ${DEVICE_SPAWN_ALLOW_KEY} directly with operator proof.\n`)
+    return 2
+  }
   if (!entry) {
     process.stderr.write(
       `agentproto config set: "${key}" is not a known config key; writing it anyway.\n`,
@@ -180,6 +189,11 @@ async function runUnset(args: readonly string[]): Promise<number> {
     process.stderr.write(
       "agentproto config unset: missing key.\n  Try: agentproto config unset tunnel.host\n",
     )
+    return 2
+  }
+  if (key === DEVICE_SPAWN_ALLOW_KEY) return writeDeviceSpawnSetting({ unset: true }, "agentproto config unset")
+  if (touchesDeviceSpawnAllow(key)) {
+    process.stderr.write(`Change ${DEVICE_SPAWN_ALLOW_KEY} directly with operator proof.\n`)
     return 2
   }
   // No writability gate here either (see `runSet`'s comment) — `writable`

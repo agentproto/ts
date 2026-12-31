@@ -26,3 +26,4 @@ export {
   type DialRendezvousOptions,
 } from "./dial.js"
 export { serveLoopbackHttp, type ServeLoopbackHttpOptions } from "./loopback-http.js"
+export type { HostGrant } from "./host-grant.js"

@@ -30,12 +30,12 @@ export const devicesToolDoc = defineToolFamilyDoc({
     {
       verb: "devices",
       command: "agentproto devices status build-box",
-      note: "Probes a registered host's health over its encrypted channel. No MCP tool.",
+      note: "Shows whether a registered host allows session starts, which actions are allowed, and the confinement it can provide.",
     },
     {
       verb: "devices",
       command: "agentproto devices allow-spawn on",
-      note: "Run on the HOST: opts it in to being driven (needed by `device_prompt`). `share-inference on|off` is the twin for its local model endpoint. No MCP tool.",
+      note: "Run on the host with local operator proof. The setting applies on the next request.",
     },
   ],
   seeAlso: ["ap-devices", "pairing", "join-tokens"],
@@ -57,6 +57,7 @@ export const devicesToolDoc = defineToolFamilyDoc({
       returns: "`devices[].fingerprint` and `.name`, accepted as `target` by the other device tools.",
       pitfalls: [
         "A manually added host that stays unreachable shows `stale: true` instead of disappearing; only joined hosts are hidden once ended.",
+        "A host's `hostGrant` shows `startAllowed`, `actions`, and `confinement`. It is null when the host cannot report its current permissions.",
         "`kind` is a guess from the name the client reported about itself.",
       ],
     },

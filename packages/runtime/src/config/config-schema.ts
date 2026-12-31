@@ -3162,7 +3162,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
   {
     path: "features.deviceSpawnAllow",
     schema: bool,
-    apply: "restart",
+    apply: "hot",
     writable: true,
     section: "daemon",
     label: "Device spawn allow",

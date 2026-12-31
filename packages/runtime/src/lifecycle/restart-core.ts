@@ -64,7 +64,7 @@ import { nativeToolsRefusal, nativeToolsStart } from "../tools/native-tools/enfo
 import { nativeToolsRestartError, restartBlockerCode, RestartOverrideError, SessionRestartError, type SessionRestartAction, type SessionRestartErrorCode } from "./restart-errors.js"
 export * from "./restart-errors.js"
 import { announceNativeLines, launchIdentityOf } from "../approvals/native-lines/index.js"
-import { liveRestart, reserveRestart, tryRestartInPlace } from "../sessions/restart-in-place.js"
+import { liveRestartAfterHostGrantCheck, reserveRestart, tryRestartInPlace } from "../sessions/restart-in-place.js"
 import { staysStopped } from "../automation/session-retirement.js"; import { costCapOnResume, costCapRaiseProblem, type CostCapFields } from "../sessions/cost-cap.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import {
   CloudSpawnError,
@@ -816,7 +816,7 @@ export async function restartAgentSession(
   prev: SessionDescriptor,
   opts: RestartAgentSessionOptions = {},
 ): Promise<RestartAgentSessionResult> {
-  const live = liveRestart(registry, prev.id)
+  const live = liveRestartAfterHostGrantCheck(registry, prev)
   if (live) {
     if (Object.keys(opts.overrides ?? {}).length || live.kind !== "agent-cli" || live.resumedFrom !== prev.id) {
       throw new SessionRetiredError(prev.id, prev.status, "restart", live.id)

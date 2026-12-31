@@ -194,6 +194,8 @@ export interface PairingRecord {
    *  pairing. Purely informational here — it does not change how this
    *  pairing is served. */
   scope?: "host"
+  /** Stored host policy. Validate persisted values at the decision point. */
+  hostGrant?: import("./host-grant.js").HostGrant
   /** Recovery registration (see "Recovery"). Absent for a pairing made by a
    *  client that predates it; never returned by `list()`. */
   recovery?: PairingRecoveryState
@@ -481,6 +483,9 @@ export interface LocalDeviceCredential {
 /** The registry `createPairingRegistry` returns: the daemon-facing
  *  `PairingRegistry` plus the optional local-device credential. */
 export interface PairingHostRegistry extends PairingRegistry {
+  /** Read the current record for a served host channel. Missing records and
+   * unreadable stores reject the read. */
+  readHostGrant(fingerprint: string): Promise<unknown>
   /** Mint a paired-device record for a loopback client and return its bearer.
    *  Visible in `list()`, revocable with `revoke()`. Throws on an empty name. */
   mintLocalDevice(input: { name: string }): Promise<LocalDeviceCredential>
@@ -806,6 +811,17 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     loadPromise ??= doLoad()
     return loadPromise
   }
+  async function readHostGrant(fingerprint: string): Promise<unknown> {
+    const stored = await readStoredPairings()
+    const matches = stored.pairings.filter(record => record.fingerprint === fingerprint)
+    if (matches.length !== 1 || matches[0]?.scope !== "host") throw new Error("Invalid host pairing")
+    return matches[0].hostGrant
+  }
+  async function readStoredPairings(): Promise<PairingsFile> {
+    const stored: unknown = JSON.parse(await readFile(pairingsPath, "utf8"))
+    if (!isPairingsFile(stored)) throw new Error("Invalid pairing store")
+    return stored
+  }
   async function doLoad(): Promise<void> {
     try {
       const sig = await sigOfFile()
@@ -868,6 +884,22 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
   }
   async function doPersist(refresh = true): Promise<void> {
     if (refresh) await refreshLocalDevices()
+    // The disk record remains authoritative for host grants when a reconnect
+    // or a cosmetic change writes the surrounding record.
+    try {
+      const stored = await readStoredPairings()
+      for (const record of stored.pairings) {
+        const held = pairings.get(record.fingerprint)
+        if (held?.scope !== "host" || record.scope !== "host") continue
+        if (Object.hasOwn(record, "hostGrant")) {
+          Object.assign(held, { hostGrant: record.hostGrant })
+        } else {
+          delete held.hostGrant
+        }
+      }
+    } catch (error) {
+      if (!isEnoent(error)) throw error
+    }
     for (const [fp, rec] of revoked) if (!tombstoneLive(rec)) revoked.delete(fp)
     const file: PairingsFile = {
       v: PAIRINGS_VERSION,
@@ -1750,7 +1782,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     sweepExpiredPending()
     await refreshLocalDevices()
     return [
-      ...Array.from(pairings.values()).map(({ recovery: _recovery, ...r }) => ({ ...r })),
+      ...Array.from(pairings.values()).map(({ recovery: _recovery, hostGrant: _hostGrant, ...r }) => ({ ...r })),
       ...Array.from(localDevices.values()).map(localDeviceView),
     ]
   }
@@ -1890,6 +1922,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     startAutoconnect,
     reconnect,
     shutdown,
+    readHostGrant,
     mintLocalDevice,
     verifyDeviceBearer,
   }

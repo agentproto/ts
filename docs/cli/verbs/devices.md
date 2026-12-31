@@ -122,10 +122,9 @@ The registered host then shows up in `devices list` with `role: host`,
 agentproto devices status my-host
 ```
 
-Probes a registered host's `/health` over its E2E channel — a fresh dial +
-handshake each call (a host has no standing connection, unlike a paired
-client). Confirms the host is reachable and this daemon can still drive it.
-Exits non-zero on an unreachable host or a non-2xx response.
+Shows whether a registered host permits session starts, which actions are
+available, and what confinement the host can provide. The host keeps its
+folder list locally. Older hosts report reachability with unknown permissions.
 
 ## `share-inference`
 
@@ -172,8 +171,9 @@ cloud box. The same HOST-scoped pairing requirement applies as for
 host (`pair offer --host` here, then `devices add` there) — a plain
 remote-control pairing never gets these routes.
 
-Default **off**. Writes `features.deviceSpawnAllow` to `config.json`; restart
-`agentproto serve` (or the daemon) for a change to take effect.
+Default **off**. The host writes `features.deviceSpawnAllow` to `config.json`
+when the local operator provides proof. The setting takes effect on the next
+request.
 
 ## `sessions`
 

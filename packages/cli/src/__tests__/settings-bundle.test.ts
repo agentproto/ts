@@ -175,6 +175,17 @@ function fakeApplyDeps(overrides: Partial<SettingsApplyDeps> = {}): SettingsAppl
 // ── sanitizeConfigForExport ──────────────────────────────────────────────
 
 describe("sanitizeConfigForExport", () => {
+  it("omits device spawn permissions from portable settings", () => {
+    const { config, skipped } = sanitizeConfigForExport({
+      features: { deviceSpawnAllow: true, deviceInferenceShare: true },
+      profiles: { lab: { features: { deviceSpawnAllow: true } } },
+    })
+    expect(config.features).toEqual({ deviceInferenceShare: true })
+    expect(skipped).toEqual([
+      { path: "features.deviceSpawnAllow", reason: "machine-specific" },
+      { path: "profiles.lab.features.deviceSpawnAllow", reason: "machine-specific" },
+    ])
+  })
   it("drops fields the runtime schema marks secret, reporting the path not the value", () => {
     const { config, skipped } = sanitizeConfigForExport({
       daemon: { authToken: "super-secret-token", port: 18791 },
@@ -317,6 +328,16 @@ describe("gatherSettingsBundle", () => {
 // ── applySettingsBundle ───────────────────────────────────────────────────
 
 describe("applySettingsBundle", () => {
+  it("skips device spawn permissions supplied by a settings bundle", async () => {
+    const { bundle } = await gatherSettingsBundle({}, fakeGatherDeps())
+    bundle.config = { features: { deviceSpawnAllow: true }, profiles: { lab: { features: { deviceSpawnAllow: true } } } }
+    const deps = fakeApplyDeps()
+    const report = await applySettingsBundle(bundle, {}, deps)
+    expect(report.config.skipped.map(item => item.item)).toEqual([
+      "features.deviceSpawnAllow", "profiles.lab.features.deviceSpawnAllow",
+    ])
+    expect((await deps.loadConfig()).features?.deviceSpawnAllow).toBeUndefined()
+  })
   it("dry-run reports the plan and writes nothing", async () => {
     const { bundle } = await gatherSettingsBundle({}, fakeGatherDeps())
     const applyDeps = fakeApplyDeps()

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest"
-import { mkdtemp, rm, readFile } from "node:fs/promises"
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createTunnelServer, type E2eFrameSink, type FrameSink } from "@agentproto/acp/tunnel"
@@ -117,6 +117,33 @@ describe("pairing registry over an in-memory rendezvous", () => {
       random.mockRestore()
       await second.shutdown()
     }
+  })
+
+  it("reads host grants from disk without returning their folders in pairing lists", async () => {
+    const rv = new FakeRendezvous()
+    const registry = make(rv)
+    const offer = await registry.createOffer({ scope: "host" })
+    const { client } = await pairViaOffer(rv, offer.url, "controller")
+    await client.ready()
+    const [pending] = await registry.listPending()
+    await registry.confirmPending(pending!.id)
+    const path = join(tmp, "pairings.json")
+    const file = JSON.parse(await readFile(path, "utf8"))
+    const fingerprint = pending!.fingerprint
+    expect(await registry.readHostGrant(fingerprint)).toBeUndefined()
+    const grant = { v: 1, actions: ["start"], folders: [tmp], confinement: "start-only" }
+    file.pairings[0].hostGrant = grant
+    await writeFile(path, JSON.stringify(file))
+    expect(await registry.readHostGrant(fingerprint)).toEqual(grant)
+    expect(await registry.rename(fingerprint, "renamed")).toBe(true)
+    expect(await registry.readHostGrant(fingerprint)).toEqual(grant)
+    expect((await registry.list())[0]?.hostGrant).toBeUndefined()
+    await client.close()
+    await registry.shutdown()
+    const restarted = make(new FakeRendezvous())
+    expect(await restarted.readHostGrant(fingerprint)).toEqual(grant)
+    await writeFile(path, "{")
+    await expect(restarted.readHostGrant(fingerprint)).rejects.toThrow()
   })
 
   it("a paired device reconnects after a host restart", async () => {

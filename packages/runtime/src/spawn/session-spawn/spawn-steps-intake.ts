@@ -1,5 +1,6 @@
 /** Ordered steps of `spawnAgentSessionOnce`; each runs once, in the order the caller invokes them. */
 import { spawnGateCallerId } from "../../permissions/proof-gate.js"
+import { hostGrantAdapterRefusal } from "./host-grant.js"
 import { currentRunLaunchers } from "../../orchestration/run-launchers-context.js"
 import { inheritedCopyOf, mergeDenyGrants, ownDenyGrants } from "../../sessions/launcher-grants.js"
 import { inheritedAtSpawn } from "../../sessions/inherited-refusals.js"
@@ -574,6 +575,7 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
   ctx.cloudResolved = cloudResolved
   ctx.harnessDefaultPresetNotice = harnessDefaultPresetNotice
   ctx.accessSlotByProfile = accessSlotByProfile
+  return hostGrantAdapterRefusal(ctx)
 }
 
 
@@ -1374,6 +1376,9 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
       sharedCheckout,
       ...(ctx.input.allowSharedCwd ? { allowSharedCwd: true } : {}),
     })
+    if (ctx.deps.hostGrantLaunch && decision.action === "provision") {
+      return { ok: false, code: "delegation_denied", message: "This linked-host session requires an existing folder." }
+    }
     const worktreePolicyCheck: SpawnAdmissionCheck =
       decision.action === "reject"
         ? { stage: "worktree-policy", reject: { message: decision.message } }

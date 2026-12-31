@@ -434,7 +434,7 @@ import {
   interruptDeliveryNotice,
   OUTPUT_SCAN_ADAPTER,
   computePinnedOrder,
-  carrySessionPin, sandboxEcho,
+  carrySessionPin, sandboxEcho, spawnedSessionIdentity,
 } from "./contract.js"
 export {
   SESSIONS_FILE_PATH,
@@ -7576,7 +7576,7 @@ export function createSessionsRegistry(opts?: {
           id,
         )
       let desc: SessionDescriptor = {
-        id,
+        ...spawnedSessionIdentity(id, input.hostGrantFingerprint),
         kind: "agent-cli",
         slug,
         workspaceSlug: input.workspaceSlug,

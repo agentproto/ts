@@ -24,6 +24,21 @@ export async function loadConfigStrict(path?: string, opts?: { rejectDuplicateKe
   return (await loadConfigStrictWithRaw(path, opts)).config
 }
 
+export async function readDeviceSpawnAllow(profileName?: string, configPath?: string): Promise<boolean> {
+  try {
+    const config = await loadConfigStrict(configPath, { rejectDuplicateKeys: true })
+    const { features } = config
+    if (features !== undefined) {
+      if (features === null || typeof features !== "object" || Array.isArray(features)) return false
+      if (Object.hasOwn(features, "deviceSpawnAllow")) return features.deviceSpawnAllow === true
+    }
+    const profileValue = profileName ? config.profiles?.[profileName]?.features?.deviceSpawnAllow : undefined
+    return profileValue === true
+  } catch {
+    return false
+  }
+}
+
 /**
  * The same strict read, with the exact text it came from (`null` for an absent file): a writer that commits only over those bytes compares with it.
  * `allowDuplicateKeys` is for a reader that writes nothing and judges the duplicate itself.

@@ -105,6 +105,15 @@ export const TUNNEL_NEVER_FORWARDED_HEADERS: readonly string[] = ["x-agentproto-
 
 export interface TunnelServerOptions {
   sink: FrameSink
+  /** Gate non-HTTP frames before any transport handler runs. */
+  authorizeFrame?: (frame: TunnelFrame) => Promise<{ code: string; message: string } | undefined>
+  /** Decide a complete HTTP request, including bodies assembled from chunks. */
+  routeHttp?: (request: {
+    method: string
+    path: string
+    body: Uint8Array | undefined
+    signal: AbortSignal
+  }) => Promise<Response | { path: string } | undefined>
   /**
    * Authorization hook. Called for each `spawn` frame BEFORE the
    * subprocess is created. Return the (possibly mutated) frame to
@@ -411,6 +420,7 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
     },
   })
 
+  let frameAuthorization = Promise.resolve()
   const offFrame = opts.sink.onFrame((frame) => {
     handleFrame(frame).catch((err) => {
       const message = err instanceof Error ? err.message : String(err)
@@ -444,6 +454,20 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
   })
 
   async function handleFrame(frame: TunnelFrame): Promise<void> {
+    if (opts.authorizeFrame && frame.t !== "http_request" && frame.t !== "http_request_chunk" && frame.t !== "http_cancel") {
+      // Input and WebSocket fragments retain their wire order even if
+      // successive policy reads complete at different speeds.
+      const authorize = opts.authorizeFrame
+      const decision = frameAuthorization.then(() => closed ? undefined : authorize(frame))
+      frameAuthorization = decision.then(() => {}, () => {})
+      const refusal = await decision
+      if (closed) return
+      if (refusal) {
+        if (frame.t === "ws_open") opts.sink.send({ t: "ws_open_ack", reqId: frame.reqId, status: 403, error: refusal })
+        else opts.sink.send({ t: "error", ...refusal, ...("execId" in frame ? { execId: frame.execId } : {}) })
+        return
+      }
+    }
     switch (frame.t) {
       case "spawn":
         await handleSpawn(frame)
@@ -1018,24 +1042,6 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
       return
     }
 
-    // Path-only is required to keep the daemon from being a generic
-    // SSRF amplifier. Absolute URLs (including protocol-relative `//`)
-    // and parent-traversal are rejected. Querystrings are fine.
-    if (
-      !req.path.startsWith("/") ||
-      req.path.startsWith("//") ||
-      req.path.includes("..")
-    ) {
-      respond({
-        status: 400,
-        error: {
-          code: "invalid_path",
-          message: `Daemon http forward requires a safe relative path; got '${req.path}'.`,
-        },
-      })
-      return
-    }
-
     // Strip hop-by-hop headers defensively before forwarding —
     // they're meaningful only to the previous transport hop.
     const HOP_BY_HOP = new Set([
@@ -1062,9 +1068,9 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
     for (const existing of Object.keys(headers)) {
       if (TUNNEL_NEVER_FORWARDED_HEADERS.includes(existing.toLowerCase())) delete headers[existing]
     }
-    const url = `${opts.httpUpstream.replace(/\/$/, "")}${req.path}`
     const bodyBytes =
       chunkedBody !== undefined ? chunkedBody : req.body === undefined ? undefined : decodeData(req.body)
+    const url = `${opts.httpUpstream.replace(/\/$/, "")}${req.path}`
     const injected =
       typeof opts.httpInjectHeaders === "function"
         ? opts.httpInjectHeaders({ method: req.method, url, body: bodyBytes })
@@ -1104,13 +1110,32 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
       }
     }
     try {
-      const upstreamRes = await fetch(url, {
+      const route = await opts.routeHttp?.({ method: req.method, path: req.path, body: bodyBytes, signal: controller.signal })
+      controller.signal.throwIfAborted()
+      const requestPath = route && !(route instanceof Response) ? route.path : req.path
+      // Only a path on the configured upstream can be forwarded.
+      if (!(route instanceof Response) &&
+          (!requestPath.startsWith("/") || requestPath.startsWith("//") || requestPath.includes(".."))) {
+        respond({
+          status: 400,
+          error: {
+            code: "invalid_path",
+            message: `Daemon http forward requires a safe relative path; got '${requestPath}'.`,
+          },
+        })
+        return
+      }
+      const upstreamRes = route instanceof Response ? route : await fetch(
+        `${opts.httpUpstream.replace(/\/$/, "")}${requestPath}`, {
         method: req.method,
-        headers,
+        headers: route ? {
+          accept: "application/json, text/event-stream",
+          ...(bodyBytes ? { "content-type": "application/json" } : {}),
+          ...(headers.authorization ? { authorization: headers.authorization } : {}),
+        } : headers,
         body: bodyBytes,
         signal: controller.signal,
-        // node fetch follows redirects by default — fine for MCP, the
-        // upstream gateway doesn't redirect anyway.
+        ...(route ? { redirect: "manual" as const } : {}),
       })
       const outHeaders: Record<string, string> = {}
       upstreamRes.headers.forEach((value, key) => {
