@@ -61,9 +61,10 @@ import { agentprotoHome } from "./agentproto-home.js"
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { promises as fsp } from "node:fs"
 
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
 import { loadWorkspacesConfigSync } from "./config/workspaces-config.js"
+import { hardenHistoryFile, PRIVATE_FILE_MODE, sealRow } from "./sessions/sessions-at-rest.js"
 
 /** The bucket every record lands in when its slug doesn't resolve —
  *  absent, empty, or naming a workspace that isn't registered.
@@ -187,8 +188,13 @@ export interface BucketSnapshot {
   sessions: unknown[]
 }
 
-const serialize = (snapshot: BucketSnapshot): string =>
-  JSON.stringify(snapshot, null, 2) + "\n"
+/** `root`'s parent is the home that holds the seal key. */
+const serialize = (snapshot: BucketSnapshot, root: string): string =>
+  JSON.stringify(
+    { ...snapshot, sessions: snapshot.sessions.map(row => sealRow(row, dirname(root))) },
+    null,
+    2,
+  ) + "\n"
 
 /** Monotonic per-process sequence for tmp-file names. A pid-only suffix
  *  is NOT unique within one process: two in-flight writes to the same
@@ -212,7 +218,7 @@ export async function writeBucketSnapshot(
   slug: string,
   snapshot: BucketSnapshot,
 ): Promise<void> {
-  await writeBucketText(root, slug, serialize(snapshot))
+  await writeBucketText(root, slug, serialize(snapshot, root))
 }
 
 /** {@link writeBucketSnapshot} for text that is already the serialized
@@ -222,8 +228,7 @@ export async function writeBucketText(root: string, slug: string, text: string |
   await fsp.mkdir(dir, { recursive: true })
   const target = bucketSessionsFile(root, slug)
   const tmp = tmpPathFor(target)
-  if (typeof text === "string") await fsp.writeFile(tmp, text, "utf8")
-  else await fsp.writeFile(tmp, text)
+  await fsp.writeFile(tmp, text, { mode: PRIVATE_FILE_MODE })
   await fsp.rename(tmp, target)
 }
 
@@ -237,7 +242,7 @@ export function writeBucketSnapshotSync(
   mkdirSync(dir, { recursive: true })
   const target = bucketSessionsFile(root, slug)
   const tmp = tmpPathFor(target)
-  writeFileSync(tmp, serialize(snapshot), "utf8")
+  writeFileSync(tmp, serialize(snapshot, root), { encoding: "utf8", mode: PRIVATE_FILE_MODE })
   renameSync(tmp, target)
 }
 
@@ -263,8 +268,9 @@ interface LegacyRow {
 /**
  * Split the legacy global snapshot into buckets (AIP-46 §Migration).
  *
- * **Additive by mandate.** The legacy file is opened read-only and left
- * exactly where it is — never deleted, truncated, or rewritten. It is
+ * **Additive by mandate.** The legacy file's content is only read and it is
+ * left where it is — never deleted, truncated, or rewritten (only its
+ * permissions are narrowed to the owner). It is
  * the user's data and their only rollback; the buckets are a derivative
  * until they decide otherwise. Reclaiming it is a separate, human-gated
  * call, and this module deliberately ships no GC: a real store is backed
@@ -285,6 +291,10 @@ export function migrateLegacySessionsFile(opts: {
   registered: ReadonlySet<string>
 }): MigrationMarker | null {
   const { root, legacyFile, registered } = opts
+
+  // Never rewritten, but it must not stay readable by other users: this runs on
+  // every boot, ahead of the marker that ends the migration.
+  hardenHistoryFile(legacyFile)
 
   // Already split — the marker is the authority, see docblock.
   try {
