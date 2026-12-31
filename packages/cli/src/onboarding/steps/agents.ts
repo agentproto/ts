@@ -14,7 +14,7 @@
  */
 
 import { join } from "node:path"
-import type { AgentCliHandle } from "@agentproto/harness"
+import { countUnneededKeys, resolveAgentEnvFilterMode, type AgentCliHandle } from "@agentproto/harness"
 import { isMissingAdapterPackageError } from "../../registry/adapter-bootstrap.js"
 import { catalogByType } from "../../registry/catalog.js"
 import { interpretVersionCheck } from "../../commands/install.js"
@@ -189,6 +189,30 @@ async function probeAdapter(ctx: StepContext, slug: string, name: string): Promi
   return handle.bin === "npx" ? probeNpx(ctx, slug, name, handle) : { slug, name, state: "absent" }
 }
 
+/**
+ * How many secret-looking variables of this environment an agent would not
+ * need. Names only. `ctx.env` is the environment `doctor` runs in, which is
+ * the daemon's when the daemon was started from the same shell.
+ */
+function envKeysCheck(ctx: StepContext): StepCheck {
+  const { count, names } = countUnneededKeys(ctx.env)
+  const mode = resolveAgentEnvFilterMode({ ...ctx.env, AGENTPROTO_HOME: ctx.env.AGENTPROTO_HOME ?? join(ctx.homedir, ".agentproto") })
+  const detail =
+    count === 0
+      ? `no unneeded key in this environment (filter: ${mode})`
+      : mode === "on"
+        ? `${count} unneeded key(s) in this environment, removed before an agent starts`
+        : `${count} unneeded key(s) in this environment would reach an agent (filter: ${mode})`
+  return {
+    id: "agents.env-keys",
+    title: "Keys an agent would not need",
+    status: count === 0 || mode === "on" ? "ok" : "warn",
+    detail,
+    ...(count > 0 && mode !== "on" ? { fix: "AGENTPROTO_AGENT_ENV_FILTER=on (or write {\"mode\":\"on\"} to ~/.agentproto/agent-env-filter.json)" } : {}),
+    data: { count, mode, names },
+  }
+}
+
 export const agentsStep: OnboardingStep = {
   id: "agents",
   title: "Agent harnesses",
@@ -267,6 +291,7 @@ export const agentsStep: OnboardingStep = {
         data: { notInstalled, unresolvable },
       })
     }
+    checks.push(envKeysCheck(ctx))
     return checks
   },
   async plan(checks, ctx, previous, options) {

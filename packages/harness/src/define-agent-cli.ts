@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process"
+import { filterAgentEnv, resolveAgentEnvFilterMode, routeKeyNames } from "./agent-env-filter.js"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { devNull, tmpdir } from "node:os"
@@ -326,6 +327,31 @@ export function createAgentCliRuntime(
         config,
       )
       const ambientEnv = filterStringEnv(process.env)
+      // The daemon's own keys that this spawn's route does not need. The
+      // declared env (`opts.env`) and the mode's env come on top, untouched.
+      {
+        const subscriptions = definition.authSubscription === undefined ? [] : [definition.authSubscription].flat()
+        const filtered = filterAgentEnv(ambientEnv, {
+          mode: resolveAgentEnvFilterMode(),
+          keep: [
+            ...routeKeyNames(definition, {
+              model: opts?.model,
+              routeKey: opts?.auth?.setEnv || undefined,
+              subscriptionEnv: subscriptions.flatMap(s => (s.setEnv ? [s.setEnv] : [])),
+            }),
+            ...(definition.gatewayAuth ? [definition.gatewayAuth.setEnv] : []),
+          ],
+        })
+        if (filtered.flagged.length > 0) {
+          // Names only, never values.
+          console.warn(
+            `[agent-cli] ${definition.id}: env filter ${filtered.mode}: ` +
+              `${filtered.mode === "on" ? "removed" : "would remove"} ${filtered.flagged.length} variable(s): ${filtered.flagged.join(", ")}`,
+          )
+        }
+        for (const k of Object.keys(ambientEnv)) delete ambientEnv[k]
+        Object.assign(ambientEnv, filtered.env)
+      }
       // An app's session does not follow the user's own settings of this CLI.
       const appHomeDecl = opts?.fsZones ? definition.appSessionHome : undefined
       for (const k of appHomeDecl?.unset ?? []) delete ambientEnv[k]
