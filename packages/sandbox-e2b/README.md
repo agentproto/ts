@@ -252,3 +252,21 @@ Set `config.network.exposeLocalhostPorts: false` to keep loopback-only
 services off the public E2B edge. `probe()` reports the sandbox's real
 `lifecycle.autoResume` value, and `sandbox list --reconcile` stamps it on the
 ledger row as `sandboxAutoResume`.
+
+### GitHub egress credentials
+
+The trusted host can attach a repository-scoped GitHub credential to an E2B
+sandbox using the provider's egress credential capability. A trusted launcher
+can request the placeholder environment for a new Git or GitHub CLI process.
+Existing processes keep their environment. The provider rotates the secret
+values in place, and revocation destroys those values before removing the
+rules. Paused instances finish rule removal when they reconnect.
+
+The provider replaces the full live egress update configuration and refuses
+configurations it cannot reconstruct safely. The host records credential
+bindings and a configuration digest without storing secret values or
+placeholders. Use the provider's fork guard before copying an instance. A fork
+created directly with the provider API key outside this package shares the
+access until revocation or expiry.
+
+The `sandbox attach` command does not install egress credentials.

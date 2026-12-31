@@ -3,6 +3,9 @@
 export interface SandboxEgressCredentials {
   attachGithub(sandboxId: string, credentialId: string, token: string): Promise<void>
   rotateGithub(sandboxId: string, credentialId: string, token: string): Promise<void>
+  /** Sensitive placeholder environment for a newly launched Git or GitHub CLI process. */
+  processEnvironment(sandboxId: string): Promise<Record<string, string>>
+  assertForkAllowed(sandboxId: string): Promise<void>
   destroyGithubSecrets(sandboxId: string, credentialId: string): Promise<void>
   removeGithubRules(
     sandboxId: string,
