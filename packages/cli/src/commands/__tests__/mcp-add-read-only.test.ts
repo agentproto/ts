@@ -11,13 +11,14 @@ let file: string
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "agp-mcp-ro-")); file = join(dir, "imported-mcps.json") })
 afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
 
-const run = (probe: ServerProbe, argv = ["demo", "--url", "https://tool.example/mcp", "--read-only"]) => {
+const run = (probe: ServerProbe | Error, argv = ["demo", "--url", "https://tool.example/mcp", "--read-only"], confirm?: McpAddDeps["confirm"]) => {
   const args = parseAddArgs(argv)
   if ("error" in args) throw new Error(args.error)
   const deps: McpAddDeps = {
     load: () => loadImportedMcps(file), save: c => saveImportedMcps(c, file), lock: fn => withImportsLock(fn, file),
     secrets: { store: async () => {}, resolve: async () => undefined, remove: async () => {} },
-    print: () => {}, env: {}, cwd: dir, file, connect: async () => probe,
+    print: () => {}, env: {}, cwd: dir, file, connect: async () => { if (probe instanceof Error) throw probe; return probe },
+    ...(confirm ? { confirm } : {}),
   }
   return mcpAdd(args, deps)
 }
@@ -46,5 +47,32 @@ describe("mcp add --read-only", () => {
   it("leaves allowTools unset without the flag", async () => {
     await run({ tools: ["search"], readOnlyTools: ["search"] }, ["demo", "--url", "https://tool.example/mcp"])
     expect((await loadImportedMcps(file)).imports[0]!.allowTools).toBeUndefined()
+  })
+
+  it("does not suggest a login that would drop read-only for a server that needs an account", async () => {
+    const err = await run(new Error("401 Unauthorized")).catch((e: Error) => e)
+    expect((err as Error).message).toMatch(/cannot be added read-only yet/)
+    expect((err as Error).message).not.toMatch(/mcp login/)
+    expect((await loadImportedMcps(file)).imports).toEqual([])
+  })
+
+  it("still suggests the login for a plain add", async () => {
+    const err = await run(new Error("401 Unauthorized"), ["demo", "--url", "https://tool.example/mcp"]).catch((e: Error) => e)
+    expect((err as Error).message).toMatch(/mcp login demo --url/)
+  })
+
+  it("shows the kept actions and saves nothing when the person declines", async () => {
+    let shown: string[] = []
+    await expect(run({ tools: ["a", "b"], readOnlyTools: ["a"] }, undefined, async allowed => { shown = allowed; return false })).rejects.toThrow(/not confirmed/)
+    expect(shown).toEqual(["a"])
+    expect((await loadImportedMcps(file)).imports).toEqual([])
+  })
+
+  it("saves when confirmed, and does not ask with --yes", async () => {
+    await run({ tools: ["a"], readOnlyTools: ["a"] }, undefined, async () => true)
+    expect((await loadImportedMcps(file)).imports[0]!.allowTools).toEqual(["a"])
+    let asked = false
+    await run({ tools: ["a"], readOnlyTools: ["a"] }, ["other", "--url", "https://tool.example/mcp", "--read-only", "--yes"], async () => { asked = true; return false })
+    expect(asked).toBe(false)
   })
 })

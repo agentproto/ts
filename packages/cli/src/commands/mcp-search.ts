@@ -55,6 +55,11 @@ export interface McpSearchDeps {
   probe?: Parameters<typeof searchLibrary>[2]
 }
 
+/** The address is in single quotes, and is plain by construction (the library drops any other). */
+export function addCommand(entry: { url: string; transport: string }): string {
+  return `agentproto mcp add <name> --url '${entry.url}'${entry.transport === "sse" ? " --sse" : ""} --read-only`
+}
+
 export function formatHit(hit: LibraryHit, index: number): string[] {
   const { entry, probe } = hit
   const title = short(printable(entry.title || entry.name), 80)
@@ -64,6 +69,8 @@ export function formatHit(hit: LibraryHit, index: number): string[] {
     `   ${entry.url}`,
     `   ${who} · ${STATUS_TEXT[probe.status]}${entry.needsHeader ? " · the listing asks for a header" : ""}`,
   ]
+  if (probe.status === "open") lines.push(`   add: ${addCommand(entry)}`)
+  else if (probe.status === "sign-in" || probe.status === "needs-client") lines.push("   cannot be added read-only yet")
   const description = short(printable(entry.description).replace(/\s+/g, " ").trim(), 120)
   if (description) lines.push(`   ${description}`)
   return lines
@@ -84,7 +91,6 @@ export async function mcpSearch(args: SearchArgs, deps: McpSearchDeps): Promise<
   }
   deps.print(`Found for '${args.query}' (listed by the open registry, which is not checked; these servers were contacted to see if they answer):`)
   result.hits.forEach((h, i) => deps.print(formatHit(h, i).join("\n")))
-  if (result.hits.some(h => h.probe.status !== "needs-key")) deps.print("Add one with: agentproto mcp add <name> --url <address> --read-only (not the ones that need a key)")
   return 0
 }
 

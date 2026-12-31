@@ -18,5 +18,7 @@ export function readOnlyAllowTools(tools: readonly ListedTool[]): string[] {
       `the server lists an action whose name holds a pattern character (${JSON.stringify(bad.name.slice(0, 40))}): it could allow more than itself, so nothing was saved`,
     )
   }
-  return [...new Set(tools.filter(t => t.readOnlyHint === true).map(t => t.name))]
+  // A name listed twice is allowed only if every listing says read-only: doubt blocks.
+  const doubtful = new Set(tools.filter(t => t.readOnlyHint !== true).map(t => t.name))
+  return [...new Set(tools.filter(t => t.readOnlyHint === true && !doubtful.has(t.name)).map(t => t.name))]
 }

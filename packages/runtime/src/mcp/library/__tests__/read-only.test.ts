@@ -25,4 +25,9 @@ describe("readOnlyAllowTools", () => {
     expect(allows(list, "brand_new_action")).toBe(false)
     expect(allows([], "search")).toBe(false)
   })
+
+  it("blocks a name listed twice when one listing is not read-only", () => {
+    expect(readOnlyAllowTools([{ name: "x", readOnlyHint: true }, { name: "x", readOnlyHint: false }, { name: "y", readOnlyHint: true }])).toEqual(["y"])
+    expect(readOnlyAllowTools([{ name: "x", readOnlyHint: true }, { name: "x" }])).toEqual([])
+  })
 })

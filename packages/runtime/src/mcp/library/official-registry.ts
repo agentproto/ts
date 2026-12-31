@@ -31,6 +31,9 @@ const isPublicSuffix = (domain: string): boolean => {
   return labels.length === 2 && second.length === 2 && ["com", "co", "org", "net", "gov", "edu", "ac", "or", "ne", "go"].includes(first)
 }
 
+/** Printable ASCII with no shell metacharacter (`$ ; | ( ) ' " < > \` backtick, space, braces, backslash). `&` stays: it is legitimate in a query. */
+const SAFE_ADDRESS = /^https:\/\/[A-Za-z0-9._~:/?#\[\]@!&*+,=%-]+$/
+
 function isDeadHost(host: string): boolean {
   return DEAD_HOSTS.some(d => (d.startsWith("*.") ? host.endsWith(d.slice(1)) : host === d))
 }
@@ -71,6 +74,8 @@ export function entryOf(item: RegistryItem, source = "official-registry"): Libra
   for (const remote of server.remotes ?? []) {
     const transport = transportOf(remote.type)
     if (!transport || !remote.url || remote.url.includes("{")) continue
+    // Anyone can list anything: an address must be a plain https address with nothing a shell would act on if it were pasted.
+    if (!SAFE_ADDRESS.test(remote.url)) continue
     let url: URL
     try { url = new URL(remote.url) } catch { continue }
     if (url.protocol !== "https:" || url.username || url.password || isDeadHost(url.hostname.toLowerCase())) continue

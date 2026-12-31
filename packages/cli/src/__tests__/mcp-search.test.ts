@@ -46,6 +46,19 @@ describe("mcp search", () => {
     expect(text).not.toContain("\u202e")
   })
 
+  it("quotes the address in the add command, adds --sse for an SSE server, and offers nothing for a server that needs an account", async () => {
+    const port = await openServer()
+    const out: string[] = []
+    const sse = { ...entry(port), transport: "sse" as const }
+    await mcpSearch({ query: "tool", json: false, limit: 5 }, { sources: [{ id: "f", search: async () => [sse] }], print: l => void out.push(l), probe })
+    expect(out.join("\n")).toContain(`add: agentproto mcp add <name> --url 'http://tool.example:${port}/mcp' --sse --read-only`)
+    server!.removeAllListeners("request")
+    server!.on("request", (req, res) => { req.resume(); res.writeHead(401); res.end() })
+    const out2: string[] = []
+    await mcpSearch({ query: "tool", json: false, limit: 5 }, { sources: [{ id: "f", search: async () => [entry(port)] }], print: l => void out2.push(l), probe })
+    expect(out2.join("\n")).not.toContain("add:")
+  })
+
   it("exits 1 when every source failed, in json too", async () => {
     const broken: LibrarySource = { id: "broken", search: async () => { throw new Error("down") } }
     const out: string[] = []

@@ -11,6 +11,7 @@
 
 import { existsSync } from "node:fs"
 import { readFile, rm } from "node:fs/promises"
+import { createInterface } from "node:readline"
 import { basename, isAbsolute, resolve as resolvePath } from "node:path"
 import { KeychainStore } from "@agentproto/auth"
 import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
@@ -136,6 +137,8 @@ export interface AddArgs {
   headers: Array<[string, string]>
   /** Only the actions the server declares read-only, as listed now, may be called. */
   readOnly: boolean
+  /** Do not ask before saving a read-only list (for a script). */
+  yes: boolean
 }
 
 /** Errors never repeat what was typed beyond an option's name: it may be a secret. */
@@ -143,12 +146,13 @@ export function parseAddArgs(argv: readonly string[]): AddArgs | { error: string
   const dashes = argv.indexOf("--")
   const own = dashes < 0 ? argv : argv.slice(0, dashes)
   const server = dashes < 0 ? [] : argv.slice(dashes + 1)
-  const out: AddArgs = { name: "", sse: false, args: server.slice(1), env: [], headers: [], readOnly: false }
+  const out: AddArgs = { name: "", sse: false, args: server.slice(1), env: [], headers: [], readOnly: false, yes: false }
   if (server[0] !== undefined) out.command = server[0]
   for (let i = 0; i < own.length; i++) {
     const a = own[i]!
     if (a === "--sse") out.sse = true
     else if (a === "--read-only") out.readOnly = true
+    else if (a === "--yes" || a === "-y") out.yes = true
     else if (a === "--url" || a === "--env" || a === "--header") {
       const v = own[++i]
       if (!v) return { error: `${a} needs a value` }
@@ -208,6 +212,8 @@ export interface McpAddDeps {
   /** Path of the imports file, for messages. */
   file: string
   connect?: (entry: ImportedMcpEntry) => Promise<ServerProbe>
+  /** Asked before a read-only list is saved, with the actions kept. Absent = not interactive: no question. */
+  confirm?: (allowed: string[], all: string[]) => Promise<boolean>
   /** Overall bound on the start + tool listing. */
   timeoutMs?: number
 }
@@ -349,10 +355,13 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
     probe = await within(deps.timeoutMs ?? PROBE_TIMEOUT_MS, (deps.connect ?? probeServer)(entry))
   } catch (err) {
     const why = redact(err instanceof Error ? err.message : String(err), secrets)
-    const oauth =
-      command === undefined && /401|unauthorized/i.test(why)
-        ? `\nIf this server signs in with OAuth: agentproto mcp login ${name} --url ${input.url}`
-        : ""
+    const needsLogin = command === undefined && /401|unauthorized/i.test(why)
+    // `mcp login` imports every action, writes included: it must not be suggested for a read-only add.
+    const oauth = needsLogin
+      ? input.readOnly
+        ? "\nThis server needs an account and cannot be added read-only yet; nothing was added."
+        : `\nIf this server signs in with OAuth: agentproto mcp login ${name} --url ${shellQuote(input.url!)}`
+      : ""
     // No `cause`: it would carry the unredacted text.
     const message = `'${name}' did not start, nothing was saved: ${why}${oauth}`
     throw err instanceof ProbeTimeoutError ? new ProbeTimeoutError(message) : new Error(message)
@@ -367,6 +376,7 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
   if (allowTools) {
     deps.print(`Read-only: ${allowTools.length} of ${probe.tools.length} tool(s) allowed, the ones the server declares read-only. Actions it adds later stay blocked.`)
     if (allowTools.length) deps.print(`  allowed: ${printable(redact(allowTools.join(", "), secrets))}`)
+    if (!input.yes && deps.confirm && !(await deps.confirm(allowTools, probe.tools))) throw new Error("not confirmed, so nothing was saved")
     deps.print("  A read still sends what it asks to the server, and the declaration is the server's own word.")
   }
 
@@ -509,6 +519,16 @@ export async function mcpRemove(key: string, opts: { force: boolean }, deps: Mcp
 
 // ── CLI wiring ───────────────────────────────────────────────────
 
+async function askToConfirm(allowed: string[]): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    const answer = await new Promise<string>(r => rl.question(`Save with only these ${allowed.length} action(s) allowed? [y/N] `, r))
+    return /^y(es)?$/i.test(answer.trim())
+  } finally {
+    rl.close()
+  }
+}
+
 function realDeps(): McpAddDeps {
   const store = new KeychainStore()
   const split = (ref: string): { path: string; account: string } => {
@@ -532,6 +552,7 @@ function realDeps(): McpAddDeps {
     env: process.env,
     cwd: process.cwd(),
     file: IMPORTED_MCPS_PATH(),
+    ...(process.stdin.isTTY && process.stdout.isTTY ? { confirm: askToConfirm } : {}),
   }
 }
 

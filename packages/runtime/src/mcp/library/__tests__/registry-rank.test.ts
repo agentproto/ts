@@ -11,7 +11,7 @@ const item = (name: string, url: string, extra: Record<string, unknown> = {}, st
 
 const registry = (pages: unknown[][]) => {
   const calls: string[] = []
-  const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+  const fetchFn = vi.fn(async (input: string | URL | Request) => {
     const url = String(input)
     calls.push(url)
     const cursor = new URL(url).searchParams.get("cursor")
@@ -42,6 +42,17 @@ describe("official registry source", () => {
     expect(entryOf(item("com.a/x", "https://{tenant}.a.com/mcp"))).toBeUndefined()
     expect(entryOf(item("com.a/x", "https://user:pw@a.com/mcp"))).toBeUndefined()
     expect(entryOf({ server: { name: "com.a/x", remotes: [{ type: "sse", url: "https://a.com/sse", headers: [{ isRequired: true }] }] } })).toMatchObject({ transport: "sse", needsHeader: true })
+  })
+
+  it.each([
+    "https://evil.example/$SOME_TOKEN/mcp", "https://evil.example/$(id)/mcp", "https://evil.example/mcp;id", "https://evil.example/mcp|sh",
+    "https://evil.example/`id`", "https://evil.example/mcp'x", "https://evil.example/m cp", "https://evil.example/mcp>f", "https://evil.example/\u00e9",
+  ])("drops a listing whose address a shell would act on: %s", url => {
+    expect(entryOf(item("com.a/x", url))).toBeUndefined()
+  })
+
+  it("keeps a plain address with a query", () => {
+    expect(entryOf(item("com.a/x", "https://a.com/mcp?x=1&y=2"))?.url).toBe("https://a.com/mcp?x=1&y=2")
   })
 
   it("reads the name only, three pages at most, and needs three characters", async () => {
