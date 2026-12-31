@@ -36,8 +36,8 @@ export async function holdForApproval(
       kind: `tool:${call.target}`, target: call.target, title: `Approve ${label}`,
       facts: { attested: true, source: { type: "host", id: "daemon", verified: true }, control: "host", ...g.open.facts },
       intake: g.open.intake,
-      card: { tool: { name: label }, args: call.input ?? {} },
-      preview: { target: label, args: maskedPreview(call.input ?? {}), ...(call.pageOnly ? { presentation: "webview" } : {}) },
+      card: { tool: { name: label }, args: call.presented ?? call.input ?? {} },
+      preview: { target: label, args: maskedPreview(call.presented ?? call.input ?? {}), ...(call.pageOnly ? { presentation: "webview" } : {}) },
       payload: call.payload,
       expiresAt: new Date(Date.now() + ttl).toISOString(),
     }, requester, { deadline: Math.min(deadline, opts.waitUntil ?? deadline), leavePending: opts.waitUntil !== undefined, ...(opts.signal ? { signal: opts.signal } : {}) })

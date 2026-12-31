@@ -53,7 +53,6 @@ describe("registry owner tool calls", () => {
   let imported: string[]
   let subjects: Array<string | undefined>
   let dir: string
-  let sessionRows: Record<string, { kind: string; adapterSlug?: string; pty?: boolean } | undefined>
 
   afterEach(() => {
     installCallGate(undefined)
@@ -76,7 +75,6 @@ describe("registry owner tool calls", () => {
     dir = join(dirname(agentprotoPath()), "app-source")
     audit = []
     dispatched = []
-    sessionRows = { sess_example: { kind: "agent-cli", adapterSlug: "claude-code" } }
     inputs = []
     imported = []
     subjects = []
@@ -90,7 +88,6 @@ describe("registry owner tool calls", () => {
     }
     host = {
       appRegistry: apps,
-      sessions: { get: id => sessionRows[id] },
       appLinkKeyPath: agentprotoPath("link-key"),
       ownerOpening: { telegramPublicKey: keys.publicKey, buttonKeyPath: agentprotoPath("button-key"), audit: entry => audit.push(entry) },
       appToolCallDeps: {
@@ -1031,33 +1028,11 @@ describe("registry owner tool calls", () => {
     })
   })
 
-  describe("a restart asked from the page", () => {
-    it("starts no terminal: no opt-in, no terminal row, no row that would come back as one", async () => {
-      await withServer(async () => {
-        await writeConfig(ON)
-        await writeRegistry()
-        setTools(SC, ["session_restart"])
-        const key = await openKey()
-        sessionRows.sess_pty = { kind: "pty", pty: true }
-        sessionRows.sess_cmd = { kind: "command" }
-        sessionRows.sess_born_pty = { kind: "agent-cli", adapterSlug: "claude-code", pty: true }
-        expect((await toolCall(key, "session_restart", { sessionId: "sess_example", preferNativeTerminal: true })).status).toBe(403)
-        expect((await toolCall(key, "session_restart", { sessionId: "sess_example", preferNativeTerminal: "yes" })).status).toBe(403)
-        for (const id of ["sess_pty", "sess_cmd", "sess_born_pty"]) {
-          expect((await toolCall(key, "session_restart", { sessionId: id })).status, id).toBe(403)
-          expect((await toolCall(key, "session_restart", { idOrName: id, preferNativeTerminal: false })).status, id).toBe(403)
-        }
-        expect(dispatched).toEqual([])
-        expect((await toolCall(key, "session_restart", { sessionId: "sess_example" })).status).toBe(200)
-        expect((await toolCall(key, "session_restart", { sessionId: "sess_example", preferNativeTerminal: false })).status).toBe(200)
-        expect(dispatched).toEqual(["session_restart", "session_restart"])
-      })
-    })
-  })
-
   describe("installing from a plan token", () => {
-    const planOf = (appId: string) => ({ root: appId, steps: [{ appId, version: "1.2.0", source: { kind: "dir" as const, dir: "/srv/ledger-source" }, origin: "local directory", requiredBy: [], ranges: [] }], alreadyInstalled: [], optional: [], problems: [], installable: true })
+    const planOf = (appId: string, source: unknown = { kind: "dir" as const, dir: "/srv/ledger-source" }) => ({ root: appId, steps: [{ appId, version: "1.2.0", source, origin: "local directory", ownerOpens: ["app_data_write"], requiredBy: [], ranges: [] }], alreadyInstalled: [], optional: [], problems: [], installable: true })
     const rules = async () => ({ input: { sealed: parseRulesBlock({ defaults: { rules: {} } }), unsealed: { state: "absent" as const } }, sealMissing: false })
+    const NEW_APP = "@example/not-installed-yet"
+    const deny = (app: string) => binding("deny-app", { effect: "deny", role: "role://owner", on: encodeResource({ kind: "app", app }) })
 
     it("asks the records about the app the plan installs, not only the token", async () => {
       await withServer(async () => {
@@ -1074,7 +1049,24 @@ describe("registry owner tool calls", () => {
       })
     })
 
-    it("names the app and the source on the card", async () => {
+    it("reads an explicit deny on an app that is not installed yet, in a plan and in a direct install, and leaves an app nobody denied", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry({ bindings: [binding("own"), deny(NEW_APP)] })
+        setTools(SC, ["app_install_plan_apply", "app_install"])
+        const key = await openKey()
+        const planToken = holdInstallPlan(apps, planOf(NEW_APP) as never)
+        expect((await toolCall(key, "app_install_plan_apply", { planToken })).status).toBe(403)
+        expect(audit.at(-1)).toMatchObject({ reason: "host_only:app_target_refused" })
+        expect((await toolCall(key, "app_install", { appId: NEW_APP })).status).toBe(403)
+        expect(audit.at(-1)).toMatchObject({ reason: "host_only:app_target_refused" })
+        const free = holdInstallPlan(apps, planOf("@example/another-new-app") as never)
+        expect(JSON.stringify((await toolCall(key, "app_install_plan_apply", { planToken: free })).json())).not.toContain("app_target_refused")
+        expect(JSON.stringify((await toolCall(key, "app_install", { appId: "@example/another-new-app" })).json())).not.toContain("app_target_refused")
+      })
+    })
+
+    it("shows the real card and its preview each step's app, version, where it comes from and what it asks for, and no raw source", async () => {
       const request = vi.fn((..._args: unknown[]) => ({ id: "apr_plan", status: "pending" as const }))
       installCallGate(createCallGate({
         loadRules: rules, chainOf: () => ({ agent: {}, launchers: [] }), attestedOperatorOf: () => undefined, findApprovalForCall: () => undefined,
@@ -1085,12 +1077,21 @@ describe("registry owner tool calls", () => {
         await writeRegistry()
         setTools(SC, ["app_install_plan_apply"])
         const key = await openKey()
-        const planToken = holdInstallPlan(apps, planOf(OTHER) as never)
-        const confirm = /[0-9a-f]{32}/.exec(JSON.stringify((await toolCall(key, "app_install_plan_apply", { planToken })).json()))?.[0]
-        await toolCall(key, "app_install_plan_apply", { planToken, confirm })
-        const card = JSON.stringify(request.mock.calls)
-        expect(card).toContain(OTHER)
-        expect(card).toContain("/srv/ledger-source")
+        const planToken = holdInstallPlan(apps, planOf(OTHER, { kind: "git", url: "https://deploy:hunter2@git.example/s3cr3t-path-token/acme/ledger.git?private_token=zzz", sha: "abc" }) as never)
+        const confirm = /[0-9a-f]{32}/.exec(JSON.stringify((await toolCall(key, "app_install_plan_apply", { planToken, allowBuild: true })).json()))?.[0]
+        await toolCall(key, "app_install_plan_apply", { planToken, confirm, allowBuild: true })
+        const created = request.mock.calls[0]![0] as { card: { args: unknown }; preview: { args: unknown }; payload: unknown }
+        for (const shown of [created.card.args, created.preview.args]) {
+          const text = JSON.stringify(shown)
+          expect(text).toContain(OTHER)
+          expect(text).toContain("1.2.0")
+          expect(text).toContain("git.example acme/ledger")
+          expect(text).toContain("app_data_write")
+          expect(text).toContain('"runsBuild":true')
+          for (const secret of ["hunter2", "s3cr3t-path-token", "private_token", "zzz", planToken]) expect(text, secret).not.toContain(secret)
+        }
+        expect(created.preview.args).toEqual(created.card.args)
+        expect(JSON.stringify(created.payload)).toContain(planToken)
         expect(dispatched).toEqual([])
       })
     })

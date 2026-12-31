@@ -100,11 +100,11 @@ export function holdInstallPlan(registry: AppRegistry, plan: InstallPlan): strin
 }
 
 /** What a held plan will install: the app asked for and each step's app, version and source. Nothing is used up. */
-export function installPlanSummary(registry: AppRegistry, token: unknown): { root: string; steps: { appId: string; version?: string; source: unknown }[] } | undefined {
+export function installPlanSummary(registry: AppRegistry, token: unknown): { root: string; steps: { appId: string; version?: string; source: unknown; ownerOpens?: readonly string[] }[] } | undefined {
   if (typeof token !== "string") return undefined
   const plan = planStateOf(registry).plans.peek(token)
   if (plan === undefined) return undefined
-  return { root: plan.root, steps: plan.steps.map(step => ({ appId: step.appId, ...(step.version !== undefined ? { version: step.version } : {}), source: step.source })) }
+  return { root: plan.root, steps: plan.steps.map(step => ({ appId: step.appId, ...(step.version !== undefined ? { version: step.version } : {}), source: step.source, ...(step.ownerOpens !== undefined ? { ownerOpens: step.ownerOpens } : {}) })) }
 }
 
 export function registerInstallPlanTools(server: McpServer, deps: InstallPlanToolsDeps): void {

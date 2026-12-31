@@ -153,7 +153,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
   }
 
   const policyCallOf = (call: GateCall | AssessCall): PolicyCall => {
-    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, incomparable: _c, acceptApproval: _aa, noException: _ne, pageOnly: _po, ...rest } = call
+    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, presented: _pr, incomparable: _c, acceptApproval: _aa, noException: _ne, pageOnly: _po, ...rest } = call
     return rest
   }
 

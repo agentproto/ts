@@ -141,7 +141,11 @@ function derivedDenies(question: DoorQuestion): { denies: Binding[] } | { malfor
   return { denies }
 }
 
-export function judgeDoor(state: DoorState, question: DoorQuestion, checkTools = false): DoorVerdict {
+/**
+ * `denyOnly`: the question is about an app that is not installed yet, which no binding can have named. Only an explicit deny (of opening the app or of
+ * using its tools) refuses; the absence of a grant does not.
+ */
+export function judgeDoor(state: DoorState, question: DoorQuestion, checkTools = false, denyOnly = false): DoorVerdict {
   if (state.switch === "absent") return { ok: true }
   const identity = { provider: TELEGRAM_PROVIDER, subject: question.subject }
   const who = `${identity.provider}:${identity.subject}`
@@ -178,6 +182,11 @@ export function judgeDoor(state: DoorState, question: DoorQuestion, checkTools =
     const act = { identity, permission, resource }
     const decision = decide({ ...act, registry, context: { now: new Date(question.now) }, agent: null, extraDenies: derived.denies })
     return { decision, allowed: isAllowedDecision(decision, act) }
+  }
+  if (denyOnly) {
+    const denial = [ask(OPEN_APP_PERMISSION), ask(USE_APP_TOOLS_PERMISSION)].find(answer => /^(?:denied|person-disabled)/.test(answer.decision.reason))
+    if (denial) return refused(denial.decision.reason, denial.decision.bindingId)
+    return { ok: true, audit: audit("not-denied"), toolAccess: alive ? "owner" : "screen" }
   }
   const { decision, allowed } = ask(OPEN_APP_PERMISSION)
   const { reason, bindingId } = decision

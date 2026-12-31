@@ -124,3 +124,8 @@ export async function recheckBeforeRunning(recheck: RecheckBeforeRun | undefined
   if (refusal !== undefined) throw new AccessWithdrawnError(`access withdrawn (${refusal}); tool was not executed`)
   if (signal?.aborted) throw stopped()
 }
+
+/** The owner's page only: what an imported call runs right before it is sent, so access withdrawn while it connects stops it. */
+export type ImportedCallGate = { recheck: (signal?: AbortSignal) => Promise<void>; signal?: AbortSignal }
+export const importedCallGateOf = (seams: Pick<AppCallSeams, "recheckBeforeRun" | "recheckEveryRun"> & { signal?: AbortSignal | undefined }): [ImportedCallGate] | [] =>
+  seams.recheckEveryRun ? [{ recheck: signal => recheckBeforeRunning(seams.recheckBeforeRun, signal), ...(seams.signal ? { signal: seams.signal } : {}) }] : []

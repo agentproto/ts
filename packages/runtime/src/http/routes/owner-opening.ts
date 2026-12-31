@@ -34,7 +34,6 @@ import { isSameOriginRequest, registerOwnerKeyRefCheck } from "../../apps/link-g
 import type { AppRegistry } from "../../apps/registry.js"
 import type { AppToolCallDeps } from "../../apps/tools.js"
 import { runOwnerCall } from "./owner-call.js"
-import type { RestartRows } from "../../apps/owner-opening/restart-target.js"
 import { namesNoSession } from "../../apps/page-only/index.js"
 import { ownerCallMessage } from "../../apps/owner-opening/bridge-script.js"
 import { ownerPageClosedTool, type OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
@@ -56,7 +55,7 @@ export interface OwnerOpeningHost {
   appToolCallDeps?: AppToolCallDeps
   ownerOpening?: Omit<OwnerOpeningDeps, "registry" | "isolation">
   /** The session records: only used to tell an agent session from the other kinds when a session link is asked for. */
-  sessions?: RestartRows & { get(id: string): { kind?: string } | undefined }
+  sessions?: { get(id: string): { kind?: string } | undefined }
   appLinkKeyPath?: string
 }
 
@@ -432,7 +431,7 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   } catch {
     crossApp = null
   }
-  const outcome = await runOwnerCall({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId: checked.appId, telegramUserId: checked.telegramUserId, fromButton: checked.fromButton === true, toolAccess: checked.toolAccess, ...(host.sessions ? { sessions: host.sessions } : {}), namesSession: !namesNoSession(req) || (checked.toolAccess === "owner" && /[?&]asSessionId=/i.test(req.url ?? "")), french, tool, args, crossApp, key: raw })
+  const outcome = await runOwnerCall({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId: checked.appId, telegramUserId: checked.telegramUserId, fromButton: checked.fromButton === true, toolAccess: checked.toolAccess, namesSession: !namesNoSession(req) || (checked.toolAccess === "owner" && /[?&]asSessionId=/i.test(req.url ?? "")), french, tool, args, crossApp, key: raw })
   if (outcome.kind === "busy") return json(res, 429, { ok: false, error: "too_many_calls", ...(checked.toolAccess === "owner" ? { message: ownerCallMessage("too_many_calls", undefined, french) } : {}) }, { "retry-after": "1" })
   if (outcome.kind === "closed") {
     const error = outcome.reason === "button_required" ? "owner_button_required" : "host_only"

@@ -17,9 +17,8 @@ import { projectOwnerPageResult, projectOwnerResult, scrubUrlsIn } from "../../a
 import { redactOwnerResult } from "../../apps/owner-opening/redact.js"
 import { OWNER_DATA_PLANE_TOOLS, OWNER_PAGE_APP_ID_TOOLS, type OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
 import { installPlanSummary } from "../../apps/install/plan-tools.js"
-import { projectAppUrls } from "../../apps/owner-opening/project.js"
 import { ownAppProblem } from "../../apps/owner-opening/own-app.js"
-import { restartWouldStartTerminal, type RestartRows } from "../../apps/owner-opening/restart-target.js"
+import { AGENT_ONLY_RESTART_REFUSAL, runAgentSessionsOnly } from "../../lifecycle/agent-only-restart.js"
 import { authorizeOwnerPageHostTool, ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
 import { decideOwnerPageTool, ownerInnerName, type OwnerPageDecision } from "../../apps/owner-opening/page-decision.js"
 import type { OwnerOpening } from "../../apps/owner-opening/service.js"
@@ -57,8 +56,6 @@ export interface OwnerCall {
   french?: boolean
   /** The session key of the request: the key of the slots of calls running at once. */
   key: string
-  /** The session records, to tell an agent session from the other kinds before a restart. */
-  sessions?: RestartRows
   /** `?crossApp=<target>` of the request, when the page named another app. */
   crossApp: string | null
   timeoutMs?: number
@@ -100,12 +97,12 @@ async function decidePage(call: OwnerCall): Promise<PageRun | Extract<OwnerCallO
     }
     return { kind: "closed", reason: decision.reason, tool: decision.tool, where: decision.where ?? "paired-browser" }
   }
-  if (decision.runner === "host" && decision.tool === "session_restart" && restartWouldStartTerminal(call.sessions, decision.args)) return refuse("session_restart_terminal")
   // A host tool that names another installed app is judged for that app too, as a cross-app call is. The app's own closed list, `access.remote` and isolation
   // say what is opened to a messaging client, not what the App Store page manages, so only the records are asked.
   if (decision.runner === "host" && OWNER_PAGE_APP_ID_TOOLS.has(decision.tool)) {
     const named = decision.args.appId
-    const resolved = typeof named === "string" ? resolveInstalledAppId(call.appRegistry, named) : undefined
+    // An app that is not installed yet is judged by its id as the records name it: an explicit deny reaches it.
+    const resolved = typeof named === "string" && named !== "" ? resolveInstalledAppId(call.appRegistry, named) ?? named : undefined
     if (resolved !== undefined && !isSameApp(resolved, call.appId)) {
       const managed = await call.svc.checkTargetApp(call.key, resolved, "manage")
       if (!managed.ok || managed.toolAccess !== "owner") return { ...refuse("app_target_refused"), ...(managed.ok ? {} : managed.access ? { access: managed.access } : {}) }
@@ -116,10 +113,9 @@ async function decidePage(call: OwnerCall): Promise<PageRun | Extract<OwnerCallO
   if (decision.runner === "host" && decision.tool === "app_install_plan_apply") {
     plan = installPlanSummary(call.appRegistry, decision.args.planToken)
     if (plan !== undefined) {
-      plan = projectAppUrls(plan) as typeof plan
       for (const id of new Set([plan!.root, ...plan!.steps.map(step => step.appId)])) {
-        const resolved = resolveInstalledAppId(call.appRegistry, id)
-        if (resolved === undefined || isSameApp(resolved, call.appId)) continue
+        const resolved = resolveInstalledAppId(call.appRegistry, id) ?? id
+        if (isSameApp(resolved, call.appId)) continue
         const managed = await call.svc.checkTargetApp(call.key, resolved, "manage")
         if (!managed.ok || managed.toolAccess !== "owner") return { ...refuse("app_target_refused"), ...(managed.ok ? {} : managed.access ? { access: managed.access } : {}) }
       }
@@ -160,7 +156,8 @@ async function performOwnerPageCall(call: OwnerCall, { targetId, decision, plan 
       signal.throwIfAborted()
       // The tool itself, once the key, the grant and any card have been checked, runs as the owner's call from Telegram. The mark is built here from the
       // verified account only (never from an argument, a header or the page) and ends with this call.
-      return runWithLinkSender({ telegramUserId: call.telegramUserId }, () => dispatch(tool, args), { owner: true })
+      const run = () => runWithLinkSender({ telegramUserId: call.telegramUserId }, () => dispatch(tool, args), { owner: true })
+      return tool === "session_restart" ? runAgentSessionsOnly(run) : run()
     } }),
   }
   if (decision.approveCrossApp) {
@@ -347,7 +344,8 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
         const timedOut = failure.code === "approval_timed_out"
         // A compaction or a parked question that its session reserves to the operator keeps its own sentence, not the generic one.
         const reserved = /reserves compaction to the operator|requires the operator's agreement to compact/.test(JSON.stringify(failure.result))
-        const code = reserved ? "compaction_reserved" : pending || timedOut || importReason === "imported_guard_needs_approval" ? "approval_required" : failure.code === "access_withdrawn" || failure.code === "approval_required" ? failure.code : "call_failed"
+        const terminal = JSON.stringify(failure.result).includes(AGENT_ONLY_RESTART_REFUSAL)
+        const code = terminal ? "terminal_restart" : reserved ? "compaction_reserved" : pending || timedOut || importReason === "imported_guard_needs_approval" ? "approval_required" : failure.code === "access_withdrawn" || failure.code === "approval_required" ? failure.code : "call_failed"
         audit(importReason ?? (timedOut ? "approval_timed_out" : code))
         return { kind: "answer", status: 200, body: pageError(call, code, code === "approval_required" ? pending || timedOut ? "approval-card" : "paired-browser" : code === "access_withdrawn" ? "reopen" : undefined, timedOut) }
       }

@@ -4,6 +4,7 @@
  * never asks anyone. Only this caller goes through here; a page call keeps its own path (`dispatchDaemonToolFor`).
  */
 
+import { planPresentation, type PlanSummary } from "./plan-card.js"
 import { installedCallGate, type GateCall } from "../../approvals/call-gate/index.js"
 import { nativeApprovalMode, needsNativeApproval } from "../../approvals/native-approval/index.js"
 import { installedActionGate } from "../../permissions/action-gate.js"
@@ -38,7 +39,7 @@ export class OwnerHostCallRefusal extends Error {
 export async function authorizeOwnerPageHostTool(input: {
   tool: string; args: Record<string, unknown>; readOnly: boolean; signal: AbortSignal; recheck: RecheckBeforeRun; scope: string; waitUntil: number
   /** What an install plan will install, named on the card: its token alone says nothing. */
-  plan?: unknown
+  plan?: PlanSummary
 }): Promise<void> {
   const { tool, args, readOnly, signal, recheck } = input
   const action = installedActionGate()?.decide({ site: "native", tool: `agentproto/${tool}`, callerSessionId: undefined, readOnlyHint: readOnly })
@@ -51,9 +52,10 @@ export async function authorizeOwnerPageHostTool(input: {
     await recheckBeforeRunning(recheck, signal)
     return
   }
+  const shownPlan = input.plan === undefined ? undefined : planPresentation(input.plan, args)
   const call: GateCall = {
-    site: "daemon", target: nativeTarget(tool), payload: { tool, args, ...(input.plan === undefined ? {} : { plan: input.plan }) },
-    ...(input.plan === undefined ? {} : { shown: { ...args, plan: input.plan } }),
+    site: "daemon", target: nativeTarget(tool), payload: { tool, args, ...(shownPlan === undefined ? {} : { plan: shownPlan }) },
+    ...(shownPlan === undefined ? {} : { presented: { plan: shownPlan }, shown: { plan: shownPlan } }),
     unidentified: `owner-opening:${input.scope}`, input: args, declaredDefault: "auto",
     ...(alwaysAsk ? { alwaysAsk: true } : {}),
     acceptApproval: approval => approval.class !== "exception",

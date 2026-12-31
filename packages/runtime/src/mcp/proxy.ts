@@ -162,6 +162,9 @@ export interface ProxyCallContext {
   callerSessionId?: string
   /** The owner opening (`owner-opening:<account>`): no session made the call, and no human may be asked: the guard refuses what would ask. */
   ownerOpening?: string
+  /** The owner's page: run right before the call is sent upstream (after the guard, the connection and any tool refresh); it throws to stop it. Never shown to the guard or the result hook. */
+  recheck?: (signal?: AbortSignal) => Promise<void>
+  signal?: AbortSignal
 }
 
 /**
@@ -752,8 +755,10 @@ export class McpProxyRegistry {
     alias: string,
     toolName: string,
     args: unknown,
-    context?: ProxyCallContext
+    callContext?: ProxyCallContext
   ): Promise<ProxyCallOutcome> {
+    const { recheck, signal: recheckSignal, ...who }: ProxyCallContext = callContext ?? {}
+    const context = callContext === undefined ? undefined : who
     // Source-side allow-list: checked before the guard and before any
     // connection, so a refused tool never reaches the upstream.
     await this.ensureCurrent()
@@ -795,6 +800,8 @@ export class McpProxyRegistry {
     const phoneRefusal = phoneResolveRefusal(toolName, hint, context)
     if (phoneRefusal) return { ok: false, error: phoneRefusal, answered: true }
     const resolved = await applyClientResolve(hint, args)
+    // The owner's page: access is read again right before the call leaves; a refusal throws and nothing is sent.
+    if (recheck) await recheck(recheckSignal)
     try {
       const params = {
         name: toolName,

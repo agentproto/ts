@@ -62,7 +62,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { importedLinkGate, LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"; import { AccessWithdrawnError, recheckBeforeRunning, seamRefusal, unnamedImportRefusal, blankIdentityRefusal, type AppCallSeams } from "./call-seams.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
+import { importedLinkGate, LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"; import { AccessWithdrawnError, importedCallGateOf, recheckBeforeRunning, seamRefusal, unnamedImportRefusal, blankIdentityRefusal, type AppCallSeams, type ImportedCallGate } from "./call-seams.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess, startAppServiceProcess, stopAppServiceSupervisor, cleanupLegacyServicePidFile,
@@ -409,7 +409,7 @@ export interface AppToolCallDeps extends AppCallSeams {
     alias: string,
     tool: string,
     args: Record<string, unknown>,
-    callerSessionId?: string, ownerOpening?: string,
+    callerSessionId?: string, ownerOpening?: string, ownerPage?: ImportedCallGate,
   ) => Promise<unknown>
   /** Who is calling: the session (forwarded to an imported tool), its AGENT.md
    *  opt-in and its app's `requires.apps` grants. A `write`/`approve` exposed
@@ -592,7 +592,7 @@ async function dispatchAllowlistedAppTool(
       }
       if (deps.hostProblem !== undefined) return errorResult(deps.hostProblem)
       if (!deps.callImportedTool) return notEnabled(input.tool)
-      if (deps.recheckEveryRun) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); return textResult(await deps.callImportedTool(alias, toolName, (importedArgs ?? {}) as Record<string, unknown>, undefined, deps.importedCallSubject))
+      if (deps.recheckEveryRun) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); return textResult(await deps.callImportedTool(alias, toolName, (importedArgs ?? {}) as Record<string, unknown>, undefined, deps.importedCallSubject, ...importedCallGateOf(deps)))
     }
     if (input.tool.startsWith("imported:") && !pageOnly) {
       if (deps.hostProblem !== undefined) return errorResult(`app_tool_call: ${deps.hostProblem}`)
@@ -605,7 +605,7 @@ async function dispatchAllowlistedAppTool(
       if (deps.recheckEveryRun) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); const result = await deps.callImportedTool(
         rest.slice(0, slash), rest.slice(slash + 1),
         dispatchArgs,
-        deps.caller?.sessionId, ...(subject === undefined ? [] : [subject] as [string]), // 5th argument only for an owner opening, a link token or an imported-call subject
+        deps.caller?.sessionId, ...(subject === undefined ? [] : [subject] as [string]), ...(subject === undefined ? [] : importedCallGateOf(deps)), // 5th argument only for an owner opening, a link token or an imported-call subject
       )
       return textResult(result)
     }
@@ -765,7 +765,7 @@ async function dispatchExposedEntry(
         rest.slice(0, slash),
         rest.slice(slash + 1),
         argsDeclaredBy(entry.inputSchema, args),
-        deps.caller?.sessionId, ...(subject === undefined ? [] : [subject] as [string]),
+        deps.caller?.sessionId, ...(subject === undefined ? [] : [subject] as [string]), ...(subject === undefined ? [] : importedCallGateOf(deps)),
       )
       return { imported }
     }

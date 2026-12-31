@@ -44,7 +44,15 @@ export function evaluateOwnerEntry(
   }
   const appId = resolveInstalledAppId(registry, appIdIn)
   const app = appId === undefined ? undefined : registry.getApp(appId)
-  if (appId === undefined || app === undefined) return { ok: false, refusal: "app_unknown" }
+  if (appId === undefined || app === undefined) {
+    // Managing an app that is not installed yet (an install): the records can still deny it by name; with no deny it stays installable.
+    if (checkTools === "manage" && door.switch === "registry") {
+      const denied = judgeDoor(door, { subject: telegramUserId, appId: appIdIn, closedApps: [], remoteDenied: false, isolated: false, now: now() }, true, true)
+      if (!denied.ok) return { ok: false, refusal: denied.refusal, ...(denied.audit ? { access: denied.audit } : {}), ...(denied.message ? { message: denied.message } : {}) }
+      return { ok: true, appId: appIdIn, ...(denied.audit ? { access: denied.audit } : {}), ...(denied.toolAccess ? { toolAccess: denied.toolAccess } : {}) }
+    }
+    return { ok: false, refusal: "app_unknown" }
+  }
   // An isolated app is served on this machine only; a setting that cannot be read closes every app.
   const managing = checkTools === "manage"
   const isolated = !managing && isolatedTargetOf(isolation?.(), appId) !== undefined

@@ -85,7 +85,7 @@ describe("the owner's page call from Telegram, as the turn shows it", () => {
     }))
     await writeFile(join(dir, "ui.html"), "<!doctype html><html><body></body></html>")
     const apps = createAppRegistry()
-    apps.upsertApp({ appId: SC, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: ["agent_prompt", "session_compact"], toolScope: { agent_prompt: { sessionId: "$link.sessionId" } } } } as never)
+    apps.upsertApp({ appId: SC, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: ["agent_prompt", "session_compact", "session_restart"], toolScope: { agent_prompt: { sessionId: "$link.sessionId" } } } } as never)
     const sessions = createSessionsRegistry({ persist: false, transcriptDir: dir })
     const agent: AgentSessionLike = { sessionId: "acp", async *send() { yield { kind: "turn-end", reason: "completed" } }, async cancel() {}, async close() {} }
     const sessionId = sessions.spawnAgent({ workspaceSlug: "demo-app", cwd: "/tmp", agentSession: agent, adapterSlug: "fake", label: "worker" }).id
@@ -217,6 +217,28 @@ describe("the owner's page call from Telegram, as the turn shows it", () => {
       expect(off.status).toBe(403)
       expect(await off.json()).toEqual({ ok: false, error: "host_only" })
       expect(registry.get(sessionId)!.awaitingInput).toBe(true)
+    })
+  })
+
+  it("restarts only an agent session from the page, on the row the handler resolves", async () => {
+    await withServer({}, async ({ base, sessionId, registry }) => {
+      await writeRegistry()
+      const key = await ownerKey(base)
+      const spawn = (label: string) => registry.spawnAgent({ workspaceSlug: "demo-app", cwd: "/tmp", agentSession: { sessionId: label, async *send() { yield { kind: "turn-end", reason: "completed" } }, async cancel() {}, async close() {} }, adapterSlug: "fake", label }).id
+      const terminal = spawn("term")
+      ;(registry.get(terminal) as { kind: string }).kind = "pty"
+      const bornPty = spawn("born")
+      ;(registry.get(bornPty) as { pty?: boolean }).pty = true
+      const sentence = /terminal_restart.*paired browser/
+      const refused = async (args: Record<string, unknown>) => (await (await call(base, key, "session_restart", args)).text())
+      expect(await refused({ sessionId: terminal })).toMatch(sentence)
+      expect(await refused({ idOrName: "term" })).toMatch(sentence)
+      expect(await refused({ sessionId: " ", idOrName: "term" })).not.toContain("ptyEnabled")
+      expect(await refused({ sessionId: bornPty })).toMatch(sentence)
+      expect(await refused({ sessionId, preferNativeTerminal: true })).toMatch(sentence)
+      // An agent session is not refused for being a terminal.
+      expect(await refused({ sessionId })).not.toMatch(sentence)
+      expect(await refused({ sessionId, preferNativeTerminal: false })).not.toMatch(sentence)
     })
   })
 })
