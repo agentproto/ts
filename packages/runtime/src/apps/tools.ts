@@ -1808,21 +1808,18 @@ async function copySeedIntoDataDir(sourceDir: string, dataDir: string): Promise<
   await cp(sourceDir, dataDir, { recursive: true, force: false, errorOnExist: false })
 }
 
-/** What an install reports about the app's services: spawn failures and,
- *  per exposed service, its public URL / auth / stability / tunnel state
- *  (AIP-53 host rule 2 and Exposure rules 4 and 6). */
+/** What an install reports about the app's services: spawn failures,
+ *  per exposed service its public URL / auth / stability / tunnel state, and
+ *  names of services removed from the manifest (AIP-53 host rule 2 and
+ *  Exposure rules 4 and 6). */
 export interface AppServiceInstallReport {
-  errors?: Array<{ name: string; error: string }>
-  exposures?: AppServiceExposure[]
-  /** Services the manifest no longer declares, stopped and dropped by this install/update. */
-  removed?: string[]
+  errors?: Array<{ name: string; error: string }>; exposures?: AppServiceExposure[]; removed?: string[]
 }
 
 function serviceInstallReport(result: EnsureAppServiceOwnersResult): AppServiceInstallReport | undefined {
   const report: AppServiceInstallReport = {
     ...(result.errors.length > 0 ? { errors: result.errors } : {}),
-    ...(result.exposures !== undefined && result.exposures.length > 0 ? { exposures: result.exposures } : {}),
-    ...(result.removed.length > 0 ? { removed: result.removed } : {}),
+    ...(result.exposures !== undefined && result.exposures.length > 0 ? { exposures: result.exposures } : {}), ...(result.removed.length > 0 ? { removed: result.removed } : {}),
   }
   return Object.keys(report).length > 0 ? report : undefined
 }
