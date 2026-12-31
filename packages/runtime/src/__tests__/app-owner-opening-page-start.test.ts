@@ -151,9 +151,12 @@ describe("a session started from the owner's page", () => {
       expect(audit.filter(entry => entry.route === "call").at(-1)).toMatchObject({ tool: "agent_start", ok: false, reason: "call_failed:agent_start:refused/auth_profile" })
       expect(refused.status).toBe(200)
       const body = JSON.parse(refused.text) as { isError?: boolean; content?: Array<{ text?: string }> }
-      expect(JSON.parse(body.content?.[0]?.text ?? "")).toMatchObject({ error: "call_failed", message: "The call could not be completed." })
-      // The page gets the surface it can act on, and still no tool text.
-      expect(JSON.parse(body.content?.[0]?.text ?? "")).toMatchObject({ action: "choose_account" })
+      // The page gets the surface's own sentence and its action, and still no tool text.
+      expect(JSON.parse(body.content?.[0]?.text ?? "")).toMatchObject({
+        error: "call_failed",
+        message: "This account cannot run the call as asked: pick another account, then try again.",
+        action: "choose_account",
+      })
       // The exact profile name never reaches the journal, nor the page.
       expect(JSON.stringify(audit)).not.toContain("Claude Subs Agentik")
     }, { dispatchTool: async (_tool, _args) => ({ isError: true, content: [{ type: "text", text: "agent_start: no auth profile \"Claude Subs Agentik\" is configured." }] }) })
@@ -172,6 +175,21 @@ describe("a session started from the owner's page", () => {
       expect(dispatched).toEqual([])
     })
   })
+  it("keeps the journal's word for an answer it cannot read, and sends the page no surface", async () => {
+    await withServer(async () => {
+      await writeConfig()
+      await writeRegistry()
+      const key = await openKey()
+      const refused = await toolCall(key, "agent_start", pageStart)
+      // The documented contract: an unreadable answer is `call_failed:tool_error`, never a bare `call_failed`.
+      expect(audit.filter(entry => entry.route === "call").at(-1)).toMatchObject({ tool: "agent_start", ok: false, reason: "call_failed:tool_error" })
+      const body = JSON.parse(refused.text) as { content?: Array<{ text?: string }> }
+      const answer = JSON.parse(body.content?.[0]?.text ?? "") as { error?: string; action?: string; message?: string }
+      expect(answer).toMatchObject({ error: "call_failed", message: "The call could not be completed." })
+      expect(answer.action).toBeUndefined()
+    }, { dispatchTool: async () => ({ isError: true, content: [] }) })
+  })
+
   it("gives the page a surface for the two failures a real try hit, never the tool's text", async () => {
     // The two sentences a real try hit, and the code the daemon also gives for the wallet one.
     const cases: Array<[string, string]> = [

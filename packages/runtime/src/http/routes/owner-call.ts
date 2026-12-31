@@ -224,7 +224,7 @@ function pageFailure(result: unknown): { result: unknown; code: string } | undef
 }
 
 function pageError(call: OwnerCall, code: string, where?: OwnerRefusalWhere, timedOut = false, action?: OwnerRefusalSurface): unknown {
-  return { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: code, message: ownerCallMessage(timedOut ? "approval_timed_out" : code, where, call.french), ...(where ? { where } : {}), ...(timedOut ? { timedOut: true } : {}), ...(action ? { action } : {}) }) }] }
+  return { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: code, message: ownerCallMessage(timedOut ? "approval_timed_out" : code, where, call.french, action), ...(where ? { where } : {}), ...(timedOut ? { timedOut: true } : {}), ...(action ? { action } : {}) }) }] }
 }
 function stableFailure(result: unknown): { kind: "failed"; body: unknown } | { kind: "changed" } | undefined {
   if ((result as { isError?: boolean } | undefined)?.isError !== true) return undefined
@@ -350,9 +350,9 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
         // A failure that reaches the page keeps the SHAPE of what the tool said — a code it gave, or a `<tool>: no <thing>` form whose words may be
         // printed — never the text itself (it can name a host path, a driver's stderr or a stack). The journal gets the shape whole; the page gets
         // the surface it can act on (`action`), so it can say what to do without reading any tool text.
-        const shape = code === "call_failed" ? ownerFailureReason(failure.result) : undefined
+        const shape = code === "call_failed" ? ownerFailureReason(failure.result) ?? "tool_error" : undefined
         audit(importReason ?? (timedOut ? "approval_timed_out" : shape === undefined ? code : `call_failed:${shape}`))
-        return { kind: "answer", status: 200, body: pageError(call, code, code === "approval_required" ? pending || timedOut ? "approval-card" : "paired-browser" : code === "access_withdrawn" ? "reopen" : undefined, timedOut, refusalWhere(failure.result, shape)) }
+        return { kind: "answer", status: 200, body: pageError(call, code, code === "approval_required" ? (pending || timedOut ? "approval-card" : "paired-browser") : code === "access_withdrawn" ? "reopen" : undefined, timedOut, refusalWhere(shape)) }
       }
     } else {
       const failure = stableFailure(result)
