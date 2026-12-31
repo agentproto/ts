@@ -26,7 +26,7 @@ import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./b
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
 import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"; import { INHERIT_DENY_CONFIG_KEYS } from "./inherit-deny-config.js"; import { REACH_TELLS_CONFIG_KEYS, reachTellsSchema } from "../reach/tells-config.js"; import { CHECKPOINT_PUSH_CONFIG_KEYS } from "./checkpoint-push-config.js"; import { APP_CALL_DECLARED_CONFIG_KEYS } from "./app-call-declared-config.js"; import { APPS_ISOLATED_CONFIG_KEYS, appsIsolatedValueSchema } from "./app-isolated-config.js"; import { APPS_DOOR_CONFIG_KEYS, appsDoorValueSchema } from "./app-door-config.js"; import { APPS_LINK_POLICY_CONFIG_KEYS, APPS_OWNER_OPENING_CONFIG_KEYS } from "./app-owner-opening-config.js"; import { ACCESS_CONFIG_KEYS, accessValueSchema } from "./access-door-config.js"; import { ACCOUNTS_PHONE_CONNECT_CONFIG_KEYS } from "./accounts-phone-connect-config.js"; import { LINK_ANSWER_BOTS_CONFIG_KEYS } from "./link-answer-bots-config.js"
-import { MEMORY_CONFIG_KEYS, memoryConfigSchema } from "./memory-config.js"
+import { MEMORY_CONFIG_KEYS, memoryConfigSchema } from "./memory-config.js"; import { hostGuardConfigSchema, HOST_GUARD_CONFIG_NOT_EXPOSED } from "./host-guard-config.js"
 import { TASK_STEWARD_CONFIG_KEYS, taskStewardSchema } from "./task-steward-config.js"
 import { SESSION_ARTIFACT_CONFIG_KEYS, sessionArtifactAllowedDirsSchema } from "./artifact-allowlist-config.js"
 import { DAEMON_SERVICE_KEYS } from "./daemon-service-keys.js"; import { WORKTREE_GC_CONFIG_KEYS } from "./worktree-gc-config.js"; import { FOLLOW_CONFIG_KEYS } from "./follow-config-schema.js"
@@ -796,6 +796,7 @@ export const agentprotoConfigSchema = z
     pairing: pairingConfigSchema.optional(),
     worktrees: worktreesConfigSchema.optional(),
     maintain: maintainConfigSchema.optional(),
+    hostGuard: hostGuardConfigSchema.optional(),
     spawn: spawnConfigSchema.optional(),
     sessions: sessionsConfigSchema.optional(),
     provenance: provenanceConfigSchema.optional(),
@@ -882,8 +883,7 @@ type ConfigTopLevelKey =
   | "accountSlots"
   | "defaults"
   | "acpAgents"
-  | "terminalPresets"
-  | "apps" | "usage"
+  | "terminalPresets" | "apps" | "usage" | "hostGuard"
 
 type SchemaOutputMatchesInterfaceByKey = {
   [K in ConfigTopLevelKey]: Extends<NonNullable<ConfigSchemaOutput[K]>, NonNullable<AgentprotoConfig[K]>>
@@ -3178,7 +3178,7 @@ export interface ConfigKeyNotExposedEntry {
   reason: string
 }
 
-export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [
+export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [ ...HOST_GUARD_CONFIG_NOT_EXPOSED,
   {
     path: "sudo",
     reason: "Privileged request policy. Configure this block in the daemon's operator-controlled config file.",

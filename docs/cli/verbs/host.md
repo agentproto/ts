@@ -175,7 +175,7 @@ swap CRIT limit (95%) is deliberately **not**: it is decoupled from the runtime'
 | `daemon`: `GET /health` | uptime `< 60 s` (just restarted) | unreachable | `--warn-uptime` |
 | `daemon mem`: memory held by the daemon process | `>= 3 GB` | never | `--warn-daemon-mem` (GB) |
 | `sessions`: live agent sessions | `>= 30` | `>= 60` | `--warn-sessions` `--crit-sessions` |
-| `busy`: live sessions mid-turn | `>= 8` | `>= 16` | `--warn-busy` `--crit-busy` |
+| `busy`: live sessions mid-turn | `>= 8` | only with a real resource signal* | `--warn-busy` `--crit-busy` |
 | `orphans`: processes whose [owner](#owners) is `orphan` | `>= 10` | `>= 30` | `--warn-orphans` `--crit-orphans` |
 | `busy orphans`: the `orphan` warnings of `host_load` (old and busy) | `>= 1` | `>= 5` | `--warn-busy-orphans` `--crit-busy-orphans` |
 | `disk`: free space where the sessions dir lives | `< 10 GB` | `< 2 GB` | `--warn-disk` `--crit-disk` (GB) |
@@ -186,10 +186,22 @@ emergency (and `host guard` would otherwise block every gate for hours). Only
 both being at their limit at the same moment makes `mem pressure` (and the
 verdict) `CRIT`. `--crit-swap` and `--crit-mem` set that combined limit.
 
+\* **Busy sessions are advisory on their own.** A high busy-session count usually
+means sessions are waiting on a remote model, not that the host is under local
+pressure. `busy` caps at `WARN` by itself and reaches `CRIT` only together with a
+real resource signal: `load` at its critical limit, or the combined
+`mem pressure` check at CRIT.
+
 Overrides must stay ordered (`--warn-load` at most `--crit-load`, `--warn-mem`
 at least `--crit-mem`, and so on). A check with no data (no swap probe, or
 `--local` for the daemon and session checks) shows `SKIP` and never changes the
 verdict.
+
+Thresholds can also be set in `~/.agentproto/config.json` under `hostGuard.health`
+(same keys as the threshold names, e.g. `warnBusySessions`, `critLoadPerCore`).
+Precedence is: command flag > config > default. Invalid config values are reported
+and ignored (never silently applied); no `hostGuard.health` block keeps the
+defaults (apart from the busy-cap rule above).
 
 If the daemon is unreachable the verdict is `CRIT`, but the other checks are
 still reported from an in-process sample (the same fallback `host load` uses),

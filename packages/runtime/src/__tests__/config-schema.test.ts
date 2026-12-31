@@ -150,6 +150,13 @@ describe("validateConfig", () => {
     expect(result.ok).toBe(false)
     expect(result.issues.some(i => i.startsWith("daemon.port"))).toBe(true)
   })
+
+  it("accepts a valid hostGuard.health block and rejects invalid threshold values", () => {
+    expect(validateConfig({ hostGuard: { health: { warnBusySessions: 8, critBusySessions: 16, warnLoadPerCore: 2 } } })).toEqual({ ok: true, issues: [] })
+    const bad = validateConfig({ hostGuard: { health: { warnBusySessions: "lots" } } })
+    expect(bad.ok).toBe(false)
+    expect(bad.issues.some((i) => i.includes("hostGuard.health.warnBusySessions"))).toBe(true)
+  })
 })
 
 describe("pairing.pairPage", () => {

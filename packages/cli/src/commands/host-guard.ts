@@ -77,6 +77,7 @@ import { gatherHealthInput } from "./host.js"
 import {
   DEFAULT_HEALTH_THRESHOLDS,
   computeHostHealth,
+  resolveThresholds,
   daemonMemoryOf,
   type HealthCheck,
   type HealthVerdict,
@@ -128,6 +129,26 @@ export interface GuardPolicy {
   /** Minimum idle time before a session is closable on CRIT. Never lower than
    *  {@link CRIT_MIN_IDLE_FLOOR_SEC}, even via an override. */
   critMinIdleSec: number
+}
+
+async function loadHealthThresholds(): Promise<HostHealthThresholds> {
+  let loadConfig: typeof import("@agentproto/runtime/config").loadConfig
+  try {
+    ;({ loadConfig } = await import("@agentproto/runtime/config"))
+  } catch (err) {
+    process.stderr.write(
+      `agentproto host guard: cannot load configuration module: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+    return DEFAULT_HEALTH_THRESHOLDS
+  }
+  const cfg = await loadConfig()
+  const resolved = resolveThresholds({}, {
+    config: cfg.hostGuard?.health,
+    // loadConfig's schema validation already reports invalid threshold values.
+    reportInvalidConfigValues: false,
+    onWarning: (msg) => process.stderr.write(`agentproto host guard: ${msg}\n`),
+  })
+  return "thresholds" in resolved ? resolved.thresholds : DEFAULT_HEALTH_THRESHOLDS
 }
 
 export const DEFAULT_GUARD_POLICY: GuardPolicy = {
@@ -1090,6 +1111,8 @@ function escalationPrompt(args: {
   scans: readonly GuardScan[]
   /** Set when the daemon is over its memory limit. */
   daemonMemory: { pid: number; bytes: number } | null
+  /** Configured daemon-memory warning limit (GB), for the message. */
+  daemonMemoryLimitGb: number
   sinceMin: number
   healthReasons: readonly string[]
   closed: readonly { id: string; label: string; idleSec: number }[]
@@ -1139,7 +1162,7 @@ function escalationPrompt(args: {
       : []),
     ...(args.daemonMemory
       ? [
-          `Daemon memory: pid ${args.daemonMemory.pid} holds ${formatBytes(args.daemonMemory.bytes)}, over the ${DEFAULT_HEALTH_THRESHOLDS.warnDaemonMemGb} GB limit.`,
+          `Daemon memory: pid ${args.daemonMemory.pid} holds ${formatBytes(args.daemonMemory.bytes)}, over the ${args.daemonMemoryLimitGb} GB limit.`,
           "- its history is in the `[heap]` lines of the daemon log (rss, afterMajorGc, sizes by owner);",
           "- report the trend and the owner that grows. Do not restart the daemon yourself: a restart ends live turns.",
           "",
@@ -1177,6 +1200,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
     return 2
   }
 
+  const thresholds = await loadHealthThresholds()
   let health: ReturnType<typeof computeHostHealth>
   let sessions: SessionDescriptor[]
   let scans: GuardScan[] = []
@@ -1186,7 +1210,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
       local: false,
       ...(flags.budgetMs !== undefined ? { budgetMs: flags.budgetMs } : {}),
     })
-    health = computeHostHealth(input, DEFAULT_HEALTH_THRESHOLDS)
+    health = computeHostHealth(input, thresholds)
     scans = input.report ? filesystemScansOf(input.report) : []
     daemonMemory = daemonMemoryOf(input)
     sessions = await fetchSessions(found.url)
@@ -1289,7 +1313,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
         local: false,
         ...(flags.budgetMs !== undefined ? { budgetMs: flags.budgetMs } : {}),
       })
-      const post = computeHostHealth(input, DEFAULT_HEALTH_THRESHOLDS)
+      const post = computeHostHealth(input, thresholds)
       after = { verdict: post.verdict, reasons: post.reasons }
       sessions = await fetchSessions(found.url)
       remaining = summarizeRemaining(sessions)
@@ -1322,7 +1346,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
   })
   // A whole-disk scan is escalated at once, whatever the level, once per pid.
   const scanMemory = freshScans(scans, previousLevel)
-  const limitGb = DEFAULT_HEALTH_THRESHOLDS.warnDaemonMemGb
+  const limitGb = thresholds.warnDaemonMemGb
   const daemonOverLimit = daemonMemory && daemonMemory.bytes >= limitGb * 1024 ** 3 ? daemonMemory : null
   const alertDaemonMemory = decideDaemonMemoryAlert({
     daemon: daemonMemory,
@@ -1352,6 +1376,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
       reason: escalationReason,
       scans,
       daemonMemory: daemonOverLimit,
+      daemonMemoryLimitGb: limitGb,
       sinceMin: Math.max(0, Math.round((Date.now() - Date.parse(decision.memory.since)) / 60_000)),
       healthReasons: after && after.reasons.length > 0 ? after.reasons : health.reasons,
       closed,

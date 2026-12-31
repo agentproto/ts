@@ -955,6 +955,8 @@ export interface SessionsConfig {
 
 import type { MemoryStoreConfig } from "./memory-config.js"
 export type { MemoryStoreConfig }
+import type { HostGuardConfig } from "./host-guard-config.js"
+export type { HostGuardConfig, HostGuardHealthConfig } from "./host-guard-config.js"
 
 /**
  * Policy for the daemon's own AGENTS.md resolution + injection (WP-R2) —
@@ -1164,6 +1166,8 @@ export interface AgentprotoConfig {
   /** Repo-maintenance repo set + run defaults (`maintain --all`,
    *  `maintain_run`). See {@link MaintainConfig}. */
   maintain?: MaintainConfig
+  /** Host health/guard thresholds. See {@link HostGuardConfig}. */
+  hostGuard?: HostGuardConfig
   /** Spawn-time policy (`agent_start`). See {@link SpawnConfig}. */
   spawn?: SpawnConfig
   /** Session-presence policy for the dashboard. See {@link SessionsConfig}. */
