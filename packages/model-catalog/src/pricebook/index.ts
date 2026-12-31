@@ -14,8 +14,10 @@
  * as `calculateCost(...).baseCostUsd`), ignoring a per-model
  * `overrideCreditCost` (that is a credit price, which belongs to the pricer's
  * margin, not to a provider cost). LLM lookups are exact by default: a
- * verbatim catalog key or exact alias only, never a substring match, unless
- * the caller opts into the legacy fallback with `allowFuzzyLlm`.
+ * verbatim catalog key or exact alias, or a canonical route ref resolved
+ * through its route table (`opencode/gpt-5.4`, `vendor/product@requesty`, …),
+ * never a substring match, unless the caller opts into the legacy fallback
+ * with `allowFuzzyLlm`.
  *
  * It fails closed: an unknown model, a route with a variable price (the catalog stores it as a negative rate), an event it cannot read a quantity from,
  * or an LLM with no pricing row answers `null`, which a pricer turns into an
@@ -35,8 +37,10 @@ import {
   resolveBatchPricing,
   resolvePricing,
   resolvePricingExact,
+  type LLMPricing,
 } from "../llm/index.js"
 import { getModel } from "../registry/index.js"
+import { resolveLlmModelRoute, tryParseModelRef } from "../route-identity/index.js"
 
 /** What the book reads from an event. A pricer's own event type has all of these. */
 export interface PriceBookEvent {
@@ -78,8 +82,9 @@ export interface ModelCatalogPriceBookOptions {
   unpricedLlm?: "refuse" | "default-rate"
   /**
    * Opt in to the legacy substring fallback in LLM pricing lookup. Default
-   * `false`: an LLM id resolves only by exact catalog key or exact alias, so
-   * e.g. `my-gpt-4o` or `opencode/gpt-5.4` never silently prices as `gpt-4o`.
+   * `false`: an LLM id resolves only by exact catalog key/alias or an exact
+   * route-table reference, so e.g. `my-gpt-4o` never silently prices as
+   * `gpt-4o` and `opencode/gpt-5.4` prices its own OpenCode Zen row.
    */
   allowFuzzyLlm?: boolean
 }
@@ -87,6 +92,19 @@ export interface ModelCatalogPriceBookOptions {
 const finite = (n: number | undefined, dflt: number): number | null => {
   const v = n ?? dflt
   return Number.isFinite(v) && v >= 0 ? v : null
+}
+
+/**
+ * Exact LLM row lookup for the price book: a verbatim catalog key or alias,
+ * else a canonical ref resolved through the route tables. Never the legacy
+ * substring scan.
+ */
+function resolveExactLlmRow(modelId: string): LLMPricing | undefined {
+  const exact = resolvePricingExact(modelId)
+  if (exact) return exact
+  const ref = tryParseModelRef(modelId)
+  if (!ref) return undefined
+  return resolveLlmModelRoute(ref)?.pricing
 }
 
 /** The usage the dispatcher prices for an event with only `units` and `op`, or null when that is not enough. */
@@ -155,7 +173,7 @@ export function createModelCatalogPriceBook(opts: ModelCatalogPriceBookOptions =
         // Exact lookup is the default: only a verbatim catalog key or alias
         // prices. Bypass calculateCost/calculateLLMCreditCost here because
         // both still use the legacy substring resolver for LLM ids.
-        const row = event.billing === "batch" ? resolveBatchPricing(modelId) : resolvePricingExact(modelId)
+        const row = event.billing === "batch" ? resolveBatchPricing(modelId) : resolveExactLlmRow(modelId)
         if (!row || row.variablePricing === true) {
           if (opts.unpricedLlm !== "default-rate") return null
           const known = getModel(modelId)

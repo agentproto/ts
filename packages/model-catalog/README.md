@@ -50,9 +50,10 @@ pricer.price({ kind: "llm", model, key, accountId, detail: { kind: "llm", inputT
 
 `units` is the number of outputs (image), clips (video) or characters/seconds (audio; `op: "characters" | "seconds"` picks, default the model's own billing unit). It fails closed: an unknown model, an LLM with no pricing row, a route with a variable (negative) price, or an event with no quantity answers `null`, which the pricer turns into an unpriced error and never a free action.
 
-LLM pricing lookup is exact by default — only a verbatim catalog key or exact
-alias prices, so an id like `my-gpt-4o` or `opencode/gpt-5.4` cannot silently
-fall through to another row via substring matching. Pass
+LLM pricing lookup is exact by default — a verbatim catalog key or exact
+alias, or a canonical route ref (`opencode/gpt-5.4`, `vendor/product@requesty`,
+…) resolved through its route table. An unknown id like `my-gpt-4o` cannot
+silently fall through to another row via substring matching. Pass
 `createModelCatalogPriceBook({ allowFuzzyLlm: true })` to opt into the legacy
 substring fallback.
 
@@ -81,9 +82,11 @@ not publish that bit). `llmTextCapabilities(row)` projects one row to
 `{ tools?, imageInput?, reasoning? }`, and `resolveLlmTextCapabilities(modelId)`
 resolves a catalog id, alias or route reference to that projection
 (`undefined` for an unknown model, `{}` for a known row with no capability
-metadata). OpenRouter, Requesty and HuggingFace route rows carry these fields
-from their pinned snapshots; resolution never infers a capability from the
-model id.
+metadata). Resolution matches exact catalog keys/aliases and canonical route
+refs; an unknown bare or direct ref does not inherit another model's
+capabilities by substring. OpenRouter, Requesty and HuggingFace route rows
+carry these fields from their pinned snapshots; resolution never infers a
+capability from the model id.
 
 ### Native batch pricing
 

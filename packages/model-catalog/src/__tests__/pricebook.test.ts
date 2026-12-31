@@ -2,9 +2,13 @@ import { loadBillingManifest } from "@agentproto/billing/manifest"
 import { createPricer, type PriceBook } from "@agentproto/billing/spend"
 import { describe, expect, it, vi } from "vitest"
 import { calculateCost } from "../cost/index.js"
-import { resolvePricing } from "../llm/index.js"
+import { llmProviderCost, resolvePricing } from "../llm/index.js"
+import { OPENCODE_ZEN_ROUTES } from "../llm/opencode-zen-routes.generated.js"
+import { REQUESTY_ROUTES } from "../llm/requesty-routes.generated.js"
+import { HUGGINGFACE_ROUTES } from "../llm/huggingface-routes.generated.js"
 import { createModelCatalogPriceBook } from "../pricebook/index.js"
 import { getModel, listModels } from "../registry/index.js"
+import { resolveLlmModelRoute } from "../route-identity/index.js"
 
 const book = createModelCatalogPriceBook()
 const ev = (over: Record<string, unknown> = {}) => ({ kind: "image", key: "k", accountId: "a", ...over }) as Parameters<typeof book.cost>[0]
@@ -212,6 +216,8 @@ rails: []
 describe("LLM lookup is exact by default", () => {
   const usage = { kind: "llm", inputTokens: 1000, outputTokens: 500 } as const
   const fuzzyIds = ["my-gpt-4o", "opencode/gpt-5.4"]
+  const quote = (pricing: Parameters<typeof llmProviderCost>[0]) =>
+    llmProviderCost(pricing, { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }).productionCost
 
   it("the underlying pricing resolver still has a substring fallback", () => {
     for (const id of fuzzyIds) {
@@ -222,7 +228,38 @@ describe("LLM lookup is exact by default", () => {
 
   it("the book refuses an id that only matches another row by substring", () => {
     expect(book.cost(ev({ kind: "llm", model: "my-gpt-4o", detail: usage }))).toBeNull()
-    expect(book.cost(ev({ kind: "llm", model: "opencode/gpt-5.4", detail: usage }))).toBeNull()
+    expect(book.cost(ev({ kind: "llm", model: "openai/my-gpt-4o", detail: usage }))).toBeNull()
+  })
+
+  it("prices canonical route refs from their own route table instead of a substring fallback", () => {
+    const zen = OPENCODE_ZEN_ROUTES["opencode/gpt-5.4"]
+    expect(zen).toBeDefined()
+    const zenRoute = resolveLlmModelRoute("opencode/gpt-5.4")
+    expect(zenRoute?.pricing.provider).toBe("opencode")
+    expect(book.cost(ev({ kind: "llm", model: "opencode/gpt-5.4", detail: usage }))?.amount).toBeCloseTo(
+      quote(zen!),
+      12,
+    )
+
+    const requestyEntry = Object.entries(REQUESTY_ROUTES).find(([key]) => /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(key))
+    expect(requestyEntry).toBeDefined()
+    const requestyRef = `${requestyEntry![0]}@requesty`
+    const requesty = resolveLlmModelRoute(requestyRef)
+    expect(requesty).toBeDefined()
+    expect(book.cost(ev({ kind: "llm", model: requestyRef, detail: usage }))?.amount).toBeCloseTo(
+      quote(requesty!.pricing),
+      12,
+    )
+
+    const hfKey = Object.keys(HUGGINGFACE_ROUTES).find(key => resolveLlmModelRoute(`${key}@huggingface`) !== undefined)
+    expect(hfKey).toBeDefined()
+    const hfRef = `${hfKey}@huggingface`
+    const hf = resolveLlmModelRoute(hfRef)
+    expect(hf).toBeDefined()
+    expect(book.cost(ev({ kind: "llm", model: hfRef, detail: usage }))?.amount).toBeCloseTo(
+      quote(hf!.pricing),
+      12,
+    )
   })
 
   it("an exact row and an exact alias still price", () => {
@@ -251,7 +288,7 @@ describe("LLM lookup is exact by default", () => {
     try {
       const defaultRate = createModelCatalogPriceBook({ unpricedLlm: "default-rate" })
       const expected = (1000 / 1e6) * 0.15 + (500 / 1e6) * 0.6
-      expect(defaultRate.cost(ev({ kind: "llm", model: "opencode/gpt-5.4", detail: usage }))?.amount).toBeCloseTo(expected, 12)
+      expect(defaultRate.cost(ev({ kind: "llm", model: "my-gpt-4o", detail: usage }))?.amount).toBeCloseTo(expected, 12)
     } finally {
       warn.mockRestore()
     }

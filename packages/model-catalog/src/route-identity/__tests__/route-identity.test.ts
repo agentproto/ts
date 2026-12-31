@@ -441,6 +441,20 @@ describe("resolveLlmModelRoute", () => {
     }
   })
 
+  it("resolves an OpenRouter inference-provider pin through the base model row", () => {
+    const route = resolveLlmModelRoute("openai/gpt-4o:azure@openrouter")
+    expect(route).toBeDefined()
+    expect(route!.ref.inferenceProvider).toBe("azure")
+    expect(route!.pricing).toEqual(OPENROUTER_ROUTES["openai/gpt-4o"])
+    expect(diagnoseModelRef("openai/gpt-4o:azure@openrouter")?.openRouterAvailable).toBe(true)
+    // A provider pin cannot invent a row for a model with no base row.
+    expect(resolveLlmModelRoute("openai/nonexistent-model:azure@openrouter")).toBeUndefined()
+  })
+
+  it("does not fuzzy-match an unknown canonical direct vendor ref", () => {
+    expect(resolveLlmModelRoute("openai/my-gpt-4o")).toBeUndefined()
+  })
+
   it("every OpenRouter route-table reference resolves to the same row via both pricing lookups", () => {
     // `resolvePricingExact` reads the table spread into LLM_PRICING_CATALOG;
     // `resolveLlmModelRoute` reads OPENROUTER_ROUTES directly. Every key —

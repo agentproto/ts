@@ -3,6 +3,7 @@ import {
   LlmPricingSchema,
   llmTextCapabilities,
   resolveLlmTextCapabilities,
+  resolvePricing,
   resolvePricingExact,
   type LLMPricing,
 } from "../index.js"
@@ -44,6 +45,15 @@ describe("LLM text capabilities", () => {
     )
     expect(resolveLlmTextCapabilities(key)).toEqual(expected)
     expect(resolveLlmTextCapabilities("totally-unknown-model-xyz")).toBeUndefined()
+  })
+
+  it("does not fuzzy-match an unknown bare or direct ref to another model's capabilities", () => {
+    // `resolvePricing` still has its substring fallback for legacy callers,
+    // but capability lookup must not inherit another model's row from it.
+    expect(resolvePricing("my-gpt-4o")).toBeDefined()
+    expect(resolvePricingExact("my-gpt-4o")).toBeUndefined()
+    expect(resolveLlmTextCapabilities("my-gpt-4o")).toBeUndefined()
+    expect(resolveLlmTextCapabilities("openai/my-gpt-4o")).toBeUndefined()
   })
 
   it("carries source capabilities into Requesty route pricing", () => {

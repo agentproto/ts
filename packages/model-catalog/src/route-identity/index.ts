@@ -92,6 +92,15 @@ export const OPENROUTER_VARIANTS = [
 export type OpenRouterVariant = (typeof OPENROUTER_VARIANTS)[number]
 
 const OPENROUTER_VARIANT_SET: ReadonlySet<string> = new Set(OPENROUTER_VARIANTS)
+/** Routing/billing suffixes OpenRouter puts in its route-table keys besides the
+ *  closed parser list. They share the no-base-fallback rule: a missing row is
+ *  an unknown price, not the standard model's price. */
+const OPENROUTER_ROUTE_VARIANTS: ReadonlySet<string> = new Set([
+  ...OPENROUTER_VARIANTS,
+  "batch",
+  "tee",
+  "flex",
+])
 
 /**
  * Route names recognised as a LEGACY `route:` PREFIX (colon before the first
@@ -526,7 +535,12 @@ export function resolveLlmModelRoute(
   if (!ref) return undefined
 
   const { ref: modelRef, legacy } = ref
-  const directPricing = resolvePricing(modelRef.product)
+  // Legacy bare ids keep the substring-aware catalog lookup they were
+  // introduced with. A canonical `vendor/product` ref resolves the product
+  // exactly: a typo such as `openai/my-gpt-4o` must not borrow `gpt-4o`'s row.
+  const directPricing = legacy
+    ? resolvePricing(modelRef.product)
+    : resolvePricingExact(modelRef.product)
   const canonicalProductId = resolveAlias(modelRef.product)
 
   // ── OpenCode Zen / OpenCode Go routes ───────────────────────────────────
@@ -573,12 +587,29 @@ export function resolveLlmModelRoute(
 
   // ── OpenRouter route ────────────────────────────────────────────────────
   if (modelRef.route === "openrouter") {
-    // A pin (`:free`, `:batch`, `:tee`, provider tag, …) is part of the route
-    // table key when that variant has its own row. Never fall back to the base
-    // row: its price is not the variant's price.
+    // A routing variant (`:free`, `:batch`, `:tee`, …) is part of the route
+    // table key when it has its own row. Never fall back to the base row: its
+    // price is not the variant's price.
+    //
+    // An inference-provider pin (`:azure`, …) selects a hosting provider
+    // within the same model route, not a separate price row. If the table
+    // carries an explicit `:pin` row (e.g. `:batch` / `:tee`, which the
+    // parser classifies as an inference-provider pin), use it; otherwise
+    // resolve the base row for a true provider tag.
+    const baseKey = `${modelRef.vendor}/${modelRef.product}`
     const pin = modelRef.variant ?? modelRef.inferenceProvider
-    const key = `${modelRef.vendor}/${modelRef.product}${pin ? `:${pin}` : ""}`
-    const pricing = OPENROUTER_ROUTES[key]
+    if (pin !== undefined) {
+      const pinned = OPENROUTER_ROUTES[`${baseKey}:${pin}`]
+      if (pinned) {
+        return buildLlmRoute(modelRef, canonicalProductId, pinned, {
+          flavor: "openrouter",
+        })
+      }
+      if (modelRef.variant !== undefined || OPENROUTER_ROUTE_VARIANTS.has(pin)) {
+        return undefined
+      }
+    }
+    const pricing = OPENROUTER_ROUTES[baseKey]
     if (!pricing) return undefined
     return buildLlmRoute(modelRef, canonicalProductId, pricing, {
       flavor: "openrouter",
@@ -757,13 +788,16 @@ export function resolveLlmTextCapabilities(
 ): LlmTextCapabilities | undefined {
   const exact = resolvePricingExact(modelId)
   if (exact) return llmTextCapabilities(exact)
-  let route
+  // Only canonical `vendor/product[@route]` refs may fall through to route
+  // resolution. A slash-free legacy id would go through the substring-aware
+  // legacy lookup, so a bare `my-gpt-4o` must not inherit `gpt-4o`'s caps.
+  if (!tryParseModelRef(modelId)) return undefined
   try {
-    route = resolveLlmModelRoute(modelId)
+    const route = resolveLlmModelRoute(modelId)
+    return route ? llmTextCapabilities(route.pricing) : undefined
   } catch {
     return undefined
   }
-  return route ? llmTextCapabilities(route.pricing) : undefined
 }
 
 /** Narrows a HuggingFace provider entry to one that carries both prices. */
@@ -851,10 +885,20 @@ export function diagnoseModelRef(
   if (!parsed) return undefined
 
   const { ref, legacy } = parsed
-  const directPricing = resolvePricing(ref.product)
-  const pin = ref.variant ?? ref.inferenceProvider
-  const openRouterKey = `${ref.vendor}/${ref.product}${pin ? `:${pin}` : ""}`
-  const openRouterPricing = OPENROUTER_ROUTES[openRouterKey]
+  const directPricing = legacy
+    ? resolvePricing(ref.product)
+    : resolvePricingExact(ref.product)
+  // Resolve the same pin rules as `resolveLlmModelRoute`: explicit pinned
+  // row first, then a true provider pin falls back to the base model row.
+  const openRouterBaseKey = `${ref.vendor}/${ref.product}`
+  const openRouterPin = ref.variant ?? ref.inferenceProvider
+  const openRouterPinned = openRouterPin !== undefined
+    ? OPENROUTER_ROUTES[`${openRouterBaseKey}:${openRouterPin}`]
+    : undefined
+  const openRouterPricing = openRouterPinned ??
+    (openRouterPin === undefined || !OPENROUTER_ROUTE_VARIANTS.has(openRouterPin)
+      ? OPENROUTER_ROUTES[openRouterBaseKey]
+      : undefined)
   const custom = resolveCustomRoute(ref.route)
 
   const directAvailable = !!directPricing
