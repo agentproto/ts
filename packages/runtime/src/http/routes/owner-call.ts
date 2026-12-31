@@ -30,6 +30,7 @@ import { runWithLinkSender } from "../../messaging/turn-origin.js"
 import { resolveExposedToolsMode } from "../../tools/exposed-tools-policy.js"
 import { errorResult } from "../../apps/install/tool-result.js"
 import { ownerCallMessage } from "../../apps/owner-opening/bridge-script.js"
+import { ownerFailureReason } from "../../apps/owner-opening/failure-reason.js"
 
 /** The longest a call made with a key may run, and the largest answer it may return. */
 export const OWNER_CALL_TIMEOUT_MS = 60_000
@@ -346,7 +347,9 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
         const reserved = /reserves compaction to the operator|requires the operator's agreement to compact/.test(JSON.stringify(failure.result))
         const terminal = JSON.stringify(failure.result).includes(AGENT_ONLY_RESTART_REFUSAL)
         const code = terminal ? "terminal_restart" : reserved ? "compaction_reserved" : pending || timedOut || importReason === "imported_guard_needs_approval" ? "approval_required" : failure.code === "access_withdrawn" || failure.code === "approval_required" ? failure.code : "call_failed"
-        audit(importReason ?? (timedOut ? "approval_timed_out" : code))
+        // A failure that reaches the page as the one generic sentence keeps, in the journal only, the shape of what the tool said: a code it gave,
+        // or a `<tool>: no <thing>` form whose words may be printed. Never the text itself (it can hold a host path, a driver's stderr or a stack).
+        audit(importReason ?? (timedOut ? "approval_timed_out" : code === "call_failed" ? `call_failed:${ownerFailureReason(failure.result) ?? "tool_error"}` : code))
         return { kind: "answer", status: 200, body: pageError(call, code, code === "approval_required" ? pending || timedOut ? "approval-card" : "paired-browser" : code === "access_withdrawn" ? "reopen" : undefined, timedOut) }
       }
     } else {

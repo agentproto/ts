@@ -64,3 +64,13 @@ describe("owner bridge notices for an approval_required answer", () => {
     expect(await notices([{ status: 403, body: { ok: false, error: "host_only" } }])).toEqual(["This action is done on your computer."])
   })
 })
+
+describe("owner bridge notices for a call that failed", () => {
+  it("shows the generic sentence the page is left with, instead of nothing", async () => {
+    expect(await notices([inner({ ok: false, error: "call_failed" })])).toEqual(["The call could not be completed."])
+    expect(await notices([{ status: 200, body: { isError: true, content: [{ type: "text", text: "agent_start: no auth profile" }] } }])).toEqual([])
+  })
+  it("stays quiet on a result the page already says was too large", async () => {
+    expect(await notices([{ status: 502, body: { ok: false, error: "result_too_large" } }])).toEqual([])
+  })
+})

@@ -870,7 +870,7 @@ describe("every code the host answers a call with", () => {
     ["result_too_large", body(502, "result_too_large"), "result_too_large", undefined],
     ["payload_too_large", body(413, "payload_too_large"), "payload_too_large", undefined],
     ["bad_target", body(400, "bad_target"), "bad_target", "This app cannot read the other app."],
-    ["call_failed", { status: 200, body: { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "call_failed" }) }] } }, "resolves", undefined],
+    ["call_failed", { status: 200, body: { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "call_failed" }) }] } }, "resolves", "The call could not be completed."],
     ["approval_required", { status: 200, body: { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "approval_required" }) }] } }, "resolves", "This action is done on your computer."],
   ]
   for (const [name, reply, outcome, text] of cases) {

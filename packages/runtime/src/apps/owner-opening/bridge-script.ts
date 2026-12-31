@@ -235,8 +235,10 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       if (slug === "host_only" || slug === "approval_required") return "host_only";
       if (slug === "owner_button_required") return "reopen_menu";
       if (slug === "bad_target") return "target";
-      // Deliberate silences: the app gets the code and handles it (a result too large, a body too large, a call that failed).
-      if (slug === "result_too_large" || slug === "payload_too_large" || slug === "call_failed") return "";
+      // A result too large or a body too large is the app's own to report; a call that failed is not: the page's only sign of it is the
+      // app's own sentence, which is the same for every failure.
+      if (slug === "result_too_large" || slug === "payload_too_large") return "";
+      if (slug === "call_failed") return "call_failed";
       if (slug === "owner_access_withdrawn" || slug === "access_withdrawn") return "withdrawn";
       if (slug === "owner_key_expired" || slug === "owner_key_wrong_app" || slug === "code_invalid") return "reopen";
       if (status === 429) return "busy";
@@ -298,6 +300,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
               var inner = null;
               try { inner = b && b.isError && b.content && JSON.parse(b.content[0].text); } catch (e) {}
               if (inner && inner.error === "approval_required") ownerNotice(inner.timedOut ? "approval_timed_out" : inner.where === "approval-card" ? "approval_required" : inner.where === "paired-browser" ? "paired_browser" : "host_only", madeAt);
+              else if (inner && typeof inner.error === "string") { var kind = kindOf(inner.error, res.status); if (kind) ownerNotice(kind, madeAt); }
               return b;
             }
             var slug = b && typeof b.error === "string" ? b.error : "http_" + res.status;
