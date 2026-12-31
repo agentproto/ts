@@ -118,6 +118,8 @@ export interface SpawnContext {
   delegationReach: import("../../orchestration/role.js").DelegationReach
   appendSystemPromptChannel: string | undefined
   resolveSpawnDedupe: (() => Promise<SpawnDedupeMode>) | undefined
+  /** The caller owns `input.label` exclusively (see `SpawnAgentSessionInput.exclusiveLabelOwner`). */
+  exclusiveLabelOwner: boolean | undefined
   secretSessionProvider: SecretSessionProvider | undefined
   /** Vault spaces for the blind-secrets session, resolved and validated at intake. */
   secretSpaces?: string[]

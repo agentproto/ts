@@ -36,7 +36,7 @@ import { DEFAULT_MEMORY_DIGEST_MAX_CHARS, buildMemoryDigest, buildNativeMemoryPr
 import { sessionMemoryScope } from "../../permissions/caller-scope.js"
 import { nativeToolsRefusal } from "../../tools/native-tools/enforce.js"
 import { admitSpawnCapacity } from "../capacity-gate.js"
-import { additionalReadPathsForAgentsMd, IMPLICIT_SPAWN_CLAIM_WINDOW_MS, claimsFor, gcSpawnClaims, deviceContractLine, spawnAdmissionOutcome } from "./spawn-helpers.js"
+import { additionalReadPathsForAgentsMd, IMPLICIT_SPAWN_CLAIM_WINDOW_MS, claimsFor, gcSpawnClaims, deviceContractLine, spawnAdmissionOutcome, type SpawnClaim } from "./spawn-helpers.js"
 import type { SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
 
@@ -1262,6 +1262,22 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
 }
 
 
+/**
+ * The session a settled spawn claim points at, re-read from the registry and
+ * checked live at the moment a retry would be answered with it. `starting`
+ * and `running` are alive — the same pair `exclusiveLabel`'s
+ * `findLiveLabelHolder` uses.
+ */
+async function claimTargetIsLive(
+  claim: SpawnClaim,
+  registry: SpawnContext["registry"],
+): Promise<boolean> {
+  const result = await claim.result
+  if (!result.ok) return false
+  const status = registry.get(result.descriptor.id)?.status
+  return status === "running" || status === "starting"
+}
+
 export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAgentSessionResult | undefined> {
   const { mintedSessionId, notifySpawnAdmission, registry, resolveSpawnDedupe } = ctx
 
@@ -1296,7 +1312,17 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
     const claimSource: "explicit" | "implicit" =
       dedupeSource === "implicit" ? "implicit" : "explicit"
     const existing = claims.get(key)
-    if (existing) {
+    // A claim is a validation ("one session for one intent"), not a lease on
+    // the session it produced: by the time a retry arrives — up to the whole
+    // window later — that session may have been killed, exited or reaped, and
+    // handing back its id would send the caller to a corpse (#3648). The
+    // target is therefore re-checked against the registry AT THE MOMENT of
+    // returning; a dead one drops the claim and falls through to a fresh
+    // spawn below, exactly as if the window had expired.
+    const stale = existing !== undefined && existing.resolvedAt !== undefined &&
+      !(await claimTargetIsLive(existing, registry))
+    if (stale) claims.delete(key)
+    if (existing && !stale) {
       const result = await existing.result
       if (result.ok) {
         const claimCheck: SpawnAdmissionCheck = {

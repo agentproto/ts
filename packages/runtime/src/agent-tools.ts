@@ -1043,6 +1043,9 @@ export function registerAgentTools(
             callerSessionId: effectiveCaller(),
             ...(rawPosture ? { posture: parsePostureInput(rawPosture) } : {}),
             ...(preset ? { preset } : {}),
+            // Read by the spawn core's label-supersession check (#3648): this
+            // call owns the label, so a still-`starting` holder hands it over.
+            ...(exclusiveRoot ? { exclusiveLabelOwner: true } : {}),
             ...(sessionPresets.length > 0 ? { sessionPresets } : {}),
           },
         )

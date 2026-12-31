@@ -1719,6 +1719,34 @@ describe("spawnAgentSession — implicit dedupe default (spawn.dedupe policy, WP
     expect(registry.get(second.descriptor.id)?.status).toMatch(/running|starting/)
   })
 
+  it("under the default ('always') policy, a same-label call that lands on a DIFFERENT session warns that it superseded the live one instead of replacing it silently (#3648)", async () => {
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const { registry, deps } = baseDeps({
+      resolveAgentAdapter: makeResolver(startSession),
+      resolveSpawnDedupe: alwaysDedupe,
+    })
+    // The scheduled restart that motivated the issue: a "second MCP server
+    // connection" and the original one legitimately derive different
+    // adapter/cwd keys, so the implicit claim does NOT match and a second
+    // spawn really happens — right next to a live session carrying the label.
+    const first = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", label: "worker" })
+    expect(first.ok).toBe(true)
+    if (!first.ok) throw new Error("expected success")
+
+    const second = await spawnAgentSession(deps, { adapter: "mock-2", cwd: "/tmp", label: "worker" })
+
+    expect(startSession).toHaveBeenCalledTimes(2)
+    if (!second.ok) throw new Error("expected success")
+    expect(second.descriptor.id).not.toBe(first.descriptor.id)
+    expect(second.deduped).toBeUndefined()
+    // Never stopped silently: the first session is still alive and untouched.
+    expect(registry.get(first.descriptor.id)?.status).toMatch(/running|starting/)
+    expect(registry.get(first.descriptor.id)?.endedReason).toBeUndefined()
+    const superseded = (second.warnings ?? []).filter(w => w.includes("superseded"))
+    expect(superseded).toHaveLength(1)
+    expect(superseded[0]).toContain(first.descriptor.id)
+  })
+
   it("integration: the default policy supersedes the label+cwd warning backstop for its own incident shape — the second call is DEDUPED, not just warned", async () => {
     const startSession = vi.fn(async () => fakeAgentSession())
     const { registry, deps } = baseDeps({

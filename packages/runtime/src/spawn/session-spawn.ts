@@ -783,6 +783,13 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho, CostCapField
    *  — unchanged reap-eligible behaviour. Toggleable later via the
    *  `session_set_keepalive` MCP verb. */
   keepAlive?: boolean
+  /** The caller OWNS `label` exclusively for this spawn (`exclusiveLabel:`
+   *  `true` on an operator root, or the implicit-permanent-predecessor
+   *  path). Read by the spawn core's label-supersession check (#3648): a
+   *  same-label holder that is still `starting` hands the label over, while
+   *  one `running` mid-turn is never stopped — only reported. Never stops a
+   *  session by itself. */
+  exclusiveLabelOwner?: boolean
   /** Caller-declared "this is the same logical spawn" token — a PROMISE, not
    *  a guess. A second `agent_start` with the same `(adapter, cwd,
    *  idempotencyKey)` within `SPAWN_CLAIM_WINDOW_MS` of a SUCCESSFUL spawn
@@ -1058,7 +1065,7 @@ async function spawnAgentSessionOnce(
   if (composeSpawnPromptEarly !== undefined) return composeSpawnPromptEarly
   const claimSpawnIdempotencyEarly = await claimSpawnIdempotency(ctx)
   if (claimSpawnIdempotencyEarly !== undefined) return claimSpawnIdempotencyEarly
-  const { accessProfileEcho, accessSlotByProfile, additionalReadPaths, agentsMdResolution, appBoundary, appendSystemPromptChannel, attachDecision, authEcho, bindOrchestratorLifecycle, boundaryFsZones, boundaryIsolateContext, boundaryWarnings, boxCwdRequest, bundleIds, callerAgentId, callerAgentManifestPath, callerAgentRoleHash, callerAgentToolsHash, callerExposedToolOptIn, callerToolDenyGrants, clerkHook, cloudRepoEnv, cloudResolved, configDefaults, daemonMcpUrl, descriptorRoute, explicitCwd, explicitWorkspaceSlug, finish, initialTitle, launchConfig, memoryMeta, memoryProjection, mintedSessionId, notifyParent, notifyParentOnCrash, notifySpawnAdmission, parentSessionId, preparationLink, provisionWorktree, reactionStamp, recordedDepth, recordedOperator, recordedOperatorDigest, registry, resolveFooterOwnerOrgs, resolveFooterSkipRepos, resolveProvenanceWrapGh, resolveSandboxProvider, resolved, resolvedContextContinuity, resolvedSlug, resumeBranch, resumeCheckpoint, resumeLabel, resumeSource, resumeTarget, resumeTaskId, sandboxOrchestratorForward, sandboxTarWorkspace, sandboxWorkspace, secretSessionProvider, sessionSkills, spawnDefaults, spawnWarnings, turnRetryInput, webhookNotifier, workspaceRulesResolution, worktreeAutoProvisioned, worktreeRequest } = ctx
+  const { accessProfileEcho, accessSlotByProfile, additionalReadPaths, agentsMdResolution, appBoundary, appendSystemPromptChannel, attachDecision, authEcho, bindOrchestratorLifecycle, boundaryFsZones, boundaryIsolateContext, boundaryWarnings, boxCwdRequest, bundleIds, callerAgentId, callerAgentManifestPath, callerAgentRoleHash, callerAgentToolsHash, callerExposedToolOptIn, callerToolDenyGrants, clerkHook, cloudRepoEnv, cloudResolved, configDefaults, daemonMcpUrl, descriptorRoute, exclusiveLabelOwner, explicitCwd, explicitWorkspaceSlug, finish, initialTitle, launchConfig, memoryMeta, memoryProjection, mintedSessionId, notifyParent, notifyParentOnCrash, notifySpawnAdmission, parentSessionId, preparationLink, provisionWorktree, reactionStamp, recordedDepth, recordedOperator, recordedOperatorDigest, registry, resolveFooterOwnerOrgs, resolveFooterSkipRepos, resolveProvenanceWrapGh, resolveSandboxProvider, resolved, resolvedContextContinuity, resolvedSlug, resumeBranch, resumeCheckpoint, resumeLabel, resumeSource, resumeTarget, resumeTaskId, sandboxOrchestratorForward, sandboxTarWorkspace, sandboxWorkspace, secretSessionProvider, sessionSkills, spawnDefaults, spawnWarnings, turnRetryInput, webhookNotifier, workspaceRulesResolution, worktreeAutoProvisioned, worktreeRequest } = ctx
 
   try {
     // Independent of cwd/the worktree — safe to resolve before either the
@@ -2268,6 +2275,52 @@ async function spawnAgentSessionOnce(
           `the same working directory concurrently — check before proceeding.`
         spawnWarnings.push(warn)
         console.warn(`[agent_start] ${warn}`)
+      }
+    }
+    // Supersession is never silent (#3648). A label is the operator's "this
+    // is the one session for this intent"; when a spawn lands while a LIVE
+    // session already carries it, the call has effectively replaced that
+    // session's identity — in the reported case the caller even believed it
+    // was restarting it. The spawn is still allowed (a legitimate parallel
+    // run, `dedupe: false`, a differently-resolved adapter/cwd key), but the
+    // response now says what it did. The smallest rule that fits
+    // `exclusiveLabel`: a holder that is merely `running` keeps its label and
+    // its turn — nothing here stops it — while a holder still `starting` has
+    // not taken a turn yet, so an operator root spawn that OWNS the label
+    // (`exclusiveLabel: true`, forwarded as `exclusiveLabelOwner`) takes it
+    // over and the successor goes on carrying it. Same shape as the
+    // declared-succession release in agent-tools.ts: the label moves with
+    // the row that is actually the intent's session.
+    //
+    // Matched on the descriptor's `label`, NOT `operatorLabel` (what
+    // `findLiveLabelHolder` reads): the implicit-dedupe caller — exactly the
+    // shape in the report — passes a `label` and no `exclusiveLabel`, so its
+    // rows never get an `operatorLabel`, and the exclusive check is blind to
+    // them. This one sees the label hint every spawn carries.
+    if (desc.label) {
+      const holder = registry
+        .list()
+        .find(s => s.id !== desc.id && s.label === desc.label && (s.status === "running" || s.status === "starting"))
+      if (holder) {
+        const labelOwnerHandsOver = holder.status === "starting" && exclusiveLabelOwner === true
+        const supersededWarn =
+          `agent_start: superseded the live session "${holder.id}", which already carried the ` +
+          `label "${desc.label}"${holder.cwd === desc.cwd ? ` and cwd ("${desc.cwd}")` : ""}. ` +
+          (labelOwnerHandsOver
+            ? "It had not taken a turn yet, so it hands the label over"
+            : holder.status === "starting"
+              ? "It had not taken a turn yet but is NOT stopped (this spawn does not own the label exclusively)"
+              : "It is mid-run and was NOT stopped") +
+          `; this call returned the new session "${desc.id}" instead.`
+        spawnWarnings.push(supersededWarn)
+        console.warn(`[agent_start] ${supersededWarn}`)
+        if (labelOwnerHandsOver) {
+          try {
+            registry.setOperatorLabel(holder.id, undefined)
+          } catch {
+            // best-effort: the warning above already told the caller
+          }
+        }
       }
     }
     // Bind the scope-token's lifetime to the child session — once
