@@ -4,7 +4,7 @@ import { makeBillingRegistry } from "@agentproto/billing"
 import { FakeSettlementProvider } from "@agentproto/billing/testing"
 import { defineVoiceProvider, makeVoiceRegistry, VOICE_CATALOG } from "@agentproto/voice"
 import { makeFakeStt, makeFakeTts } from "@agentproto/voice/testing"
-import { registerVoiceBillingTools } from "../voice-billing-adapters.js"
+import { registerVoiceBillingTools, TRANSCRIBE_PROVIDER_ORDER } from "../voice-billing-adapters.js"
 
 type Handler = (args: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>
 
@@ -101,6 +101,12 @@ describe("registerVoiceBillingTools", () => {
     })
     expect(res.content[0]!.text).not.toContain(SECRET)
     expect(res.content[0]!.text).toMatch(/read-only/)
+  })
+})
+
+describe("voice_transcribe default provider order", () => {
+  it("keeps the existing precedence when no provider is named and appends Mistral last", () => {
+    expect([...TRANSCRIBE_PROVIDER_ORDER]).toEqual(["groq", "openai", "elevenlabs", "assemblyai", "mistral"])
   })
 })
 

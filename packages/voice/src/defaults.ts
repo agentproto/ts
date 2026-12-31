@@ -212,6 +212,12 @@ export const VOICE_DEFAULTS = {
       /** Whisper large v3 turbo, the Groq-hosted fast Whisper (console.groq.com/docs/speech-to-text, 2026-11-28). */
       sttFileModel: d("whisper-large-v3-turbo", "console.groq.com/docs/speech-to-text, read 2026-11-28"),
     },
+    mistral: {
+      /** Voxtral Mini Transcribe 3.1, the current file model confirmed by the live models endpoint and a real call (2026-12-31). */
+      sttFileModel: d("voxtral-mini-transcribe-3-1", "GET https://api.mistral.ai/v1/models and a live transcription call, 2026-12-31; docs.mistral.ai/studio/audio/speech-to-text/transcribe-files"),
+      /** Voxtral TTS 3.1, the current speech model confirmed by the live models endpoint and a real call (2026-12-31). */
+      ttsModel: d("voxtral-mini-tts-3-1", "GET https://api.mistral.ai/v1/models and a live speech call, 2026-12-31; docs.mistral.ai/studio/audio/text-to-speech/generate-speech"),
+    },
     gemini: {
       liveModel: d(
         "gemini-3.1-flash-live-preview",

@@ -1,0 +1,28 @@
+{
+  "kind": "http",
+  "provider": "mistral",
+  "source": "docs.mistral.ai/studio/audio/speech-to-text/transcribe-files response shape; ids confirmed by live API 2026-12-31",
+  "request": {
+    "method": "POST",
+    "url": "https://api.mistral.ai/v1/audio/transcriptions",
+    "form": {
+      "model": "voxtral-mini-transcribe-3-1",
+      "language": "fr",
+      "file": "audio.wav"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "model": "voxtral-mini-transcribe-3-1",
+      "text": "Bonjour, ceci est un test de la voix.",
+      "language": null,
+      "segments": [],
+      "usage": {
+        "prompt_audio_seconds": 2.5
+      },
+      "finish_reason": null
+    },
+    "contentType": "application/json"
+  }
+}
