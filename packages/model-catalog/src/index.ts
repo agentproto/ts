@@ -27,17 +27,23 @@ export {
   DEFAULT_PRICING,
   DEFAULT_ANTHROPIC_MODEL,
   resolvePricing,
+  resolvePricingExact,
   calculateLLMCreditCost,
+  llmProviderCost,
+  llmTextCapabilities,
   selectPricingTier,
   MISTRAL_VIBE_MODELS,
 } from "./llm/index.js"
+export { resolveLlmTextCapabilities } from "./route-identity/index.js"
 export type {
   MistralVibeModel,
   LLMPricing,
   LLMPricingEndpoint,
   LLMPricingTier,
   LLMUsageBreakdown,
+  LLMProviderCost,
   LLMCreditCostResult,
+  LlmTextCapabilities,
 } from "./llm/index.js"
 export * from "./image/index.js"
 export * from "./video/index.js"

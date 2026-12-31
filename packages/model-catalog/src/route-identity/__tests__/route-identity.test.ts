@@ -37,7 +37,7 @@ import {
   HUGGINGFACE_ROUTES,
   type HuggingFaceRoute,
 } from "../../llm/huggingface-routes.generated.js"
-import { resolveAlias } from "../../llm/catalog.js"
+import { resolveAlias, resolvePricingExact } from "../../llm/catalog.js"
 import { REQUESTY_ROUTES } from "../../llm/requesty-routes.generated.js"
 import { OPENROUTER_ROUTES } from "../../llm/openrouter-routes.generated.js"
 import { OPENCODE_GO_ROUTES } from "../../llm/opencode-go-routes.generated.js"
@@ -410,6 +410,48 @@ describe("resolveLlmModelRoute", () => {
   it("returns undefined for unknown OpenRouter route", () => {
     const route = resolveLlmModelRoute("openai/nonexistent-model@openrouter")
     expect(route).toBeUndefined()
+  })
+
+  it("prices an OpenRouter pinned variant from its own row, not the base row", () => {
+    const pinnedKey = firstWhere(
+      Object.keys(OPENROUTER_ROUTES),
+      key => {
+        if (!key.includes(":")) return false
+        const base = key.slice(0, key.lastIndexOf(":"))
+        const variant = OPENROUTER_ROUTES[key]!
+        const baseRow = OPENROUTER_ROUTES[base]
+        return baseRow !== undefined && (variant.inputPer1M !== baseRow.inputPer1M || variant.outputPer1M !== baseRow.outputPer1M)
+      },
+      "OpenRouter variant row whose price differs from its base",
+    )
+    const route = resolveLlmModelRoute(`${pinnedKey}@openrouter`)
+    expect(route).toBeDefined()
+    expect(route!.pricing.inputPer1M).toBe(OPENROUTER_ROUTES[pinnedKey]!.inputPer1M)
+    expect(route!.pricing.outputPer1M).toBe(OPENROUTER_ROUTES[pinnedKey]!.outputPer1M)
+  })
+
+  it("returns undefined when an OpenRouter variant has no row of its own", () => {
+    const baseKey = firstWhere(
+      Object.keys(OPENROUTER_ROUTES).filter(key => !key.includes(":")),
+      key => [...OPENROUTER_VARIANTS, "batch", "tee", "flex"].every(suffix => !(`${key}:${suffix}` in OPENROUTER_ROUTES)),
+      "OpenRouter base model with no variant rows",
+    )
+    for (const suffix of [...OPENROUTER_VARIANTS, "batch", "tee", "flex"]) {
+      expect(resolveLlmModelRoute(`${baseKey}:${suffix}@openrouter`), `${baseKey}:${suffix}`).toBeUndefined()
+    }
+  })
+
+  it("every OpenRouter route-table reference resolves to the same row via both pricing lookups", () => {
+    // `resolvePricingExact` reads the table spread into LLM_PRICING_CATALOG;
+    // `resolveLlmModelRoute` reads OPENROUTER_ROUTES directly. Every key —
+    // including pinned `:batch` / `:tee` variants — must agree.
+    for (const [key, row] of Object.entries(OPENROUTER_ROUTES)) {
+      if (!tryParseModelRef(`${key}@openrouter`)) continue
+      const route = resolveLlmModelRoute(`${key}@openrouter`)
+      expect(route, key).toBeDefined()
+      expect(route!.pricing, key).toEqual(row)
+      expect(route!.pricing, key).toEqual(resolvePricingExact(key))
+    }
   })
 
   it("resolves distinct Requesty route for a product Requesty also serves", () => {

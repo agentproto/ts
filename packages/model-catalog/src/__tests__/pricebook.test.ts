@@ -208,3 +208,52 @@ rails: []
     expect(r.minor).toBe(Math.ceil(calculateCost(m.id, usage).baseCostUsd * 100 * 2 * 100 - 1e-9))
   })
 })
+
+describe("LLM lookup is exact by default", () => {
+  const usage = { kind: "llm", inputTokens: 1000, outputTokens: 500 } as const
+  const fuzzyIds = ["my-gpt-4o", "opencode/gpt-5.4"]
+
+  it("the underlying pricing resolver still has a substring fallback", () => {
+    for (const id of fuzzyIds) {
+      expect(resolvePricing(id), id).toBeDefined()
+      expect(createModelCatalogPriceBook({ allowFuzzyLlm: true }).cost(ev({ kind: "llm", model: id, detail: usage })), id).not.toBeNull()
+    }
+  })
+
+  it("the book refuses an id that only matches another row by substring", () => {
+    expect(book.cost(ev({ kind: "llm", model: "my-gpt-4o", detail: usage }))).toBeNull()
+    expect(book.cost(ev({ kind: "llm", model: "opencode/gpt-5.4", detail: usage }))).toBeNull()
+  })
+
+  it("an exact row and an exact alias still price", () => {
+    const row = resolvePricing("gpt-4o")
+    expect(row).toBeDefined()
+    expect(book.cost(ev({ kind: "llm", model: "gpt-4o", detail: usage }))?.amount).toBeCloseTo(
+      (1000 / 1e6) * (row?.inputPer1M ?? 0) + (500 / 1e6) * (row?.outputPer1M ?? 0),
+      12,
+    )
+    expect(book.cost(ev({ kind: "llm", model: "openai/gpt-5.4", detail: usage }))).not.toBeNull()
+  })
+
+  it("the explicit fuzzy option restores the old substring pricing", () => {
+    const fuzzy = createModelCatalogPriceBook({ allowFuzzyLlm: true })
+    for (const id of fuzzyIds) {
+      const row = resolvePricing(id)!
+      expect(fuzzy.cost(ev({ kind: "llm", model: id, detail: usage }))?.amount, id).toBeCloseTo(
+        (1000 / 1e6) * row.inputPer1M + (500 / 1e6) * row.outputPer1M,
+        12,
+      )
+    }
+  })
+
+  it("unpricedLlm: default-rate uses the catalog default, not another row's substring price", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const defaultRate = createModelCatalogPriceBook({ unpricedLlm: "default-rate" })
+      const expected = (1000 / 1e6) * 0.15 + (500 / 1e6) * 0.6
+      expect(defaultRate.cost(ev({ kind: "llm", model: "opencode/gpt-5.4", detail: usage }))?.amount).toBeCloseTo(expected, 12)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})

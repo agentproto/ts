@@ -10,9 +10,12 @@
  * not import the billing package and the billing package does not import the
  * catalog. Any pricer with the same shape can use it.
  *
- * What it returns is `calculateCost(...).baseCostUsd`: the cost before any
- * markup, and ignoring a per-model `overrideCreditCost` (that is a credit
- * price, which belongs to the pricer's margin, not to a provider cost).
+ * What it returns is the provider cost before any markup (the same quantity
+ * as `calculateCost(...).baseCostUsd`), ignoring a per-model
+ * `overrideCreditCost` (that is a credit price, which belongs to the pricer's
+ * margin, not to a provider cost). LLM lookups are exact by default: a
+ * verbatim catalog key or exact alias only, never a substring match, unless
+ * the caller opts into the legacy fallback with `allowFuzzyLlm`.
  *
  * It fails closed: an unknown model, a route with a variable price (the catalog stores it as a negative rate), an event it cannot read a quantity from,
  * or an LLM with no pricing row answers `null`, which a pricer turns into an
@@ -26,7 +29,13 @@
  * provider cost quoted too low is a silent loss.
  */
 import { calculateCost, CostUsageKindMismatchError, type CostUsage } from "../cost/index.js"
-import { resolveBatchPricing, resolvePricing } from "../llm/index.js"
+import {
+  DEFAULT_PRICING,
+  llmProviderCost,
+  resolveBatchPricing,
+  resolvePricing,
+  resolvePricingExact,
+} from "../llm/index.js"
 import { getModel } from "../registry/index.js"
 
 /** What the book reads from an event. A pricer's own event type has all of these. */
@@ -67,6 +76,12 @@ export interface ModelCatalogPriceBookOptions {
    * under-charge a model whose real cost is higher.
    */
   unpricedLlm?: "refuse" | "default-rate"
+  /**
+   * Opt in to the legacy substring fallback in LLM pricing lookup. Default
+   * `false`: an LLM id resolves only by exact catalog key or exact alias, so
+   * e.g. `my-gpt-4o` or `opencode/gpt-5.4` never silently prices as `gpt-4o`.
+   */
+  allowFuzzyLlm?: boolean
 }
 
 const finite = (n: number | undefined, dflt: number): number | null => {
@@ -136,8 +151,34 @@ export function createModelCatalogPriceBook(opts: ModelCatalogPriceBookOptions =
       if (event.billing === "batch" && (detail?.kind !== "llm" || !resolveBatchPricing(modelId))) {
         return null
       }
+      if (detail?.kind === "llm" && !opts.allowFuzzyLlm) {
+        // Exact lookup is the default: only a verbatim catalog key or alias
+        // prices. Bypass calculateCost/calculateLLMCreditCost here because
+        // both still use the legacy substring resolver for LLM ids.
+        const row = event.billing === "batch" ? resolveBatchPricing(modelId) : resolvePricingExact(modelId)
+        if (!row || row.variablePricing === true) {
+          if (opts.unpricedLlm !== "default-rate") return null
+          const known = getModel(modelId)
+          if (known && known.kind !== "llm") return null
+          console.warn(
+            row?.variablePricing === true
+              ? `[model-catalog] createModelCatalogPriceBook: "${modelId}" has variable pricing — billing at DEFAULT_PRICING (inputPer1M ${DEFAULT_PRICING.inputPer1M}, outputPer1M ${DEFAULT_PRICING.outputPer1M}) instead of treating its 0/0 placeholders as free.`
+              : `[model-catalog] createModelCatalogPriceBook: no pricing for "${modelId}" — billing at DEFAULT_PRICING (inputPer1M ${DEFAULT_PRICING.inputPer1M}, outputPer1M ${DEFAULT_PRICING.outputPer1M}).`,
+          )
+          const fallback = llmProviderCost(DEFAULT_PRICING, detail)
+          return Number.isFinite(fallback.productionCost) && fallback.productionCost >= 0
+            ? { amount: fallback.productionCost, currency: "USD" }
+            : null
+        }
+        const cost = llmProviderCost(row, detail)
+        return Number.isFinite(cost.productionCost) && cost.productionCost >= 0
+          ? { amount: cost.productionCost, currency: "USD" }
+          : null
+      }
       if (detail?.kind === "llm") {
-        // An LLM is priced by its own table (a route-style id can have a row the registry does not list): no row means no price, unless the host accepts the catalog's default rate.
+        // Legacy opt-in (`allowFuzzyLlm`): an LLM is priced by its own table
+        // (a route-style id can have a row the registry does not list): no row
+        // means no price, unless the host accepts the catalog's default rate.
         const row = resolvePricing(modelId)
         if (!row && opts.unpricedLlm !== "default-rate") return null
         if (row?.variablePricing && opts.unpricedLlm !== "default-rate") return null

@@ -93,6 +93,12 @@ const ModelSchema = z
     created: z.number().optional(),
     reasoning: z.unknown().optional(),
     supported_parameters: z.array(z.string()).optional(),
+    architecture: z
+      .object({
+        input_modalities: z.array(z.string()).optional(),
+      })
+      .passthrough()
+      .optional(),
   })
   .passthrough()
 
@@ -188,6 +194,10 @@ interface LLMPricingEntry {
   variablePricing?: boolean
   /** True when the source reports reasoning support for this model. */
   reasoning?: boolean
+  /** Source's `supported_parameters` includes `tools`. */
+  supportsTools?: boolean
+  /** Source's `architecture.input_modalities` includes `image`. */
+  supportsImageInput?: boolean
   cacheReadMultiplier?: number
   cacheWriteMultiplier?: number
   cacheWrite1hMultiplier?: number
@@ -231,6 +241,21 @@ function supportsReasoning(model: {
   if (model.reasoning === true) return true
   if (typeof model.reasoning === "object" && model.reasoning !== null) return true
   return model.supported_parameters?.includes("reasoning") === true
+}
+
+/** Tool calling support from the source's supported_parameters list. */
+function supportsTools(model: { supported_parameters?: readonly string[] }): boolean | undefined {
+  if (!model.supported_parameters) return undefined
+  return model.supported_parameters.includes("tools")
+}
+
+/** Image input support from the source's architecture.input_modalities list. */
+function supportsImageInput(model: {
+  architecture?: { input_modalities?: readonly string[] }
+}): boolean | undefined {
+  const modalities = model.architecture?.input_modalities
+  if (!modalities) return undefined
+  return modalities.includes("image")
 }
 
 /** Shortest faithful decimal string (matches existing file: 1, 0.5, 0.7448, 1.25). */
@@ -528,6 +553,12 @@ function serializeEntry(e: LLMPricingEntry): string {
   if (e.reasoning) {
     fields.push(`reasoning: ${e.reasoning}`)
   }
+  if (e.supportsTools !== undefined) {
+    fields.push(`supportsTools: ${e.supportsTools}`)
+  }
+  if (e.supportsImageInput !== undefined) {
+    fields.push(`supportsImageInput: ${e.supportsImageInput}`)
+  }
   if (e.cacheReadMultiplier !== undefined) {
     fields.push(`cacheReadMultiplier: ${fmt(e.cacheReadMultiplier)}`)
   }
@@ -568,6 +599,8 @@ function serializeFile(entries: Record<string, LLMPricingEntry>): string {
     "// variablePricing marks routes whose source price is \"-1\" (variable);",
     "// their inputPer1M / outputPer1M placeholders are always 0, never negative.",
     "// reasoning is true when the source reports reasoning support.",
+    "// supportsTools / supportsImageInput are the source's supported_parameters",
+    "// tools flag and input_modalities image flag when the source carries them.",
     "// endpoints are the hosting providers' own rates from the per-model",
     "// /endpoints route: inputPer1M / outputPer1M, the same cache multipliers,",
     "// quantization, and availability (status 0 = available).",
@@ -628,11 +661,15 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
     // explicitly marks the price as variable.
     if (!variablePricing && inputPer1M === 0 && outputPer1M === 0) continue
 
+    const tools = supportsTools(model)
+    const imageInput = supportsImageInput(model)
     const entry: LLMPricingEntry = {
       inputPer1M,
       outputPer1M,
       ...(variablePricing ? { variablePricing: true } : {}),
       ...(supportsReasoning(model) ? { reasoning: true } : {}),
+      ...(tools !== undefined ? { supportsTools: tools } : {}),
+      ...(imageInput !== undefined ? { supportsImageInput: imageInput } : {}),
       vendor: vendorOf(model.id),
       provider: "openrouter",
     }

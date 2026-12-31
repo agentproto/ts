@@ -49,9 +49,12 @@ import type { LLMPricing } from "../llm/catalog.js"
 import type { LlmBatchFacet } from "../schema/llm.js"
 import {
   resolvePricing,
+  resolvePricingExact,
   resolveAlias,
   resolveBatchFacet,
+  llmTextCapabilities,
   DEFAULT_PRICING,
+  type LlmTextCapabilities,
 } from "../llm/catalog.js"
 import { OPENROUTER_ROUTES } from "../llm/openrouter-routes.generated.js"
 import { REQUESTY_ROUTES } from "../llm/requesty-routes.generated.js"
@@ -568,21 +571,25 @@ export function resolveLlmModelRoute(
     })
   }
 
+  // ── OpenRouter route ────────────────────────────────────────────────────
+  if (modelRef.route === "openrouter") {
+    // A pin (`:free`, `:batch`, `:tee`, provider tag, …) is part of the route
+    // table key when that variant has its own row. Never fall back to the base
+    // row: its price is not the variant's price.
+    const pin = modelRef.variant ?? modelRef.inferenceProvider
+    const key = `${modelRef.vendor}/${modelRef.product}${pin ? `:${pin}` : ""}`
+    const pricing = OPENROUTER_ROUTES[key]
+    if (!pricing) return undefined
+    return buildLlmRoute(modelRef, canonicalProductId, pricing, {
+      flavor: "openrouter",
+    })
+  }
+
   // ── Direct vendor route ─────────────────────────────────────────────────
   if (modelRef.route === modelRef.vendor) {
     if (!directPricing) return undefined
     return buildLlmRoute(modelRef, canonicalProductId, directPricing, {
       flavor: modelRef.vendor,
-    })
-  }
-
-  // ── OpenRouter route ────────────────────────────────────────────────────
-  if (modelRef.route === "openrouter") {
-    const key = `${modelRef.vendor}/${modelRef.product}`
-    const pricing = OPENROUTER_ROUTES[key]
-    if (!pricing) return undefined
-    return buildLlmRoute(modelRef, canonicalProductId, pricing, {
-      flavor: "openrouter",
     })
   }
 
@@ -630,6 +637,11 @@ export function resolveLlmModelRoute(
       outputPer1M: selected?.outputPer1M ?? DEFAULT_PRICING.outputPer1M,
       vendor: modelRef.vendor,
       provider: "huggingface",
+      ...(hfRoute.reasoning !== undefined ? { reasoning: hfRoute.reasoning } : {}),
+      ...(hfRoute.supportsImageInput !== undefined
+        ? { supportsImageInput: hfRoute.supportsImageInput }
+        : {}),
+      ...(selected?.supportsTools !== undefined ? { supportsTools: selected.supportsTools } : {}),
     }
 
     const contextWindow = pinnedProvider
@@ -732,6 +744,28 @@ export function listRouterLlmRoutes(router: string): ResolvedLlmModelRoute[] {
   return routes
 }
 
+/**
+ * Resolve the source-reported text capabilities (tools, image input,
+ * reasoning) for a catalog id, alias, or route reference. Tries an exact
+ * catalog row first (so a bare OpenRouter `vendor/product` key and direct
+ * aliases work), then falls back to route resolution for `@route` refs.
+ * Returns `undefined` for an unknown model and `{}` for a known row whose
+ * source carries no capability metadata — never invents values from the id.
+ */
+export function resolveLlmTextCapabilities(
+  modelId: string
+): LlmTextCapabilities | undefined {
+  const exact = resolvePricingExact(modelId)
+  if (exact) return llmTextCapabilities(exact)
+  let route
+  try {
+    route = resolveLlmModelRoute(modelId)
+  } catch {
+    return undefined
+  }
+  return route ? llmTextCapabilities(route.pricing) : undefined
+}
+
 /** Narrows a HuggingFace provider entry to one that carries both prices. */
 function isPricedHuggingFaceProvider(
   p: HuggingFaceRouteProvider
@@ -818,7 +852,8 @@ export function diagnoseModelRef(
 
   const { ref, legacy } = parsed
   const directPricing = resolvePricing(ref.product)
-  const openRouterKey = `${ref.vendor}/${ref.product}`
+  const pin = ref.variant ?? ref.inferenceProvider
+  const openRouterKey = `${ref.vendor}/${ref.product}${pin ? `:${pin}` : ""}`
   const openRouterPricing = OPENROUTER_ROUTES[openRouterKey]
   const custom = resolveCustomRoute(ref.route)
 

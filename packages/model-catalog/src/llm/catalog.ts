@@ -61,6 +61,16 @@ export interface LLMPricing {
    */
   reasoning?: boolean
   /**
+   * Whether the source reports tool calling support for this model. Absent
+   * when the source does not carry tools metadata; never inferred from the id.
+   */
+  supportsTools?: boolean
+  /**
+   * Whether the source reports image input support for this model. Absent
+   * when the source does not carry modality metadata; never inferred from the id.
+   */
+  supportsImageInput?: boolean
+  /**
    * Strategic per-model centicredit override for input. Bypasses the
    * default `inputPer1M × text-markup / CC_USD_RATE` formula. Use only
    * for explicit loss-leader / promo models — formula path is
@@ -601,6 +611,28 @@ export function effectivePricing(pricing: LLMPricing | undefined, now: Date = ne
     outputPer1M: promo.then.outputPer1M,
     cacheReadMultiplier: promo.then.cacheReadMultiplier ?? pricing.cacheReadMultiplier,
   }
+}
+
+/** Text capabilities a pricing row's source reports, with absent = unknown. */
+export interface LlmTextCapabilities {
+  tools?: boolean
+  imageInput?: boolean
+  reasoning?: boolean
+}
+
+/**
+ * Project the source-reported text capabilities carried on a pricing row.
+ * Returns `undefined` for an absent row and `{}` for a row whose source
+ * published none — callers can distinguish "unknown model" from "known model,
+ * no capability metadata". Never invents a value from the model id.
+ */
+export function llmTextCapabilities(row: LLMPricing | undefined): LlmTextCapabilities | undefined {
+  if (!row) return undefined
+  const out: LlmTextCapabilities = {}
+  if (row.supportsTools !== undefined) out.tools = row.supportsTools
+  if (row.supportsImageInput !== undefined) out.imageInput = row.supportsImageInput
+  if (row.reasoning !== undefined) out.reasoning = row.reasoning
+  return out
 }
 
 /**

@@ -62,6 +62,9 @@ const ModelSchema = z
       )
       .optional(),
     supports_caching: z.boolean().optional(),
+    supports_tool_calling: z.boolean().optional(),
+    supports_vision: z.boolean().optional(),
+    supports_reasoning: z.boolean().optional(),
     created: z.number().optional(),
   })
   .passthrough()
@@ -83,6 +86,12 @@ interface LLMPricingEntry {
   cacheReadMultiplier?: number
   cacheWriteMultiplier?: number
   cacheWrite1hMultiplier?: number
+  /** Source's supports_tool_calling flag. */
+  supportsTools?: boolean
+  /** Source's supports_vision flag. */
+  supportsImageInput?: boolean
+  /** Source's supports_reasoning flag. */
+  reasoning?: boolean
   /** ISO date this id was first seen by a sync run. See `../added-at.ts`. */
   addedAt?: string
   vendor: string
@@ -136,6 +145,15 @@ function serializeEntry(e: LLMPricingEntry): string {
   if (e.cacheWrite1hMultiplier !== undefined) {
     fields.push(`cacheWrite1hMultiplier: ${fmt(e.cacheWrite1hMultiplier)}`)
   }
+  if (e.supportsTools !== undefined) {
+    fields.push(`supportsTools: ${e.supportsTools}`)
+  }
+  if (e.supportsImageInput !== undefined) {
+    fields.push(`supportsImageInput: ${e.supportsImageInput}`)
+  }
+  if (e.reasoning !== undefined) {
+    fields.push(`reasoning: ${e.reasoning}`)
+  }
   if (e.addedAt !== undefined) {
     fields.push(`addedAt: ${JSON.stringify(e.addedAt)}`)
   }
@@ -159,6 +177,8 @@ function serializeFile(entries: Record<string, LLMPricingEntry>): string {
     "// = 1-hour write) from `caching_5m_price` / `caching_1h_price` (or the",
     "// default `caching_price`) when present. Each is relative to the route's",
     "// own input price.",
+    "// supportsTools / supportsImageInput / reasoning are the source's",
+    "// supports_tool_calling / supports_vision / supports_reasoning booleans.",
     "// addedAt is the ISO date this id was first seen by a sync run — backfilled",
     "// from the source's own `created` timestamp, then NEVER mutated; see",
     "// packages/catalog-sync/src/added-at.ts and the package README.",
@@ -203,6 +223,15 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
     const entry: LLMPricingEntry = {
       inputPer1M,
       outputPer1M,
+      ...(typeof model.supports_tool_calling === "boolean"
+        ? { supportsTools: model.supports_tool_calling }
+        : {}),
+      ...(typeof model.supports_vision === "boolean"
+        ? { supportsImageInput: model.supports_vision }
+        : {}),
+      ...(typeof model.supports_reasoning === "boolean"
+        ? { reasoning: model.supports_reasoning }
+        : {}),
       vendor: vendorOf(model.id),
       provider: "requesty",
     }
