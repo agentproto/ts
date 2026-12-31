@@ -512,7 +512,7 @@ describe("TunnelClient connection lifecycle", () => {
     expect(again.sockets.length).toBeLessThanOrEqual(2)
   }, 30_000)
 
-  it("an unreachable daemon is offline (retried with backoff), and requests time out", async () => {
+  it("a daemon with nobody parked times out in the handshake with a distinct code, and requests stay offline", async () => {
     const { client, d, credential } = await pairedClient()
     client.close()
     expect(client.state).toBe("closed")
@@ -525,12 +525,40 @@ describe("TunnelClient connection lifecycle", () => {
     await vi.waitFor(() => expect(c.state).toBe("offline"), { timeout: 5_000 })
     const err = await c.fetch("/x").catch((e: unknown) => e)
     expect((err as TunnelClientError).code).toBe("offline")
-    expect(c.lastError?.code).toBe("offline")
+    expect(c.lastError?.code).toBe("handshake_timeout")
+    expect(c.lastError?.message).toContain("handshake timed out")
     expect(sockets.length).toBeGreaterThan(2) // it keeps retrying (not revoked)
     c.close()
     const n = sockets.length
     await new Promise(r => setTimeout(r, 400))
     expect(sockets.length).toBeLessThanOrEqual(n + 1)
+  }, 30_000)
+
+  it("a failed dial stays offline, distinct from a handshake timeout", async () => {
+    const { client, credential } = await pairedClient()
+    client.close()
+
+    class FailingWebSocket extends EventTarget {
+      readyState = 3
+      constructor(_url: string) {
+        super()
+        setTimeout(() => this.dispatchEvent(new Event("error")), 0)
+      }
+      close(): void {}
+      send(): void {}
+    }
+
+    const c = connect(credential, {
+      WebSocket: FailingWebSocket as unknown as typeof globalThis.WebSocket,
+      ...FAST,
+      requestWaitMs: 500,
+    })
+    clients.push(c)
+    await vi.waitFor(() => expect(c.lastError?.code).toBe("offline"), { timeout: 5_000 })
+    expect(c.state).toBe("offline")
+    expect(c.lastError?.message).toContain("rendezvous dial failed")
+    const err = await c.fetch("/x").catch((e: unknown) => e)
+    expect((err as TunnelClientError).code).toBe("offline")
   }, 30_000)
 })
 

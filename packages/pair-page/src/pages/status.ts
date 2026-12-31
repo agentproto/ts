@@ -11,7 +11,14 @@
  */
 
 import { daemonOrigin } from "../lib/host"
-import { controlCenterUrl, isPairWorkerStatus, isPairingId, shouldAttemptRecovery, type PairState } from "../lib/pair"
+import {
+  controlCenterUrl,
+  isPairWorkerStatus,
+  isPairingId,
+  shouldAttemptRecovery,
+  shouldSuggestUnknownPairing,
+  type PairState,
+} from "../lib/pair"
 import {
   currentMode,
   forgetPairing,
@@ -30,7 +37,7 @@ import { createPoller } from "../lib/poll"
 import { chooseOpenTarget, planStatusTargets, rememberMissingTarget as rememberTarget } from "../lib/status-target"
 import { notPairedCopy, otherWaysLink, pairingSteps, statusText } from "../lib/status-text"
 import { isTelegramWebview, telegramLanguage } from "../lib/telegram"
-import { button, code, errorText, fingerprint, linkButton, orderedSteps, p, quietLink, render, shell } from "../ui/dom"
+import { button, code, errorText, fingerprint, linkButton, orderedSteps, p, quietLink, render, row, shell } from "../ui/dom"
 import { telegramEnv, telegramNotice } from "../ui/telegram"
 
 /** How often to ask the worker for its state. Each message also keeps a worker
@@ -39,7 +46,11 @@ const POLL_MS = 2_500
 
 const WARNED_KEY = "agentproto-pair:storage-warned"
 
-type View = { state: PairState | "loading" | "error" | "stuck"; error?: { code: string; message: string } }
+type View = {
+  state: PairState | "loading" | "error" | "stuck"
+  error?: { code: string; message: string }
+  suggestUnknownPairing?: boolean
+}
 
 function isPairState(s: string | null): s is PairState {
   return (
@@ -76,6 +87,9 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   let resumePath: string | null = null
   let stopped = false
   const resumeStorage = pageResumeStorage()
+  let confirmingForget = false
+  let showPairAgain = false
+  let lastView: View = { state: "loading" }
 
   const forget = async (): Promise<void> => {
     await forgetDaemonPairing(id, resumeStorage, forgetPairing)
@@ -92,7 +106,17 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   // a tap, so draw only when what's shown changes.
   let shown = ""
   const draw = (view: View): void => {
-    const key = JSON.stringify([view.state, view.error?.message ?? "", name, fp, persistence])
+    lastView = view
+    const key = JSON.stringify([
+      view.state,
+      view.error?.message ?? "",
+      name,
+      fp,
+      persistence,
+      view.suggestUnknownPairing ?? false,
+      confirmingForget,
+      showPairAgain,
+    ])
     if (key === shown) return
     shown = key
     const daemon = name ?? text.daemonFallback
@@ -136,7 +160,54 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
           ),
         )
         return
-      case "offline":
+      case "offline": {
+        if (view.suggestUnknownPairing && confirmingForget) {
+          render(
+            root,
+            shell(
+              { eyebrow: text.offline.eyebrow, title: text.offline.title(daemon), tone: "danger" },
+              p(text.offline.forgetConfirm(daemon)),
+              warn,
+              row(
+                button(text.offline.forgetConfirmButton, () => void forget(), { variant: "danger" }),
+                button(
+                  text.offline.cancel,
+                  () => {
+                    confirmingForget = false
+                    draw(lastView)
+                  },
+                  { variant: "secondary" },
+                ),
+              ),
+            ),
+          )
+          return
+        }
+        const actions: HTMLElement[] = [
+          button(text.offline.retryNow, () => reg && postToWorker(reg, { type: "agentproto-pair:reconnect" }), {
+            variant: "secondary",
+          }),
+        ]
+        if (view.suggestUnknownPairing) {
+          actions.push(
+            button(
+              text.offline.pairAgain,
+              () => {
+                showPairAgain = true
+                draw(lastView)
+              },
+              { variant: "secondary" },
+            ),
+            button(
+              text.offline.forgetComputer,
+              () => {
+                confirmingForget = true
+                draw(lastView)
+              },
+              { variant: "danger" },
+            ),
+          )
+        }
         render(
           root,
           shell(
@@ -144,12 +215,14 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
             p(text.offline.bodyBefore, code("agentproto serve"), text.offline.bodyAfter),
             view.error ? errorText(view.error.message) : null,
             warn,
-            button(text.offline.retryNow, () => reg && postToWorker(reg, { type: "agentproto-pair:reconnect" }), {
-              variant: "secondary",
-            }),
+            view.suggestUnknownPairing ? p(text.offline.unknownPairing) : null,
+            row(...actions),
+            view.suggestUnknownPairing && showPairAgain ? p(text.offline.pairAgainIntro) : null,
+            view.suggestUnknownPairing && showPairAgain ? orderedSteps(pairingSteps(lang, device)) : null,
           ),
         )
         return
+      }
       case "revoked":
         render(
           root,
@@ -264,7 +337,17 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
       else window.location.replace(target)
       return
     }
-    draw(status.error ? { state: status.state, error: status.error } : { state: status.state })
+    const suggest =
+      status.state === "offline" && shouldSuggestUnknownPairing(status.handshakeTimeouts ?? 0, status.error?.code)
+    if (!suggest) {
+      confirmingForget = false
+      showPairAgain = false
+    }
+    draw({
+      state: status.state,
+      ...(status.error ? { error: status.error } : {}),
+      ...(suggest ? { suggestUnknownPairing: true } : {}),
+    })
   }
 
   if (!isPairingId(id)) {

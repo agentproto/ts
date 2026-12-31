@@ -40,6 +40,7 @@ import {
   CONTROL_CENTER_PATH,
   isOutdatedPairingError,
   isPairingId,
+  nextHandshakeTimeoutStreak,
   statusPath,
   type PairState,
   type PairWorkerRequest,
@@ -90,6 +91,7 @@ const recoveryRetryMs = (): number =>
 let client: TunnelClient | null = null
 let building: Promise<TunnelClient> | null = null
 let notPaired = false
+let handshakeTimeouts = 0
 let offlineTimer: ReturnType<typeof setTimeout> | null = null
 
 class NotPairedError extends Error {
@@ -161,6 +163,7 @@ function dropClient(): void {
   client?.close()
   client = null
   notPaired = false
+  handshakeTimeouts = 0
 }
 
 function currentStatus(): PairWorkerStatus {
@@ -178,6 +181,7 @@ function currentStatus(): PairWorkerStatus {
     state,
     ...(client ? { daemonName: client.credential.name } : {}),
     ...(err && state !== "open" ? { error: { code: err.code, message: err.message } } : {}),
+    handshakeTimeouts,
   }
 }
 
@@ -200,6 +204,11 @@ async function leaveControlCenter(state: PairState): Promise<void> {
 function onState(c: TunnelClient, change: StateChange): void {
   if (c !== client) return
   const state = isOutdatedPairingError(change.error ?? c.lastError) ? "outdated" : change.state
+  const err = change.error ?? c.lastError
+  handshakeTimeouts = nextHandshakeTimeoutStreak(handshakeTimeouts, {
+    state,
+    ...(err ? { error: { code: err.code } } : {}),
+  })
   void broadcast()
   if (offlineTimer && state !== "offline") {
     clearTimeout(offlineTimer)

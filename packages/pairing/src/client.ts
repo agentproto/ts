@@ -314,8 +314,9 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
         lastErr = err
       }
     }
+    const code = lastErr instanceof TunnelClientError && lastErr.code === "handshake_timeout" ? "handshake_timeout" : "offline"
     throw new TunnelClientError(
-      "offline",
+      code,
       `could not reach ${credential.name} via ${credential.rendezvousUrl}: ${errMsg(lastErr)}`,
       { cause: lastErr },
     )
