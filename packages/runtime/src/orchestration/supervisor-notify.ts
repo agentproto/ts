@@ -40,6 +40,7 @@ import {
   buildSessionErrorDetail,
   formatSessionErrorDetail,
   HARNESS_GAVE_NO_REASON,
+  redactErrorText,
 } from "../lifecycle/error-detail.js"
 import type {
   SessionAwaitingInputEvent,
@@ -177,8 +178,10 @@ function formatCrashNotice(child: SessionDescriptor, ev: SessionExitedEvent): st
 function formatTurnEndNotice(child: SessionDescriptor, ev: SessionTurnEndEvent): string {
   const who = child.label ?? child.id
   const reason = ev.reason ?? "turn-end"
-  const said = firstLine(ev.lastMessage) ?? firstLine(child.activitySummary?.text)
   const hasError = ev.error !== undefined || ev.errorDetail !== undefined || ev.reason === "error"
+  const rawSaid =
+    firstLine(ev.lastMessage) ?? (hasError ? undefined : firstLine(child.activitySummary?.text))
+  const said = hasError && rawSaid ? redactErrorText(rawSaid) : rawSaid
   const flags = [
     hasError ? "error" : undefined,
     ev.empty ? "empty turn" : undefined,

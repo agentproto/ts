@@ -4522,8 +4522,8 @@ export function createSessionsRegistry(opts?: {
     }
     schedulePersist()
     const banner = providerLimitMessage
-      ? `[provider-limit] ${providerLimitMessage}`
-      : `[crashed] ${detail}`
+      ? `[provider-limit] ${redactErrorText(providerLimitMessage)}`
+      : `[crashed] ${redactErrorText(detail)}`
     appendLine(rt, banner, "stderr")
     transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: banner })
     // The usual lifecycle exit (carrying reason:"crashed" or "provider-limit"
@@ -6521,7 +6521,7 @@ export function createSessionsRegistry(opts?: {
           err instanceof Error ? err.message : String(err),
           rt.desc.accessProfile,
         )
-        appendLine(rt, `[turn error] ${message}`, "stderr")
+        appendLine(rt, `[turn error] ${redactErrorText(message)}`, "stderr")
         // A thrown provider/subscription usage-cap error (or one reported via
         // an `error` stream event just before the generator gave up) gets its
         // own reason instead of the bare "turn error" — see
@@ -6606,7 +6606,7 @@ export function createSessionsRegistry(opts?: {
         if (rt.desc.endedReason !== "provider-limit") {
           rt.desc.endedReason = "provider-limit"
           rt.desc.lastError = redactErrorText(providerLimitFromText)
-          appendLine(rt, `[provider-limit] ${providerLimitFromText}`, "stderr")
+          appendLine(rt, `[provider-limit] ${redactErrorText(providerLimitFromText)}`, "stderr")
           void suggestHandoff(rt, "provider-limit", "turn")
         }
       }
@@ -6800,7 +6800,7 @@ export function createSessionsRegistry(opts?: {
             rt,
             emptyTurnWarningLine({
               ...(rt.desc.costUsd !== undefined ? { costUsd: rt.desc.costUsd } : {}),
-              ...(turnErrorMessage !== undefined ? { errorMessage: turnErrorMessage } : {}),
+              ...(redactedTurnError !== undefined ? { errorMessage: redactedTurnError } : {}),
             }),
             "stderr",
           )
