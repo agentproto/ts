@@ -88,3 +88,12 @@ test("refuses unknown or disabled profiles before any GitHub request", async () 
   await expect(client.verify("app")).rejects.toMatchObject({ code: "github_profile_disabled" })
   expect(fetch).not.toHaveBeenCalled()
 })
+
+test("refuses extra requested permissions before contacting GitHub", async () => {
+  const { client, fetch } = fixture()
+  const wider = { ...githubGrantPermissions, administration: "write" }
+  await expect(client.mint("app", 56, wider)).rejects.toMatchObject({
+    code: "github_token_scope_unverified",
+  })
+  expect(fetch).not.toHaveBeenCalled()
+})
