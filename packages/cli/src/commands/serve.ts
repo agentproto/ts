@@ -157,7 +157,9 @@ import { registerCatalogOverlay } from "@agentproto/model-catalog/overlay"
 import { loadCachedCatalogVoices } from "../provider-catalog.js"
 import {
   agentCliSupportsHostContextIsolation,
+  countUnneededKeys,
   createAgentCliRuntime,
+  resolveAgentEnvFilterMode,
   RuntimeConfigError,
   nativeToolsOffProblem,
 } from "@agentproto/harness"
@@ -1024,7 +1026,11 @@ export async function runServe(args: readonly string[]): Promise<number> {
   const daemonDiagnostics = {
     daemonEnvStatus: async () => {
       const current = await loadConfig(configPath)
-      return compareDaemonEnv({ daemon: resolveServeDaemonConfig(current, values.profile) }, process.env)
+      const { count, names } = countUnneededKeys(process.env)
+      return {
+        ...compareDaemonEnv({ daemon: resolveServeDaemonConfig(current, values.profile) }, process.env),
+        agentEnv: { mode: resolveAgentEnvFilterMode(process.env, Date.now(), { persist: false }), count, names },
+      }
     },
   }
   const bootOutcome = await bootGatewayIdempotent({

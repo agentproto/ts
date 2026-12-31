@@ -338,7 +338,7 @@ import { createQueueBatchDelivery, type BatchRuntime } from "./queue-batch-deliv
 // `AgentSessionLike`'s driver-decoupling above (same precedent as
 // `session-config.ts`'s `inferLegacyModeKind` import).
 import {
-  isModelSwitchAcknowledgement,
+  applyAgentEnvFilter, isModelSwitchAcknowledgement,
   killTrackedChildTreesSync,
   parseModelSwitchCommand,
 } from "@agentproto/harness"
@@ -7416,7 +7416,7 @@ export function createSessionsRegistry(opts?: {
       }
       // Layering, lowest first: process.env < the worktree's session env file (<git-dir>/agentproto/session.env,
       // git/session-env-file.ts, read at spawn time) < caller env < identity vars.
-      const env = { ...process.env, ...loadWorktreeSessionEnv(input.cwd), ...(input.env ?? {}) }
+      const env = { ...applyAgentEnvFilter(process.env, { label: "session" }).env, ...loadWorktreeSessionEnv(input.cwd), ...(input.env ?? {}) }
       // Filter out Node bookkeeping that confuses subprocesses.
       delete env.NODE_OPTIONS
       // Session identity — assigned LAST (SESSION_ID_ENV's doc): `POST /sessions`
@@ -8187,7 +8187,7 @@ export function createSessionsRegistry(opts?: {
       // node-pty forces its own minimal env unless we forward — pass
       // process.env + the worktree's session env file (same layering as
       // spawn() above) + caller overrides; the factory layer forces TERM.
-      const env = { ...(process.env as Record<string, string>), ...loadWorktreeSessionEnv(input.cwd), ...(input.env ?? {}) }
+      const env = { ...applyAgentEnvFilter(process.env, { label: "session-pty" }).env, ...loadWorktreeSessionEnv(input.cwd), ...(input.env ?? {}) }
       delete env.NODE_OPTIONS
       // Scrub AFTER the override merge so an explicit `input.env` key always
       // wins over a same-named scrub entry — see `unsetEnv`'s doc.

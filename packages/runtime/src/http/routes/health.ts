@@ -99,7 +99,7 @@ export async function handleDaemonEnvStatus(
     res.end(JSON.stringify({ error: "operator_bearer_required" }))
     return
   }
-  const { applied, stale } = await readStatus()
+  const { applied, stale, agentEnv } = await readStatus()
   res.writeHead(200, headers)
-  res.end(JSON.stringify({ applied, stale }))
+  res.end(JSON.stringify({ applied, stale, ...(agentEnv ? { agentEnv } : {}) }))
 }

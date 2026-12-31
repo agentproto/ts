@@ -19,6 +19,7 @@ import { isMissingAdapterPackageError } from "../../registry/adapter-bootstrap.j
 import { catalogByType } from "../../registry/catalog.js"
 import { interpretVersionCheck } from "../../commands/install.js"
 import { fetchHealth } from "../../commands/daemon.js"
+import { fetchDaemonAgentEnv } from "../../commands/daemon/contract-wiring.js"
 import type { OnboardingStep, StepCheck, StepContext } from "../types.js"
 import { readManifestVersion } from "./_util.js"
 // Missing companion CLI ⇒ the bridge is spawnable but not really usable ⇒ `warn`.
@@ -192,8 +193,8 @@ async function probeAdapter(ctx: StepContext, slug: string, name: string): Promi
 /**
  * How many secret-looking variables this environment holds. An agent keeps at
  * most the one key of its own route; the rest is what the filter removes (or
- * would remove). Names only. `ctx.env` is the environment `doctor` runs in.
- * Read-only: nothing is written.
+ * would remove). Names only. `ctx.env` is the environment `doctor` runs in; the
+ * daemon's own count is reported by the daemon. Read-only: nothing is written.
  */
 function parseFilterMode(raw: unknown): "on" | "observe" | "off" | undefined {
   const v = typeof raw === "string" ? raw.trim().toLowerCase() : ""
@@ -201,7 +202,12 @@ function parseFilterMode(raw: unknown): "on" | "observe" | "off" | undefined {
 }
 
 async function envKeysCheck(ctx: StepContext): Promise<StepCheck> {
-  const { count, names } = countUnneededKeys(ctx.env)
+  // The daemon's own environment is what an agent inherits: ask the daemon when it runs.
+  const config = await ctx.sources.loadConfig().catch(() => null)
+  const health = config ? await fetchHealth({ config, fetchImpl: ctx.fetch }).catch(() => null) : null
+  const fromDaemon = health ? await fetchDaemonAgentEnv(health.url, undefined, ctx.fetch) : undefined
+  const local = countUnneededKeys(ctx.env)
+  const { count, names } = fromDaemon ?? local
   const home = ctx.env.AGENTPROTO_HOME?.trim() || join(ctx.homedir, ".agentproto")
   const markerPath = join(home, "agent-env-filter.json")
   const forcedMode = parseFilterMode(ctx.env.AGENTPROTO_AGENT_ENV_FILTER)
@@ -210,8 +216,8 @@ async function envKeysCheck(ctx: StepContext): Promise<StepCheck> {
     .readFile(markerPath)
     .then(raw => parseFilterMode((JSON.parse(raw) as { mode?: unknown } | null)?.mode))
     .catch(() => undefined)
-  const mode: string = forcedMode ?? marker ?? "undecided"
-  const where = "this environment"
+  const mode: string = fromDaemon?.mode ?? forcedMode ?? marker ?? "undecided"
+  const where = fromDaemon ? "the daemon's environment" : "this environment (the daemon is not running or does not report)"
   const forced = forcedMode !== undefined
   const detail =
     count === 0

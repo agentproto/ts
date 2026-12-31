@@ -78,7 +78,12 @@ export interface RuntimeHttpServerOptions {
   bind?: string
   auth?: AuthSource
   /** Names-only comparison of current daemon configuration and process environment. */
-  daemonEnvStatus?: () => Promise<{ applied: string[]; stale: string[] }>
+  daemonEnvStatus?: () => Promise<{
+    applied: string[]
+    stale: string[]
+    /** The secret-looking variables of the daemon's own environment, by name (never values), and the agent env filter's mode. */
+    agentEnv?: { mode: string; count: number; names: string[] }
+  }>
   /**
    * Heap diagnostics (E99), behind the operator-only `GET /debug/heap` and
    * `POST /debug/heap-snapshot`. Absent ⇒ both routes 404.

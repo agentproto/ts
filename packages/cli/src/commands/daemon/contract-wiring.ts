@@ -116,6 +116,35 @@ export async function fetchDaemonEnvStatus(
   return undefined
 }
 
+/** What the daemon itself reports of its own environment: how many secret-looking variables it holds, by name, and the agent env filter's mode. */
+export async function fetchDaemonAgentEnv(
+  url: string,
+  findToken = registryTokenFor,
+  doFetch: typeof fetch = fetch,
+): Promise<{ mode: string; count: number; names: string[] } | undefined> {
+  try {
+    const token = await findToken(url)
+    if (!token) return undefined
+    const response = await doFetch(`${url}/daemon/env-status`, {
+      headers: { authorization: `Bearer ${token}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(800),
+    })
+    if (!response.ok) return undefined
+    const { agentEnv } = (await response.json()) as { agentEnv?: { mode?: unknown; count?: unknown; names?: unknown } }
+    const isName = (name: unknown): name is string => typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+    if (
+      agentEnv && typeof agentEnv.mode === "string" && typeof agentEnv.count === "number" &&
+      Array.isArray(agentEnv.names) && agentEnv.names.every(isName)
+    ) {
+      return { mode: agentEnv.mode, count: agentEnv.count, names: agentEnv.names }
+    }
+  } catch {
+    // Best effort, like the health probe.
+  }
+  return undefined
+}
+
 export function daemonEnvStatusLine(status: DaemonEnvStatus | undefined, platform = process.platform): string {
   const command = platform === "win32"
     ? "Run `agentproto daemon install`, then `agentproto daemon restart`."

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import { filterAgentEnv, resolveAgentEnvFilterMode, routeKeyNames } from "./agent-env-filter.js"
+import { applyAgentEnvFilter, routeKeyNames } from "./agent-env-filter.js"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { devNull, tmpdir } from "node:os"
@@ -330,22 +330,10 @@ export function createAgentCliRuntime(
       // The daemon's own keys that this spawn's route does not need. The
       // declared env (`opts.env`) and the mode's env come on top, untouched.
       {
-        const filtered = filterAgentEnv(ambientEnv, {
-          mode: resolveAgentEnvFilterMode(),
-          keep: [
-            ...routeKeyNames(definition, {
-              model: config?.options?.model,
-              routeKey: opts?.auth?.setEnv || undefined,
-            }),
-          ],
+        const filtered = applyAgentEnvFilter(ambientEnv, {
+          label: definition.id,
+          keep: routeKeyNames(definition, { model: config?.options?.model, routeKey: opts?.auth?.setEnv || undefined }),
         })
-        if (filtered.flagged.length > 0) {
-          // Names only, never values.
-          console.warn(
-            `[agent-cli] ${definition.id}: env filter ${filtered.mode}: ` +
-              `${filtered.mode === "on" ? "removed" : "would remove"} ${filtered.flagged.length} variable(s): ${filtered.flagged.join(", ")}`,
-          )
-        }
         for (const k of Object.keys(ambientEnv)) delete ambientEnv[k]
         Object.assign(ambientEnv, filtered.env)
       }
