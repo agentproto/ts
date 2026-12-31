@@ -1666,6 +1666,66 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
     }
   })
 
+  /** An app whose single agent declares `tools` exactly as given. */
+  async function emitToolsApp(tools: string[]) {
+    await defineApp({
+      id: "@test/exposed-app",
+      name: "Exposed",
+      agents: [
+        {
+          agent: defineAgent({
+            schema: "agent/v1",
+            id: "writer",
+            description: "Writes reports.",
+            model: "opencode-go/kimi-k2",
+            metadata: { adapter: "opencode" },
+            tools: tools as never,
+          }),
+          body: "You write reports.",
+        },
+      ],
+    }).emit(dir)
+  }
+
+  it("app_run stamps the AGENT.md opt-in on the session, so its exposed write tool is visible — and only that one", async () => {
+    // The app_run twin of agent_start-tool-deny-grants.test.ts's opt-in test:
+    // the descriptor (and what a still-starting spawn staged) must carry the
+    // manifest's allow, or every write/approve exposed tool stays hidden.
+    await emitToolsApp([
+      { kind: "mcp", server: "agentproto", allow: ["expo_reports_write", "bureau_navigate"], deny: ["cron_create"] },
+    ])
+    const startSession = fakeStartSession()
+    const { client, registry } = await setup({
+      resolveAgentAdapter: withInstallCheck(async slug =>
+        slug === "opencode" ? { startSession, commandPreview: "mock-opencode", declaredOptions: [] } : null),
+      startSession,
+      daemonMcpUrl: DAEMON_MCP,
+    })
+    await client.callTool({ name: "app_install", arguments: { dir } })
+    const ran = parseToolJson(await client.callTool({ name: "app_run", arguments: { appId: "@test/exposed-app" } }))
+    expect(ran.errors).toBeUndefined()
+    const desc = registry.get(ran.sessions[0].sessionId)
+    expect(desc).toBeDefined()
+    expect(desc?.exposedToolOptIn).toEqual(["expo_reports_write", "bureau_navigate"])
+  })
+
+  it("app_run records no opt-in for an AGENT.md that declares none", async () => {
+    await emitToolsApp([{ kind: "mcp", server: "agentproto", deny: ["cron_create"] }])
+    const startSession = fakeStartSession()
+    const { client, registry } = await setup({
+      resolveAgentAdapter: withInstallCheck(async slug =>
+        slug === "opencode" ? { startSession, commandPreview: "mock-opencode", declaredOptions: [] } : null),
+      startSession,
+      daemonMcpUrl: DAEMON_MCP,
+    })
+    await client.callTool({ name: "app_install", arguments: { dir } })
+    const ran = parseToolJson(await client.callTool({ name: "app_run", arguments: { appId: "@test/exposed-app" } }))
+    expect(ran.errors).toBeUndefined()
+    const desc = registry.get(ran.sessions[0].sessionId)
+    expect(desc).toBeDefined()
+    expect("exposedToolOptIn" in desc!).toBe(false)
+  })
+
   it("an opencode-like harness gets skills, the gateway tool scope and the boundaries (prefix + warning)", async () => {
     await emitScoutApp("opencode")
     const prompts: unknown[] = []
