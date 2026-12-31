@@ -14,6 +14,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerAgentTools } from "../agent-tools.js"
+import { runWithProof } from "../operator-proof/context.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
@@ -37,10 +38,18 @@ async function makeMcpClient(registry: ReturnType<typeof createSessionsRegistry>
   registerAgentTools(server, { registry })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
-  const client = new Client({ name: "agent-prompt-content-block-client", version: "0.0.0" })
+  const client = asOperator(new Client({ name: "agent-prompt-content-block-client", version: "0.0.0" }))
   await client.connect(clientTransport)
   return client
 }
+
+/** These calls are the operator's: without a proof the daemon records them as of unknown origin. */
+function asOperator(client: Client): Client {
+  const call = client.callTool.bind(client)
+  client.callTool = (...args) => runWithProof({ current: () => ({ kind: "operator" }) }, () => call(...args))
+  return client
+}
+
 
 describe("agent_prompt (MCP): content-block prompt", () => {
   it("accepts a content-block array (text + image) and forwards it verbatim, not stringified", async () => {
@@ -66,7 +75,15 @@ describe("agent_prompt (MCP): content-block prompt", () => {
     expect(result.isError).toBeUndefined()
     expect(JSON.parse(String(result.content?.[0]?.text)).ok).toBe(true)
     await vi_waitForOne(received)
-    expect(received).toEqual([blocks])
+    // The text block rides inside the operator's sender envelope; the image
+    // block is forwarded untouched.
+    const msg = received[0] as Array<{ type: string; text?: string }>
+    expect(msg).toHaveLength(2)
+    expect(msg[0]!.type).toBe("text")
+    expect(msg[0]!.text).toContain("<agentproto-message")
+    expect(msg[0]!.text).toContain('via="operator"')
+    expect(msg[0]!.text).toContain("what's wrong in this screenshot?")
+    expect(msg[1]).toEqual(blocks[1])
 
     client.close()
     registry.shutdown()
@@ -91,7 +108,13 @@ describe("agent_prompt (MCP): content-block prompt", () => {
 
     expect(result.isError).toBeUndefined()
     await vi_waitForOne(received)
-    expect(received).toEqual([block])
+    // A lone non-text block still carries the sender envelope as a leading
+    // text block; the image block itself is forwarded untouched.
+    const msg = received[0] as Array<{ type: string; text?: string }>
+    expect(msg[0]!.type).toBe("text")
+    expect(msg[0]!.text).toContain("<agentproto-message")
+    expect(msg[0]!.text).toContain('via="operator"')
+    expect(msg[1]).toEqual(block)
 
     client.close()
     registry.shutdown()
@@ -133,7 +156,7 @@ describe("agent_start (MCP): content-block initial prompt", () => {
     registerAgentTools(server, { registry, resolveAgentAdapter })
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     await server.connect(serverTransport)
-    const client = new Client({ name: "agent-start-content-block-client", version: "0.0.0" })
+    const client = asOperator(new Client({ name: "agent-start-content-block-client", version: "0.0.0" }))
     await client.connect(clientTransport)
 
     const blocks = [
@@ -149,7 +172,12 @@ describe("agent_start (MCP): content-block initial prompt", () => {
     const parsed = JSON.parse(String(result.content?.[0]?.text))
     expect(parsed.id).toMatch(/^sess_/)
     await vi_waitForOne(received)
-    expect(received).toEqual([blocks])
+    const msg = received[0] as Array<{ type: string; text?: string }>
+    expect(msg).toHaveLength(2)
+    expect(msg[0]!.text).toContain("<agentproto-message")
+    expect(msg[0]!.text).toContain('via="operator"')
+    expect(msg[0]!.text).toContain("help me caption this")
+    expect(msg[1]).toEqual(blocks[1])
 
     client.close()
     registry.shutdown()

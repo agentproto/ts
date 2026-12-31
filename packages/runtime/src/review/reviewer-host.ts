@@ -463,7 +463,7 @@ export function createDaemonReviewerHost(deps: DaemonReviewerHostDeps): Reviewer
     if (!canFollowUp()) return fail("insufficient_evidence", `${decision.reason}; no follow-up possible`, provenance)
     const since = eventRing.since(Number.MAX_SAFE_INTEGER, { limit: 0 }).nextCursor
     try {
-      await registry.enqueuePrompt(sessionId, buildFollowUpPrompt(artifact.path, conflict ? "conflict" : "no-conclusion"))
+      await registry.enqueuePrompt(sessionId, buildFollowUpPrompt(artifact.path, conflict ? "conflict" : "no-conclusion"), { source: "daemon:review" })
     } catch (err) {
       return fail("insufficient_evidence", `follow-up could not be delivered: ${err instanceof Error ? err.message : String(err)}`, provenance)
     }

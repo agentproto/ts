@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { promptAttribution, requestTurnOrigin, runAsTask } from "../messaging/turn-origin.js"
 import { effectiveCallerSessionId } from "../sessions/owner.js"
 import { mayRenewCostCap } from "../sessions/cost-cap.js"
 import { SELF_COMMAND_MAX_ARGS, planSelfCommand } from "../sessions/self-command.js"
@@ -330,7 +331,9 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
       })
       if (!plan.ok) return asError({ error: plan.message, code: plan.code, allowed: plan.allowed })
       try {
-        await registry.enqueuePrompt(caller, plan.text, { queue: true, source: `agent:${caller}`, origin: "agent" })
+        const selfOrigin = requestTurnOrigin(caller)
+        const selfVerified = selfOrigin?.kind === "session" && selfOrigin.verified !== false
+        await runAsTask(caller, () => registry.enqueuePrompt(caller, plan.text, { queue: true, source: `agent:${caller}`, origin: "agent" }), { verified: selfVerified })
       } catch (err) {
         return asError({
           error: `session_command_self: "${plan.text}" refused: ${err instanceof Error ? err.message : String(err)}`,
@@ -585,15 +588,17 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
         }
       }
       try {
-        // Attribute the prompt to the calling session (same rule as
-        // `agent_prompt`) so a session whose policy reserves compaction to
-        // the operator (`compactRequiresOperator`) can tell this isn't one.
-        const promptSource = callerScope?.ownerSessionId ?? callerSessionId
-        await registry.sendPrompt(
-          desc.id,
-          "/compact",
-          promptSource ? { source: `agent:${promptSource}` } : undefined,
-        )
+        const promptCaller = effectiveCallerSessionId(callerScope, callerSessionId)
+        const promptOrigin = requestTurnOrigin(promptCaller)
+        const promptVerified = promptOrigin?.kind === "session" && promptOrigin.verified !== false
+        const attribution = promptAttribution({
+          registry,
+          targetId: desc.id,
+          prompt: "/compact",
+          ...(promptCaller ? { claimedId: promptCaller } : {}),
+        })
+        const compact = () => registry.sendPrompt(desc.id, "/compact", attribution)
+        await (promptCaller ? runAsTask(promptCaller, compact, { verified: promptVerified }) : compact())
         return {
           content: [
             {

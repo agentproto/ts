@@ -372,7 +372,13 @@ export function registerCronTools(
         const { jobId: _jobId, id: _id, ...patch } = input
         const jobId = requiredJobId("cron_update", input)
         assertJobReachable(jobId)
-        const job = await cronScheduler.update(jobId, patch)
+        const editor = cronCreatorOf({
+          callerSessionId: opts.callerSessionId,
+          callerScopeOwnerId: callerScope?.ownerSessionId,
+          credentialSessionId,
+          registry,
+        })
+        const job = await cronScheduler.update(jobId, patch, editor)
         return { content: [{ type: "text", text: JSON.stringify(job) }] }
       } catch (err) {
         return { content: [{ type: "text", text: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }) }], isError: true }

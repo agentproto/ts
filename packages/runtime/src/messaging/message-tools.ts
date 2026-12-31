@@ -43,6 +43,7 @@ import {
   inboxFilterOf,
   pendingChildrenOf,
 } from "./inbox-wait-adapter.js"
+import { noSessionFrom, requestTurnOrigin } from "./turn-origin.js"
 import {
   DECLARED_CC_ADDRESS,
   SHARED_CLAUDE_DESKTOP_ID,
@@ -521,6 +522,9 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
             : r.delivered?.via === "inbox"
               ? "inbox"
               : "delivered"
+    // The sender the recipient was shown, not a hard-coded anonymous label: a
+    // job's creator and a proven human are named as themselves in the ledger.
+    const sender = self?.id ?? msg.from.sessionId ?? (msg.from.relation === "human" ? "human" : "claude-code")
     appendLedgerLine(
       opts.ledgerPath ??
         join(agentprotoHome(), DELIVERY_LEDGER_FILE),
@@ -531,12 +535,12 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
         target: { kind: "session", id: targetId },
         eventId: msg.id,
         type: `message.${msg.kind ?? "message"}`,
-        subject: self?.id ?? "claude-code",
+        subject: sender,
         level,
         cap: 3,
         rule: "sender-urgency",
         applied: true,
-        grant: shadowDeliveryGrant({ producer: {}, subject: self?.id ?? "claude-code", target: targetId }),
+        grant: shadowDeliveryGrant({ producer: {}, subject: sender, target: targetId }),
         outcome,
         ...(routedTo !== undefined ? { routedTo } : {}),
         messageId: msg.id,
@@ -568,6 +572,19 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     }
     const recipient = registry.get(toId)
     if (!recipient) return fail("no_such_session", `${tool}: session "${toId}" does not exist.`)
+    // A job acts as the session that created it (marked unverified when that
+    // session identity was only claimed), and a proven human operator is the
+    // human — neither is an anonymous claude-code.
+    const origin = requestTurnOrigin()
+    const jobOrigin = self === undefined && origin?.kind === "session" && origin.job === true ? origin : undefined
+    const jobCreatorId = jobOrigin?.sessionId
+    const jobUnverified = jobOrigin !== undefined && jobOrigin.verified !== true
+    if (jobCreatorId !== undefined) {
+      const creator = registry.get(jobCreatorId)
+      if (!creator) return fail("no_caller_identity", `${tool}: the session that created this job ("${jobCreatorId}") is gone; the send is refused.`)
+      self = creator
+    }
+    const anonymousSender = anonymous && self === undefined && origin?.kind !== "human"
     // Who received the original: the caller, or — for the shared Claude Desktop
     // identity — the declared `cc:<id>` row that actually got the message.
     const receiverId = self ? (input.declaredSender ?? self.id) : undefined
@@ -655,8 +672,8 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     // leaves an anonymous sender exactly as before (operator principal).
     const labelled =
       anonymousSendMode === "label" && (self
-        ? decision.rule === ANONYMOUS_SEND_RULE || replyToUnverified
-        : anonymous)
+        ? decision.rule === ANONYMOUS_SEND_RULE || replyToUnverified || jobUnverified
+        : anonymousSender)
     // The shared `claude-desktop` caller named its real Claude Code session.
     // Declared, never proven: it changes the header text and reply address
     // only; the permission checks above ran on the real caller identity, and
@@ -675,8 +692,8 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
       msg = createSessionMessage({
         to: recipient.id,
         from: self
-          ? { ...messageFrom(self, relation), ...(declared ? { declaredSender: declared } : {}) }
-          : { relation: "human", label: "claude-code", anonymous: true },
+          ? { ...messageFrom(self, relation), ...(jobUnverified ? { unverified: true } : {}), ...(declared ? { declaredSender: declared } : {}) }
+          : noSessionFrom(registry, recipient),
         text: textPrefix + input.text,
         kind,
         urgency,
@@ -688,7 +705,11 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     } catch (err) {
       return fail("invalid_message", `${tool}: ${err instanceof Error ? err.message : String(err)}`)
     }
-    const provenance = self ? `${relation}:${self.id}` : "anonymous:claude-code"
+    const provenance = self
+      ? `${relation}:${self.id}`
+      : origin?.kind === "human"
+        ? `human:${origin.via}`
+        : "anonymous:claude-code"
     try {
       const interrupt = decide(principal, "session.message.interrupt", resource, policy)
       const routed = await sendMessageWithDeadRecipientRoute(
@@ -709,14 +730,14 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
         messageId: r.messageId,
         to: routed.routedTo ?? recipient.id,
         ...(routed.routedTo ? { routedFrom: recipient.id } : {}),
-        relation,
+        relation: msg.from.relation,
         delivered: r.delivered,
         queued: r.queued,
         urgencyApplied: r.urgencyApplied,
         ...(r.wake ? { wake: r.wake } : {}),
         ...(r.desktopWake ? { desktopWake: r.desktopWake } : {}),
         ...(r.desktopWakeReason ? { desktopWakeReason: r.desktopWakeReason } : {}),
-        ...(anonymous ? { anonymous: true, from: "claude-code" } : {}),
+        ...(anonymousSender ? { anonymous: true, from: "claude-code" } : {}),
         ...(declared
           ? {
               declaredSender: declared,

@@ -97,6 +97,7 @@ import {
   type MessageKind,
   type MessageUrgency,
 } from "../messaging/session-message.js"
+import { messageRequestSender, promptAttribution, runWithLinkSender } from "../messaging/turn-origin.js"
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
 import { type LedgerLine, type LedgerOutcome, type Level, shadowDeliveryGrant } from "@agentproto/delivery"
 import { sendMessageWithDeadRecipientRoute } from "../messaging/message-dead-route.js"
@@ -5295,12 +5296,12 @@ export async function startHttpServer(
             }
             const { callerId: toolCallerId, toolLists, anonymousOperator } = resolveAppUiCaller(req, routeAppId, isLoopback(req), sessionRunning,
               !!linkAuth || deviceAuth.kind === "ok", resolveCallerSessionId, parseToolListQuery, id => opts.sessions?.get(id)?.toolRestrictions, credentialSessionOf(req), () => opts.appRegistry?.listApps() ?? [])
-            const toolCallerDesc = toolCallerId ? opts.sessions?.get(toolCallerId) : undefined
-            await handleAppUiToolCall(
+            const toolCallerDesc = toolCallerId ? opts.sessions?.get(toolCallerId) : undefined; const apps = opts.appRegistry; const chatOwner = linkAuth !== undefined && appLinkChatOwnerRefusal(linkAuth, opts.approvalsHumanTelegramIds ?? opts.appToolCallDeps?.linkOwner?.telegramIds ?? [], await currentApprovalPageApp(), opts.appToolCallDeps?.linkOwner?.botAliases ?? ["default"]) === undefined
+            await runWithLinkSender(linkAuth?.claims, async () => handleAppUiToolCall(
               req,
               res,
               routeAppId,
-              opts.appRegistry,
+              apps,
               {
                 // Scoped `permissions_respond` checks the id against the
                 // same inbox `permissions_list` reads (app-tools.ts,
@@ -5314,7 +5315,7 @@ export async function startHttpServer(
                       caller: {
                         sessionId: toolCallerId,
                         optIn: toolCallerDesc?.exposedToolOptIn,
-                        grants: exposedToolGrantsFor(opts.appRegistry, toolCallerDesc?.meta),
+                        grants: exposedToolGrantsFor(apps, toolCallerDesc?.meta),
                         ...(await callerRefusalsNow(toolCallerDesc?.toolDenyGrants, opts.sessions ?? { get: () => undefined }, toolCallerId)),
                       },
                     }
@@ -5322,7 +5323,7 @@ export async function startHttpServer(
                 toolLists,
               },
               linkAuth?.claims, anonymousOperator, deviceAuth.kind === "ok", crossCall, opts.workflowRunner,
-            )
+            ), { owner: chatOwner })
             return
           }
           // AIP-53 link-token scoping: exchange a Telegram-gated link token
@@ -6780,10 +6781,9 @@ code { color: #9ad; }
         // echoed straight back in the response below without a second
         // round-trip to read the descriptor back for it.
         const queueId = queue ? `q_${randomUUID().slice(0, 8)}` : undefined
-        // `origin: "user"`: queue origin badge for the human/operator surface
-        // (the CLI, the VS Code panel, curl); `source` is not set. `steer: true`:
-        // injected into a steering-capable running turn. `coldWakeGuard`: the
-        // only cold-wake opt-in, as this caller follows `continuedTo` itself.
+        // `origin: "user"` / no `source` is the proven human only
+        // (`promptAttribution`). `steer: true`: injected into a running turn.
+        // `coldWakeGuard`: the only opt-in, this caller follows `continuedTo`.
         const enq = await registry.enqueuePrompt(id, prompt, {
           interrupt,
           queue,
@@ -6793,7 +6793,7 @@ code { color: #9ad; }
           coldWakeGuard: true,
           ...(dedupeKey !== undefined ? { dedupeKey } : {}),
           ...(forceResume ? { forceResume: true } : {}),
-          ...(queue && !force ? { steer: true } : {}),
+          ...(queue && !force ? { steer: true } : {}), ...promptAttribution({ registry, targetId: id, prompt, claimedId: resolveCallerSessionIdFor?.(req) }),
         })
         // A duplicate resolves to the item still waiting under that key (the
         // registry echoes its id): report where it sits, so a client whose
@@ -6825,7 +6825,7 @@ code { color: #9ad; }
         // not to get. Both arms now honour it identically. `queue`/`force`
         // are NOT supported here — a blocking caller can't be told "your
         // prompt is waiting" without a second read; use ?wait=false.
-        await registry.sendPrompt(id, prompt, { interrupt, coldWakeGuard: true, ...(forceResume ? { forceResume: true } : {}) })
+        await registry.sendPrompt(id, prompt, { interrupt, coldWakeGuard: true, ...(forceResume ? { forceResume: true } : {}), ...promptAttribution({ registry, targetId: id, prompt, claimedId: resolveCallerSessionIdFor?.(req) }) })
         json(200, { ok: true, id })
       }
     } catch (err) {
@@ -6881,15 +6881,12 @@ code { color: #9ad; }
   }
   if (await handleQueueDeliver(req, path, registry, json)) return true
   // ── Typed session messages (AIP-46 §Session messages) ─────────────
-  // POST /sessions/:id/messages: send a message TO :id. The sender is
-  // resolved exactly as on `/mcp`: the `?callerSessionId=<id>` query, else
-  // the trusted `x-agentproto-caller-session-id` header. A caller that
-  // names a session is held to the same ACL as the `message_send` tool
-  // (`decide()` in permissions.ts, honouring `allowSiblings` and
-  // `agentInterrupt`). A caller with NO session identity (the CLI, a local
-  // HTTP client, Claude Desktop / Cowork) is the operator (relation
-  // `human`) and may message, and interrupt, any session. The body can
-  // never set the sender.
+  // POST /sessions/:id/messages: send a message TO :id. The sender is the
+  // session token's owner, else the claimed caller (`?callerSessionId=` or
+  // header), held to the `message_send` ACL (`decide()` in permissions.ts).
+  // With no session named, the ACL is the operator's, but `from` is `human`
+  // only on a proven request, else `unknown` (`turn-origin.ts`). The body
+  // can never set the sender.
   const messagesMatch = path.match(/^\/sessions\/([^/]+)\/messages$/)
   if (messagesMatch && req.method === "POST") {
     const id = decodePathId(messagesMatch[1] ?? "")
@@ -6917,11 +6914,9 @@ code { color: #9ad; }
       return true
     }
     const reqUrl = req.url ?? ""
-    const callerId = resolveCallerSessionIdFor
+    const { callerId, human, verified, anonymousFrom } = messageRequestSender(resolveCallerSessionIdFor
       ? resolveCallerSessionIdFor(req)
-      : (new URLSearchParams(reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : "").get(
-          "callerSessionId",
-        ) ?? undefined)
+      : (new URLSearchParams(reqUrl.split("?")[1] ?? "").get("callerSessionId") ?? undefined))
     const sender = callerId ? registry.get(callerId) : undefined
     if (callerId && !sender) {
       json(404, { error: "no_such_caller", callerSessionId: callerId })
@@ -6980,7 +6975,7 @@ code { color: #9ad; }
     // because the reply answers an unverified original: prefix the text;
     // `decide("session.message.interrupt")` already caps it.
     const unverifiedLabel =
-      sender !== undefined && decision.allow && (decision.rule === ANONYMOUS_SEND_RULE || replyToUnverified)
+      sender !== undefined && decision.allow && (!verified || decision.rule === ANONYMOUS_SEND_RULE || replyToUnverified)
     if (decision.allow && decision.relation === "granted" && decision.peerVerified === false) {
       warnPeerUnverified({
         senderId: sender?.id,
@@ -7006,7 +7001,9 @@ code { color: #9ad; }
     try {
       msg = createSessionMessage({
         to: id,
-        from: messageFrom(sender, relation),
+        from: anonymousFrom ?? (sender && !verified
+          ? { ...messageFrom(sender, relation), unverified: true }
+          : messageFrom(sender, relation)),
         text: unverifiedLabel
           ? (replyToUnverified
               ? replyToUnverifiedSenderPrefix(originalFrom?.label ?? originalFrom?.sessionId) + b.text
@@ -7022,7 +7019,7 @@ code { color: #9ad; }
       json(400, { error: "invalid_message", message: err instanceof Error ? err.message : String(err) })
       return true
     }
-    const provenance = sender ? `${relation}:${sender.id}` : "user"
+    const provenance = sender ? `${relation}:${sender.id}` : human ? "user" : "unknown"
     const ledgerPath = ledgerPathOverride ?? join(agentprotoHome(), DELIVERY_LEDGER_FILE)
     const writeLedger = (outcome: LedgerOutcome, routed?: { applied: boolean; routedTo?: string }): void => {
       const line: LedgerLine = {
@@ -7032,14 +7029,14 @@ code { color: #9ad; }
         target: { kind: "session", id },
         eventId: msg.id,
         type: `message.${msg.kind ?? "message"}`,
-        subject: sender?.id ?? "user",
+        subject: sender?.id ?? provenance,
         level: urgencyLevel(msg.urgency),
         cap: 3,
         rule: "sender-urgency",
         applied: routed?.applied === true,
         grant: shadowDeliveryGrant({
           producer: {},
-          subject: sender?.id ?? "user",
+          subject: sender?.id ?? provenance,
           target: id,
         }),
         outcome,
@@ -7053,7 +7050,7 @@ code { color: #9ad; }
         registry,
         msg,
         {
-          source: sender ? provenance : "user",
+          source: provenance,
           origin: provenance,
           decision,
           // A human operator keeps `interrupt`; session senders follow
@@ -7071,7 +7068,7 @@ code { color: #9ad; }
       json(200, {
         ok: true,
         id: routed.routedTo ?? id,
-        relation,
+        relation: msg.from.relation,
         ...r,
         ...(routed.routedTo ? { routedFrom: id } : {}),
         ...(unverifiedLabel
@@ -8367,7 +8364,7 @@ code { color: #9ad; }
     // /sessions/:id session and fan the daemon's RAW transcript records
     // (events.jsonl) into the `ai` v6 UI message stream as `UIMessageChunk`s
     // (same SSE framing + `x-vercel-ai-ui-message-stream` header the ai SDK
-    // emits). Body: { prompt, interrupt?, source? }.
+    // emits). Body: { prompt, interrupt? }.
     //
     // Two-phase so a rejected prompt (dead session, or busy without
     // `interrupt`) surfaces as a clean HTTP error instead of a half-open
@@ -8389,13 +8386,11 @@ code { color: #9ad; }
       return true
     }
     const interrupt = b.interrupt === true
-    const source =
-      typeof b.source === "string" && b.source.length > 0 ? b.source : "http:chat"
     const since = await currentTranscriptSeq(id)
     try {
       await registry.enqueuePrompt(id, prompt, {
         interrupt,
-        ...(source ? { source } : {}),
+        source: "http:chat", ...promptAttribution({ registry, targetId: id, prompt, claimedId: resolveCallerSessionIdFor?.(req) }),
       })
     } catch (err) {
       if (err instanceof SessionRetiredError) {
@@ -8840,7 +8835,7 @@ import { handleNativeInbound, handleProviderInbound, journaledInbound } from "..
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"
-import { prepareOwnerLauncher } from "./routes/owner-launcher.js"; import { guardBoundSessionRead, settleOwnerBoundToken } from "../apps/link-gate.js"
+import { prepareOwnerLauncher } from "./routes/owner-launcher.js"; import { appLinkChatOwnerRefusal, currentApprovalPageApp, guardBoundSessionRead, settleOwnerBoundToken } from "../apps/link-gate.js"
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { linkProofUseFor, disposeOwnerOpening, handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
 import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"

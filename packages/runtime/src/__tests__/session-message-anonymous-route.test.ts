@@ -15,6 +15,7 @@ import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
+import { attachSessionCredentialStore, clearSessionCredentials, mintSessionToken, SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { DEFAULT_MESSAGING_DEFAULTS, type ResolvedMessagingDefaults } from "../config/messaging-defaults.js"
@@ -136,6 +137,7 @@ describe("POST /sessions/:id/messages - anonymousSend", () => {
  */
 async function replyRoute(urgency = "interrupt") {
   const tmp = mkdtempSync(join(tmpdir(), "messages-reply-route-"))
+  attachSessionCredentialStore({ path: join(tmp, "creds.json") })
   const registry = createSessionsRegistry({ persist: false, transcriptDir: tmp })
   registry.touchExternal({ id: "claude-desktop", host: "claude-desktop" })
   const replier = registry.spawnAgent({
@@ -154,6 +156,7 @@ async function replyRoute(urgency = "interrupt") {
   })
   await registry.sendMessage(original, { source: "t", origin: "t" })
   send.mockClear()
+  const token = mintSessionToken(replier.id)
   const resolveAgentAdapter: AgentAdapterResolver = async () => ({ startSession: vi.fn(), commandPreview: "x" })
   const messagingDefaultsFor = async (): Promise<ResolvedMessagingDefaults> => ({
     ...DEFAULT_MESSAGING_DEFAULTS,
@@ -177,7 +180,7 @@ async function replyRoute(urgency = "interrupt") {
       `http://127.0.0.1:${port}/sessions/claude-desktop/messages?callerSessionId=${replier.id}`,
       {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", [SESSION_TOKEN_HEADER]: token },
         body: JSON.stringify({ text: "answer", replyTo: original.id, urgency }),
       },
     )
@@ -190,6 +193,7 @@ async function replyRoute(urgency = "interrupt") {
   } finally {
     await http.stop()
     registry.shutdown()
+    clearSessionCredentials()
     await removeTmp(tmp)
   }
 }

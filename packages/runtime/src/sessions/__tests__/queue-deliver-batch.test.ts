@@ -3,6 +3,7 @@
  * interrupt, queue order, every sender and attachment kept, nothing lost.
  */
 
+import { operatorCalls } from "../../__tests__/helpers/operator-calls.js"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -62,7 +63,7 @@ afterEach(() => {
 })
 
 function spawn(fake: ReturnType<typeof fakeAgent>) {
-  const reg = createSessionsRegistry({ persist: false, transcriptDir: dir })
+  const reg = operatorCalls(createSessionsRegistry({ persist: false, transcriptDir: dir }))
   const spawnOne = (agentSession: AgentSessionLike, label: string) =>
     reg.spawnAgent({ workspaceSlug: "default", cwd: dir, agentSession, adapterSlug: "fake", label }).id
   const id = spawnOne(fake.agent, "target")
@@ -255,7 +256,7 @@ describe("deliverQueuedBatch, edge cases", () => {
   ])("counts %s as a person only when one wrote", async (_name, sources, human) => {
     const events: Array<Record<string, unknown>> = []
     const sessionEvents = { emit: (e: Record<string, unknown>) => void events.push(e) }
-    const reg = createSessionsRegistry({ persist: false, transcriptDir: dir, sessionEvents: sessionEvents as never })
+    const reg = operatorCalls(createSessionsRegistry({ persist: false, transcriptDir: dir, sessionEvents: sessionEvents as never }))
     const fake = fakeAgent()
     const id = reg.spawnAgent({ workspaceSlug: "default", cwd: dir, agentSession: fake.agent, adapterSlug: "fake", label: "t" }).id
     void reg.sendPrompt(id, "long work")

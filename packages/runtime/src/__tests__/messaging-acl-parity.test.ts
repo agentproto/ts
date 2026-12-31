@@ -243,7 +243,7 @@ describe("messaging ACL parity across every entry point", () => {
       expect(r.status).toBe(200)
       // Idle recipient: the turn starts with the tier asked for, so a granted
       // interrupt reads back as "interrupt" (an un-granted one as "steer").
-      expect(await r.json()).toMatchObject({ relation: "human", urgencyApplied: "interrupt" })
+      expect(await r.json()).toMatchObject({ relation: "unknown", urgencyApplied: "interrupt" })
       const d = decide({ kind: "operator", via: "anonymous-local" }, "session.message.interrupt", { kind: "session", session: n })
       expect(d.allow).toBe(true)
     }

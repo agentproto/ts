@@ -24,9 +24,10 @@
 import { DECLARED_CC_ADDRESS, SHARED_CLAUDE_DESKTOP_ID } from "../messaging/session-message.js"
 import type { SessionDescriptor } from "./types.js"
 
-/** The caller of a drive-tool call: an operator (no caller session), or a
- *  named agent session (the trusted `callerSessionId`). */
-export type PromptCaller = string | "operator"
+/** The caller of a drive-tool call: an operator (no caller session), an
+ *  unproven call (`"unknown"`), or a named agent session (the trusted
+ *  `callerSessionId`). */
+export type PromptCaller = string | "operator" | "unknown"
 
 /** The effective CALLING session id for this `/mcp` request: the scoped
  *  orchestrator gateway's verified scope first, else the trusted

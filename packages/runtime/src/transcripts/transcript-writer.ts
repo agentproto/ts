@@ -302,7 +302,7 @@ export interface TranscriptWriter extends SessionObserver {
   recordPrompt(
     sessionId: string,
     message: unknown,
-    opts?: { source?: string; system?: string; messages?: readonly SessionMessage[]; userPrompt?: unknown }
+    opts?: { source?: string; system?: string; messages?: readonly SessionMessage[]; userPrompt?: unknown; via?: string }
   ): void
   /** Sender-side `session-message-sent` record — see SessionObserver. */
   recordSessionMessageSent(sessionId: string, record: SessionMessageSentRecord): void
@@ -632,6 +632,7 @@ export function createTranscriptWriter(opts?: {
         ...(blocksForTranscript ? { blocks: blocksForTranscript } : {}),
         ...(attachments.length ? { attachments } : {}),
         ...(opts?.source ? { source: opts.source } : {}),
+        ...(opts?.via ? { via: opts.via } : {}),
       })
     },
     recordSessionMessage(sessionId, message) {

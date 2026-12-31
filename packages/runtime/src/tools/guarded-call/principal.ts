@@ -5,7 +5,9 @@
 
 import type { GuardedToolCall } from "./guarded-call.js"
 
-export type ToolPrincipal = { kind: "operator" } | { kind: "session"; sessionId: string }
+export type ToolPrincipal =
+  | { kind: "operator"; proven?: boolean }
+  | { kind: "session"; sessionId: string; verified?: boolean }
 
 /** Thrown for a call the principal may not make. `code` is stable; `message` says why. */
 export class ToolCallRefused extends Error {
@@ -15,9 +17,21 @@ export class ToolCallRefused extends Error {
   }
 }
 
-/** The principal a job runs as: its creating session, else the operator (an operator, system or external creator runs as today). */
-export function principalOfCreator(creator: { kind: string; sessionId?: string } | undefined): ToolPrincipal {
-  return creator?.kind === "session" && creator.sessionId !== undefined ? { kind: "session", sessionId: creator.sessionId } : { kind: "operator" }
+/** The principal a job runs as: its creating session, else the operator, carrying only proven/claimed identity that was recorded at creation. */
+export function principalOfCreator(
+  creator: { kind: string; sessionId?: string; proof?: string; proven?: boolean } | undefined,
+): ToolPrincipal {
+  if (creator?.kind === "session" && creator.sessionId !== undefined) {
+    return { kind: "session", sessionId: creator.sessionId, verified: creator.proof === "proven" }
+  }
+  return { kind: "operator", ...(creator?.kind === "operator" && creator.proven === true ? { proven: true } : {}) }
+}
+
+/** The proof fields a job's `runAsTask` carries from its creator: verified only when the session was proven, operatorProven only when the operator was proven. */
+export function taskProofOfCreator(creator: { kind: string; proof?: string; proven?: boolean } | undefined): { verified?: boolean; operatorProven?: boolean } {
+  return creator?.kind === "session"
+    ? { verified: creator.proof === "proven" }
+    : { operatorProven: creator?.kind === "operator" && creator.proven === true }
 }
 
 /** Refuses, at creation, a tool (or agent) action whose creating session may not call the tool (the fire checks again). The operator is never refused. */

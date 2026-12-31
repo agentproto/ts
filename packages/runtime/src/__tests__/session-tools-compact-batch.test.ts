@@ -667,7 +667,7 @@ describe("session_queue_list — compact default / full / fields / pagination / 
         await call(client, "session_queue_list", { sessionId }),
       )
       expect(def.queue.map(q => q.preview)).toEqual(["s1", "s2", "s3"])
-      expect(def.queue[0]).toMatchObject({ position: 0, origin: "user" })
+      expect(def.queue[0]).toMatchObject({ position: 0, origin: "unknown" })
       expect(JSON.stringify(def)).not.toContain("queuedAt")
 
       const full = parse<{ queue: Array<Record<string, unknown>> }>(

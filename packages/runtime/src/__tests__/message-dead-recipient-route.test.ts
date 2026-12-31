@@ -18,6 +18,7 @@ import type { DeliveryApplyConfig } from "@agentproto/delivery"
 
 import { registerMessageTools } from "../messaging/message-tools.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
+import { attachSessionCredentialStore, clearSessionCredentials, mintSessionToken, SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { DEFAULT_MESSAGING_DEFAULTS } from "../config/messaging-defaults.js"
@@ -215,7 +216,9 @@ describe("POST /sessions/:id/messages - dead recipient route", () => {
   async function post(apply: DeliveryApplyConfig | undefined) {
     const dir = mkdtempSync(join(tmpdir(), "dead-route-http-"))
     const ledger = join(dir, "ledger.jsonl")
+    attachSessionCredentialStore({ path: join(dir, "creds.json") })
     const { registry, parent, child, sender } = tree()
+    const token = mintSessionToken(sender.id)
     const resolveAgentAdapter: AgentAdapterResolver = async () => ({ startSession: async () => idle(), commandPreview: "x" }) as never
     const port = await freePort()
     const http = await startHttpServer({
@@ -234,7 +237,7 @@ describe("POST /sessions/:id/messages - dead recipient route", () => {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/sessions/${child.id}/messages?callerSessionId=${sender.id}`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", [SESSION_TOKEN_HEADER]: token },
         body: JSON.stringify({ text: "ship it", urgency: "fyi" }),
       })
       return {
@@ -248,6 +251,7 @@ describe("POST /sessions/:id/messages - dead recipient route", () => {
     } finally {
       await http.stop()
       registry.shutdown()
+      clearSessionCredentials()
       rmSync(dir, { recursive: true, force: true })
     }
   }

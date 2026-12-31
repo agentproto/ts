@@ -106,9 +106,8 @@ import {
   type MessageKind,
   type MessageUrgency,
 } from "./messaging/session-message.js"
-import { buildPromptSenderEnvelope } from "./messaging/prompt-sender.js"
+import { buildPromptSenderEnvelope } from "./messaging/prompt-sender.js"; import { promptAttribution, promptSenderFor, requestTurnOrigin, runAsTask, unnamedPromptCaller } from "./messaging/turn-origin.js"
 import type { Grant } from "@agentproto/policy"
-
 import {
   defaultUrgencyForKind,
   registerMessageTools,
@@ -1301,7 +1300,8 @@ export function registerAgentTools(
       const caller = effectiveCaller()
       const promptOwnerError = ownerGateText(registry.get(sessionId), "agent_prompt")
       if (promptOwnerError) return ownerGateError("agent_prompt", promptOwnerError)
-      const promptEnvelope = buildPromptSenderEnvelope({ callerId: caller, target: registry.get(sessionId), sender: caller ? registry.get(caller) : undefined, prompt: input.prompt })
+      const promptCaller = callerScope?.ownerSessionId ?? callerSessionId; const promptOrigin = requestTurnOrigin(promptCaller); const promptSource = promptOrigin?.kind === "unknown" ? undefined : promptCaller
+      const { promptEnvelope, verified: promptVerified } = promptSenderFor(promptSource ? promptOrigin : undefined, () => buildPromptSenderEnvelope({ callerId: promptSource, target: registry.get(sessionId), sender: promptSource ? registry.get(promptSource) : undefined, prompt: input.prompt }))
       try {
         // enqueuePrompt awaits admission (resume attempt + the dead/
         // wrong-kind/busy checks) before resolving, then fires the
@@ -1319,7 +1319,6 @@ export function registerAgentTools(
         // that agent's — a transcript view then shows the supervisor as the
         // author instead of "you". An unattributed call (a human operator
         // driving the MCP surface directly) stays source-less.
-        const promptSource = callerScope?.ownerSessionId ?? callerSessionId
         // Explicit `interrupt` (true OR false) wins; UNSET falls back to the
         // configurable daemon default.
         const effectiveInterrupt = input.interrupt ?? interruptDefault
@@ -1327,7 +1326,7 @@ export function registerAgentTools(
         // reaches the session or its queue; the same ticket then tags the queue item and the turn.
         const taskReservation = currentTurnTaskReservation()
         if (taskReservation) taskReservation.commit(sessionId)
-        const result = await registry.enqueuePrompt(sessionId, input.prompt, {
+        const enqueue = () => registry.enqueuePrompt(sessionId, input.prompt, {
           ...(taskReservation ? { promptId: taskReservation.promptId } : {}),
           interrupt: effectiveInterrupt,
           // Queue by default: a mid-turn session holds the prompt in its
@@ -1343,8 +1342,9 @@ export function registerAgentTools(
               }
             : {}),
           ...(input.dedupeKey !== undefined ? { dedupeKey: input.dedupeKey } : {}),
-          ...(promptSource ? { source: `agent:${promptSource}` } : {}), ...(promptEnvelope ? { promptEnvelope } : {}),
+          ...(promptSource ? { source: `agent:${promptSource}`, ...(promptEnvelope ? { promptEnvelope } : {}) } : promptAttribution({ registry, targetId: sessionId, prompt: input.prompt })),
         })
+        const result = await (promptSource ? runAsTask(promptSource, enqueue, { verified: promptVerified }) : enqueue())
         // Self-documenting loop: the prompt actually parked behind an
         // in-flight turn (mid-turn + not interrupted) AND the caller never
         // said anything about `interrupt` — surface the option at the exact
@@ -1355,7 +1355,7 @@ export function registerAgentTools(
         // Session events: record WHO sent this prompt — the calling session
         // id, or the literal `"operator"` for a call with no caller session.
         // A duplicate sent nothing, so it must not be noted as a prompt.
-        if (!duplicate) registry.noteSessionPrompt(sessionId, promptCallerLabel(caller), pending)
+        if (!duplicate) registry.noteSessionPrompt(sessionId, promptCallerLabel(caller ?? unnamedPromptCaller()), pending)
         const delivery = result.delivery ?? (result.queued ? "queued-mid-turn" : "delivered")
         const hintQueued = pending && input.interrupt === undefined && !duplicate
         return {

@@ -13,7 +13,7 @@ export function withHiddenOutput(inner: CronScheduler, hidden: (jobId: string) =
   return {
     ...inner,
     create: async input => job(await inner.create(input)),
-    update: async (id, patch) => job(await inner.update(id, patch)),
+    update: async (id, patch, editor) => job(await inner.update(id, patch, editor)),
     list: () => inner.list().map(job),
     get: id => { const j = inner.get(id); return j === undefined ? undefined : job(j) },
     runs: input => {

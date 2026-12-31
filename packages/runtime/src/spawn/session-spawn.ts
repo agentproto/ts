@@ -19,7 +19,7 @@ import { bootSandboxAgentSession } from "./session-spawn/sandbox-boot.js"
 import { rungRowCleanup } from "./session-spawn/rung-rows.js"
 import { sandboxAuthFromResolved, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
 import { recordSpawnRequest } from "../handoff/spawn-request.js"
-import type { AcpMcpServer } from "@agentproto/acp"
+import type { AcpMcpServer } from "@agentproto/acp"; import { waitPromptSendOpts } from "../messaging/turn-origin.js"
 import { type SandboxMode } from "@agentproto/command-sandbox"
 import { adapterProviderField } from "../model-wire.js"
 import { trackWorktreeProvision } from "../host/process-stats.js"
@@ -2286,14 +2286,14 @@ async function spawnAgentSessionOnce(
     if (ctx.input.wait && ctx.effectivePrompt) {
       try {
         await registry.sendPrompt(desc.id, ctx.effectivePrompt, {
-          ...(initialSystemPrompt ? { system: initialSystemPrompt } : {}),
+          ...waitPromptSendOpts(registry, desc.parentSessionId, desc, ctx.effectivePrompt), ...(initialSystemPrompt ? { system: initialSystemPrompt } : {}),
         })
       } catch (err) {
         // The row was adopted by `registry.spawnAgent` above. A failed first
         // prompt dial (the box's `agent_prompt`) must not leave a live-looking
         // session whose turn never arrived; kill it so the box is released
         // and the caller gets the failure, not a stranded row.
-        registry.kill(desc.id)
+        registry.kill(desc.id); revokeSessionTokens(mintedSessionId); void releaseSecretSession(mintedSessionId)
         throw err
       }
       const waitLines: string[] = []

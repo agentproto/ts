@@ -17,6 +17,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerAgentTools } from "../agent-tools.js"
+import { runWithProof } from "../operator-proof/context.js"
 import {
   checkOperatorLabelStamp,
   checkSessionOwnerGate,
@@ -801,7 +802,7 @@ describe("session-owner gate over MCP", () => {
     const operatorServer = new McpServer({ name: "caller-events-operator-server", version: "0.0.0" })
     registerAgentTools(operatorServer, { registry: withBus })
     const operator = await connectClient(operatorServer)
-    await callTool(operator, "agent_prompt", { sessionId: wfChild, prompt: "go again" })
+    await runWithProof({ current: () => ({ kind: "operator" }) }, () => callTool(operator, "agent_prompt", { sessionId: wfChild, prompt: "go again" }))
 
     const mine = events.filter(e => e.sessionId === wfChild)
     expect(mine).toHaveLength(2)

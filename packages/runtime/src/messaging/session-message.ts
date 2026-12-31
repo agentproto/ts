@@ -26,6 +26,8 @@ export type MessageRelation =
   | "granted"
   | "human"
   | "system"
+  /** Sent by a caller that proved no identity: never the human. */
+  | "unknown"
   /** @deprecated legacy value written before `granted` replaced it; never produced, read as `granted`. */
   | "peer"
 
@@ -41,6 +43,7 @@ export function normalizeMessageRelation(value: string): MessageRelation | undef
     case "granted":
     case "human":
     case "system":
+    case "unknown":
       return value
     default:
       return undefined
@@ -54,7 +57,7 @@ export const MESSAGE_KINDS: readonly MessageKind[] = ["report", "question", "blo
 export const MESSAGE_URGENCIES: readonly MessageUrgency[] = ["fyi", "next-turn", "steer", "interrupt"]
 
 export interface SessionMessageFrom {
-  /** Absent only for relation `human` | `system`. */
+  /** Absent only for relation `human` | `system` | `unknown`. */
   sessionId?: string
   /** Registry label at send time — display only, never identity. */
   label?: string
@@ -64,6 +67,8 @@ export interface SessionMessageFrom {
   agentSlug?: string
   adapter?: string
   relation: MessageRelation
+  /** Proof used to attribute a human sender. */
+  via?: "operator" | "paired" | "telegram"
   /** True when this message came from a caller with no session identity
    *  (an identity-less MCP client let through by `mcp.noCallerIdentity:
    *  "accept"`). `label` is then the literal `claude-code`; the message is
@@ -82,6 +87,8 @@ export interface SessionMessageFrom {
 }
 
 export interface SessionMessage {
+  /** Sender envelope of a real slash command: carried with the prompt, never written into it. */
+  verbatim?: true
   /** `msg_<uuid8>`, daemon-minted. */
   id: string
   ts: string
@@ -342,7 +349,7 @@ export function messageFrom(
   sender: MessageTreeNode | undefined,
   relation: MessageRelation,
 ): SessionMessageFrom {
-  if (!sender || relation === "human" || relation === "system") return { relation }
+  if (!sender || relation === "human" || relation === "system" || relation === "unknown") return { relation }
   const agentSlug = sender.agentSlug || sender.meta?.agentSlug || sender.meta?.agentId
   const unverified = sender.kind === "external" || sender.externalHost !== undefined
   return {
@@ -493,6 +500,7 @@ export function escapeHumanPrompt(text: string): string {
 export function renderSessionMessage(msg: SessionMessage): string {
   const relation = normalizeMessageRelation(msg.from.relation) ?? msg.from.relation
   const attrs: string[] = [`id="${attr(msg.id)}"`, `from="${relation}"`]
+  if (msg.from.via) attrs.push(`via="${attr(msg.from.via)}"`)
   if (msg.from.sessionId) attrs.push(`session="${attr(msg.from.sessionId)}"`)
   if (msg.from.anonymous) attrs.push(`anonymous="true"`)
   if (msg.from.unverified) attrs.push(`unverified="true"`)

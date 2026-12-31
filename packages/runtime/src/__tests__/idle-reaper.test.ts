@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { runWithProof } from "../operator-proof/context.js"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -73,6 +74,9 @@ function stubRegistry(rows: SessionDescriptor[]): {
 const NOW = Date.parse("2026-07-23T01:00:00Z")
 const now = (): number => NOW
 const THIRTY_MIN = 30 * 60_000
+
+/** The operator, on a proven request. Without one a prompt is of unknown origin. */
+const asOperator = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "operator" as const }) }, fn)
 
 describe("runIdleReapPass — candidate selection", () => {
   it("reaps a running agent-cli session idle past the threshold, passing its idle span", () => {
@@ -432,6 +436,7 @@ describe("registry.reapIdle — the reap action", () => {
     await wake.sweep()
     await wake.sweep()
     expect(enqueuePrompt.mock.calls.map(([id]) => id)).toEqual([owner.id, parent.id])
+    for (const call of enqueuePrompt.mock.calls as unknown[][]) expect(call[2]).toMatchObject({ source: "daemon:task-idle" })
   })
 
   it("holds the task owner until one idle reminder, then permits reaping", async () => {
@@ -478,7 +483,7 @@ describe("registry.reapIdle — the reap action", () => {
     held = false
     reg.get(child.id)!.busy = false
     session.send = liveAgentSession("next", { value: false }).send
-    await reg.sendPrompt(parent.id, "confirmed")
+    await asOperator(() => reg.sendPrompt(parent.id, "confirmed"))
     expect(reg.reapIdle(parent.id, 3600000, "guard-reaped")).toBe(true)
     reg.shutdown()
   })

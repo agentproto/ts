@@ -5,6 +5,7 @@
  * not a statement of what the behaviour should be.
  */
 
+import { runWithProof } from "../operator-proof/context.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -59,6 +60,9 @@ function harness(used: number, size: number, usedAfterCompact = 1_000): Harness 
 
 const isCompact = (p: string): boolean => p.startsWith("/compact")
 
+/** The operator, on a proven request. Without one a prompt is of unknown origin. */
+const asOperator = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "operator" as const }) }, fn)
+
 describe("context behaviour pinned before the rework (Orchestrator profile)", () => {
   let tmp: string
   let reg: SessionsRegistry
@@ -104,14 +108,40 @@ describe("context behaviour pinned before the rework (Orchestrator profile)", ()
     expect(h.prompts.some(isCompact)).toBe(false)
   })
 
-  it("T2: compactRequiresOperator refuses an agent-sourced compaction, accepts the operator's", async () => {
+  it("T2: compactRequiresOperator refuses a compaction on a session's request, accepts the operator's", async () => {
     const h = harness(40, 100)
     const id = spawn(h, { mode: "auto", compactRequiresOperator: true })
-    await expect(reg.sendPrompt(id, "/compact", { source: "agent:" + id })).rejects.toThrow(
-      /requires the operator/,
-    )
-    await reg.sendPrompt(id, "/compact")
+    const asSession = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId: id }) }, fn)
+    await expect(asSession(() => reg.sendPrompt(id, "/compact"))).rejects.toThrow(/requires the operator/)
+    // A source written into a proven call decides nothing by itself.
+    await expect(asOperator(() => reg.sendPrompt(id, "/compact", { source: "agent:" + id }))).resolves.toBeUndefined()
+    await expect(asOperator(() => reg.sendPrompt(id, "/compact", { source: "unknown" }))).resolves.toBeUndefined()
+    const linked = { id: "m", to: id, from: { relation: "human" as const, via: "telegram" as const }, text: "/compact", verbatim: true as const }
+    // `via` alone decides nothing: without a proof this is refused.
+    await expect(reg.sendPrompt(id, "/compact", { promptEnvelope: linked as never })).rejects.toThrow(/no proven origin/)
+    await asOperator(() => reg.sendPrompt(id, "/compact"))
     expect(h.prompts.some(isCompact)).toBe(true)
+  })
+
+  it("T2b: auto-compaction on a reserved session still runs when a session request started the turn", async () => {
+    const h = harness(200_000, 1_000_000)
+    const id = spawn(h, { mode: "auto", autoCompactAtTokens: 150_000, compactRequiresOperator: true })
+    const asSession = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId: "sess_driver" }) }, fn)
+    await asSession(() => reg.sendPrompt(id, "work"))
+    await vi.waitFor(() => expect(h.prompts.filter(isCompact)).toHaveLength(1), { timeout: 5_000 })
+  })
+
+  it("T2c: refuses a session caller's spawn initialPrompt /compact on a reserved session", () => {
+    const asSession = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId: "sess_driver" }) }, fn)
+    const input = {
+      workspaceSlug: "default",
+      cwd: tmp,
+      agentSession: harness(40, 100),
+      adapterSlug: "fake",
+      initialPrompt: "/compact",
+      contextContinuity: { ...CONTEXT_CONTINUITY_DEFAULTS, mode: "manual" as const, compactRequiresOperator: true },
+    }
+    expect(() => asSession(() => reg.spawnAgent(input))).toThrow(/operator's agreement/)
   })
 
   it("T3: the hard-stop floor compacts automatically in auto mode and the session keeps running", async () => {

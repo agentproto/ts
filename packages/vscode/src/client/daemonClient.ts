@@ -568,8 +568,11 @@ export class DaemonClient {
       // the blanket 30s, so the client aborted with a TimeoutError while the
       // daemon finished the work anyway (which is why the instant retry
       // "worked"). Give the prompt POST enough room for a cold resume; every
-      // other route keeps the 30s default.
-      { timeoutMs: 120_000 },
+      // other route keeps the 30s default. The extension is the operator's
+      // local UI: present the operator proof (loopback only) so `/compact`
+      // and structured-question answers still pass where the operator is
+      // required.
+      { timeoutMs: 120_000, asOperator: true },
     )
   }
 
@@ -866,20 +869,26 @@ export class DaemonClient {
     // Announce this client's source label so a spawn made through it (agent_start)
     // is stamped origin=vscode instead of landing as a bare root
     // (#session-visibility — the daemon reads `?origin=` in handleMcp).
-    const res = await this.fetchImpl(`${this.url}/mcp?origin=vscode`, {
+    const url = `${this.url}/mcp?origin=vscode`
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: toolName, arguments: args },
+    })
+    const res = await this.fetchImpl(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         // Streamable-HTTP MCP servers 406 unless the client accepts BOTH.
         accept: "application/json, text/event-stream",
         ...buildAuthHeaders(this.config.authHeaders, token),
+        // The extension is the operator's local UI: present the operator proof
+        // (loopback only) so session_compact and other operator-required acts
+        // are not anonymous.
+        ...operatorCredentialHeaders({ url, method: "POST", body, path: join(agentprotoRoot(this.homeDir), "operator-credential") }),
       },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: toolName, arguments: args },
-      }),
+      body,
       signal: AbortSignal.timeout(30_000),
     })
     if (!res.ok) {

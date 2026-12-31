@@ -9,6 +9,7 @@
  * the cut reaches it.
  */
 
+import { runWithProof } from "../operator-proof/context.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -133,6 +134,9 @@ const policy = (over: Partial<ResolvedContextContinuityPolicy>): ResolvedContext
   ...over,
 })
 
+/** The operator, on a proven request. Without one a prompt is of unknown origin. */
+const asOperator = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "operator" as const }) }, fn)
+
 describe("context-losing paths checkpoint first", () => {
   let tmp: string
   let reg: SessionsRegistry
@@ -251,7 +255,7 @@ describe("context-losing paths checkpoint first", () => {
     it("takes /compact from the operator, with a checkpoint first", async () => {
       const { id, harness } = spawn(40, { mode: "manual", compactRequiresOperator: true })
       await reg.sendPrompt(id, "Let's decide which database we use")
-      await reg.sendPrompt(id, "/compact") // source-less: HTTP / CLI / UI
+      await asOperator(() => reg.sendPrompt(id, "/compact")) // source-less: a proven request
       expect(harness.checkpointsAtCompact).toHaveLength(1)
     })
 
@@ -260,18 +264,22 @@ describe("context-losing paths checkpoint first", () => {
       await reg.sendPrompt(id, "Let's decide which database we use")
       const before = harness.prompts.length
 
-      for (const source of [`agent:${id}`, "agent:sess_other"]) {
-        await expect(reg.sendPrompt(id, "/compact", { source })).rejects.toThrow(/operator's agreement/)
-        await expect(reg.enqueuePrompt(id, "/compact", { source })).rejects.toThrow(/operator's agreement/)
+      for (const sessionId of [id, "sess_other"]) {
+        const asSession = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId }) }, fn)
+        await expect(asSession(() => reg.sendPrompt(id, "/compact"))).rejects.toThrow(/operator's agreement/)
+        await expect(asSession(() => reg.enqueuePrompt(id, "/compact"))).rejects.toThrow(/operator's agreement/)
         await expect(
-          reg.enqueuePrompt(id, "/compact focus on the db", { source, queue: true }),
+          asSession(() => reg.enqueuePrompt(id, "/compact focus on the db", { queue: true })),
         ).rejects.toThrow(/operator's agreement/)
       }
-
       expect(harness.prompts).toHaveLength(before)
       expect(readdirSync(dirOf(id))).not.toContain("checkpoints")
       expect(reg.get(id)?.status).toBe("running")
       expect(reg.get(id)?.promptQueue ?? []).toEqual([])
+
+      // A source written into a proven call decides nothing by itself.
+      await expect(asOperator(() => reg.sendPrompt(id, "/compact", { source: "agent:sess_other" }))).resolves.toBeUndefined()
+      expect(harness.checkpointsAtCompact).toHaveLength(1)
     })
 
     it("still accepts ordinary prompts from other sessions", async () => {
@@ -315,9 +323,67 @@ describe("context-losing paths checkpoint first", () => {
       expect(JSON.stringify(viaSession.content)).toContain("operator's agreement")
       expect(harness.prompts.some(p => p.startsWith("/compact"))).toBe(false)
 
-      const viaOperator = await call(undefined)
+      const viaOperator = await asOperator(() => call(undefined))
       expect(viaOperator.isError).toBeFalsy()
       expect(harness.checkpointsAtCompact).toHaveLength(1)
+    })
+
+    it("session_compact from a verified orchestrator scope is attributed to its owner session, and still refused on a reserved session", async () => {
+      const callScope = async (id: string) => {
+        const server = new McpServer({ name: "t", version: "0" })
+        registerSessionTools(server, { registry: reg, workspace: tmp, callerScope: { ownerSessionId: "sess_scope" } as never })
+        const [c, s] = InMemoryTransport.createLinkedPair()
+        await server.connect(s)
+        const client = new Client({ name: "t-client", version: "0" })
+        await client.connect(c)
+        try {
+          return await runWithProof({ current: () => ({ kind: "scope" as const }) }, () =>
+            client.callTool({ name: "session_compact", arguments: { idOrName: id } }),
+          )
+        } finally {
+          await client.close()
+        }
+      }
+      const plain = spawn(40, { mode: "manual" })
+      await reg.sendPrompt(plain.id, "carry on")
+      const ok = await callScope(plain.id)
+      expect(ok.isError).toBeFalsy()
+      await vi.waitFor(() => expect(plain.harness.prompts.some(p => p.startsWith("/compact"))).toBe(true))
+      const compactPrompt = plain.harness.prompts.find(p => p.startsWith("/compact"))!
+      expect(compactPrompt).toContain("<agentproto-message")
+      expect(compactPrompt).toContain('session="sess_scope"')
+      expect(compactPrompt).not.toContain('unverified="true"')
+
+      const reserved = spawn(40, { mode: "manual", compactRequiresOperator: true })
+      await reg.sendPrompt(reserved.id, "carry on")
+      const refused = await callScope(reserved.id)
+      expect(refused.isError).toBe(true)
+      expect(JSON.stringify(refused.content)).toContain("operator's agreement")
+      expect(reserved.harness.prompts.some(p => p.startsWith("/compact"))).toBe(false)
+    })
+
+    it("session_compact from a bare callerSessionId claim keeps the command first and marks the sender unverified", async () => {
+      const { id, harness } = spawn(40, { mode: "manual" })
+      const server = new McpServer({ name: "t", version: "0" })
+      registerSessionTools(server, { registry: reg, workspace: tmp, callerSessionId: "sess_other" })
+      const [c, s] = InMemoryTransport.createLinkedPair()
+      await server.connect(s)
+      const client = new Client({ name: "t-client", version: "0" })
+      await client.connect(c)
+      try {
+        const result = await runWithProof(
+          { current: () => ({ kind: "claim" as const, claimedSessionId: "sess_other" }) },
+          () => client.callTool({ name: "session_compact", arguments: { idOrName: id } }),
+        )
+        expect(result.isError).toBeFalsy()
+      } finally {
+        await client.close()
+      }
+      await vi.waitFor(() => expect(harness.prompts.some(p => p.startsWith("/compact"))).toBe(true))
+      const compactPrompt = harness.prompts.find(p => p.startsWith("/compact"))!
+      expect(compactPrompt).toMatch(/^\/compact\n\n<agentproto-message/)
+      expect(compactPrompt).toContain('unverified="true"')
+      expect(compactPrompt).toContain('session="sess_other"')
     })
   })
 
@@ -452,7 +518,7 @@ describe("context-losing paths checkpoint first", () => {
       await reg.sendPrompt(id, "Let's decide which database we use")
       expect(reg.get(id)?.awaitingQuestion?.options).toContain("continue-fresh")
 
-      await reg.sendPrompt(id, "continue-fresh")
+      await asOperator(() => reg.sendPrompt(id, "continue-fresh"))
       await vi.waitFor(() => expect(reg.get(id)?.status).toBe("killed"))
 
       const streams = await closedStreamsFor(id)

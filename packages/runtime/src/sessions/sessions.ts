@@ -323,7 +323,7 @@ import {
 } from "../messaging/session-message.js"
 import { assertDecisionAllows, type Decision } from "../permissions/permissions.js"
 import { forgetSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
-import * as promptSender from "../messaging/prompt-sender.js"
+import * as promptSender from "../messaging/prompt-sender.js"; import { initialPromptSource, requestTurnOrigin, runAsDaemon, sourcedPrompt } from "../messaging/turn-origin.js"
 import { INTERRUPT_CALLER_LABELS, killChildIfSpawned } from "./process-signals.js"
 import * as queueBatch from "./queue-batch.js"
 import { createQueueBatchDelivery, type BatchRuntime } from "./queue-batch-delivery.js"
@@ -500,14 +500,18 @@ export {
   SESSION_ID_ENV,
   WORKSPACE_SLUG_ENV,
 } from "./env.js"
-import { SessionNotAliveError, SessionRetiredError, SessionUnknownError } from "./errors.js"
+import { PromptRefusedError, SessionNotAliveError, SessionRetiredError, SessionUnknownError } from "./errors.js"
 import type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.js"
-export { SessionNotAliveError, SessionRetiredError, SessionUnknownError, retiredErrorWire } from "./errors.js"
+export { PromptRefusedError, SessionNotAliveError, SessionRetiredError, SessionUnknownError, retiredErrorWire } from "./errors.js"
 export type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.js"
 
-import { HANDOFF_PROMPT_SOURCE } from "../orchestration/handoff-markers.js"
+import { HANDOFF_PROMPT_SOURCE } from "../orchestration/handoff-markers.js"; import { revokeSessionTokens } from "./credentials.js"; import { releaseSecretSession } from "../secret-session.js"
 import {
   BlockingPrompts,
+  assertCompactionAdmitted,
+  assertStructuredAnswerAdmitted,
+  queuedPromptGate,
+  structuredAnswerCallerOf, structuredAnswerText,
   isControllerPrompt,
   prioritizeStaleInstructions,
   DEFAULT_EXTERNAL_SESSION_LIVENESS_MS,
@@ -4030,15 +4034,18 @@ export function createSessionsRegistry(opts?: {
           )
           return
         }
-        const answer = isChildPromptSource(next.source)
-          ? undefined
-          : matchStructuredQuestionAnswer(liveRt, next.message)
-        if (answer) {
+        const structuredMatch = matchStructuredQuestionAnswer(liveRt, next.message, next.source)
+        const gate = queuedPromptGate(liveRt.desc, next, structuredMatch !== undefined, isCompactPrompt(next.message))
+        if (gate !== "run") {
           if (rt.dispatchingTicket === next.id) rt.dispatchingTicket = undefined
-          // The head answered a question: the fused prompts behind it never ran.
           requeueFused()
-          emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "answered-question" })
-          await answerStructuredQuestion(liveRt, answer)
+          if (gate === "answer") {
+            emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "answered-question" })
+            await answerStructuredQuestion(liveRt, structuredMatch!)
+          } else {
+            appendLine(rt, gate.refuse, "stderr")
+            emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: gate.cause })
+          }
           dispatchQueuedPrompt(rt)
           return
         }
@@ -4979,18 +4986,6 @@ export function createSessionsRegistry(opts?: {
     return checkpoint
   }
 
-  /** Synchronous admission check for a compaction prompt: a session whose
-   *  policy sets `compactRequiresOperator` takes it only from the operator
-   *  (a source-less prompt), never from a session — itself included. */
-  function assertCompactionAllowed(rt: SessionRuntime, message: unknown, source: string | undefined, caller: string): void {
-    if (!rt.desc.contextContinuity?.compactRequiresOperator) return
-    if (!isCompactPrompt(message)) return
-    if (source === undefined || !source.startsWith("agent:")) return
-    throw new Error(
-      `${caller}: session "${rt.desc.id}" requires the operator's agreement to compact its context — a compaction prompt from ${source} is refused`,
-    )
-  }
-
   /**
    * Announce — never perform — a cross-harness handoff: a
    * `session:handoff-suggested` event plus readable transcript lines carrying
@@ -5174,7 +5169,7 @@ export function createSessionsRegistry(opts?: {
         )
         const cmd = (rt.desc.harness ?? rt.desc.adapterSlug ?? "").includes("hermes") ? "/compress" : "/compact"
         try {
-          await runAgentTurn(rt, `${cmd} ${CONTEXT_RESCUE_FOCUS}`, { promptSource: CONTEXT_RESCUE_SOURCE })
+          await runAsDaemon(() => runAgentTurn(rt, `${cmd} ${CONTEXT_RESCUE_FOCUS}`, { promptSource: CONTEXT_RESCUE_SOURCE }))
         } catch (err) {
           appendLine(
             rt,
@@ -5328,7 +5323,7 @@ export function createSessionsRegistry(opts?: {
     isBusy: rt => rt.busy || holdsPrompts(rt) || !!rt.contextRescue,
     contextPct: contextPctNow,
     keepsSession: (rt, message, source) =>
-      isCompactPrompt(message) || source === HANDOFF_PROMPT_SOURCE || !!matchStructuredQuestionAnswer(rt, message),
+      isCompactPrompt(message) || source === HANDOFF_PROMPT_SOURCE || !!matchStructuredQuestionAnswer(rt, message, source),
     log: (rt, line) => appendLine(rt, line, "stdout"),
     continueFresh: async rt => {
       const held = performContextContinueFresh(rt, { keepOnFailure: true })
@@ -5455,7 +5450,7 @@ export function createSessionsRegistry(opts?: {
     // (`compactRequiresOperator`) still refuses session-initiated
     // compactions while the runtime may rescue a session on its own.
     // The turn gate writes the checkpoint and refuses compaction on failure.
-    await registry.sendPrompt(rt.desc.id, prompt, { source: "runtime:auto-compact" })
+    await runAsDaemon(() => registry.sendPrompt(rt.desc.id, prompt, { source: "runtime:auto-compact" }))
     // The checkpoint's goal section falls back to the session TITLE when the
     // transcript carries no goal, and a title is not a mission: it is not
     // repeated as one. The goal is optional TEXT in the resume prompt; it
@@ -5548,7 +5543,7 @@ export function createSessionsRegistry(opts?: {
         // itself, so the pending note armed for the next prompt would
         // repeat it: drop it.
         rt.pendingAutoCompactNote = undefined
-        await registry.sendPrompt(rt.desc.id, prompt, { source: "runtime:auto-compact-resume" })
+        await runAsDaemon(() => registry.sendPrompt(rt.desc.id, prompt, { source: "runtime:auto-compact-resume" }))
       },
       transcriptPath: () => autoCompactTranscriptPath(rt),
       log: line => {
@@ -5891,7 +5886,7 @@ export function createSessionsRegistry(opts?: {
     transcriptWriter.recordPrompt(
       rt.desc.id,
       item.message,
-      item.source ? { source: item.source } : undefined,
+      promptSender.itemRecordOpts(item),
     )
     rt.lastUserPrompt = { ts: at, text: promptTextForIndex(item.message, undefined) }
     appendLine(rt, `[prompt] ${item.id} from ${promptOriginLabel(item)} steered into the running turn`, "stdout")
@@ -6039,6 +6034,7 @@ export function createSessionsRegistry(opts?: {
       sessionId: msg.to,
       messageId: msg.id,
       ...(msg.from.sessionId ? { fromSessionId: msg.from.sessionId } : {}),
+      ...(msg.from.via ? { via: msg.from.via } : {}),
       // A message persisted in an inbox before `granted` replaced `peer`
       // is delivered with its stored value: the bus speaks the new one.
       relation: normalizeMessageRelation(msg.from.relation) ?? msg.from.relation,
@@ -6122,14 +6118,9 @@ export function createSessionsRegistry(opts?: {
     }
     const reattachTurn = turnOpts?.reattach === true
     const compactionTurn = isCompactPrompt(message)
-    // A compaction prompt discards context: refuse it where the policy
-    // reserves compaction to the operator, and otherwise checkpoint BEFORE
-    // it reaches the harness. This is the single choke point every prompt
-    // path funnels through (sendPrompt, enqueuePrompt, the queue drain), and
-    // it must run before `busy` is taken — a throw inside the turn would mark
-    // the session errored. No checkpoint, no compaction.
+    // Admission checks the caller before queueing. Checkpoint before sending
+    // a compaction command to the harness. No checkpoint, no compaction.
     if (compactionTurn) {
-      assertCompactionAllowed(rt, message, turnOpts?.promptSource, "runAgentTurn")
       // A handoff turn is opt-in (`compactHandoffTurn`), and the rescue never
       // asks: default `/compact` writes the checkpoint from the transcript
       // alone, with no billed model turn before the harness compacts in place.
@@ -6163,11 +6154,11 @@ export function createSessionsRegistry(opts?: {
         rt.desc.messagePreambleSent = true
         schedulePersist()
       }
-    } else if (!turnOpts?.queueBatch && typeof message === "string") {
+    } else if (!turnOpts?.queueBatch && (typeof message === "string" || promptEnvelope)) {
       // A human line opening with the envelope sentinel is escaped; the ask is kept for the transcript.
-      const ask = escapeHumanPrompt(message)
-      recordUserPrompt = promptSender.promptAskForTranscript(ask, turnOpts?.system)
-      message = promptEnvelope ? promptSender.wrapPromptWithSender(promptEnvelope, ask, slashPrompt) : ask
+      const ask = typeof message === "string" ? escapeHumanPrompt(message) : message
+      recordUserPrompt = typeof ask === "string" ? promptSender.promptAskForTranscript(ask, turnOpts?.system) : ask
+      message = promptEnvelope ? promptSender.wrapPromptWithSender(promptEnvelope, ask) : ask
     }
     // This turn was delivered by cutting the previous one — say so first,
     // as a `system-prompt` slice, so the model doesn't read the cancel as a
@@ -7348,15 +7339,13 @@ export function createSessionsRegistry(opts?: {
    * before. Keeping the common "no question to answer" path fully
    * synchronous preserves that timing.
    */
-  const matchStructuredQuestionAnswer = (
-    rt: SessionRuntime,
-    message: unknown,
-  ): StructuredQuestionAnswerMatch | undefined => {
+  const matchStructuredQuestionAnswer = (rt: SessionRuntime, message: unknown, source?: string): StructuredQuestionAnswerMatch | undefined => {
     if (!rt.desc.awaitingInput) return undefined
     const question = rt.desc.awaitingQuestion
     if (!question || question.source !== "structured" || !question.options?.length) return undefined
-    if (typeof message !== "string") return undefined
-    const trimmed = message.trim().toLowerCase()
+    const candidate = structuredAnswerText(message, source)
+    if (typeof candidate !== "string") return undefined
+    const trimmed = candidate.trim().toLowerCase()
     const matched = question.options.find(o => o.toLowerCase() === trimmed)
     if (!matched) return undefined
     const handoffHarness = parseHandoffOption(matched)
@@ -7568,6 +7557,7 @@ export function createSessionsRegistry(opts?: {
     },
     spawnAgent(input) {
       const id = input.id ?? mintSessionId()
+      if (input.initialPrompt) { try { assertCompactionAdmitted({ id, contextContinuity: input.contextContinuity }, input.initialPrompt, "spawnAgent initialPrompt", requestTurnOrigin()) } catch (err) { void input.agentSession.close().catch(() => undefined); throw err } }
       const priorCommandSessionId = findPriorCommandSessionId(sessions, input.cwd)
       const restartPolicy = effectiveRestartPolicy(input)
       // The human handle. Derivation is frozen (PLAN §2): slugify the first
@@ -7855,9 +7845,7 @@ export function createSessionsRegistry(opts?: {
           rt,
           input.initialPrompt,
           {
-            ...(desc.parentSessionId
-              ? { promptSource: `agent:${desc.parentSessionId}` }
-              : {}),
+            ...initialPromptSource(desc.parentSessionId, desc, input.initialPrompt),
             ...(input.initialPromptSystem ? { system: input.initialPromptSystem } : {}),
           }
         ).catch(err => {
@@ -8112,16 +8100,14 @@ export function createSessionsRegistry(opts?: {
         return
       }
       // Provisioning finished (ok or not): nothing left to cancel or report.
-      rt.provisionCancel = undefined
-      delete rt.desc.provisioning
-      if (!outcome.ok) {
-        rt.desc.status = "error"
-        rt.desc.lastError = outcome.message
-        rt.desc.endedAt = new Date().toISOString()
+      rt.provisionCancel = undefined; delete rt.desc.provisioning
+      let failure = outcome.ok ? undefined : outcome.message
+      if (outcome.ok && outcome.initialPrompt) { try { assertCompactionAdmitted(rt.desc, outcome.initialPrompt, "settlePendingAgent initialPrompt", requestTurnOrigin()) } catch (err) { void outcome.agentSession.close().catch(() => undefined); failure = err instanceof Error ? err.message : String(err) } }
+      if (!outcome.ok || failure !== undefined) {
+        const message = failure ?? "agent_start: spawn failed"; rt.desc.status = "error"; rt.desc.lastError = message; rt.desc.endedAt = new Date().toISOString()
         rt.emitter.emit("status", rt.desc.status)
-        registry.recordNotice(rt.desc.id, `[error] ${outcome.message}`, "stderr")
-        schedulePersist()
-        emitExited(rt)
+        registry.recordNotice(rt.desc.id, `[error] ${message}`, "stderr")
+        schedulePersist(); emitExited(rt); revokeSessionTokens(id); void releaseSecretSession(id)
         return
       }
       bindAgentSession(rt, outcome.agentSession)
@@ -8166,9 +8152,7 @@ export function createSessionsRegistry(opts?: {
           rt,
           outcome.initialPrompt,
           {
-            ...(rt.desc.parentSessionId
-              ? { promptSource: `agent:${rt.desc.parentSessionId}` }
-              : {}),
+            ...initialPromptSource(rt.desc.parentSessionId, rt.desc, outcome.initialPrompt),
             ...(outcome.initialPromptSystem ? { system: outcome.initialPromptSystem } : {}),
           }
         ).catch(err => {
@@ -8686,12 +8670,16 @@ export function createSessionsRegistry(opts?: {
       schedulePersist()
       return desc
     },
-    async sendPrompt(id, message, opts) {
+    async sendPrompt(id, message, opts) { opts = sourcedPrompt(opts)
+      const answerCaller = structuredAnswerCallerOf(requestTurnOrigin(), opts?.source)
       const rtPre = sessions.get(id) ?? restoreHistory(id)
-      if (rtPre) assertCompactionAllowed(rtPre, message, opts?.source, "sendPrompt")
-      const internal = opts?.source === HANDOFF_PROMPT_SOURCE || opts?.source === "runtime:auto-compact"
+      if (rtPre) {
+        assertStructuredAnswerAdmitted(rtPre.desc, matchStructuredQuestionAnswer(rtPre, message, opts?.source) !== undefined, answerCaller)
+        assertCompactionAdmitted(rtPre.desc, message, "sendPrompt", requestTurnOrigin())
+      }
+      const internal = opts?.source === HANDOFF_PROMPT_SOURCE || opts?.source === "runtime:auto-compact"; const compactionAdmitted = !!rtPre && rtPre.desc.contextContinuity?.compactRequiresOperator === true && isCompactPrompt(message)
       const park = (rt: SessionRuntime) => {
-        const done = blockingPrompts.park(rt.desc, message, opts)
+        const done = blockingPrompts.park(rt.desc, message, opts, answerCaller, compactionAdmitted)
         schedulePersist()
         return done
       }
@@ -8718,19 +8706,19 @@ export function createSessionsRegistry(opts?: {
         return done
       }
       const rt = validateAgentTurn(id, "sendPrompt", { compaction: isCompactPrompt(message) })
-      const structuredAnswer = isChildPromptSource(opts?.source)
-        ? undefined
-        : matchStructuredQuestionAnswer(rt, message)
+      const structuredAnswer = matchStructuredQuestionAnswer(rt, message, opts?.source)
       if (structuredAnswer) {
+        assertStructuredAnswerAdmitted(rt.desc, true, answerCaller)
         await answerStructuredQuestion(rt, structuredAnswer)
         return
       }
       await runAgentTurn(rt, message, {
         ...(opts?.source ? { promptSource: opts.source } : {}),
-        ...(opts?.system ? { system: opts.system } : {}),
+        ...(opts?.system ? { system: opts.system } : {}), ...promptSender.promptEnvelopeField(opts?.promptEnvelope),
       })
     },
-    async enqueuePrompt(id, message, opts) {
+    async enqueuePrompt(id, message, opts) { opts = sourcedPrompt(opts)
+      const answerCaller = structuredAnswerCallerOf(requestTurnOrigin(), opts?.source)
       const deliveredNow = (): EnqueuePromptResult => ({
         queued: false,
         delivery: "delivered",
@@ -8742,6 +8730,7 @@ export function createSessionsRegistry(opts?: {
       if (!rtPre) {
         throw new Error(`enqueuePrompt: no session "${id}"`)
       }
+      if (!opts?.envelope) assertStructuredAnswerAdmitted(rtPre.desc, matchStructuredQuestionAnswer(rtPre, message, opts?.source) !== undefined, answerCaller)
       const dedupeKey = opts?.dedupeKey?.trim()
       if (dedupeKey !== undefined && (dedupeKey.length < 1 || dedupeKey.length > 200)) {
         throw new Error("enqueuePrompt: dedupeKey must be 1 to 200 characters")
@@ -8772,7 +8761,8 @@ export function createSessionsRegistry(opts?: {
       if (dedupeKey !== undefined && findPromptDedupe(rtPre.desc.promptDedupe, dedupeKey, Date.now())) {
         return duplicateResult()
       }
-      assertCompactionAllowed(rtPre, message, opts?.source, "enqueuePrompt")
+      if (!opts?.envelope) assertCompactionAdmitted(rtPre.desc, message, "enqueuePrompt", requestTurnOrigin())
+      const compactionAdmitted = !opts?.envelope && rtPre.desc.contextContinuity?.compactRequiresOperator === true && isCompactPrompt(message)
       // Compaction takes precedence even over an explicit interrupt.
       const interrupted = opts?.interrupt === true && rtPre.busy && !holdsPrompts(rtPre)
       if (interrupted) {
@@ -8784,8 +8774,7 @@ export function createSessionsRegistry(opts?: {
           promptOriginLabel({ source: opts?.source, origin: opts?.origin })
         )
       }
-      const envelope = opts?.envelope
-      const promptEnvelope = envelope ? undefined : opts?.promptEnvelope
+      const envelope = opts?.envelope; const promptEnvelope = envelope ? undefined : opts?.promptEnvelope
       if (holdsPrompts(rtPre) || (opts?.queue && rtPre.busy)) {
         opts ??= {}
         if (envelope) recordSent(envelope)
@@ -8865,6 +8854,8 @@ export function createSessionsRegistry(opts?: {
           message: envelope ? envelope.text : message,
           queuedAt: new Date().toISOString(),
           ...(opts.source ? { source: opts.source } : {}),
+          ...(answerCaller ? { answerCaller } : {}),
+          ...(compactionAdmitted ? { compactionAllowed: true as const } : {}),
           ...(opts.origin ? { origin: opts.origin } : {}),
           ...(envelope ? { envelope } : {}),
           ...promptSender.promptEnvelopeField(promptEnvelope),
@@ -8934,12 +8925,10 @@ export function createSessionsRegistry(opts?: {
       // A structured-question answer is resolved synchronously (it never
       // starts a turn — it's a flag flip, or a hand-off to a fresh session)
       // so it's awaited here even though the rest of this method is
-      // fire-and-forget below. A child's report is never an answer — only
-      // the human decides a structured question.
-      const structuredAnswer = isChildPromptSource(opts?.source)
-        ? undefined
-        : matchStructuredQuestionAnswer(rt, message)
+      // fire-and-forget below. A session or its task never answers one.
+      const structuredAnswer = matchStructuredQuestionAnswer(rt, message, opts?.source)
       if (structuredAnswer) {
+        assertStructuredAnswerAdmitted(rt.desc, true, answerCaller)
         // The prompt answered a parked question: no turn starts, so its ticket (if any) never runs.
         if (ticket) emitTicket({ type: "dropped", sessionId: id, promptId: ticket, cause: "answered-question" })
         await answerStructuredQuestion(rt, structuredAnswer)

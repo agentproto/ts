@@ -441,6 +441,20 @@ export type AppLinkApprovalRefusal = "wrong_app" | "claim_mismatch" | "no_telegr
  *  `telegramUserId`, that id is in `approvals.humanTelegramIds` (an
  *  empty list refuses everyone), and one of the owner's bots (`botAliases`), or
  *  the owner opening, verified it. */
+function linkOwnerIdentityRefusal(
+  auth: AppLinkSessionAuth,
+  humanTelegramIds: readonly string[],
+  pageApp: string,
+  botAliases: readonly string[],
+): AppLinkApprovalRefusal | undefined {
+  if (!isSameApp(auth.appId, pageApp)) return "wrong_app"
+  const telegramUserId = auth.telegramUserId
+  if (!telegramUserId) return "no_telegram_identity"
+  if (!humanTelegramIds.includes(telegramUserId)) return "not_allowlisted"
+  if (!verifiedByOwnerBot(auth.claims, botAliases)) return "wrong_bot"
+  return undefined
+}
+
 export function appLinkApprovalRefusal(
   request: AppLinkApprovalRequest,
   humanTelegramIds: readonly string[],
@@ -451,11 +465,17 @@ export function appLinkApprovalRefusal(
   if (request.auth.claims.approvalId === undefined || request.auth.claims.approvalId !== request.approvalId) {
     return "claim_mismatch"
   }
-  const telegramUserId = request.auth.telegramUserId
-  if (!telegramUserId) return "no_telegram_identity"
-  if (!humanTelegramIds.includes(telegramUserId)) return "not_allowlisted"
-  if (!verifiedByOwnerBot(request.auth.claims, botAliases)) return "wrong_bot"
-  return undefined
+  return linkOwnerIdentityRefusal(request.auth, humanTelegramIds, pageApp, botAliases)
+}
+
+/** The same owner check as an approval card, for a chat link ("Voir la session"): its app, the verified Telegram account in the owner list, and an owner bot (or owner key). */
+export function appLinkChatOwnerRefusal(
+  auth: AppLinkSessionAuth,
+  humanTelegramIds: readonly string[],
+  pageApp: string,
+  botAliases: readonly string[],
+): AppLinkApprovalRefusal | undefined {
+  return linkOwnerIdentityRefusal(auth, humanTelegramIds, pageApp, botAliases)
 }
 
 /** One audit line per approval-link request that reached the handler.

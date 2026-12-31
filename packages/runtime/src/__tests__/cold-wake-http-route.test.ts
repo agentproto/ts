@@ -164,7 +164,8 @@ describe("cold-wake guard on the HTTP prompt route", () => {
       const next = reg.get(id)?.continuedTo
       expect(next).toBeDefined()
       expect(reg.get(id)?.status).toBe("killed")
-      await vi.waitFor(() => expect(fresh[0]?.prompts).toContain("wake up"), { timeout: 5_000 })
+      // No proof on the call: the continuation gets the prompt in an unknown-origin envelope.
+      await vi.waitFor(() => expect(fresh[0]?.prompts).toContainEqual(expect.stringContaining("wake up")), { timeout: 4_000 })
       expect(h.prompts).toEqual(["first"])
     })
   })
@@ -191,7 +192,7 @@ describe("cold-wake guard on the HTTP prompt route", () => {
       expect(reg.get(next)?.promptQueue?.map(p => p.message)).toEqual(["wake up"])
       expect(fresh[0]!.steered).toEqual([])
       release()
-      await vi.waitFor(() => expect(fresh[0]!.prompts).toContain("wake up"), { timeout: 5_000 })
+      await vi.waitFor(() => expect(fresh[0]!.prompts).toContainEqual(expect.stringContaining("wake up")), { timeout: 4_000 })
       // It ran as its own turn after the checkpoint turn, not inside it.
       expect(fresh[0]!.prompts).toHaveLength(2)
       expect(fresh[0]!.steered).toEqual([])

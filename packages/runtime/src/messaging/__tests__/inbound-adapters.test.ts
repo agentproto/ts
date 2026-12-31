@@ -203,6 +203,30 @@ describe("normalizeInbound", () => {
   })
 })
 
+describe("chat surfaces", () => {
+  it("stamps whatsapp as the whatsapp surface", () => {
+    const result = normalizeInbound(
+      "whatsapp",
+      { entry: [{ changes: [{ value: { messages: [{ from: "33600000000", id: "wamid.1", text: { body: "bonjour" } }] } }] }] },
+      { alias: "wa" },
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok || "challenge" in result) return
+    expect(result.msg).toMatchObject({ alias: "wa", source: "33600000000", contactRef: "33600000000", text: "bonjour", surface: "whatsapp" })
+  })
+
+  it("stamps slack as the slack surface", () => {
+    const result = normalizeInbound(
+      "slack",
+      { type: "event_callback", event: { type: "message", channel: "C123", user: "U456", text: "hello", ts: "1700000000.000100" } },
+      { alias: "sl" },
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok || "challenge" in result) return
+    expect(result.msg).toMatchObject({ alias: "sl", source: "C123", contactRef: "U456", text: "hello", surface: "slack" })
+  })
+})
+
 describe("verifyInboundSignature", () => {
   it("passes for agentpush hmac-sha256", () => {
     const secret = randomBytes(16).toString("hex")

@@ -31,6 +31,8 @@ export interface AgentprotoRawUserPrompt extends AgentprotoRawTranscriptBase {
   text: string
   /** Optional provenance, e.g. `agent:<sessionId>` for a supervisor-injected prompt. */
   source?: string
+  /** Proof used to attribute a human prompt: device, account link, or operator terminal. */
+  via?: "operator" | "paired" | "telegram"
 }
 
 export interface AgentprotoRawThought extends AgentprotoRawTranscriptBase {
@@ -158,11 +160,14 @@ export interface AgentprotoRawSessionMessageEnvelope {
     /** @deprecated use `agentSlug`. */
     role?: string
     adapter?: string
+    /** Proof used to attribute a human sender: device, account link, or operator terminal. */
+    via?: "operator" | "paired" | "telegram"
     relation:
       | "child"
       | "parent"
       | "sibling"
       | "granted"
+      | "unknown"
       | "human"
       | "system"
       /** @deprecated legacy value written before `granted` replaced it */

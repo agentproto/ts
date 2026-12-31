@@ -138,8 +138,10 @@ describe("conversation host: seats are child sessions", () => {
       b: { replies: ["b says one", "b agrees. DONE"] },
     })
     const request = REQUEST({ stop: { maxTurns: 10, endMarker: "DONE", turnTimeoutMs: 20_000, totalTimeoutMs: 60_000 } })
+    const enqueue = vi.spyOn(registry, "enqueuePrompt")
     const run = await settled(runner, await runner.start({ request }))
     expect(run.status).toBe("done")
+    expect(enqueue.mock.calls.map(c => c[2]?.source)).toEqual(["daemon:conversation", "daemon:conversation"])
     expect(said(run)).toEqual(["a:a says one", "b:b says one", "a:a says two", "b:b agrees. DONE"])
     expect(run.report?.stopReason).toBe("end-marker")
     expect(run.sessionIds).toHaveLength(2)

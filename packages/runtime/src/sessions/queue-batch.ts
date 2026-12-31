@@ -8,7 +8,7 @@
 
 import { HUMAN_PROMPT_SOURCES } from "../approvals/refusal-reminder/installed.js"
 import { escapeHumanPrompt, renderSessionMessage, type SessionMessage } from "../messaging/session-message.js"
-import { steeredPromptContent } from "../messaging/prompt-sender.js"
+import { itemRecordOpts, steeredPromptContent } from "../messaging/prompt-sender.js"
 import type { TranscriptWriter } from "../transcripts/transcript-writer.js"
 import { isSlashCommandPrompt, promptOriginLabel, type QueuedPrompt } from "./prompt-queue.js"
 
@@ -69,22 +69,16 @@ export function planQueueBatch(
   return { batch, remaining, gone }
 }
 
-const isTextBlock = (b: unknown): b is { type: string; text: string } =>
-  typeof b === "object" && b !== null && typeof (b as { text?: unknown }).text === "string"
-
 /** What the adapter receives for one item: a string, or content blocks. */
 function itemContent(item: QueuedPrompt, envelope: SessionMessage | undefined): unknown {
   if (envelope) return renderSessionMessage(envelope)
-  if (typeof item.message === "string") return steeredPromptContent(item)
+  if (typeof item.message === "string" || item.promptEnvelope) return steeredPromptContent(item)
   const blocks = Array.isArray(item.message) ? item.message : [item.message]
-  const sender = item.promptEnvelope
-  if (!sender) return blocks.map(b => (isTextBlock(b) ? { ...b, text: escapeHumanPrompt(b.text) } : b))
-  const text = blocks.filter(isTextBlock).map(b => b.text).join("\n")
-  return [
-    { type: "text", text: renderSessionMessage({ ...sender, text }) },
-    ...blocks.filter(b => !isTextBlock(b)),
-  ]
+  return blocks.map(b => (isTextBlock(b) ? { ...b, text: escapeHumanPrompt(b.text) } : b))
 }
+
+const isTextBlock = (b: unknown): b is { type: string; text: string } =>
+  typeof b === "object" && b !== null && typeof (b as { text?: unknown }).text === "string"
 
 export interface QueueBatchTurn {
   items: readonly QueuedPrompt[]
@@ -137,7 +131,7 @@ export function recordQueueBatch(
     writer.recordPrompt(sessionId, ask, {
       ...first,
       userPrompt: ask,
-      ...(item.source ? { source: item.source } : {}),
+      ...itemRecordOpts(item),
     })
   })
 }

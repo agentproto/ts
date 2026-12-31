@@ -10,6 +10,7 @@
  * be forced through with `deliverWithin`.
  */
 
+import { operatorCalls } from "./helpers/operator-calls.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -67,7 +68,7 @@ describe("enqueuePrompt: mid-turn steering + delivery result", () => {
   let registry: SessionsRegistry
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "prompt-steer-"))
-    registry = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: createSessionEventBus() })
+    registry = operatorCalls(createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: createSessionEventBus() }))
   })
   afterEach(async () => {
     registry.shutdown()
@@ -388,7 +389,7 @@ describe("agent_prompt (MCP) end to end with a steering-capable adapter", () => 
   let registry: SessionsRegistry
   let client: Client
   beforeEach(async () => {
-    registry = createSessionsRegistry({ persist: false })
+    registry = operatorCalls(createSessionsRegistry({ persist: false }))
     const server = new McpServer({ name: "steer-e2e", version: "0" })
     registerSessionTools(server, { registry, workspace: tmpdir() })
     const [ct, st] = InMemoryTransport.createLinkedPair()
