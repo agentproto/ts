@@ -44,6 +44,10 @@ function names(binding: Binding): [string, string] {
   return [`github-git-${key}`, `github-api-${key}`]
 }
 
+export function scrubEgressPlaceholders(text: string): string {
+  return text.replace(/\$\{e2b\.secrets\.v2\.[^}\s]+\}/g, "[redacted]")
+}
+
 function authHeaders(gitPlaceholder: string, apiPlaceholder: string) {
   return { [githubHost]: gitPlaceholder, [apiHost]: `token ${apiPlaceholder}` }
 }
@@ -220,7 +224,25 @@ export function createE2bEgressCredentials(
     async prepareResumedSandbox(id: string, actualId: string): Promise<boolean> {
       if (id !== actualId) refuseNetwork()
       const binding = await read(id)
-      if (!binding || binding.phase === "removed") return false
+      if (!binding || binding.phase === "removed") {
+        return serialized(id, async () => {
+          if ((await read(id))?.phase === "active") refuseNetwork()
+          const info = await live(id)
+          const rules = info.network?.rules
+          const inherited = hosts.filter(host => rules?.[host]?.some(rule => {
+            const headers = rule.transform?.headers
+            return !headers || Object.keys(headers).length === 0 ||
+              Object.values(headers).some(value => value.includes("${e2b.secrets.v2."))
+          }))
+          if (!inherited.length) return false
+          if (inherited.length !== hosts.length) refuseNetwork()
+          const network = baseline(info, true)
+          await Sandbox.updateNetwork(id, network, options())
+          const confirmed = await live(id)
+          if (hosts.some(host => confirmed.network?.rules?.[host] !== undefined)) refuseNetwork()
+          return false
+        })
+      }
       if (binding.phase === "destroyed") {
         if (await capability.removeGithubRules(id, binding.credentialId) !== "removed") refuseNetwork()
         return false
@@ -245,8 +267,13 @@ export function createE2bEgressCredentials(
     processEnvironment(id: string): Promise<Record<string, string>> {
       return serialized(id, async () => {
         const binding = await read(id)
-        if (!binding || binding.phase === "removed") return {}
-        if (binding.phase !== "active") refuseNetwork()
+        if (!binding || binding.phase !== "active") {
+          throw new E2bEgressCredentialError(
+            "sandbox_egress_credential_inactive",
+            "The sandbox has no active GitHub egress credential.",
+          )
+        }
+        checkedNetwork(await live(id), binding)
         const [git, api] = names(binding)
         const readOptions = { ...options(), includePlaceholder: true }
         const gitPlaceholder = Secret.fill(await Secret.getInfo(git, readOptions))

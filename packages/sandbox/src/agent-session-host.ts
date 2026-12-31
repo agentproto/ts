@@ -221,6 +221,8 @@ export interface BootedSandbox {
 /** One-shot command-execution request, as passed to `BootedSandbox.exec` by
  *  the runtime's `sandbox_exec` MCP tool. */
 export interface SandboxExecOpts {
+  /** Trusted host opt-in to a configured egress credential for this process. */
+  githubEgress?: boolean
   /** Shell command to run inside the box, passed verbatim to the provider's
    *  SDK (e.g. e2b's `sandbox.commands.run`, which shells it itself). */
   command: string

@@ -28,7 +28,7 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { createE2bEgressCredentials, nodeTrustEnv } from "./egress-credentials.js"
+import { createE2bEgressCredentials, nodeTrustEnv, scrubEgressPlaceholders } from "./egress-credentials.js"
 import { CommandExitError, Sandbox, SandboxNotFoundError, TemplateNotFoundError } from "e2b"
 import type { SandboxInfo } from "e2b"
 import type {
@@ -1110,10 +1110,13 @@ function toBootedSandbox(
      */
     async exec(opts: SandboxExecOpts): Promise<SandboxExecResult> {
       const startedAt = Date.now()
+      const envs = opts.githubEgress
+        ? { ...opts.env, ...await egressCredentials.processEnvironment(sandbox.sandboxId) }
+        : opts.env
       try {
         const result = await sandbox.commands.run(opts.command, {
           ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
-          ...(opts.env !== undefined ? { envs: opts.env } : {}),
+          ...(envs !== undefined ? { envs } : {}),
           // e2b's per-command timeout DEFAULTS TO 60 SECONDS: an omitted
           // timeoutMs would SIGKILL any real test run after one minute. 0
           // disables it, so the command lives as long as the box (lifetime
@@ -1122,16 +1125,16 @@ function toBootedSandbox(
         })
         return {
           exitCode: result.exitCode,
-          stdout: result.stdout ?? "",
-          stderr: result.stderr ?? "",
+          stdout: scrubEgressPlaceholders(result.stdout ?? ""),
+          stderr: scrubEgressPlaceholders(result.stderr ?? ""),
           durationMs: Date.now() - startedAt,
         }
       } catch (err) {
         if (err instanceof CommandExitError) {
           return {
             exitCode: err.exitCode,
-            stdout: err.stdout ?? "",
-            stderr: err.stderr ?? "",
+            stdout: scrubEgressPlaceholders(err.stdout ?? ""),
+            stderr: scrubEgressPlaceholders(err.stderr ?? ""),
             durationMs: Date.now() - startedAt,
           }
         }
@@ -1139,7 +1142,7 @@ function toBootedSandbox(
         // (`error starting process '/bin/bash -l -c <command>'`): cut it down so
         // a 9 KB script is not dumped and a secret inlined in it does not leak.
         if (err instanceof Error) {
-          const scrubbed = scrubCommandFromMessage(err.message, opts.command)
+          const scrubbed = scrubEgressPlaceholders(scrubCommandFromMessage(err.message, opts.command))
           if (scrubbed !== err.message) {
             const wrapped = new Error(scrubbed)
             wrapped.name = err.name
@@ -1598,6 +1601,7 @@ export const e2bSandboxProvider: SandboxProvider = {
       if (err instanceof SandboxNotFoundError) throw new SandboxBoxGoneError(sandboxId, err)
       throw err
     }
+    await egressCredentials.prepareResumedSandbox(sandboxId, sandbox.sandboxId)
     const host = sandbox.getHost(port)
     const base = toBootedSandbox(sandbox, host, undefined, spec.extraPorts, lifetimeMs)
     return { ...base, stop: async () => {} }

@@ -128,3 +128,34 @@ test("serializes concurrent attachment and rotation", async () => {
   expect(network).toMatchObject(selectors)
   expect([...secrets.values()].some(secret => secret.value === "rotated")).toBe(true)
 })
+
+test("removes inherited credential rules from an instance without a binding", async () => {
+  const credential = createE2bEgressCredentials(directory)
+  await credential.attachGithub(sandboxId, "grant", token)
+  sdk.getInfo.mockImplementation(async (id: string) => ({
+    sandboxId: id, state: "running", network: structuredClone(network),
+  }))
+  expect(await credential.prepareResumedSandbox("new-box", "new-box")).toBe(false)
+  expect(network).toEqual(selectors)
+  await expect(credential.processEnvironment("new-box")).rejects.toMatchObject({
+    code: "sandbox_egress_credential_inactive",
+  })
+})
+
+test("keeps ordinary egress outside the exact HTTPS host transforms", async () => {
+  const credential = createE2bEgressCredentials(directory)
+  await credential.attachGithub(sandboxId, "grant", token)
+  const requests = [
+    ["https", "example.com"], ["http", "github.com"], ["https", "192.0.2.1"],
+    ["ssh", "github.com"], ["dns", "api.github.com"], ["https", "child.github.com"],
+  ]
+  function fakeProxy(protocol: string, host: string, authorization: string) {
+    const transform = protocol === "https" ? network.rules?.[host]?.[0]?.transform : undefined
+    return transform?.headers.Authorization ?? authorization
+  }
+  for (const [protocol, host] of requests) {
+    expect(fakeProxy(protocol!, host!, "original")).toBe("original")
+  }
+  expect(network).toMatchObject(selectors)
+  expect(Object.keys(network.rules ?? {})).toEqual(["github.com", "api.github.com"])
+})
