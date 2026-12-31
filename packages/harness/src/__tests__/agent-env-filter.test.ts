@@ -42,7 +42,7 @@ describe("agent env filter", () => {
 
   it("lets a declared secret through: the filter only sees the ambient env", () => {
     const filtered = filterAgentEnv(ambient, { mode: "on", keep: [] }).env
-    const launched = { ...filtered, NPM_TOKEN: "declared" }
+    const launched: Record<string, string | undefined> = { ...filtered, NPM_TOKEN: "declared" }
     expect(launched.NPM_TOKEN).toBe("declared")
     expect(launched.E2B_API_KEY).toBeUndefined()
   })
