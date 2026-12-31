@@ -68,11 +68,13 @@ export function redactUrl(value: string): string {
   const lastAt = authority.lastIndexOf('@');
   if (lastAt !== -1) authority = authority.slice(lastAt + 1);
 
-  // A malformed authority that is secret-shaped rather than a host must not be
-  // printed at all. `http://user:SECRET?…@host/v1` leaves `user:SECRET` before
-  // the '?': no '@' (so no userinfo delimiter) and no real host. Likewise a
-  // scheme-without-'//' value like `user:SECRET`. Render the scheme only.
-  if (lastAt === -1 && authority.includes(':') && !looksLikeHostPort(authority)) {
+  // 4. Validate what REMAINS, whatever was stripped. An authority that still
+  //    looks like `user:secret` is secret-shaped, not a host, and must never be
+  //    printed — `http://foo@user:secret/v1` leaves exactly that after the
+  //    strip, and `postgres:foo@user:secret` leaves it with no '@' at all. The
+  //    check therefore runs on the post-strip value, not behind `lastAt === -1`
+  //    (which skipped every value that HAD a delimiter).
+  if (authority.includes(':') && !looksLikeHostPort(authority)) {
     return scheme;
   }
 

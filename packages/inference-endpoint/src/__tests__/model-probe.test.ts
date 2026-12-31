@@ -478,6 +478,73 @@ describe('GET /v1/endpoints health budget', () => {
 });
 
 
+
+describe('redactUrl — an authority left secret-shaped after stripping is never printed', () => {
+  // Review counter-examples: the host-shape check used to be gated on there
+  // being NO '@' in the authority, so every value that HAD a delimiter skipped
+  // it and the post-strip `user:secret` was printed verbatim.
+  const CASES: Array<[string, string[]]> = [
+    ['http://foo@user:secret/v1', ['secret', 'user:']],
+    ['postgres:foo@user:secret', ['secret', 'user:']],
+    // several '@'
+    ['http://a@b@user:secret/v1', ['secret']],
+    ['http://user@pass:port@host/v1', ['pass', 'port']],
+    // non-HTTP schemes
+    ['ftp://foo@user:secret', ['secret']],
+    // query and path variants
+    ['http://foo@user:secret/v1?api_key=S', ['secret', 'api_key']],
+    ['http://foo@user:secret/v1/x@y', ['secret']],
+  ];
+
+  it('never prints user:secret, whatever the scheme, @ count or position', async () => {
+    const { redactUrl } = await import('../url-redact.js');
+    for (const [input, secrets] of CASES) {
+      const out = redactUrl(input);
+      for (const secret of secrets) expect(out).not.toContain(secret);
+    }
+    // A genuine host after a multi-'@' userinfo is still recovered.
+    expect(redactUrl('http://user@pass:port@host/v1')).toBe('http://host/v1');
+  });
+
+  it('the endpoints.ts config diagnostic carries only the redacted value', async () => {
+    // parseEndpointsConfig RETURNS its errors (they are logged later, by
+    // getConfiguredEndpoints); the error string is the surface that carries
+    // the configured value, so that is what must be clean.
+    const { parseEndpointsConfig } = await import('../endpoints.js');
+    for (const baseUrl of ['http://foo@user:secret/v1%zz', 'postgres:foo@user:secret', 'ftp://foo@user:secret']) {
+      const { errors } = parseEndpointsConfig({ endpoints: [{ id: 'a', kind: 'openai', baseUrl }] });
+      expect(errors.length).toBeGreaterThan(0);
+      const text = errors.join('\n');
+      expect(text).not.toContain('secret');
+      expect(text).not.toContain('user:');
+    }
+  });
+
+  it('getConfiguredEndpoints logs those diagnostics redacted', async () => {
+    // The path the review names (endpoints.ts:245-246): the file loader warns
+    // each error it gets back.
+    const { getConfiguredEndpoints, resetConfiguredEndpointsCache } = await import('../endpoints.js');
+    const cleanup = await pointEndpointsAt([
+      { id: 'a', kind: 'openai', baseUrl: 'http://foo@user:secret/v1%zz' },
+      { id: 'b', kind: 'openai', baseUrl: 'postgres:foo@user:secret' },
+    ]);
+    const captured: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => { captured.push(args.map(String).join(' ')); };
+    try {
+      resetConfiguredEndpointsCache();
+      getConfiguredEndpoints();
+    } finally {
+      console.warn = original;
+      await cleanup();
+    }
+    const logs = captured.join('\n');
+    expect(logs.length).toBeGreaterThan(0);
+    expect(logs).not.toContain('secret');
+    expect(logs).not.toContain('user:');
+  });
+});
+
 describe('redactUrl — never reveals, never promotes a secret to a host', () => {
   it('the reviewer\'s counter-example: an invalid URL whose query secret must not become the hostname', async () => {
     const { redactUrl } = await import('../url-redact.js');
