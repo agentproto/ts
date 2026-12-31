@@ -65,10 +65,51 @@ export interface SttFileInput {
   sampleRate?: number
 }
 
+/** A timed piece of a file transcript, typically one speaker's utterance. */
+export interface SttSegment {
+  text: string
+  /** Milliseconds from the start of the media. */
+  startMs: number
+  /** Milliseconds from the start of the media. */
+  endMs: number
+  /** Stable speaker identifier within this transcript, when known. */
+  speaker?: string
+  /** BCP-47 code for this segment, when the vendor reports it. */
+  language?: string
+}
+
+export interface SttWord {
+  text: string
+  /** Milliseconds from the start of the media. */
+  startMs: number
+  /** Milliseconds from the start of the media. */
+  endMs: number
+  confidence?: number
+  speaker?: string
+}
+
 export interface SttResult {
   text: string
   language?: string
   durationSeconds?: number
+  /** Model that actually processed the file, when the vendor reports it. */
+  model?: string
+  /** Present when the vendor returns timed utterances or segments. */
+  segments?: SttSegment[]
+  /** Present when the vendor returns word timings. */
+  words?: SttWord[]
+  /** Known cost in US dollars; omitted when the vendor does not report it. */
+  costUsd?: number
+}
+
+export interface SttFileOptions {
+  /** BCP-47 language code fixed for the whole file. */
+  language?: string
+  signal?: AbortSignal
+  /** Ask for speaker separation; requires the vendor to label every segment. */
+  speakerLabels?: boolean
+  /** The audio may switch languages; detect and transcribe them together. */
+  multilingual?: boolean
 }
 
 export interface SttProvider {
@@ -84,7 +125,7 @@ export interface SttProvider {
   openStream(opts: SttStreamOptions): Promise<SttStream>
   transcribe(
     input: SttFileInput,
-    opts?: { language?: string; signal?: AbortSignal },
+    opts?: SttFileOptions,
   ): Promise<SttResult>
 }
 

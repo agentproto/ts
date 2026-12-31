@@ -13,7 +13,7 @@
  * final on demand, `{"type":"Terminate"}` to end. `Turn` with
  * `end_of_turn: true` is a final, `end_of_turn: false` a partial.
  */
-import { VOICE_DEFAULTS, type AudioFrame, type SttFileInput, type SttProvider, type SttResult, type SttStream, type SttStreamOptions } from "@agentproto/voice"
+import { VOICE_DEFAULTS, type AudioFrame, type SttFileInput, type SttFileOptions, type SttProvider, type SttResult, type SttSegment, type SttStream, type SttStreamOptions, type SttWord } from "@agentproto/voice"
 import { DEFAULT_BASE_URL, DEFAULT_WS_BASE_URL, nodeSocketFactory, type AssemblyAITransport } from "./transport.js"
 
 const D = VOICE_DEFAULTS.providers.assemblyai
@@ -53,6 +53,66 @@ export function wavFromPcm16(pcm: Uint8Array, sampleRate: number): Uint8Array {
   const out = new Uint8Array(44 + pcm.byteLength)
   out.set(header, 0)
   out.set(pcm, 44)
+  return out
+}
+
+interface RawWord {
+  text?: unknown
+  start?: unknown
+  end?: unknown
+  confidence?: unknown
+  speaker?: unknown
+}
+
+interface RawUtterance {
+  text?: unknown
+  start?: unknown
+  end?: unknown
+  speaker?: unknown
+  language?: unknown
+  language_code?: unknown
+}
+
+interface RawTranscript {
+  status?: string
+  text?: string
+  error?: string
+  audio_duration?: number
+  audio_duration_seconds?: number
+  language_code?: string
+  speech_model_used?: string
+  language_detection?: boolean
+  utterances?: RawUtterance[] | null
+  words?: RawWord[] | null
+}
+
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length > 0
+const finiteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
+
+function mapWords(raw: RawWord[] | null | undefined): SttWord[] {
+  if (!Array.isArray(raw)) return []
+  const out: SttWord[] = []
+  for (const w of raw) {
+    if (!w || typeof w !== "object" || typeof w.text !== "string" || !finiteNumber(w.start) || !finiteNumber(w.end)) continue
+    const word: SttWord = { text: w.text, startMs: w.start, endMs: w.end }
+    if (finiteNumber(w.confidence)) word.confidence = w.confidence
+    if (nonEmpty(w.speaker)) word.speaker = w.speaker
+    out.push(word)
+  }
+  return out
+}
+
+function mapSegments(raw: RawUtterance[] | null | undefined): SttSegment[] {
+  if (!Array.isArray(raw)) return []
+  const out: SttSegment[] = []
+  for (const u of raw) {
+    if (!u || typeof u !== "object" || typeof u.text !== "string" || !finiteNumber(u.start) || !finiteNumber(u.end)) continue
+    const segment: SttSegment = { text: u.text, startMs: u.start, endMs: u.end }
+    if (nonEmpty(u.speaker)) segment.speaker = u.speaker
+    if (nonEmpty(u.language_code)) segment.language = u.language_code
+    else if (nonEmpty(u.language)) segment.language = u.language
+    out.push(segment)
+  }
   return out
 }
 
@@ -162,11 +222,17 @@ export function makeAssemblyAIStt(cfg: AssemblyAISttConfig = {}): SttProvider {
       return stream
     },
 
-    async transcribe(input: SttFileInput, opts?: { language?: string; signal?: AbortSignal }): Promise<SttResult> {
+    async transcribe(input: SttFileInput, opts?: SttFileOptions): Promise<SttResult> {
       const apiKey = resolveApiKey(cfg)
       const f = cfg.fetch ?? fetch
       const base = cfg.baseUrl ?? DEFAULT_BASE_URL
       const headers = { Authorization: apiKey }
+      const language = opts?.language ?? D.sttFileLanguageCode.value
+      const speakerLabels = opts?.speakerLabels === true
+      const multilingual = opts?.multilingual === true
+      if (multilingual && language) {
+        throw new Error("assemblyai stt: language cannot be combined with multilingual; omit language to let AssemblyAI detect it")
+      }
 
       let bytes = input.bytes
       let contentType = input.mimeType
@@ -187,10 +253,19 @@ export function makeAssemblyAIStt(cfg: AssemblyAISttConfig = {}): SttProvider {
       const up = (await upRes.json()) as { upload_url?: string }
       if (!up.upload_url) throw new Error("assemblyai stt: upload returned no upload_url")
 
-      // 2. Create the transcript.
+      // 2. Create the transcript. Only the requested features are sent;
+      // callers without rich flags keep the exact legacy request body.
       const body: Record<string, unknown> = { audio_url: up.upload_url }
-      const language = opts?.language ?? D.sttFileLanguageCode.value
-      if (language) body.language_code = language
+      if (multilingual) {
+        // AssemblyAI-STT-3.7 handles code switching natively with
+        // language_detection; pin it so an older account default (Universal-2,
+        // which needs code_switching explicitly) cannot silently downgrade it.
+        body.language_detection = true
+        body.speech_models = ["assemblyai-stt-3-7"]
+      } else if (language) {
+        body.language_code = language
+      }
+      if (speakerLabels) body.speaker_labels = true
       const createRes = await f(`${base}/v2/transcript`, {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
@@ -201,7 +276,8 @@ export function makeAssemblyAIStt(cfg: AssemblyAISttConfig = {}): SttProvider {
       const created = (await createRes.json()) as { id?: string; status?: string; error?: string }
       if (!created.id) throw new Error("assemblyai stt: transcript returned no id")
 
-      // 3. Poll until completed or error.
+      // 3. Poll until completed or error. There is exactly one submitted
+      // transcript: capability failures below throw and never resubmit.
       const pollMs = cfg.pollMs ?? 500
       const deadline = Date.now() + 120_000
       for (;;) {
@@ -213,9 +289,38 @@ export function makeAssemblyAIStt(cfg: AssemblyAISttConfig = {}): SttProvider {
           ...(opts?.signal ? { signal: opts.signal } : {}),
         } as RequestInit)
         if (!res.ok) throw new Error(`assemblyai stt: poll HTTP ${res.status}`)
-        const t = (await res.json()) as { status?: string; text?: string; error?: string; audio_duration?: number; audio_duration_seconds?: number; language_code?: string }
+        const t = (await res.json()) as RawTranscript
         if (t.status === "completed") {
-          return { text: t.text ?? "", language: t.language_code, durationSeconds: t.audio_duration_seconds ?? t.audio_duration }
+          if (multilingual && (t.language_detection !== true || t.speech_model_used !== "assemblyai-stt-3-7")) {
+            throw new Error(
+              `assemblyai stt: multilingual transcription was requested but the response did not confirm ` +
+              `language detection on assemblyai-stt-3-7 (detection=${String(t.language_detection)}, model=${String(t.speech_model_used)})`,
+            )
+          }
+          if (speakerLabels) {
+            if (!Array.isArray(t.utterances)) {
+              throw new Error("assemblyai stt: speaker separation was requested but the response has no utterances")
+            }
+            for (const u of t.utterances) {
+              if (!nonEmpty(u.speaker)) {
+                throw new Error("assemblyai stt: speaker separation was requested but an utterance has no speaker label")
+              }
+            }
+          }
+          const result: SttResult = {
+            text: t.text ?? "",
+            language: t.language_code,
+            durationSeconds: t.audio_duration_seconds ?? t.audio_duration,
+          }
+          if (!speakerLabels && !multilingual) return result
+          if (typeof t.speech_model_used === "string" && t.speech_model_used) result.model = t.speech_model_used
+          const words = mapWords(t.words)
+          if (words.length > 0) result.words = words
+          const segments = mapSegments(t.utterances)
+          if (segments.length > 0) result.segments = segments
+          // AssemblyAI's transcript response does not report a per-transcript
+          // cost, so costUsd stays absent instead of being guessed as zero.
+          return result
         }
         if (t.status === "error") throw new Error(`assemblyai stt: ${t.error ?? "transcription failed"}`)
       }

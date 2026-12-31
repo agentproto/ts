@@ -23,7 +23,7 @@ const KEY = "test-key-not-a-secret"
 describe("recorded fixtures", () => {
   const files = readdirSync(dir).filter(f => f.endsWith(".json"))
   it("has the recorded exchanges", () => {
-    expect(files.sort()).toEqual(["stt-create.json", "stt-poll.json", "stt-upload.json", "stt-ws.json", "tts-http.json", "tts-ws.json"])
+    expect(files.sort()).toEqual(["stt-create.json", "stt-poll.json", "stt-rich-poll.json", "stt-upload.json", "stt-ws.json", "tts-http.json", "tts-ws.json"])
   })
   it("holds no key, no authorization header, no account or session identifier", () => {
     const live = [process.env.ASSEMBLYAI_API_KEY].filter((v): v is string => !!v)
@@ -361,7 +361,100 @@ describe("STT over recorded HTTP (upload, create, poll)", () => {
       `POST ${create.request.url}`,
       `GET ${poll.request.url}`,
     ])
-    expect(create.request.body).toMatchObject({ audio_url: "<upload-url>", language_code: "fr" })
+    expect(create.request.body).toEqual({ audio_url: "<upload-url>", language_code: "fr" })
+    // No rich flags: exactly the legacy result shape, and no other request fields.
+    expect(Object.keys(r).sort()).toEqual(["durationSeconds", "language", "text"])
+  })
+
+  it("returns rich segments, words, model, duration and only known cost when flags are set", async () => {
+    const rich = load<RecordedHttpExchange>("stt-rich-poll")
+    const { fetch: f, requests } = makeReplayFetch([upload, create, rich])
+    const stt = makeAssemblyAIStt({ apiKey: KEY, fetch: f, pollMs: 1 })
+    const r = await stt.transcribe(
+      { bytes: new Uint8Array(48000), mimeType: "audio/wav" },
+      { speakerLabels: true, multilingual: true },
+    )
+    expect(requests).toHaveLength(3)
+    expect(requests[1]!.body).toEqual({
+      audio_url: "<upload-url>",
+      speaker_labels: true,
+      language_detection: true,
+      speech_models: ["assemblyai-stt-3-7"],
+    })
+    expect(r.text).toBe("Good morning. Bonjour, comment allez-vous ? Très bien.")
+    expect(r.language).toBe("en")
+    expect(r.model).toBe("assemblyai-stt-3-7")
+    expect(r.durationSeconds).toBe(5.76)
+    expect(r.segments).toEqual([
+      { text: "Good morning.", startMs: 120, endMs: 620, speaker: "A", language: "en" },
+      { text: "Bonjour, comment allez-vous ?", startMs: 2400, endMs: 3560, speaker: "B", language: "fr" },
+      { text: "Très bien.", startMs: 5200, endMs: 5760, speaker: "A", language: "fr" },
+    ])
+    expect(r.words?.[0]).toEqual({ text: "Good", startMs: 120, endMs: 300, confidence: 0.98, speaker: "A" })
+    expect(r.words).toHaveLength(8)
+    expect(r.costUsd).toBeUndefined()
+    expect("costUsd" in r).toBe(false)
+  })
+
+  it("enables speaker separation without adding multilingual or model fields when only speakerLabels is set", async () => {
+    const rich = load<RecordedHttpExchange>("stt-rich-poll")
+    const { fetch: f, requests } = makeReplayFetch([upload, create, rich])
+    const stt = makeAssemblyAIStt({ apiKey: KEY, fetch: f, pollMs: 1 })
+    const r = await stt.transcribe(
+      { bytes: new Uint8Array(48000), mimeType: "audio/wav" },
+      { speakerLabels: true },
+    )
+    expect(requests[1]!.body).toEqual({ audio_url: "<upload-url>", speaker_labels: true })
+    expect(r.segments?.[0]).toMatchObject({ speaker: "A", startMs: 120, endMs: 620 })
+  })
+
+  it("pins AssemblyAI-STT-3.7 for multilingual audio without requesting speaker separation", async () => {
+    const rich = load<RecordedHttpExchange>("stt-rich-poll")
+    const { fetch: f, requests } = makeReplayFetch([upload, create, rich])
+    const stt = makeAssemblyAIStt({ apiKey: KEY, fetch: f, pollMs: 1 })
+    const r = await stt.transcribe(
+      { bytes: new Uint8Array(48000), mimeType: "audio/wav" },
+      { multilingual: true },
+    )
+    expect(requests[1]!.body).toEqual({
+      audio_url: "<upload-url>",
+      language_detection: true,
+      speech_models: ["assemblyai-stt-3-7"],
+    })
+    expect(r.model).toBe("assemblyai-stt-3-7")
+  })
+
+  it("rejects a language together with multilingual before uploading anything", async () => {
+    const neverFetch = (async () => { throw new Error("fetch must not be called") }) as unknown as typeof fetch
+    const stt = makeAssemblyAIStt({ apiKey: KEY, fetch: neverFetch, pollMs: 1 })
+    await expect(
+      stt.transcribe({ bytes: new Uint8Array(4), mimeType: "audio/wav" }, { language: "fr", multilingual: true }),
+    ).rejects.toThrow(/language.*multilingual|multilingual.*language/i)
+  })
+
+  it("errors when requested speaker separation is omitted instead of silently downgrading or resubmitting", async () => {
+    const { fetch: f, requests } = makeReplayFetch([upload, create, poll])
+    const stt = makeAssemblyAIStt({ apiKey: KEY, fetch: f, pollMs: 1 })
+    await expect(
+      stt.transcribe(
+        { bytes: new Uint8Array(48000), mimeType: "audio/wav" },
+        { speakerLabels: true, multilingual: false },
+      ),
+    ).rejects.toThrow(/speaker/i)
+    expect(requests.map(q => `${q.method} ${q.url}`)).toEqual([
+      `POST ${upload.request.url}`,
+      `POST ${create.request.url}`,
+      `GET ${poll.request.url}`,
+    ])
+  })
+
+  it("errors when requested multilingual detection is omitted instead of silently downgrading", async () => {
+    const { fetch: f, requests } = makeReplayFetch([upload, create, poll])
+    const stt = makeAssemblyAIStt({ apiKey: KEY, fetch: f, pollMs: 1 })
+    await expect(
+      stt.transcribe({ bytes: new Uint8Array(48000), mimeType: "audio/wav" }, { multilingual: true }),
+    ).rejects.toThrow(/multilingual/i)
+    expect(requests.filter(q => q.method === "POST" && q.url.endsWith("/v2/transcript"))).toHaveLength(1)
   })
 
   it("transcribes raw PCM as a WAV upload and requires sampleRate for audio/pcm", async () => {
