@@ -21,6 +21,7 @@ import type {
   TaskDigestEvent,
 } from "./task-events.js"
 import type { SessionEndReason } from "../lifecycle/end-reason.js"
+import type { SessionErrorDetail } from "../lifecycle/error-detail.js"
 import type { SessionTurnStartEvent } from "./turn-start-event.js"
 
 export type { PrSettledEvent, TaskBurstEndedEvent, TaskBurstEvent, TaskChangedEvent, TaskDigestEvent } from "./task-events.js"
@@ -220,6 +221,15 @@ export interface SessionTurnEndEvent {
    * `error` event, and absent (not empty string) on every non-error turn.
    */
   error?: string
+  /**
+   * Short, redacted error detail for an errored turn: a closed kind
+   * (`quota` | `authentication` | `network` | `model` | `unknown`) plus the
+   * provider message (truncated), or the explicit "the harness gave no
+   * reason" fallback when the adapter reported `reason:"error"` without a
+   * message. Additive to `error`: present on every errored turn, while
+   * `error` keeps its existing "in-band error stream event text" meaning.
+   */
+  errorDetail?: SessionErrorDetail
   /**
    * True when the turn was not started by a prompt: the agent woke on its
    * own (Claude Code's task-notification cycle after a background task

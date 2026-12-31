@@ -87,7 +87,7 @@ import type {
   SessionTurnRetryEvent,
 } from "../sessions/event-bus.js"
 import type { MigrateSandboxSessionResult } from "./migrate.js"
-import { isProviderLimitError } from "./end-reason.js"
+import { isProviderLimitError } from "./end-reason.js"; import { buildSessionErrorDetail, formatNotRetryingNotice, redactErrorText, redactEventError, resolveTurnErrorDetail } from "./error-detail.js"
 import { createModelCooldowns, type ModelCooldowns } from "../model-cooldowns.js"
 import {
   createAccountHealthStore,
@@ -258,7 +258,7 @@ export type TurnRetryTrigger =
   | {
       kind: "turn-end"
       reason?: string
-      error?: string
+      error?: string; errorDetail?: import("./error-detail.js").SessionErrorDetail
       interrupted?: boolean
       toolCalls?: readonly string[]
     }
@@ -662,7 +662,7 @@ export function createTurnRetryController(opts: {
       sessionId: desc.id,
       maxRetries: desc.turnRetry?.maxRetries ?? 0,
       maxMigrations: desc.turnRetry?.maxMigrations ?? 0,
-      ...ev,
+      ...redactEventError(ev),
       ...(desc.label ? { label: desc.label } : {}),
       ts: new Date(now()).toISOString(),
     })
@@ -981,7 +981,7 @@ export function createTurnRetryController(opts: {
       from,
       to,
       transition: "restart",
-      failure: { errorClass: p.errorClass, ...(p.error ? { error: p.error } : {}) },
+      failure: { errorClass: p.errorClass, ...(p.error ? { error: redactErrorText(p.error) } : {}) },
       ...(targetId !== id ? { newSessionId: targetId } : {}),
       ...(desc.label ? { label: desc.label } : {}),
       ts: new Date(now()).toISOString(),
@@ -1145,7 +1145,7 @@ export function createTurnRetryController(opts: {
         from,
         to: target,
         transition,
-        failure: { errorClass: p.errorClass, ...(p.error ? { error: p.error } : {}) },
+        failure: { errorClass: p.errorClass, ...(p.error ? { error: redactErrorText(p.error) } : {}) },
         ...(targetId !== id ? { newSessionId: targetId } : {}),
         ...(desc.label ? { label: desc.label } : {}),
         ts: new Date(now()).toISOString(),
@@ -1288,7 +1288,7 @@ export function createTurnRetryController(opts: {
       skipReason,
       ...(p.error ? { error: p.error } : {}),
     })
-    registry.recordNotice(id, `[turn-retry] not retrying: ${skipReason}`)
+    registry.recordNotice(id, formatNotRetryingNotice(skipReason, p.error ? buildSessionErrorDetail(p.error) : p.kind === "turn-end" ? (desc.lastTurnErrorDetail ?? buildSessionErrorDetail(undefined)) : undefined))
   }
 
   /**
@@ -1610,7 +1610,7 @@ export function createTurnRetryController(opts: {
             skipReason: plan.skipReason,
             ...(plan.error ? { error: plan.error } : {}),
           })
-          registry.recordNotice(id, `[turn-retry] not retrying: ${plan.skipReason}`)
+          registry.recordNotice(id, formatNotRetryingNotice(plan.skipReason, resolveTurnErrorDetail(trigger, desc)))
         }
         // AIP-46: a CLASSIFIED failure walks the fallback chain even when it
         // is not retryable. Auth and usage-limit go straight to the chain (no
@@ -1799,7 +1799,7 @@ export function createTurnRetryController(opts: {
         handle(ev.sessionId, {
           kind: "turn-end",
           reason: ev.reason,
-          ...(ev.error !== undefined ? { error: ev.error } : {}),
+          ...(ev.error !== undefined ? { error: ev.error } : {}), ...(ev.errorDetail !== undefined ? { errorDetail: ev.errorDetail } : {}),
           ...(ev.interrupted ? { interrupted: true } : {}),
           ...(ev.toolCalls ? { toolCalls: ev.toolCalls } : {}),
         })

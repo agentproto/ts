@@ -55,7 +55,7 @@ import type { FollowEvent, FollowUrgency, SessionFollow, SessionFollowStore } fr
 import { taskSignalOf } from "./task-follow-signal.js"
 import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedPrompt, type SessionDescriptor } from "../sessions/contract.js"
 import { isExternalInboxOpen, isRetired, resolveDeliverySuccessor, staysStopped } from "../automation/session-retirement.js"
-import { DELIBERATE_END_REASONS } from "../lifecycle/end-reason.js"
+import { DELIBERATE_END_REASONS } from "../lifecycle/end-reason.js"; import { formatCrashDigest, redactErrorText, turnEndErrorText, type SessionErrorDetail } from "../lifecycle/error-detail.js"
 import {
   createSessionLifecycleClassifier,
   evaluateFollowEvent,
@@ -204,7 +204,7 @@ export interface Signal {
   taskId?: string
   /** The turn-end / exit reason (`cancelled`, `error`, `operator-stopped`, …). */
   reason?: string
-  error?: string; question?: unknown; interrupted?: boolean; lastMessage?: string; toolCalls?: string[]
+  error?: string; errorDetail?: SessionErrorDetail; question?: unknown; interrupted?: boolean; lastMessage?: string; toolCalls?: string[]
   /** The delivery envelope this signal produces, with `floor` pinned. */
   envelope: Envelope
 }
@@ -231,7 +231,7 @@ function followEnvelopeOf(signal: Omit<Signal, "envelope">): Envelope {
       ...(signal.taskId ? { taskId: signal.taskId } : {}),
       ...(signal.awaitingInput ? { awaitingInput: true } : {}),
       ...(signal.empty ? { empty: true } : {}),
-      ...(signal.reason ? { reason: signal.reason } : {}),
+      ...(signal.reason ? { reason: signal.reason } : {}), ...(signal.errorDetail ? { errorDetail: signal.errorDetail } : {}),
     },
     terminal: signal.event === "exited" || signal.event === "crashed",
     ...(floor !== undefined ? { floor } : {}),
@@ -255,7 +255,7 @@ function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "enve
   switch (ev.type) {
     case "session:turn-end": {
       const detail =
-        ev.error ??
+        turnEndErrorText(ev) ??
         (ev.awaitingInput && ev.question?.text ? ev.question.text : undefined) ??
         (ev.reason && ev.reason !== "completed" ? `turn ended: ${ev.reason}` : undefined)
       return {
@@ -268,7 +268,8 @@ function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "enve
         ...(ev.label ? { label: ev.label } : {}),
         ...(detail ? { detail } : {}),
         ...(ev.reason ? { reason: ev.reason } : {}),
-        ...(ev.error !== undefined ? { error: ev.error } : {}), ...(ev.interrupted ? { interrupted: true } : {}),
+        ...(ev.error !== undefined ? { error: redactErrorText(ev.error) } : {}), ...(ev.errorDetail !== undefined ? { errorDetail: ev.errorDetail } : {}),
+        ...(ev.interrupted ? { interrupted: true } : {}),
         ...(ev.question !== undefined ? { question: ev.question } : {}), ...(ev.lastMessage ? { lastMessage: ev.lastMessage } : {}), ...(ev.toolCalls?.length ? { toolCalls: ev.toolCalls } : {}),
       }
     }
@@ -884,9 +885,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
   const textFor = (entry: DigestEntry): string | undefined => {
     const d = registry.get(entry.sessionId)
     if (entry.event === "pr-opened" || entry.event === "pr-merged") return entry.detail
-    if (entry.event === "crashed") {
-      return [entry.detail, d?.lastError].filter(Boolean).join(": ") || undefined
-    }
+    if (entry.event === "crashed") return formatCrashDigest(entry.detail, d)
     if (entry.event === "exited") {
       const body = d?.outcome?.summary ?? (d ? readLastOutput(d) : undefined)
       return [entry.detail, body].filter(Boolean).join(": ") || undefined

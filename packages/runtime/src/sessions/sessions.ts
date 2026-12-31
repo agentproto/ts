@@ -283,7 +283,7 @@ import { clearInFlightFlags } from "./in-flight.js"; import { createWorktreePrep
 import { persistBeforeTurn } from "./persist-before-turn.js"
 import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "../automation/session-retirement.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
-import { emptyTurnWarningLine } from "../lifecycle/turn-retry.js"
+import { emptyTurnWarningLine } from "../lifecycle/turn-retry.js"; import { clearTurnError, recordCrashLastError, recordCrashTurnError, redactErrorText, stampTurnError, turnEndErrorState } from "../lifecycle/error-detail.js"
 import type { ModelPolicy } from "../model-policy.js"
 import { checkModelPolicy } from "../model-policy.js"
 import { getModelListSource } from "../model-list-store.js"
@@ -4491,7 +4491,7 @@ export function createSessionsRegistry(opts?: {
     rt.desc.endedAt = new Date().toISOString()
     rt.desc.endedReason = providerLimitMessage ? "provider-limit" : "crashed"
     rt.desc.crashedAt = rt.desc.endedAt
-    rt.desc.lastError = detail
+    recordCrashLastError(rt.desc, detail, providerLimitMessage)
     if (rt.agentSession) {
       releaseOutOfTurnEvents(rt)
       delete rt.desc.backgroundTasks
@@ -4508,8 +4508,8 @@ export function createSessionsRegistry(opts?: {
     }
     schedulePersist()
     const banner = providerLimitMessage
-      ? `[provider-limit] ${providerLimitMessage}`
-      : `[crashed] ${detail}`
+      ? `[provider-limit] ${redactErrorText(providerLimitMessage)}`
+      : `[crashed] ${redactErrorText(detail)}`
     appendLine(rt, banner, "stderr")
     transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: banner })
     // The usual lifecycle exit (carrying reason:"crashed" or "provider-limit"
@@ -6507,7 +6507,7 @@ export function createSessionsRegistry(opts?: {
           err instanceof Error ? err.message : String(err),
           rt.desc.accessProfile,
         )
-        appendLine(rt, `[turn error] ${message}`, "stderr")
+        appendLine(rt, `[turn error] ${redactErrorText(message)}`, "stderr")
         // A thrown provider/subscription usage-cap error (or one reported via
         // an `error` stream event just before the generator gave up) gets its
         // own reason instead of the bare "turn error" — see
@@ -6523,7 +6523,10 @@ export function createSessionsRegistry(opts?: {
           providerLimitThisTurn = true
           rt.desc.endedReason = "provider-limit"
         }
-        rt.desc.lastError = providerLimitMessage ?? message // every errored turn says why; migration/retry read it
+        // Capture the thrown message too, and stamp before `emitExited` —
+        // its listener builds the crash notice synchronously.
+        turnErrorMessage = providerLimitMessage ?? message
+        recordCrashTurnError(rt.desc, turnErrorMessage)
         recordExitUsageSnapshot(rt)
         schedulePersist()
         emitExited(rt)
@@ -6581,8 +6584,8 @@ export function createSessionsRegistry(opts?: {
         turnErrorMessage = providerLimitFromText
         if (rt.desc.endedReason !== "provider-limit") {
           rt.desc.endedReason = "provider-limit"
-          rt.desc.lastError = providerLimitFromText
-          appendLine(rt, `[provider-limit] ${providerLimitFromText}`, "stderr")
+          rt.desc.lastError = redactErrorText(providerLimitFromText)
+          appendLine(rt, `[provider-limit] ${redactErrorText(providerLimitFromText)}`, "stderr")
           void suggestHandoff(rt, "provider-limit", "turn")
         }
       }
@@ -6615,6 +6618,8 @@ export function createSessionsRegistry(opts?: {
         sawTurnEnd = true
         turnEndReason = reason
       }
+
+      const { redactedTurnError, turnErrorDetail } = turnEndErrorState(turnEndReason, turnErrorMessage)
 
       if (adoptConversationId(rt.desc, rt.agentSession?.sessionId)) {
         schedulePersist()
@@ -6679,16 +6684,10 @@ export function createSessionsRegistry(opts?: {
         // one proves recovery, so it clears the marker — same reset shape
         // as `resumeAttempts`/`restartAttempts` above.
         if (turnEndReason === "error") {
-          rt.desc.lastTurnErroredAt = new Date().toISOString()
-          if (turnErrorMessage !== undefined) {
-            rt.desc.lastTurnErrorMessage = turnErrorMessage
-          } else {
-            delete rt.desc.lastTurnErrorMessage
-          }
+          stampTurnError(rt.desc, turnErrorMessage, turnErrorDetail)
           schedulePersist()
         } else if (rt.desc.lastTurnErroredAt !== undefined || rt.desc.endedReason === "provider-limit") {
-          delete rt.desc.lastTurnErroredAt
-          delete rt.desc.lastTurnErrorMessage
+          clearTurnError(rt.desc)
           // A cap stamped on a still-live row is spent once a turn succeeds
           // again (the quota reset), so it must not outlive the failure. But
           // a cap classified for THIS turn stays even when the adapter's own
@@ -6764,7 +6763,7 @@ export function createSessionsRegistry(opts?: {
             rt,
             emptyTurnWarningLine({
               ...(rt.desc.costUsd !== undefined ? { costUsd: rt.desc.costUsd } : {}),
-              ...(turnErrorMessage !== undefined ? { errorMessage: turnErrorMessage } : {}),
+              ...(redactedTurnError !== undefined ? { errorMessage: redactedTurnError } : {}),
             }),
             "stderr",
           )
@@ -6826,7 +6825,7 @@ export function createSessionsRegistry(opts?: {
           sessionEvents.emit({
             type: "session:turn-end", sessionId: rt.desc.id, awaitingInput: rt.desc.awaitingInput ?? false, label: rt.desc.label, ts,
             ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}), ...(turnEndReason ? { reason: turnEndReason } : {}),
-            ...(emptyTurn ? { empty: true } : {}), ...(silentTurn ? { silent: true } : {}), ...(turnErrorMessage !== undefined ? { error: turnErrorMessage } : {}),
+            ...(emptyTurn ? { empty: true } : {}), ...(silentTurn ? { silent: true } : {}), ...(redactedTurnError !== undefined ? { error: redactedTurnError } : {}), ...(turnErrorDetail !== undefined ? { errorDetail: turnErrorDetail } : {}),
             ...(interruptedBy ? { interrupted: true } : {}), ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
             ...(lastMessage ? { lastMessage } : {}),
           })
@@ -6913,7 +6912,7 @@ export function createSessionsRegistry(opts?: {
             label: rt.desc.label,
             ts: new Date().toISOString(),
             ...(turnEndReason ? { reason: turnEndReason } : {}),
-            ...(turnErrorMessage !== undefined ? { error: turnErrorMessage } : {}),
+            ...(redactedTurnError !== undefined ? { error: redactedTurnError } : {}), ...(turnErrorDetail !== undefined ? { errorDetail: turnErrorDetail } : {}),
             ...(interruptedBy ? { interrupted: true } : {}),
             ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
             ...(lastMessage ? { lastMessage } : {}),
@@ -10317,8 +10316,7 @@ export function createSessionsRegistry(opts?: {
       // turn that streamed output/usage first keeps the pre-existing
       // stalled-only behavior.
       if (rt.turnHadOutput !== true) {
-        rt.desc.lastTurnErroredAt = new Date().toISOString()
-        rt.desc.lastTurnErrorMessage = NO_OUTPUT_STALL_TURN_ERROR
+        stampTurnError(rt.desc, NO_OUTPUT_STALL_TURN_ERROR)
       }
       schedulePersist()
       sessionEvents?.emit({
