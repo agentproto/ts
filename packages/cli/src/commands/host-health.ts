@@ -62,8 +62,9 @@ export const DEFAULT_HEALTH_THRESHOLDS: HostHealthThresholds = {
   // high swap on a host with free RAM is not an emergency). On Linux the crit
   // limits apply to the combined `memory-pressure` check: CRIT when swap >=
   // critSwapPercent AND RAM available <= critMemAvailablePercent. On macOS
-  // swap is reported only and RAM available <= critMemAvailablePercent decides
-  // (together with load). They are deliberately decoupled from
+  // swap is reported only and memory_pressure free <= critMemAvailablePercent
+  // decides (falling back to vm_stat available when the probe fails), together
+  // with load. They are deliberately decoupled from
   // DEFAULT_HOST_LOAD_THRESHOLDS.swapCriticalPercent (85), which the runtime's
   // own `host_load` swap warning still uses.
   warnSwapPercent: DEFAULT_HOST_LOAD_THRESHOLDS.swapWarnPercent,
@@ -368,6 +369,9 @@ export function computeHostHealth(input: HostHealthInput, th: HostHealthThreshol
     const hasPressureProbe = pressureValue !== undefined
     const pressurePct = pressureValue ?? availPct
     const pressureLabel = hasPressureProbe ? "memory_pressure free" : "RAM available"
+    const pressurePhrase = hasPressureProbe
+      ? `memory_pressure free ${pressurePct.toFixed(1)}%`
+      : `RAM ${pressurePct.toFixed(1)}% available`
     // A host with no swap has no cushion at all: on Linux the swap leg of the
     // rule is met (the shim's rule agrees), otherwise memory-pressure could
     // never reach CRIT there. On macOS swap is reported only and low free
@@ -387,7 +391,7 @@ export function computeHostHealth(input: HostHealthInput, th: HostHealthThreshol
       threshold: null,
       detail: exhausted
         ? isDarwin
-          ? `${pressureLabel} ${pressurePct.toFixed(1)}% (<= ${num(th.critMemAvailablePercent)}%) on macOS; swap ${swapPct === null ? "unavailable (reported only)" : `${swapPct.toFixed(0)}% reported only`}`
+          ? `${pressurePhrase} (<= ${num(th.critMemAvailablePercent)}%) on macOS; swap ${swapPct === null ? "unavailable (reported only)" : `${swapPct.toFixed(0)}% reported only`}`
           : `swap ${swapPct!.toFixed(0)}% used (>= ${num(th.critSwapPercent)}%) and RAM ${availPct.toFixed(1)}% available (<= ${num(th.critMemAvailablePercent)}%) at the same time`
         : isDarwin
           ? `CRIT only when ${pressureLabel} <= ${num(th.critMemAvailablePercent)}% (macOS: swap is reported but does not gate pressure)`

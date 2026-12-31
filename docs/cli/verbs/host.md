@@ -480,7 +480,8 @@ Desktop shell (caller `desktop`) drops that shell's
 **Journal.** Decisions are appended to
 `~/.agentproto/command-guard/journal.jsonl`: command, session, caller
 (`AGENTPROTO_COMMAND_GUARD_CALLER`), cwd, parent pid, `--filter` values, class,
-host guard verdict, load, swap and RAM, kernel memory pressure level (macOS),
+host guard verdict, load, swap and RAM (with `memSource`: `memory_pressure`,
+`vm_stat` or `meminfo`), kernel memory pressure level (macOS),
 saturation `reasons` (`load`, `memory`), slot, wait seconds, and the decision:
 `allow`, `queued`, `deny`, `nested`, `bypass`, `would-deny`, `would-queue`,
 `pass` (a targeted command, or a failed `ps` lookup) or `error`. Two more lines

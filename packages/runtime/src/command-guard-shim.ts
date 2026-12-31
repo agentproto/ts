@@ -482,7 +482,7 @@ function memoryFacts() {
   if (forced) {
     const p = forced.split(",")
     const s = Number(p[0]); const a = Number(p[1])
-    if (Number.isFinite(s) && Number.isFinite(a)) return { swapPercent: s, memAvailablePercent: a, level: Number(p[2]) || null }
+    if (Number.isFinite(s) && Number.isFinite(a)) return { swapPercent: s, memAvailablePercent: a, level: Number(p[2]) || null, source: process.platform === "darwin" ? "memory_pressure" : "meminfo" }
   }
   try {
     if (process.platform === "linux") {
@@ -490,7 +490,7 @@ function memoryFacts() {
       if (!m || !m.totalBytes) return null
       // No swap configured: the swap leg is already exhausted.
       const swapPercent = m.swapTotalBytes ? (m.swapUsedBytes / m.swapTotalBytes) * 100 : 100
-      return { swapPercent: swapPercent, memAvailablePercent: (m.availableBytes / m.totalBytes) * 100, level: null }
+      return { swapPercent: swapPercent, memAvailablePercent: (m.availableBytes / m.totalBytes) * 100, level: null, source: "meminfo" }
     }
     if (process.platform === "darwin") {
       const opt = { encoding: "utf8", timeout: 2000 }
@@ -500,15 +500,16 @@ function memoryFacts() {
       const total = os.totalmem()
       const pressureText = String(spawnSync("memory_pressure", [], opt).stdout || "")
       let freePercent = memParsers.memoryPressureFreePercent(pressureText)
+      let source = "memory_pressure"
       if (freePercent === undefined) {
         const avail = memParsers.vmStatAvailable(String(spawnSync("vm_stat", [], opt).stdout || ""))
-        if (avail !== undefined && total) freePercent = (avail / total) * 100
+        if (avail !== undefined && total) { freePercent = (avail / total) * 100; source = "vm_stat" }
       }
       // Swap is reported only on macOS, so it must not gate the memory check
       // (a failed sysctl probe leaves swapPercent null, not memory unmeasured).
       if (freePercent === undefined || !total) return null
       const swapPercent = sw ? (sw.totalBytes > 0 ? (sw.usedBytes / sw.totalBytes) * 100 : 100) : null
-      return { swapPercent: swapPercent, memAvailablePercent: freePercent, level: level ? Number(level[0]) : null }
+      return { swapPercent: swapPercent, memAvailablePercent: freePercent, level: level ? Number(level[0]) : null, source: source }
     }
   } catch { /* fail-open: unmeasured memory never saturates */ }
   return null
@@ -528,7 +529,8 @@ function health(now) {
   if (mem && memParsers.memoryExhausted(mem.swapPercent, mem.memAvailablePercent, MEM_LIMITS, process.platform)) {
     codes.push("memory")
     if (process.platform === "darwin") {
-      reasons.push("mémoire libre (memory_pressure free) " + mem.memAvailablePercent.toFixed(1) + "% (<= " + MEM_LIMITS.memAvailablePercent + "%)")
+      const freeLabel = mem.source === "vm_stat" ? "vm_stat" : "memory_pressure free"
+      reasons.push("mémoire libre (" + freeLabel + ") " + mem.memAvailablePercent.toFixed(1) + "% (<= " + MEM_LIMITS.memAvailablePercent + "%)")
     } else {
       reasons.push("mémoire épuisée (swap " + Math.round(mem.swapPercent ?? 0) + "%, RAM dispo " + mem.memAvailablePercent.toFixed(1) + "%)")
     }
@@ -722,6 +724,7 @@ async function admitAndRun() {
           swapPercent: h && h.mem ? (h.mem.swapPercent === null ? null : Math.round(h.mem.swapPercent)) : null,
           memAvailablePercent: h && h.mem ? Math.round(h.mem.memAvailablePercent * 10) / 10 : null,
           memPressureLevel: h && h.mem ? h.mem.level : null,
+          memSource: h && h.mem ? h.mem.source : null,
           reasons: h ? h.codes : [],
           slot: slot,
           slots: slots,
@@ -828,7 +831,7 @@ async function admitAndRun() {
           const top = topConsumers(5)
           const memoryDetail = h.codes.indexOf("memory") >= 0 && h.mem
             ? (process.platform === "darwin"
-                ? "Mémoire libre (memory_pressure) : " + h.mem.memAvailablePercent.toFixed(1) + "%. "
+                ? "Mémoire libre (" + (h.mem.source === "vm_stat" ? "vm_stat" : "memory_pressure") + ") : " + h.mem.memAvailablePercent.toFixed(1) + "%. "
                 : "Mémoire : swap " + Math.round(h.mem.swapPercent ?? 0) + "%, RAM dispo " + h.mem.memAvailablePercent.toFixed(1) + "%. ")
             : ""
           process.stderr.write(

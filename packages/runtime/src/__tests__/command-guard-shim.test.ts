@@ -417,7 +417,24 @@ describe("memory pressure", () => {
     expect(r.status).toBe(75)
     expect(r.ran).toBe(false)
     expect(r.stderr).toContain("mémoire libre")
-    expect(journal()[0]).toMatchObject({ decision: "deny", reasons: ["memory"], swapPercent: null, memAvailablePercent: 3 })
+    expect(journal()[0]).toMatchObject({ decision: "deny", reasons: ["memory"], swapPercent: null, memAvailablePercent: 3, memSource: "memory_pressure" })
+  })
+
+  it("on macOS, falls back to vm_stat when memory_pressure fails and names vm_stat", () => {
+    writeFileSync(join(realDir, "sysctl"), "#!/bin/sh\nfor key in \"$@\"; do case $key in\n  vm.swapusage) echo 'total = 1000.00M  used = 100.00M  free = 900.00M  (encrypted)' ;;\n  kern.memorystatus_vm_pressure_level) echo 1 ;;\nesac; done\n")
+    writeFileSync(join(realDir, "memory_pressure"), "#!/bin/sh\necho 'no percentage here'\n")
+    writeFileSync(join(realDir, "vm_stat"), "#!/bin/sh\necho 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'\necho 'Pages free: 1.'\n")
+    for (const tool of ["sysctl", "memory_pressure", "vm_stat"]) chmodSync(join(realDir, tool), 0o755)
+    const r = run("pnpm", ["build"], {
+      ...ACTIVE,
+      ...CALM,
+      ...platformEnv("darwin"),
+      AGENTPROTO_COMMAND_GUARD_MEMORY: "",
+    })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+    expect(r.stderr).toContain("vm_stat")
+    expect(journal()[0]).toMatchObject({ decision: "deny", reasons: ["memory"], memSource: "vm_stat" })
   })
 })
 
