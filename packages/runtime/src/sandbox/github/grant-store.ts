@@ -1,0 +1,47 @@
+import { createHash, randomUUID } from "node:crypto"
+import { appendFile, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import type { GithubGrant, GithubGrantStore } from "./grants.js"
+
+export function createGithubGrantStore(directory: string): GithubGrantStore {
+  const grantFile = (sandboxId: string) => {
+    const key = createHash("sha256").update(sandboxId).digest("hex")
+    return join(directory, `grant-${key}.json`)
+  }
+  const ensureDirectory = () => mkdir(directory, { mode: 0o700, recursive: true })
+
+  return {
+    async read(sandboxId) {
+      try {
+        const grant: GithubGrant = JSON.parse(await readFile(grantFile(sandboxId), "utf8"))
+        if (grant.sandboxId !== sandboxId) throw new Error("Sandbox GitHub grant identity mismatch.")
+        return grant
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
+        throw error
+      }
+    },
+    async write(grant) {
+      await ensureDirectory()
+      const staging = join(directory, randomUUID())
+      try {
+        await writeFile(staging, JSON.stringify(grant), { mode: 0o600, flag: "wx", flush: true })
+        await rename(staging, grantFile(grant.sandboxId))
+        const dir = await open(directory, "r")
+        try {
+          await dir.sync()
+        } finally {
+          await dir.close()
+        }
+      } finally {
+        await rm(staging, { force: true })
+      }
+    },
+    async journal(event) {
+      await ensureDirectory()
+      await appendFile(join(directory, "events.jsonl"), JSON.stringify(event) + "\n", {
+        mode: 0o600, flush: true,
+      })
+    },
+  }
+}
