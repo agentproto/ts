@@ -22,10 +22,13 @@
  * removes the class: there is no code path that prints an unvalidated
  * authority.
  *
- * The tail (path/query/fragment) is dropped in both branches: a query can carry
- * a key (`?api_key=…`), and a path can carry a token. The diagnostic value of a
- * logged endpoint is its scheme plus the endpoint ID the caller adds — never
- * the secret-bearing parts of its URL.
+ * The query and fragment are dropped in both branches: a query can carry a key
+ * (`?api_key=…`). The PATH is kept — `scheme://host[:port]/path` is the
+ * contract — but only in the parser-validated branch, where the path comes from
+ * `parsed.pathname` of a URL `new URL` accepted. In the fallback branch nothing
+ * but the scheme (or `<invalid-url>`) is emitted, path included. The diagnostic
+ * value of a logged endpoint is its scheme, its host and the endpoint ID the
+ * caller adds; nothing here needs the secret-bearing parts.
  *
  * Callers should prefer passing a stable identifier (endpoint id / provider
  * name) alongside this output; nothing here is needed to make a log line
