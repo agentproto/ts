@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from "vitest"
 import type { SessionDescriptor, SessionsRegistry } from "../../sessions/contract.js"
-import type { SpawnAgentSessionResult } from "../spawn/session-spawn.js"
+import type { SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnClaim } from "../session-spawn/spawn-helpers.js"
 import { dropStaleClaim } from "../session-spawn/spawn-steps-launch.js"
 
@@ -46,7 +46,7 @@ describe("dropStaleClaim — the settled-claim liveness re-check (#3648)", () =>
     const claims = new Map<string, SpawnClaim>([["k", { result: new Promise(() => {}) }]])
     const { registry, getEntered } = gatedRegistry({})
     const back = await dropStaleClaim(claims, "k", registry as never)
-    expect(back).toBe(claims.get("k"))
+    expect(back).toEqual({ claim: claims.get("k"), staleDropped: false })
     expect(claims.has("k")).toBe(true)
     expect(getEntered()).toBe(0)
   })
@@ -65,7 +65,7 @@ describe("dropStaleClaim — the settled-claim liveness re-check (#3648)", () =>
     const { registry, release } = gatedRegistry({ sess_dead: "killed" })
     const pending = dropStaleClaim(claims, "k", registry as never)
     release()
-    expect(await pending).toBeUndefined()
+    expect(await pending).toEqual({ claim: undefined, staleDropped: true })
     expect(claims.has("k")).toBe(false)
   })
 
@@ -87,9 +87,32 @@ describe("dropStaleClaim — the settled-claim liveness re-check (#3648)", () =>
     release()
 
     const results = await Promise.all([first, second])
-    // Neither call may drop the replacement the other installed.
+    // Neither call may drop the replacement the other installed, and neither
+    // may think it won the slot (that would mean a second spawn).
     expect(claims.get("k")).toBe(replacement)
-    expect(results).toEqual([replacement, replacement])
+    expect(results).toEqual([
+      { claim: replacement, staleDropped: false },
+      { claim: replacement, staleDropped: false },
+    ])
+  })
+
+  it("two concurrent retries on one dead claim, with NO injected replacement: exactly one wins the slot", async () => {
+    // The natural ordering the review called out: the winner deletes the dead
+    // claim synchronously and only installs its replacement on the next turn
+    // of the loop. The loser must see `staleDropped: false` here, so it never
+    // treats the empty slot as its own and spawns a second session.
+    const claims = new Map<string, SpawnClaim>([["k", settled("sess_dead")]])
+    const { registry, release, waitUntilEntered } = gatedRegistry({ sess_dead: "killed" })
+
+    const first = dropStaleClaim(claims, "k", registry as never)
+    const second = dropStaleClaim(claims, "k", registry as never)
+    await waitUntilEntered(2)
+    release()
+
+    const results = await Promise.all([first, second])
+    expect(results.filter(r => r.staleDropped)).toHaveLength(1)
+    expect(results.filter(r => !r.staleDropped && r.claim === undefined)).toHaveLength(1)
+    expect(claims.has("k")).toBe(false)
   })
 
   it("the loser of the race never deletes a claim it did not judge", async () => {
@@ -104,7 +127,7 @@ describe("dropStaleClaim — the settled-claim liveness re-check (#3648)", () =>
     claims.set("k", replacement)
     release()
 
-    expect(await first).toBe(replacement)
+    expect(await first).toEqual({ claim: replacement, staleDropped: false })
     expect(claims.get("k")).toBe(replacement)
   })
 })

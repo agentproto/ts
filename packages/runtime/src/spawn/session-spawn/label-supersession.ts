@@ -12,19 +12,19 @@
  *
  * The rule, on the holder's own axis:
  *
- * | holder    | spawn owns the label | outcome                                 |
- * |-----------|----------------------|-----------------------------------------|
- * | `running`, busy (mid-turn) | yes or no | never taken over; turn finishes, label stays, warning says NOT stopped |
- * | `running`, idle (between turns) | yes | label hands over (the restart/recycle case), warning |
- * | `running`, idle | no  | warning only, label stays                       |
- * | `starting` | yes                  | label hands over, warning                       |
- * | `starting` | no                   | warning only, label stays                       |
+ * | holder                     | spawn owns the label | outcome                               |
+ * |----------------------------|----------------------|---------------------------------------|
+ * | `running`, busy (mid-turn) | yes or no            | never taken over; turn finishes, label stays, warning says NOT stopped |
+ * | `running`, idle            | yes                  | label hands over, warning             |
+ * | `running`, idle            | no                   | warning only, label stays             |
+ * | `starting`                 | yes                  | label hands over, warning             |
+ * | `starting`                 | no                   | warning only, label stays             |
  *
  * The hand-over is what a scheduled wake-up, a handoff or a restart relies on
  * (see `tools/agent-start/handover.ts`). It never stops a session: the holder
- * keeps running, it only loses the label, with the same `label` move the
- * restart path already performs (`lifecycle/restart-carry.ts`,
- * `registry.inheritDisplayName`).
+ * keeps running, it only loses the label — the same programmatic `label` move
+ * the restart path performs (`lifecycle/restart-carry.ts`,
+ * `registry.inheritDisplayName`), never the human rename write-path.
  *
  * Matched on the descriptor's `label`, NOT `operatorLabel` (what
  * `findLiveLabelHolder` reads): the implicit-dedupe caller passes a `label`
@@ -83,38 +83,59 @@ export function supersessionWarning(input: {
   }
 }
 
-/** The registry surface a hand-over needs: `renameSession` (the `label` move the restart path uses) and the operator label. */
-export type LabelHandoverRegistry = Pick<SessionsRegistry, "list" | "renameSession" | "setOperatorLabel">
+/** The registry surface a hand-over needs: the programmatic label clear and the operator label. */
+export type LabelHandoverRegistry = Pick<SessionsRegistry, "list" | "clearSpawnLabel" | "setOperatorLabel">
 
 /**
  * Report the supersession on `warnings` (and the daemon log) and perform the
- * label hand-over when the rule says so. Called on EVERY spawn path that
- * returns a descriptor — the async worktree one included, which never reaches
- * the sync tail.
+ * label hand-over when the rule says so. Returns the decision, so a caller
+ * that must DEFER the move (the async worktree branch, until provisioning has
+ * actually succeeded) can warn now and hand over later.
+ *
+ * `warnings` is required; `handOver` defaults to true.
  */
 export function reportSupersession(input: {
   registry: LabelHandoverRegistry
   desc: { id: string; label?: string; cwd?: string }
   warnings: string[]
   exclusiveLabelOwner: boolean | undefined
-}): void {
-  const { registry, desc, warnings, exclusiveLabelOwner } = input
-  if (!desc.label) return
+  handOver?: boolean
+}): SupersessionDecision | undefined {
+  const { registry, desc, warnings, exclusiveLabelOwner, handOver = true } = input
+  if (!desc.label) return undefined
   const superseded = supersessionWarning({
     registry, id: desc.id, label: desc.label, cwd: desc.cwd, exclusiveLabelOwner,
   })
-  if (!superseded) return
+  if (!superseded) return undefined
   warnings.push(superseded.warning)
   console.warn(`[agent_start] ${superseded.warning}`)
-  if (superseded.handsOverLabelFrom === undefined) return
-  // The label moves to the row that IS the intent's session — the same move
-  // the restart path makes (`inheritDisplayName`). Clearing only
-  // `operatorLabel` would leave the demoted row matching as a live same-label
-  // holder forever, and later spawns would keep reporting it. Best-effort:
-  // the warning above already told the caller.
+  if (handOver) moveLabel(registry, superseded)
+  return superseded
+}
+
+/**
+ * Move the label off the superseded holder — the deferred half of
+ * `reportSupersession`, for a caller that only knows provisioning worked
+ * later.
+ *
+ * Separate try/catch per write: a failed label move must not also strand the
+ * `operatorLabel`. Both are best-effort — the warning already told the caller.
+ */
+export function moveLabel(registry: LabelHandoverRegistry, decision: SupersessionDecision | undefined): void {
+  const holderId = decision?.handsOverLabelFrom
+  if (holderId === undefined) return
+  // Clearing only `operatorLabel` would leave the demoted row matching as a
+  // live same-label holder forever, and later spawns would keep reporting it;
+  // `clearSpawnLabel` (not `renameSession`) because this is a programmatic
+  // move, not a human rename — see `registry.inheritDisplayName` for the same
+  // distinction.
   try {
-    registry.renameSession(superseded.handsOverLabelFrom, { label: null })
-    registry.setOperatorLabel(superseded.handsOverLabelFrom, undefined)
+    registry.clearSpawnLabel(holderId)
+  } catch {
+    // best-effort
+  }
+  try {
+    registry.setOperatorLabel(holderId, undefined)
   } catch {
     // best-effort
   }

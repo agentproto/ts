@@ -48,7 +48,7 @@ import {
 import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
 import { stampProcessAlive, stampReadLiveness } from "./liveness-stamps.js"
-import { createColdWakeGuard } from "./cold-wake.js"
+import { createColdWakeGuard } from "./cold-wake.js"; import { clearSpawnLabel } from "./spawn-label.js"
 import { costCapBreach, costCapFields, resumeCostCapInPlace } from "./cost-cap.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { rethrowNativeToolsRefusal } from "../tools/native-tools/enforce.js"
@@ -10989,13 +10989,13 @@ export function createSessionsRegistry(opts?: {
       const rt = sessions.get(id)
       if (!rt) throw new Error(`inheritDisplayName: no session "${id}"`)
       if (from.title) rt.desc.title = from.title
-      // Same back-compat rule as `sessionDisplayName`: a labelled row with no
-      // flag predates it and counts as a human rename.
+      // Same back-compat rule as `sessionDisplayName` (no flag = human rename).
       if (from.label) rt.desc.renamedByUser = from.renamedByUser ?? true
       schedulePersist()
       stampReadLiveness(rt.desc)
       return rt.desc
     },
+    clearSpawnLabel(id) { const rt = sessions.get(id); if (rt && clearSpawnLabel(rt.desc)) schedulePersist() },
     setOperator(id, operator, operatorDigest, operatorProved) {
       const rt = sessions.get(id)
       if (!rt) throw new Error(`setOperator: no session "${id}"`)

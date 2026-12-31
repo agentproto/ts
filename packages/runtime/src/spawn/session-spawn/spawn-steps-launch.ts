@@ -1293,14 +1293,23 @@ export async function dropStaleClaim(
   claims: Map<string, SpawnClaim>,
   key: string,
   registry: SpawnContext["registry"],
-): Promise<SpawnClaim | undefined> {
+): Promise<{ claim: SpawnClaim | undefined; staleDropped: boolean }> {
   const existing = claims.get(key)
-  if (existing === undefined || existing.resolvedAt === undefined) return existing
-  if (await claimTargetIsLive(existing, registry)) return existing
+  if (existing === undefined) return { claim: undefined, staleDropped: false }
+  if (existing.resolvedAt === undefined || (await claimTargetIsLive(existing, registry))) {
+    return { claim: existing, staleDropped: false }
+  }
+  // The await above is where a concurrent retry can interleave. Everything
+  // below is one synchronous critical section: re-read, and delete ONLY if
+  // the entry is still the one judged. A `current === undefined` here means
+  // another retry already dropped the same dead claim and has not installed
+  // its own yet — that caller owns the slot, so this one must not claim it
+  // too (both would spawn). `staleDropped` says who won, which `undefined`
+  // alone cannot.
   const current = claims.get(key)
-  if (current !== existing) return current
+  if (current !== existing) return { claim: current, staleDropped: false }
   claims.delete(key)
-  return undefined
+  return { claim: undefined, staleDropped: true }
 }
 
 export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAgentSessionResult | undefined> {
@@ -1343,7 +1352,21 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
     // target is re-checked against the registry AT THE MOMENT of returning; a
     // dead one drops the claim and this call falls through to a fresh spawn
     // below, exactly as if the window had expired (see `dropStaleClaim`).
-    const existing = await dropStaleClaim(claims, key, registry)
+    // `staleDropped` says THIS call removed the dead claim and therefore owns
+    // the slot for the fresh one. Without it, a key that another retry has
+    // already dropped but not replaced looks the same as "nothing there", and
+    // two retries would both install a claim and both spawn — so re-read
+    // instead of claiming.
+    let dropped = await dropStaleClaim(claims, key, registry)
+    for (let rewait = 0; !dropped.staleDropped && dropped.claim === undefined && rewait < 3; rewait++) {
+      // The retry that dropped the dead claim installs its own replacement
+      // synchronously right after ITS await, so yielding a macrotask lets
+      // that install land. One yield settles it; the bound only keeps a
+      // pathological case from spinning.
+      await new Promise(resolve => setTimeout(resolve, 0))
+      dropped = await dropStaleClaim(claims, key, registry)
+    }
+    const existing = dropped.claim
     if (existing) {
       const result = await existing.result
       if (result.ok) {

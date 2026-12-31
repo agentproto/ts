@@ -94,7 +94,7 @@ import type { MemoryStore } from "@agentproto/memory"
 import type { Grant } from "@agentproto/policy"
 import { shouldDisableNativeMemory } from "../memory/stores.js"
 import { stageSpawningCaller } from "./caller-context.js"
-import { reportSupersession } from "./session-spawn/label-supersession.js"
+import { moveLabel, reportSupersession } from "./session-spawn/label-supersession.js"
 
 /** `agent_start.sandbox`'s inline-spec form, plus the PR3 reuse field. See
  *  `SpawnAgentSessionInput.sandbox`. */
@@ -784,7 +784,7 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho, CostCapField
    *  — unchanged reap-eligible behaviour. Toggleable later via the
    *  `session_set_keepalive` MCP verb. */
   keepAlive?: boolean
-  /** The caller OWNS `label` exclusively (`exclusiveLabel`, operator root) — see `label-supersession.ts`. */
+  /** The caller OWNS `label` exclusively (`exclusiveLabel`) — see `label-supersession.ts`. */
   exclusiveLabelOwner?: boolean
   /** Caller-declared "this is the same logical spawn" token — a PROMISE, not
    *  a guess. A second `agent_start` with the same `(adapter, cwd,
@@ -1475,7 +1475,8 @@ async function spawnAgentSessionOnce(
         })
         throw err
       }
-      reportSupersession({ registry, desc: pendingDesc, warnings: spawnWarnings, exclusiveLabelOwner }) // never reaches the sync tail's call
+      // Warn now, move the label only once provisioning succeeds (#3648).
+      const pendingSupersession = reportSupersession({ registry, desc: pendingDesc, warnings: spawnWarnings, exclusiveLabelOwner, handOver: false })
       const earlyResult = finish({
         ok: true,
         descriptor: pendingDesc,
@@ -1610,6 +1611,7 @@ async function spawnAgentSessionOnce(
             ...(asyncPrompt ? { initialPrompt: asyncPrompt } : {}),
             ...(asyncPrompt ? { initialPromptSystem: composedPreamble(asyncPrompt, ctx.input.prompt) } : {}),
           })
+          moveLabel(registry, pendingSupersession) // provisioned: now the label may move
         } catch (err) {
           preparationLink.abort()
           // The row never went live: drop the credential minted for it.
@@ -2242,13 +2244,11 @@ async function spawnAgentSessionOnce(
     // shared label is the actual signal: the SAME declared intent landed
     // twice in the SAME place, which deliberate fan-out doesn't look like.
     //
-    // WP-E note: under the default `spawn.dedupe: "always"` policy this
-    // branch mostly goes quiet for its own original incident shape — a
-    // same-label/cwd/prompt repeat with no explicit `idempotencyKey` is now
-    // usually caught (and DEDUPED, not merely warned about) by the implicit-
-    // key claim above. It still fires for what dedup doesn't cover: a
-    // different `prompt` (implicit key legitimately differs), an
-    // `"on-request"` policy, or `dedupe: false`.
+    // WP-E note: under the default `spawn.dedupe: "always"` policy the
+    // original incident shape is usually DEDUPED by the implicit-key claim
+    // above. This still fires for what dedup does not cover: a different
+    // `prompt` (the implicit key legitimately differs), an `"on-request"`
+    // policy, or `dedupe: false`.
     if (desc.label && desc.cwd) {
       const dupe = registry
         .list()
@@ -2269,7 +2269,7 @@ async function spawnAgentSessionOnce(
         console.warn(`[agent_start] ${warn}`)
       }
     }
-    reportSupersession({ registry, desc, warnings: spawnWarnings, exclusiveLabelOwner }) // #3648
+    reportSupersession({ registry, desc, warnings: spawnWarnings, exclusiveLabelOwner })
     // Bind the scope-token's lifetime to the child session — once
     // it exits, the token is revoked so it can't outlive its child.
     bindOrchestratorLifecycle?.(desc.id)
