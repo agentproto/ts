@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest"
 
-import { ownerFailureReason } from "../failure-reason.js"
+import { OWNER_REFUSAL_SURFACES, ownerFailureReason, refusalWhere } from "../failure-reason.js"
 
 const says = (text: string) => ({ isError: true, content: [{ type: "text", text }] })
 const json = (body: unknown) => ({ isError: true, content: [{ type: "text", text: JSON.stringify(body) }] })
@@ -49,5 +49,28 @@ describe("why an owner's page call failed", () => {
     expect(ownerFailureReason({ isError: true, content: [] })).toBeUndefined()
     expect(ownerFailureReason({ isError: true })).toBeUndefined()
     expect(ownerFailureReason(undefined)).toBeUndefined()
+  })
+})
+
+describe("what the page can tell the person to do", () => {
+  // One closed set (OWNER_REFUSAL_SURFACES), and each of its members is reachable from a real answer.
+  it("reads the surface from the ground words of the shape", () => {
+    expect(refusalWhere("agent_start:refused/opencode_login")).toBe("sign_in")
+    expect(refusalWhere("agent_start:refused/auth_profile")).toBe("choose_account")
+    expect(refusalWhere("auth_profile_denied")).toBe("choose_account")
+    expect(refusalWhere("agent_start:refused/opencode_login")).toBe("sign_in")
+    expect(refusalWhere("agent_start:refused/not_installed")).toBe("daemon_package")
+    expect(refusalWhere("agent_start:refused/model")).toBe("choose_model")
+    expect(OWNER_REFUSAL_SURFACES).toEqual(["sign_in", "daemon_package", "choose_account", "choose_model"])
+  })
+
+  it("matches whole words only, so a longer word never surfaces a refusal", () => {
+    expect(refusalWhere("agent_start:refused/rerouted")).toBeUndefined()
+    expect(refusalWhere("agent_start:refused/accounting")).toBeUndefined()
+    expect(refusalWhere("agent_start:refused/acknowledged")).toBeUndefined()
+  })
+
+  it("never invents a surface for an answer it could not read", () => {
+    for (const reason of [undefined, "tool_error", "agent_start:tool_error"]) expect(refusalWhere(reason), String(reason)).toBeUndefined()
   })
 })
