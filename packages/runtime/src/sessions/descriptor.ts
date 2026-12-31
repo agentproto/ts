@@ -23,8 +23,7 @@ import type { SessionAppServeInfo } from "../sandbox/app-serve.js"
 import type { SandboxCheckpointConfig, SandboxDeliveryRecord, SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import type { SessionActivitySummary } from "./activity.js"
 import type { ContextProfile, EffortLevel, Posture, RouteSpec } from "../config/session-config.js"
-import type { SessionEndReason } from "../lifecycle/end-reason.js"
-import type { SessionErrorDetail } from "../lifecycle/error-detail.js"
+import type { SessionEndReason } from "../lifecycle/end-reason.js"; import type { SessionErrorDetail } from "../lifecycle/error-detail.js"
 import type { SessionAwaitingQuestion } from "./event-bus.js"
 import type { SessionWaitRef } from "./status.js"; import type { CostCapFields } from "./cost-cap.js"
 import type { SessionMessage } from "../messaging/session-message.js"
@@ -370,13 +369,7 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
    *  it). Absent when the adapter reported `reason:"error"` on its own
    *  turn-end without a preceding `error`-kind stream event. Stamped and
    *  cleared together with `lastTurnErroredAt`. */
-  lastTurnErrorMessage?: string
-  /** Short, redacted error detail for the errored turn `lastTurnErroredAt`
-   *  timestamps — the same shape carried on `SessionTurnEndEvent.errorDetail`.
-   *  Present whenever that turn ended with `reason:"error"`, including the
-   *  explicit "the harness gave no reason" fallback when the adapter supplied
-   *  no message. Cleared with `lastTurnErroredAt`. */
-  lastTurnErrorDetail?: SessionErrorDetail
+  lastTurnErrorMessage?: string; /** Short, redacted detail for the errored turn (the `SessionTurnEndEvent.errorDetail` shape). */ lastTurnErrorDetail?: SessionErrorDetail
   /** True when the LAST completed turn produced zero assistant output and
    *  zero tool calls (mirrors `SessionTurnEndEvent.empty` — see that
    *  field's doc). Persisted so `monitorSessionWait`'s synchronous

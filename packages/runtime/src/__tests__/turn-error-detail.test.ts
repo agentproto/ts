@@ -17,11 +17,17 @@ import {
   buildSessionErrorDetail,
   formatSessionErrorDetail,
   HARNESS_GAVE_NO_REASON,
+  redactErrorText,
   SESSION_ERROR_DETAIL_MAX,
 } from "../lifecycle/error-detail.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
+import {
+  createSessionsRegistry,
+  NO_OUTPUT_STALL_TURN_ERROR,
+  type AgentSessionLike,
+  type AgentStreamEvent,
+} from "../sessions/sessions.js"
 import { createSessionEventBus, type SessionTurnEndEvent } from "../sessions/event-bus.js"
-import { createTurnRetryController } from "../lifecycle/turn-retry.js"
+import { classifyTurnError, createTurnRetryController } from "../lifecycle/turn-retry.js"
 import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import { wireSupervisorNotify } from "../orchestration/supervisor-notify.js"
 import { deriveSessionOutcome } from "../lifecycle/outcome.js"
@@ -75,6 +81,27 @@ describe("error detail helper", () => {
         message: HARNESS_GAVE_NO_REASON,
       })
     }
+  })
+
+  it("keeps retry classification after redaction strips credentials and URL queries", () => {
+    const raw = "429 Too Many Requests from https://api.example.com/v1/chat?api_key=secret-key-123&token=abc"
+    const redacted = redactErrorText(raw)
+    expect(redacted).not.toContain("secret-key-123")
+    expect(redacted).not.toContain("api.example.com/v1/chat")
+    expect(classifyTurnError(redacted)).toBe("rate-limit")
+    expect(classifyTurnError(redacted)).toBe(classifyTurnError(raw))
+
+    const auth = "401 Unauthorized: Authorization: Bearer sk-live-secret-999 then retry"
+    expect(classifyTurnError(redactErrorText(auth))).toBe("auth")
+  })
+
+  it("truncates by code point without splitting an astral character", () => {
+    const long = "a".repeat(SESSION_ERROR_DETAIL_MAX - 2) + "😀" + "tail"
+    const detail = buildSessionErrorDetail(long)
+    expect(detail.message.length).toBeLessThanOrEqual(SESSION_ERROR_DETAIL_MAX)
+    expect(detail.message.endsWith("…")).toBe(true)
+    expect(detail.message).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
+    expect(detail.message).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
   })
 
   it("redacts credentials, authorization headers and full URLs with query strings, and truncates", () => {
@@ -359,6 +386,52 @@ describe("turn-end error detail end to end", () => {
     expect(notice).toContain("[child-crashed]")
     expect(notice).toContain("quota")
     expect(notice).not.toContain("sk-live-secret-abcdef123456")
+    reg.shutdown()
+  })
+
+  it("a later stall replaces a stale prior-turn error detail", async () => {
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    let sendCount = 0
+    const session: AgentSessionLike = {
+      sessionId: "acp-sequential",
+      async *send() {
+        sendCount += 1
+        if (sendCount === 1) {
+          yield { kind: "error", error: { message: "502 Bad Gateway" } }
+          yield { kind: "turn-end", reason: "error" }
+          return
+        }
+        await gate
+      },
+      async cancel() {},
+      async close() {},
+    }
+    const desc = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: tmp,
+      agentSession: session,
+      adapterSlug: "opencode",
+    })
+
+    await reg.sendPrompt(desc.id, "first")
+    expect(reg.get(desc.id)?.lastTurnErrorDetail).toEqual({ kind: "network", message: "502 Bad Gateway" })
+
+    const second = reg.sendPrompt(desc.id, "second")
+    await tick(20)
+    expect(reg.get(desc.id)?.busy).toBe(true)
+    expect(reg.markStalled(desc.id, Date.now())).toBe(true)
+    const after = reg.get(desc.id)!
+    expect(after.lastTurnErrorMessage).toBe(NO_OUTPUT_STALL_TURN_ERROR)
+    expect(after.lastTurnErrorDetail).toEqual(buildSessionErrorDetail(NO_OUTPUT_STALL_TURN_ERROR))
+    expect(deriveSessionOutcome(after).error).toEqual(buildSessionErrorDetail(NO_OUTPUT_STALL_TURN_ERROR))
+
+    release()
+    await second.catch(() => undefined)
+    reg.kill(desc.id)
     reg.shutdown()
   })
 

@@ -4,7 +4,8 @@
  * outcome, and the message sent to a parent.
  *
  * The detail carries a small closed vocabulary (`kind`) when the message
- * names one, plus the provider's message collapsed to one line, stripped of
+ * names one (`network` includes transport failures and upstream 5xx/overloaded
+ * responses), plus the provider's message collapsed to one line, stripped of
  * credentials and query-bearing URLs, and capped. When the adapter reported
  * an error without any message, the message explicitly says the harness gave
  * no reason instead of leaving the reader to guess.
@@ -12,6 +13,7 @@
 import { maskSecrets } from "../approvals/mask-secrets.js"
 import { REDACTED } from "../approvals/masked-preview.js"
 import { redactUrls } from "../webhook-egress/delivery.js"
+import type { SessionDescriptor } from "../sessions/types.js"
 import { isProviderLimitError } from "./end-reason.js"
 
 export const SESSION_ERROR_DETAIL_KINDS = ["quota", "authentication", "network", "model", "unknown"] as const
@@ -83,10 +85,15 @@ export function buildSessionErrorDetail(message: string | undefined): SessionErr
   const kind = classifyErrorKind(raw)
   const redacted = collapse(redactErrorText(raw))
   if (!redacted) return { kind: "unknown", message: HARNESS_GAVE_NO_REASON }
-  const text =
-    redacted.length > SESSION_ERROR_DETAIL_MAX
-      ? `${redacted.slice(0, SESSION_ERROR_DETAIL_MAX - 1).trimEnd()}…`
-      : redacted
+  const points = Array.from(redacted)
+  let text = redacted
+  if (points.length > SESSION_ERROR_DETAIL_MAX) {
+    const kept = points.slice(0, SESSION_ERROR_DETAIL_MAX - 1)
+    // Count code points so a surrogate pair is never split, and also stay
+    // within the UTF-16 cap regardless of astral characters near the edge.
+    while (kept.join("").length > SESSION_ERROR_DETAIL_MAX - 1) kept.pop()
+    text = `${kept.join("").trimEnd()}…`
+  }
   return { kind, message: text }
 }
 
@@ -94,4 +101,110 @@ export function buildSessionErrorDetail(message: string | undefined): SessionErr
  *  message (so the no-reason fallback reads as plain words). */
 export function formatSessionErrorDetail(detail: SessionErrorDetail): string {
   return detail.kind === "unknown" ? detail.message : `${detail.kind}: ${detail.message}`
+}
+
+/** Redact an event's `error` field in place (returns the same shape). */
+export function redactEventError<T extends { error?: string }>(ev: T): T {
+  return ev.error !== undefined ? { ...ev, error: redactErrorText(ev.error) } : ev
+}
+
+/** Formatted reason for a turn-end event, or its no-reason fallback. */
+export function turnEndErrorText(ev: {
+  reason?: string
+  error?: string
+  errorDetail?: SessionErrorDetail
+}): string | undefined {
+  if (ev.errorDetail) return formatSessionErrorDetail(ev.errorDetail)
+  if (ev.error !== undefined) return formatSessionErrorDetail(buildSessionErrorDetail(ev.error))
+  return ev.reason === "error" ? HARNESS_GAVE_NO_REASON : undefined
+}
+
+/** Formatted crash digest reason: lastError first, then any turn-error detail,
+ *  deduplicated, with the explicit no-reason fallback. */
+export function formatCrashDigest(
+  entryDetail: string | undefined,
+  desc: { lastError?: string; lastTurnErrorDetail?: SessionErrorDetail } | undefined,
+): string {
+  const lastError = desc?.lastError
+    ? formatSessionErrorDetail(buildSessionErrorDetail(desc.lastError))
+    : undefined
+  const detail = desc?.lastTurnErrorDetail
+  const detailText =
+    detail && !(lastError && lastError.includes(detail.message))
+      ? formatSessionErrorDetail(detail)
+      : undefined
+  const reasons = [lastError, detailText].filter(Boolean)
+  if (reasons.length === 0) reasons.push(HARNESS_GAVE_NO_REASON)
+  return [entryDetail, ...reasons].filter(Boolean).join(": ")
+}
+
+/** The `[turn-retry] not retrying` notice with the short reason appended once. */
+export function formatNotRetryingNotice(skipReason: string, detail?: SessionErrorDetail): string {
+  const suffix = detail && !skipReason.includes(detail.message)
+    ? ` — ${formatSessionErrorDetail(detail)}`
+    : ""
+  return redactErrorText(`[turn-retry] not retrying: ${skipReason}${suffix}`)
+}
+
+/** Resolve the detail for a turn-end retry trigger, preferring the event's
+ *  own detail, then the descriptor's stamped detail, then the raw error. */
+export function resolveTurnErrorDetail(
+  trigger: { kind?: string; reason?: string; error?: string; errorDetail?: SessionErrorDetail },
+  desc?: { lastTurnErrorDetail?: SessionErrorDetail },
+): SessionErrorDetail | undefined {
+  if (trigger.kind !== "turn-end" || trigger.reason !== "error") return undefined
+  return trigger.errorDetail ?? desc?.lastTurnErrorDetail ?? buildSessionErrorDetail(trigger.error)
+}
+
+/** Stamp all three turn-error descriptor fields together. */
+export function stampTurnError(
+  desc: SessionDescriptor,
+  message: string | undefined,
+  detail?: SessionErrorDetail,
+): SessionErrorDetail {
+  desc.lastTurnErroredAt = new Date().toISOString()
+  const redacted = message !== undefined ? redactErrorText(message) : undefined
+  if (redacted !== undefined) desc.lastTurnErrorMessage = redacted
+  else delete desc.lastTurnErrorMessage
+  const resolved = detail ?? buildSessionErrorDetail(message)
+  desc.lastTurnErrorDetail = resolved
+  return resolved
+}
+
+/** Clear all three turn-error descriptor fields together. */
+export function clearTurnError(desc: SessionDescriptor): void {
+  delete desc.lastTurnErroredAt
+  delete desc.lastTurnErrorMessage
+  delete desc.lastTurnErrorDetail
+}
+
+/** Record a crash's `lastError` and stamp (provider limit) or clear (ordinary
+ *  crash) the turn-error fields so a stale prior-turn detail never wins. */
+export function recordCrashLastError(
+  desc: SessionDescriptor,
+  detail: string,
+  providerLimitMessage?: string,
+): void {
+  desc.lastError = redactErrorText(detail)
+  if (providerLimitMessage) stampTurnError(desc, providerLimitMessage)
+  else clearTurnError(desc)
+}
+
+/** Record a thrown provider error before the exit listener builds the crash
+ *  notice. */
+export function recordCrashTurnError(desc: SessionDescriptor, message: string): void {
+  desc.lastError = redactErrorText(message)
+  stampTurnError(desc, message)
+}
+
+/** Derive the redacted turn-end fields from the turn's reason and message. */
+export function turnEndErrorState(
+  reason: string | undefined,
+  message: string | undefined,
+): { redactedTurnError?: string; turnErrorDetail?: SessionErrorDetail } {
+  const redactedTurnError = message !== undefined ? redactErrorText(message) : undefined
+  return {
+    ...(redactedTurnError !== undefined ? { redactedTurnError } : {}),
+    ...(reason === "error" ? { turnErrorDetail: buildSessionErrorDetail(message) } : {}),
+  }
 }

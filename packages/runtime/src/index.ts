@@ -1010,16 +1010,7 @@ export {
   isKnownSessionEndReason,
   isProviderLimitError,
   type SessionEndReason,
-} from "./lifecycle/end-reason.js"
-export {
-  buildSessionErrorDetail,
-  formatSessionErrorDetail,
-  HARNESS_GAVE_NO_REASON,
-  SESSION_ERROR_DETAIL_KINDS,
-  SESSION_ERROR_DETAIL_MAX,
-  type SessionErrorDetail,
-  type SessionErrorDetailKind,
-} from "./lifecycle/error-detail.js"
+} from "./lifecycle/end-reason.js"; export { buildSessionErrorDetail, formatSessionErrorDetail, HARNESS_GAVE_NO_REASON, SESSION_ERROR_DETAIL_KINDS, SESSION_ERROR_DETAIL_MAX, type SessionErrorDetail, type SessionErrorDetailKind } from "./lifecycle/error-detail.js"
 export {
   SESSION_LIST_FILTER_KEYS,
   SessionListFilterError,
