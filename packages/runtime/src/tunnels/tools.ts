@@ -107,14 +107,7 @@ export function registerTunnelTools(
       "removes the tunnel and its DNS; `cloudflare-provisioned` = a remote " +
       "provisioning service creates the tunnel for you after `tunnel_login` " +
       "(OIDC device flow) — no Cloudflare token on this machine, `hostname` " +
-      "optional (the service assigns one); `cloudflare-token` = a tunnel " +
-      "created elsewhere and run with its connector token read from an " +
-      "owner-only 0600 file directly inside the agentproto home (configured " +
-      "with `setup_tunnel_provider`; owner proof required to create/start; " +
-      "requires public:true, the configured hostname, and the daemon's own " +
-      "loopback port only; the daemon refuses to start it without its own " +
-      "fixed bearer token, and Cloudflare's ingress must target this daemon " +
-      "over http only). Any " +
+      "optional (the service assigns one). Any " +
       "installed third-party provider " +
       "(`@scope/agentproto-adapter-<slug>`) also works — see " +
       "`list_tunnel_adapters` for the full set. Returns the TunnelDescriptor " +

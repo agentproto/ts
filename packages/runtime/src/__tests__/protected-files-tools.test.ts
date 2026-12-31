@@ -86,6 +86,7 @@ const READ_GUARDED: Record<string, string> = {
   "decision_run_review:manifestPath": "not shown: the same manifest loader as review_run, behind the earlier decision stages",
   "decision_select_review:manifestPath": "not shown: the same manifest loader as review_run, behind the earlier decision stages",
   "review_run:manifestPath": "review/__tests__/review-runner.test.ts",
+  "setup_tunnel_provider:connectorTokenFile": "here (cloudflare-token readConnectorTokenFile)",
 }
 
 const EXEMPT: ReadonlyArray<readonly [reason: string, args: string]> = [

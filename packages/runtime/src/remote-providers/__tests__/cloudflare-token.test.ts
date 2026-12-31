@@ -85,6 +85,20 @@ afterEach(() => {
 const fields = () => ({ hostname: HOSTNAME, connectorTokenFile: tokenFile })
 
 describe("cloudflare-token setup", () => {
+  it("refuses a protected file in the home as connectorTokenFile", async () => {
+    const config = join(home, "config.json")
+    const secret = '{"serve":{"token":"not-a-connector-token"}}'
+    writeFileSync(config, secret, { mode: 0o600 })
+    chmodSync(config, 0o600)
+    const result = await as(operator, () =>
+      setupTunnelProvider(CLOUDFLARE_TOKEN_SLUG, { hostname: HOSTNAME, connectorTokenFile: config }, { home }),
+    )
+    expect(result.ok).toBe(false)
+    expect(result.hint).toMatch(/no tool reads or copies it/)
+    expect(result.hint).not.toContain("not-a-connector-token")
+    expect(await makeTunnelCredsStore(home).read(CLOUDFLARE_TOKEN_SLUG)).toBeNull()
+  })
+
   it("only the owner's operator proof can configure it and stores only hostname + file path", async () => {
     for (const proof of [session, anonymous]) {
       const denied = await as(proof, () =>

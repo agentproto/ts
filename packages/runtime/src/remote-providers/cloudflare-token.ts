@@ -28,6 +28,7 @@ import { dirname, resolve } from "node:path"
 import type { SetupField } from "@agentproto/provider-kit"
 
 import { agentprotoHome } from "../agentproto-home.js"
+import { refuseSecretRead } from "../access/protected-files.js"
 import { currentCallerProof } from "../operator-proof/context.js"
 import {
   CloudflaredRunner,
@@ -122,6 +123,10 @@ export function readConnectorTokenFile(path: string): string {
   let fd: number | undefined
   try {
     const resolved = resolve(path)
+    // Refuse to open a protected host secret (config, credentials, records…)
+    // as if it were a connector token file; the dedicated token file itself is
+    // an unlisted regular file directly in the home.
+    refuseSecretRead(resolved, { allowHomeFile: true })
     const home = resolve(agentprotoHome())
     if (dirname(resolved) !== home) {
       throw new Error("must sit directly in the agentproto home directory")

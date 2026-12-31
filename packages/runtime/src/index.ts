@@ -2633,7 +2633,6 @@ export async function createGateway(
   const events = createRuntimeEvents()
   const conversations = fileConversationStore({ workspace })
   const workspaceFs = createWorkspaceFs({ workspace })
-
   // Multi-tunnel registry — independent from RemoteController. Manages
   // the general "create a public URL for any local port" surface
   // (tunnel_create / tunnel_list / tunnel_stop MCP tools + /tunnels HTTP
@@ -2661,8 +2660,8 @@ export async function createGateway(
       }),
     readCreds: slug => tunnelCredsStore.read(slug),
     // Never publish this gateway guard-less while it doesn't authenticate
-    // remote requests (see TunnelRegistryOptions.gatewayGuard). `remote` is
-    // created further down; until then only the static auth counts.
+    // remote requests (see TunnelRegistryOptions.gatewayGuard). Until `remote`
+    // exists, only the startup-fixed bearer counts (never remote_enable's gate).
     gatewayGuard: {
       port,
       isProtected: () => {
@@ -2673,10 +2672,7 @@ export async function createGateway(
           return false
         }
       },
-      // Only the startup-fixed token counts for cloudflare-token tunnels
-      // (never the ephemeral remote_enable gate, which is off before it is armed).
-      fixedBearerActive: () =>
-        opts.auth?.mode === "bearer" && typeof opts.auth.token === "string" && opts.auth.token.length > 0,
+      fixedBearerActive: () => opts.auth?.mode === "bearer" && typeof opts.auth.token === "string" && opts.auth.token.length > 0,
     },
   })
   // Relaunch any `autostart` (named) tunnels that were live before this
