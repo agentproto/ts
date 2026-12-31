@@ -10,9 +10,15 @@ export type TunnelClientErrorCode =
   /** The offer or stored credential predates pairing protocol v2 (or the
    *  daemon says so). Terminal: upgrade agentproto and pair again. */
   | "protocol_outdated"
-  /** The daemon could not be reached (rendezvous dial, handshake or greeting
-   *  failed, or no connection came up within the wait). Retried with backoff. */
+  /** The daemon could not be reached (rendezvous dial, another handshake or
+   *  greeting failure, or no connection came up within the wait). Retried with
+   *  backoff. */
   | "offline"
+  /** The rendezvous socket opened, but the daemon did not answer the pairing
+   *  handshake before the timeout. No daemon may be parked on this pairing's
+   *  route: the computer may be off, or may no longer know this pairing.
+   *  Retried with backoff. Distinct from `offline` (dial failure). */
+  | "handshake_timeout"
   /** The live connection dropped while this request was in flight. */
   | "disconnected"
   /** `client.close()` was called. */

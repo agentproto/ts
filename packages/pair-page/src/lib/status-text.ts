@@ -50,7 +50,20 @@ export interface StatusText {
   connecting: { eyebrow: string; title: (daemon: string) => string; body: string }
   open: { eyebrow: string; title: (daemon: string) => string; opening: string; openControlCenter: string }
   stuck: { eyebrow: string; title: (daemon: string) => string; body: string; openPage: string }
-  offline: { eyebrow: string; title: (daemon: string) => string; bodyBefore: string; bodyAfter: string; retryNow: string }
+  offline: {
+    eyebrow: string
+    title: (daemon: string) => string
+    bodyBefore: string
+    bodyAfter: string
+    retryNow: string
+    unknownPairing: string
+    pairAgain: string
+    pairAgainIntro: string
+    forgetComputer: string
+    forgetConfirm: (daemon: string) => string
+    forgetConfirmButton: string
+    cancel: string
+  }
   revoked: { eyebrow: string; title: (daemon: string) => string; body: string; forgetDaemon: string }
   outdated: { eyebrow: string; title: string; body: (daemon: string) => string; forgetOldPairing: string }
   error: { eyebrow: string; title: string; unknownError: string; noServiceWorkers: string }
@@ -102,6 +115,14 @@ const EN: StatusText = {
     bodyBefore: "Retrying on its own. Check that the computer is awake and the daemon is running (",
     bodyAfter: ").",
     retryNow: "Retry now",
+    unknownPairing: "The computer may be off, or it may no longer know this pairing.",
+    pairAgain: "Pair again",
+    pairAgainIntro: "To pair again, get a fresh pairing link on the computer:",
+    forgetComputer: "Forget this computer",
+    forgetConfirm: daemon =>
+      `Forget the pairing with ${daemon} in this browser? You will need a new pairing link to reconnect.`,
+    forgetConfirmButton: "Forget this computer",
+    cancel: "Cancel",
   },
   revoked: {
     eyebrow: "revoked",
@@ -181,6 +202,14 @@ const FR: StatusText = {
     bodyBefore: "Nouvelle tentative automatique. Vérifie que l'ordinateur est allumé et que le service tourne (",
     bodyAfter: ").",
     retryNow: "Réessayer maintenant",
+    unknownPairing: "L'ordinateur est peut-être éteint, ou il ne reconnaît peut-être plus cet appairage.",
+    pairAgain: "Relier à nouveau",
+    pairAgainIntro: "Pour relier à nouveau, obtiens un nouveau lien d'appairage sur l'ordinateur :",
+    forgetComputer: "Oublier cet ordinateur",
+    forgetConfirm: daemon =>
+      `Oublier l'appairage avec ${daemon} dans ce navigateur ? Il faudra un nouveau lien d'appairage pour te reconnecter.`,
+    forgetConfirmButton: "Oublier cet ordinateur",
+    cancel: "Annuler",
   },
   revoked: {
     eyebrow: "appairage révoqué",

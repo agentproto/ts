@@ -66,6 +66,34 @@ export function isOutdatedPairingError(err: unknown): boolean {
   return false
 }
 
+/** After this many consecutive connection attempts that opened the socket but
+ *  timed out in the handshake, the status page also suggests that the computer
+ *  may be off or may no longer know this pairing. */
+export const UNKNOWN_PAIRING_AFTER = 3
+
+export interface AttemptOutcome {
+  state: PairState
+  error?: { code?: string }
+}
+
+/** Consecutive handshake-timeout attempts. Any success (`open`) resets it; a
+ *  completed attempt that failed another way (e.g. a dial failure) breaks the
+ *  streak. `connecting` is the next attempt starting, not an outcome. */
+export function nextHandshakeTimeoutStreak(previous: number, outcome: AttemptOutcome): number {
+  if (outcome.state === "open") return 0
+  if (outcome.state === "connecting") return previous
+  if (outcome.state === "offline") {
+    return outcome.error?.code === "handshake_timeout" ? previous + 1 : 0
+  }
+  return 0
+}
+
+/** Whether the status page should show the "computer may be off, or may no
+ *  longer know this pairing" hint for the current state. */
+export function shouldSuggestUnknownPairing(streak: number, errorCode?: string): boolean {
+  return streak >= UNKNOWN_PAIRING_AFTER && errorCode === "handshake_timeout"
+}
+
 /** Page → worker. */
 export type PairWorkerRequest =
   | { type: "agentproto-pair:status" }
@@ -81,6 +109,9 @@ export interface PairWorkerStatus {
   state: PairState
   daemonName?: string
   error?: { code: string; message: string }
+  /** Consecutive connection attempts that opened the socket but timed out in
+   *  the handshake (reset by any successful connection). */
+  handshakeTimeouts?: number
 }
 
 export function isPairWorkerStatus(data: unknown): data is PairWorkerStatus {

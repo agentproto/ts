@@ -72,7 +72,10 @@ const events = await client.fetch("/events", { signal }) // res.body streams chu
 - **Reconnect:** jittered exponential backoff, capped (500 ms → 30 s by
   default). In-flight requests fail with `TunnelClientError{code:"disconnected"}`.
   New requests wait for the reconnect, or fail with `offline` after
-  `requestWaitMs`. A ping/pong keepalive catches half-open sockets: any frame
+  `requestWaitMs`. A failed rendezvous dial surfaces as `offline`; if the
+  socket opens but no daemon answers the handshake before the timeout, the
+  error code is `handshake_timeout` (state stays `offline`, still retried with
+  backoff). A ping/pong keepalive catches half-open sockets: any frame
   from the daemon clears the pong timeout, since the pong shares the FIFO with
   response bodies and a large in-flight transfer can delay it.
 - **Revocation:** after `agentproto pair revoke` the daemon answers this

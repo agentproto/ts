@@ -11,6 +11,7 @@ import {
   type RecoveryStore,
 } from "@agentproto/pairing"
 import { pageMode, scopeCredentialStore, type PageMode } from "./host"
+import { forgetStoredPairing } from "./forget"
 import { pageRecoveryStore } from "./recovery"
 import { PAIR_SW_URL, pairingScope, type PairWorkerRequest } from "./pair"
 
@@ -84,10 +85,17 @@ export function postToWorker(reg: ServiceWorkerRegistration, message: PairWorker
  *  worker that served it. The daemon's record stays until `agentproto pair
  *  revoke`. */
 export async function forgetPairing(id: string): Promise<void> {
-  await pairStore().delete(id)
-  // An explicit forget must not be undone by the recovery path.
-  await recoveryStore().delete(id).catch(() => {})
-  if (!serviceWorkersSupported()) return
-  const reg = await navigator.serviceWorker.getRegistration(pairingScope(id))
-  if (reg && new URL(reg.scope).pathname === pairingScope(id)) await reg.unregister()
+  await forgetStoredPairing(id, {
+    store: pairStore(),
+    recovery: recoveryStore(),
+    unregister: async fp => {
+      if (!serviceWorkersSupported()) return
+      const reg = await navigator.serviceWorker.getRegistration(pairingScope(fp))
+      if (reg && new URL(reg.scope).pathname === pairingScope(fp)) {
+        // Stop an active worker from retrying with the credential just deleted.
+        postToWorker(reg, { type: "agentproto-pair:reset" })
+        await reg.unregister()
+      }
+    },
+  })
 }
