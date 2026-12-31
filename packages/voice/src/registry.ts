@@ -29,6 +29,7 @@ export const VOICE_CATALOG: AdapterCatalog = [
   { slug: "openai-live", name: "OpenAI Live", description: "The Live API (gpt-live-1.1) speech-to-speech sessions", packageName: "@agentproto/voice-openai", hint: "realtime" },
   { slug: "assemblyai", name: "AssemblyAI", description: "Streaming and file STT, and TTS", packageName: "@agentproto/voice-assemblyai", hint: "stt · tts" },
   { slug: "groq", name: "Groq", description: "Whisper file STT", packageName: "@agentproto/voice-groq", hint: "stt" },
+  { slug: "mistral", name: "Mistral", description: "Voxtral file STT and TTS", packageName: "@agentproto/voice-mistral", hint: "stt · tts" },
   { slug: "gemini", name: "Gemini", description: "Gemini Live realtime", packageName: "@agentproto/voice-gemini", hint: "realtime" },
   { slug: "qwen", name: "Qwen", description: "Qwen Realtime speech-to-speech (qwen-audio-3.1-realtime-flash)", packageName: "@agentproto/voice-qwen", hint: "realtime" },
   { slug: "qwen-live", name: "Qwen Live", description: "Qwen Live full-duplex sessions (qwen-audio-3.1-live)", packageName: "@agentproto/voice-qwen", hint: "realtime" },
