@@ -264,7 +264,7 @@ rules. Paused instances finish rule removal when they reconnect.
 
 The provider replaces the full live egress update configuration and refuses
 configurations it cannot reconstruct safely. The host records credential
-bindings and a configuration digest without storing secret values or
+bindings, egress settings, and a digest of existing rules without storing secret values or
 placeholders. Use the provider's fork guard before copying an instance. A fork
 created directly with the provider API key outside this package shares the
 access until revocation or expiry.

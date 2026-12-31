@@ -28,7 +28,7 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { createE2bEgressCredentials, nodeTrustEnv, scrubEgressPlaceholders } from "./egress-credentials.js"
+import { checkGithubNodeReachability, createE2bEgressCredentials, nodeTrustEnv, scrubEgressPlaceholders } from "./egress-credentials.js"
 import { CommandExitError, Sandbox, SandboxNotFoundError, TemplateNotFoundError } from "e2b"
 import type { SandboxInfo } from "e2b"
 import type {
@@ -1548,12 +1548,7 @@ export const e2bSandboxProvider: SandboxProvider = {
       if (arm.armTimeout) await sandbox.setTimeout(requestedLifetimeMs)
       const needsEgressTrust = await egressCredentials.prepareResumedSandbox(sandboxId, sandbox.sandboxId)
       if (needsEgressTrust) {
-        const probe = `node -e 'fetch("https://api.github.com/").catch(() => process.exit(1))'`
-        try {
-          await sandbox.commands.run(probe, { envs: nodeTrustEnv, timeoutMs: 15_000 })
-        } catch {
-          await sandbox.commands.run(probe, { envs: nodeTrustEnv, timeoutMs: 15_000 })
-        }
+        await checkGithubNodeReachability((command, options) => sandbox.commands.run(command, options))
       }
       const host = sandbox.getHost(port)
       // Not re-run on connect: the profile.d file (and the swap file) written
@@ -1594,6 +1589,7 @@ export const e2bSandboxProvider: SandboxProvider = {
     const config = readE2bConfig(spec)
     const port = config.port ?? DEFAULT_PORT
     const lifetimeMs = config.connectTimeoutMs ?? config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS
+    const observation = await observeBeforeConnect(sandboxId)
     let sandbox
     try {
       sandbox = await Sandbox.connect(sandboxId, {
@@ -1604,7 +1600,10 @@ export const e2bSandboxProvider: SandboxProvider = {
       if (err instanceof SandboxNotFoundError) throw new SandboxBoxGoneError(sandboxId, err)
       throw err
     }
-    await egressCredentials.prepareResumedSandbox(sandboxId, sandbox.sandboxId)
+    const needsEgressTrust = await egressCredentials.prepareResumedSandbox(sandboxId, sandbox.sandboxId)
+    if (needsEgressTrust && observation.wasPaused !== false) {
+      await checkGithubNodeReachability((command, options) => sandbox.commands.run(command, options))
+    }
     const host = sandbox.getHost(port)
     const base = toBootedSandbox(sandbox, host, undefined, spec.extraPorts, lifetimeMs)
     return { ...base, stop: async () => {} }

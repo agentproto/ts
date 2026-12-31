@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { createE2bEgressCredentials } from "../egress-credentials.js"
+import { checkGithubNodeReachability, createE2bEgressCredentials } from "../egress-credentials.js"
 
 const sdk = vi.hoisted(() => ({
   getInfo: vi.fn(),
@@ -195,4 +195,16 @@ test("refuses a live rule change before rotating or removing it", async () => {
   })
   expect(secrets.size).toBe(0)
   expect(network.rules?.["github.com"]?.[0]?.transform.headers["X-Policy"]).toBe("new-rule")
+})
+
+
+test("relaunches the Node reachability probe with the system CA after a failed wake check", async () => {
+  const run = vi.fn(async () => {})
+  run.mockRejectedValueOnce(new Error("Synthetic certificate failure"))
+  await checkGithubNodeReachability(run)
+  expect(run).toHaveBeenCalledTimes(2)
+  expect(run).toHaveBeenLastCalledWith(expect.stringContaining("https://api.github.com/"), {
+    envs: { NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt" },
+    timeoutMs: 15_000,
+  })
 })

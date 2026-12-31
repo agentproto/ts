@@ -14,10 +14,25 @@ export const nodeTrustEnv = {
   NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
 }
 
+const nodeReachabilityProbe = `node -e 'fetch("https://api.github.com/").catch(() => process.exit(1))'`
+
+export async function checkGithubNodeReachability(
+  run: (command: string, opts: { envs: typeof nodeTrustEnv; timeoutMs: number }) => Promise<unknown>,
+): Promise<void> {
+  const options = { envs: nodeTrustEnv, timeoutMs: 15_000 }
+  try {
+    await run(nodeReachabilityProbe, options)
+  } catch {
+    // Relaunch Node so it reloads the resumed instance's trust bundle.
+    await run(nodeReachabilityProbe, options)
+  }
+}
+
 interface Binding {
   sandboxId: string
   credentialId: string
-  networkDigest: string
+  desiredNetwork: Omit<SandboxNetworkUpdate, "rules" | "egressProxy">
+  ruleDigest: string
   phase: "attaching" | "active" | "destroyed" | "removed"
 }
 
@@ -164,8 +179,10 @@ export function createE2bEgressCredentials(
     if (managed.some(entries => entries !== undefined && !managedRule(entries))) refuseNetwork()
     if (binding.phase === "active" && !managed.every(managedRule)) refuseNetwork()
     const network = baseline(info, true)
-    if (digest(JSON.stringify(network)) !== binding.networkDigest) refuseNetwork()
-    return network
+    const { rules, ...desiredNetwork } = network
+    if (!isDeepStrictEqual(desiredNetwork, binding.desiredNetwork) ||
+      digest(JSON.stringify(rules ?? {})) !== binding.ruleDigest) refuseNetwork()
+    return { ...binding.desiredNetwork, ...(rules ? { rules } : {}) }
   }
 
   const capability = {
@@ -183,10 +200,12 @@ export function createE2bEgressCredentials(
         const info = await live(id)
         if (info.state !== "running") refuseNetwork()
         const network = baseline(info, false)
+        const { rules, ...desiredNetwork } = network
         const binding: Binding = {
           sandboxId: id,
           credentialId,
-          networkDigest: digest(JSON.stringify(network)),
+          desiredNetwork,
+          ruleDigest: digest(JSON.stringify(rules ?? {})),
           phase: "attaching",
         }
         await save(binding)
