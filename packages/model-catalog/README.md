@@ -53,9 +53,12 @@ pricer.price({ kind: "llm", model, key, accountId, detail: { kind: "llm", inputT
 LLM pricing lookup is exact by default — a verbatim catalog key or exact
 alias, or a canonical route ref (`opencode/gpt-5.4`, `vendor/product@requesty`,
 …) resolved through its route table. An unknown id like `my-gpt-4o` cannot
-silently fall through to another row via substring matching. Pass
+silently fall through to another row via substring matching. A route that
+only synthesizes `DEFAULT_PRICING` because the product has no pricing row of
+its own (e.g. an unpriced custom route) is still unpriced; pass
 `createModelCatalogPriceBook({ allowFuzzyLlm: true })` to opt into the legacy
-substring fallback.
+substring fallback, or `unpricedLlm: "default-rate"` to explicitly accept the
+catalog default rate.
 
 Rows may carry prompt-length `tiers` (`[{ aboveInputTokens, inputPer1M,
 outputPer1M, cacheReadMultiplier?, cacheWriteMultiplier? }]`) for models that
@@ -84,7 +87,8 @@ resolves a catalog id, alias or route reference to that projection
 (`undefined` for an unknown model, `{}` for a known row with no capability
 metadata). Resolution matches exact catalog keys/aliases and canonical route
 refs; an unknown bare or direct ref does not inherit another model's
-capabilities by substring. OpenRouter, Requesty and HuggingFace route rows
+capabilities by substring, and a route priced only by the `DEFAULT_PRICING`
+fallback with no capability metadata is not reported as a known row. OpenRouter, Requesty and HuggingFace route rows
 carry these fields from their pinned snapshots; resolution never infers a
 capability from the model id.
 

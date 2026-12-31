@@ -104,7 +104,12 @@ function resolveExactLlmRow(modelId: string): LLMPricing | undefined {
   if (exact) return exact
   const ref = tryParseModelRef(modelId)
   if (!ref) return undefined
-  return resolveLlmModelRoute(ref)?.pricing
+  const route = resolveLlmModelRoute(ref)
+  // A route can synthesize DEFAULT_PRICING for an unknown product (custom
+  // routes, unpriced HuggingFace providers). That is not a real row; the
+  // explicit `unpricedLlm: "default-rate"` option is the only way to use it.
+  if (!route || route.pricingFallback) return undefined
+  return route.pricing
 }
 
 /** The usage the dispatcher prices for an event with only `units` and `op`, or null when that is not enough. */

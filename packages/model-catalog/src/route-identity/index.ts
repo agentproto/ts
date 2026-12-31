@@ -448,6 +448,14 @@ export interface ModelRouteMeta<TPricing = unknown> {
   availability: ModelRouteAvailability
   limits: ModelRouteLimits
   pricing: TPricing
+  /**
+   * True when `pricing` was synthesized from `DEFAULT_PRICING` because the
+   * route has no row of its own (a custom route for an unpriced product, or a
+   * HuggingFace route with no priced provider). It is a transport fallback,
+   * not a catalog price: strict consumers such as the price book refuse it
+   * unless the caller opted into a default rate.
+   */
+  pricingFallback?: boolean
   batch?: LlmBatchFacet
 }
 
@@ -687,7 +695,10 @@ export function resolveLlmModelRoute(
       canonicalProductId,
       pricing,
       { flavor: "openai", baseUrl: "https://router.huggingface.co/v1" },
-      { limits: contextWindow !== undefined ? { contextWindow } : {} }
+      {
+        limits: contextWindow !== undefined ? { contextWindow } : {},
+        pricingFallback: selected?.inputPer1M === undefined || selected?.outputPer1M === undefined,
+      }
     )
   }
 
@@ -701,6 +712,12 @@ export function resolveLlmModelRoute(
     ...custom.pricing,
     vendor: custom.pricing?.vendor ?? basePricing.vendor,
   }
+  // A custom route serves an unpriced product using DEFAULT_PRICING as a
+  // transport convenience. That is not a real price row: mark it so strict
+  // consumers (price book, capability lookup) do not pretend the model is
+  // known/priced. A product with its own catalog row, or a route with an
+  // explicit pricing override, is a real quote.
+  const pricingFallback = directPricing === undefined && custom.pricing === undefined
 
   return buildLlmRoute(
     modelRef,
@@ -710,7 +727,11 @@ export function resolveLlmModelRoute(
       flavor: custom.flavor ?? "custom",
       baseUrl: custom.baseUrl,
     },
-    { availability: custom.availability, limits: custom.limits }
+    {
+      availability: custom.availability,
+      limits: custom.limits,
+      ...(pricingFallback ? { pricingFallback: true } : {}),
+    }
   )
 }
 
@@ -794,7 +815,12 @@ export function resolveLlmTextCapabilities(
   if (!tryParseModelRef(modelId)) return undefined
   try {
     const route = resolveLlmModelRoute(modelId)
-    return route ? llmTextCapabilities(route.pricing) : undefined
+    if (!route) return undefined
+    const caps = llmTextCapabilities(route.pricing)
+    // A fallback-priced route has no real catalog row, so an empty projection
+    // must not claim a known row with no metadata.
+    if (route.pricingFallback && Object.keys(caps ?? {}).length === 0) return undefined
+    return caps
   } catch {
     return undefined
   }
@@ -812,7 +838,11 @@ function buildLlmRoute(
   canonicalProductId: string,
   pricing: LLMPricing,
   transport: ModelRouteTransport,
-  opts?: { availability?: ModelRouteAvailability; limits?: ModelRouteLimits }
+  opts?: {
+    availability?: ModelRouteAvailability
+    limits?: ModelRouteLimits
+    pricingFallback?: boolean
+  }
 ): ResolvedLlmModelRoute {
   const batch = pricing.batch ?? (ref.route === pricing.provider && ref.route === ref.vendor
     ? resolveBatchFacet(ref.product)
@@ -827,6 +857,7 @@ function buildLlmRoute(
     availability: opts?.availability ?? "available",
     limits: opts?.limits ?? {},
     pricing,
+    ...(opts?.pricingFallback ? { pricingFallback: true } : {}),
     ...(batch === undefined ? {} : { batch }),
   }
 }

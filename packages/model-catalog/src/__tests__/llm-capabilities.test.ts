@@ -7,7 +7,7 @@ import {
   resolvePricingExact,
   type LLMPricing,
 } from "../index.js"
-import { resolveLlmModelRoute } from "../route-identity/index.js"
+import { clearCustomRoutes, registerCustomRoute, resolveLlmModelRoute } from "../route-identity/index.js"
 import { HUGGINGFACE_ROUTES } from "../llm/huggingface-routes.generated.js"
 import { OPENROUTER_ROUTES } from "../llm/openrouter-routes.generated.js"
 import { REQUESTY_ROUTES } from "../llm/requesty-routes.generated.js"
@@ -54,6 +54,17 @@ describe("LLM text capabilities", () => {
     expect(resolvePricingExact("my-gpt-4o")).toBeUndefined()
     expect(resolveLlmTextCapabilities("my-gpt-4o")).toBeUndefined()
     expect(resolveLlmTextCapabilities("openai/my-gpt-4o")).toBeUndefined()
+  })
+
+  it("does not treat a custom route's default-pricing fallback as a known row", () => {
+    registerCustomRoute("acme-proxy", { flavor: "openai" })
+    try {
+      const ref = "acme/local-model@acme-proxy"
+      expect(resolveLlmModelRoute(ref)?.pricingFallback).toBe(true)
+      expect(resolveLlmTextCapabilities(ref)).toBeUndefined()
+    } finally {
+      clearCustomRoutes()
+    }
   })
 
   it("carries source capabilities into Requesty route pricing", () => {

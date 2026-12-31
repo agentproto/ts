@@ -8,7 +8,7 @@ import { REQUESTY_ROUTES } from "../llm/requesty-routes.generated.js"
 import { HUGGINGFACE_ROUTES } from "../llm/huggingface-routes.generated.js"
 import { createModelCatalogPriceBook } from "../pricebook/index.js"
 import { getModel, listModels } from "../registry/index.js"
-import { resolveLlmModelRoute } from "../route-identity/index.js"
+import { clearCustomRoutes, registerCustomRoute, resolveLlmModelRoute } from "../route-identity/index.js"
 
 const book = createModelCatalogPriceBook()
 const ev = (over: Record<string, unknown> = {}) => ({ kind: "image", key: "k", accountId: "a", ...over }) as Parameters<typeof book.cost>[0]
@@ -270,6 +270,33 @@ describe("LLM lookup is exact by default", () => {
       12,
     )
     expect(book.cost(ev({ kind: "llm", model: "openai/gpt-5.4", detail: usage }))).not.toBeNull()
+  })
+
+  it("does not accept a custom route's DEFAULT_PRICING fallback as a real price", () => {
+    registerCustomRoute("acme-proxy", { flavor: "openai" })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const ref = "acme/local-model@acme-proxy"
+      const route = resolveLlmModelRoute(ref)
+      expect(route?.pricingFallback).toBe(true)
+      expect(book.cost(ev({ kind: "llm", model: ref, detail: usage }))).toBeNull()
+      expect(
+        createModelCatalogPriceBook({ unpricedLlm: "default-rate" }).cost(
+          ev({ kind: "llm", model: ref, detail: usage }),
+        )?.amount,
+      ).toBeGreaterThan(0)
+
+      registerCustomRoute("acme-priced", { pricing: { inputPer1M: 2, outputPer1M: 3 } })
+      const pricedRef = "acme/local-model@acme-priced"
+      expect(resolveLlmModelRoute(pricedRef)?.pricingFallback).toBeUndefined()
+      expect(book.cost(ev({ kind: "llm", model: pricedRef, detail: usage }))?.amount).toBeCloseTo(
+        (1000 / 1e6) * 2 + (500 / 1e6) * 3,
+        12,
+      )
+    } finally {
+      warn.mockRestore()
+      clearCustomRoutes()
+    }
   })
 
   it("the explicit fuzzy option restores the old substring pricing", () => {
