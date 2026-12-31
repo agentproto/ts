@@ -1318,6 +1318,13 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
         )
       }
     }
+  } else if (ctx.input.exposedToolOptIn !== undefined) {
+    // A caller that already projected the AGENT.md itself (`app_run`'s
+    // `spawnOn`, which cannot also pass `agentPath` without projecting twice)
+    // states the opt-in directly, exactly as it states `allowTools`. Same
+    // field, same effect as the manifest branch above: only the app's
+    // `write`/`approve` exposed tools listed here become visible.
+    callerExposedToolOptIn = [...ctx.input.exposedToolOptIn]
   } else if (ctx.input.carriedAgentIdentity) {
     // The identity a prior session's spawn froze, NOT a re-read of its
     // AGENT.md (AIP-46 "No self-widening"). Recorded and staged exactly like

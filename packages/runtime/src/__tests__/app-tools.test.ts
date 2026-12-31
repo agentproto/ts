@@ -34,6 +34,10 @@ import {
 } from "../apps/tools.js"
 import { createDaemonToolRegistry, mergeAppAndDaemonToolRegistry } from "../tools/workflow-tool-registry.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
+import { authorizeAppTool, defaultToolApprovalPolicy, type AppToolApprovals } from "../apps/tool-approval.js"
+import { DEFAULT_EXPOSED_TOOLS_MODE, exposedToolVisible } from "../tools/exposed-tools-policy.js"
+import type { ToolHandle } from "@agentproto/tool"
+import type { ToolRef } from "@agentproto/agent"
 import { setAppDataPlan } from "../apps/data-plan.js"
 import { initDataRoot } from "../apps/data-markers.js"
 import { boundaryFromMeta } from "../apps/boundary.js"
@@ -1667,7 +1671,7 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
   })
 
   /** An app whose single agent declares `tools` exactly as given. */
-  async function emitToolsApp(tools: string[]) {
+  async function emitToolsApp(tools: ToolRef[]) {
     await defineApp({
       id: "@test/exposed-app",
       name: "Exposed",
@@ -1679,7 +1683,7 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
             description: "Writes reports.",
             model: "opencode-go/kimi-k2",
             metadata: { adapter: "opencode" },
-            tools: tools as never,
+            tools,
           }),
           body: "You write reports.",
         },
@@ -1724,6 +1728,76 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
     const desc = registry.get(ran.sessions[0].sessionId)
     expect(desc).toBeDefined()
     expect("exposedToolOptIn" in desc!).toBe(false)
+  })
+
+  /** Run `@test/exposed-app` on a stub adapter and return the spawned session's descriptor. */
+  async function runAndDescribe() {
+    const startSession = fakeStartSession()
+    const { client, registry } = await setup({
+      resolveAgentAdapter: withInstallCheck(async slug =>
+        slug === "opencode" ? { startSession, commandPreview: "mock-opencode", declaredOptions: [] } : null),
+      startSession,
+      daemonMcpUrl: DAEMON_MCP,
+    })
+    await client.callTool({ name: "app_install", arguments: { dir } })
+    const ran = parseToolJson(await client.callTool({ name: "app_run", arguments: { appId: "@test/exposed-app" } }))
+    expect(ran.errors).toBeUndefined()
+    return registry.get(ran.sessions[0].sessionId)!
+  }
+
+  it("stays REFUSED for a write tool the running session's AGENT.md does not name", async () => {
+    // The opt-in is by exact MCP name (exposed-tools-policy.ts): opting into
+    // one write tool must never make another one visible, and nothing is
+    // inherited from the app. Judged on the descriptor `app_run` really wrote.
+    await emitToolsApp([
+      { kind: "mcp", server: "agentproto", allow: ["expo_reports_write"], deny: ["cron_create"] },
+    ])
+    const desc = await runAndDescribe()
+    const caller = { sessionId: desc.id, optIn: desc.exposedToolOptIn }
+    const tool = (name: string, access: "read" | "write" | "approve") => ({
+      appId: "@test/exposed-app",
+      entry: { id: `reports.${access}`, access, description: "d" },
+      name,
+    })
+    // The declared one, under the default `read` mode (writes need an opt-in).
+    expect(exposedToolVisible(DEFAULT_EXPOSED_TOOLS_MODE, tool("expo_reports_write", "write"), caller)).toBe(true)
+    // Nothing more: an undeclared write tool, and the spellings an opt-in could
+    // wrongly widen to (another prefix, the bare id, a glob).
+    expect(exposedToolVisible(DEFAULT_EXPOSED_TOOLS_MODE, tool("expo_reports_delete", "write"), caller)).toBe(false)
+    expect(exposedToolVisible(DEFAULT_EXPOSED_TOOLS_MODE, tool("other_reports_write", "write"), caller)).toBe(false)
+    expect(exposedToolVisible(DEFAULT_EXPOSED_TOOLS_MODE, tool("reports.write", "write"), caller)).toBe(false)
+    expect(exposedToolVisible(DEFAULT_EXPOSED_TOOLS_MODE, tool("expo_reports_*", "write"), caller)).toBe(false)
+    // `approve` needs its own name too.
+    expect(exposedToolVisible(DEFAULT_EXPOSED_TOOLS_MODE, tool("expo_reports_approve", "approve"), caller)).toBe(false)
+    // And the kill switch still wins over any opt-in.
+    expect(exposedToolVisible("off", tool("expo_reports_write", "write"), caller)).toBe(false)
+  })
+
+  it("keeps the approval requirement in force for the write tool it opted into", async () => {
+    // Visibility is not permission: an opted-in write tool still goes through
+    // `authorizeAppTool`. `app_run` pins no `tools.modes` line and supplies no
+    // approval policy of its own, so the daemon's default answers `approve`
+    // (ask a human) and a human's `deny` stops the call.
+    await emitToolsApp([{ kind: "mcp", server: "agentproto", allow: ["expo_reports_write"] }])
+    const desc = await runAndDescribe()
+    expect(desc.exposedToolOptIn).toEqual(["expo_reports_write"])
+    // The default policy still asks, for a `policy:`-gated tool and for plain
+    // `always`, exactly as it would for a session `agent_start` started.
+    const writeTool = { id: "reports.write", name: "Write", version: "1.0.0", approval: "always", mutates: ["data:write"] } as unknown as ToolHandle
+    expect(defaultToolApprovalPolicy("reports.write", writeTool, {}, "@test/exposed-app")).toBe("approve")
+    const request = vi.fn(() => ({ id: "apr_write", status: "pending" }))
+    const wait = vi.fn(async () => ({ id: "apr_write", status: "denied" }))
+    const consume = vi.fn()
+    await expect(
+      authorizeAppTool(writeTool, "@test/exposed-app", {}, {
+        approvals: { request, wait, consume } as unknown as AppToolApprovals,
+        policy: defaultToolApprovalPolicy,
+        callerSessionId: desc.id,
+        reachable: ["expo_reports_write"],
+      }),
+    ).rejects.toThrow(/denied/)
+    expect(request).toHaveBeenCalledOnce()
+    expect(consume).not.toHaveBeenCalled()
   })
 
   it("an opencode-like harness gets skills, the gateway tool scope and the boundaries (prefix + warning)", async () => {
