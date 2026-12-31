@@ -14,8 +14,11 @@ import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer } from "node:net"
+import { createServer as createHttpServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import type { SandboxProvider, SandboxSpec } from "@agentproto/sandbox"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
 import { createGateway, type GatewayHandle } from "../index.js"
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
@@ -26,6 +29,16 @@ import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import { restartAgentSession } from "../lifecycle/restart-core.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
+import {
+  clearParentRelayGrants,
+  clearRelayTokens,
+  deliverParentRelayMessage,
+  PARENT_RELAY_PATH,
+  PARENT_RELAY_TOKEN_HEADER,
+  relayTokenForSession,
+  resolveParentRelayGrant,
+} from "../orchestration/parent-relay.js"
+import type { MessageKind, MessageUrgency } from "../messaging/session-message.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -657,6 +670,163 @@ describe("agent_start sandbox - restart of an api-key spawn reaches the same box
       await box.gateway.stop()
       await rm(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
       await rm(box.workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+    }
+  })
+})
+
+describe("agent_start sandbox — parent relay (#3534)", () => {
+  it("forwards a remote parent at spawn and relays the box's message_parent to the host parent", async () => {
+    const savedUrl = process.env.AGENTPROTO_PARENT_RELAY_URL
+    const receivedPrompts: string[] = []
+    const receivedStarts: Array<Record<string, unknown>> = []
+    const box = await bootFakeBox(receivedPrompts, receivedStarts)
+    const workspace = await mkdtemp(join(tmpdir(), "agentproto-sandbox-relay-"))
+    const registry = createSessionsRegistry({ persist: false, transcriptDir: join(workspace, "transcripts") })
+    clearParentRelayGrants()
+    clearRelayTokens()
+
+    const parent = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: workspace,
+      agentSession: { sessionId: "parent_acp", async *send() {}, async cancel() {}, async close() {} },
+      adapterSlug: "fake-cli",
+    })
+    const ledgerPath = join(workspace, "delivery-ledger.jsonl")
+
+    // Minimal real HTTP relay endpoint on the host, exercising the actual
+    // box → host POST and the host's token-authenticated delivery path.
+    const relayServer = createHttpServer(async (req, res) => {
+      const reply = (status: number, body: unknown): void => {
+        res.writeHead(status, { "content-type": "application/json" })
+        res.end(JSON.stringify(body))
+      }
+      try {
+        if (req.method !== "POST" || req.url !== PARENT_RELAY_PATH) return reply(404, { error: "not_found" })
+        let raw = ""
+        for await (const chunk of req) raw += chunk
+        const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+        const header = req.headers[PARENT_RELAY_TOKEN_HEADER]
+        const token = Array.isArray(header) ? header[0] : header
+        const result = await deliverParentRelayMessage({
+          token,
+          payload: {
+            message: String(body.message ?? ""),
+            kind: (body.kind ?? "report") as MessageKind,
+            urgency: (body.urgency ?? "next-turn") as MessageUrgency,
+          },
+          registry,
+          ledgerPath,
+        })
+        if (!result.ok) {
+          reply(result.code === "relay_token_unknown" ? 401 : 400, { error: result.code, message: result.message })
+          return
+        }
+        reply(200, {
+          ok: true,
+          messageId: result.messageId,
+          delivery: result.delivery,
+          urgencyApplied: result.urgencyApplied,
+        })
+      } catch (err) {
+        reply(500, { error: "relay_failed", message: err instanceof Error ? err.message : String(err) })
+      }
+    })
+    await new Promise<void>((resolve, reject) => {
+      relayServer.once("error", reject)
+      relayServer.listen(0, "127.0.0.1", () => resolve())
+    })
+    const relayUrl = `http://127.0.0.1:${(relayServer.address() as AddressInfo).port}`
+
+    const providerResolver = async (slug: string): Promise<SandboxProviderHandle | null> =>
+      slug !== "fake"
+        ? null
+        : {
+            provider: box.provider,
+            slug: "fake",
+            name: "Fake",
+            version: "test",
+            description: "test double",
+            requiresSetup: false,
+            capabilities: { networkEgress: false, mounts: false, lifecyclePause: false, readOnly: false },
+            async check() {
+              return true
+            },
+          }
+    const deps: SpawnAgentSessionDeps = {
+      registry,
+      resolveAgentAdapter: makeFakeCliResolver(receivedPrompts, receivedStarts),
+      resolveSandboxProvider: providerResolver,
+      loadDefaultsConfig: async () => undefined,
+      loadRoleRegistry: async () => ({}),
+    }
+    let client: Client | undefined
+    try {
+      process.env.AGENTPROTO_PARENT_RELAY_URL = relayUrl
+      const enqueue = vi.spyOn(registry, "enqueuePrompt").mockResolvedValue({ queued: false })
+      const spawned = await spawnAgentSession(deps, {
+        adapter: "fake-cli",
+        cwd: workspace,
+        sandbox: "fake",
+        parentSessionId: parent.id,
+      })
+      expect(spawned.ok).toBe(true)
+      if (!spawned.ok) return
+
+      // The box daemon's row records the non-secret remote parent and keeps
+      // the relay token in memory only; the host holds a matching grant bound
+      // to the host-side proxy row.
+      const boxRow = box.gateway.sessions.list().find(r => r.remoteParent?.sessionId === parent.id)
+      expect(boxRow).toBeDefined()
+      expect(boxRow!.remoteParent).toEqual({ sessionId: parent.id, url: relayUrl })
+      const token = relayTokenForSession(boxRow!.id)
+      expect(token).toEqual(expect.any(String))
+      expect(resolveParentRelayGrant(token!)).toMatchObject({
+        parentSessionId: parent.id,
+        boxSessionId: spawned.descriptor.id,
+      })
+
+      // Call message_parent FROM INSIDE the box over its real MCP endpoint.
+      client = new Client({ name: "parent-relay-test", version: "0" })
+      await client.connect(
+        new StreamableHTTPClientTransport(
+          new URL(`${box.gateway.url}/mcp?callerSessionId=${encodeURIComponent(boxRow!.id)}`),
+        ),
+      )
+      const result = (await client.callTool({
+        name: "message_parent",
+        arguments: { message: "report from the E2B-style box", kind: "report" },
+      })) as { content: Array<{ text: string }>; isError?: boolean }
+      expect(result.isError).toBeFalsy()
+      expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+        ok: true,
+        relayed: true,
+        parentSessionId: parent.id,
+      })
+
+      // The host delivered it to the parent as an attested child report.
+      expect(enqueue).toHaveBeenCalledTimes(1)
+      const [recipient, text, opts] = enqueue.mock.calls[0] as unknown as [
+        string,
+        string,
+        { envelope?: { from?: { sessionId?: string; relation?: string }; kind?: string }; source?: string },
+      ]
+      expect(recipient).toBe(parent.id)
+      expect(text).toBe("report from the E2B-style box")
+      expect(opts.envelope?.from?.sessionId).toBe(spawned.descriptor.id)
+      expect(opts.envelope?.from?.relation).toBe("child")
+      expect(opts.envelope?.kind).toBe("report")
+      expect(opts.source).toBe(`child:${spawned.descriptor.id}`)
+    } finally {
+      if (client) await client.close().catch(() => undefined)
+      await new Promise<void>(resolve => relayServer.close(() => resolve()))
+      clearParentRelayGrants()
+      clearRelayTokens()
+      registry.shutdown()
+      await box.gateway.stop()
+      await rm(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+      await rm(box.workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+      if (savedUrl === undefined) delete process.env.AGENTPROTO_PARENT_RELAY_URL
+      else process.env.AGENTPROTO_PARENT_RELAY_URL = savedUrl
     }
   })
 })
