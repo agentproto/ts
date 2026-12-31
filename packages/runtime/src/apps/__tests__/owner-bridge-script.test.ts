@@ -56,8 +56,8 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   win.parent = win
   win.history = history
   if (opts.proxy !== false) win.TelegramWebviewProxy = { postEvent: (t: string, d: string) => { const v = d ? JSON.parse(d) : undefined; events.push([t, v === "" ? undefined : v]) } }
-  const navListeners: Array<() => void> = []
-  const nav: any = { currentEntry: { index: 5 }, addEventListener: (_n: string, f: () => void) => navListeners.push(f) }
+  const navListeners: Record<string, Array<(e: any) => void>> = {}
+  const nav: any = { currentEntry: { index: 5 }, addEventListener: (n: string, f: (e: any) => void) => (navListeners[n] ??= []).push(f) }
   if (opts.nav) win.navigation = nav
   const sandbox: Record<string, unknown> = {
     window: win, location: loc, history, navigator: { language: opts.language ?? "en-US" },
@@ -97,10 +97,11 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   const flushTimers = () => { for (const t of timers.splice(0)) if (t.ms < 8000) t.f(); else timers.push(t) }
   // Runs the timers set for exactly ms (a request's own time limit).
   const expire = (ms: number) => { for (const t of timers.filter(x => x.ms === ms)) { timers.splice(timers.indexOf(t), 1); t.f() } }
-  const navTo = (i: number) => { nav.currentEntry.index = i; navListeners.forEach(f => f()) }
+  const navTo = (i: number) => { nav.currentEntry.index = i; (navListeners.currententrychange ?? []).forEach(f => f()) }
+  const navEvent = (e: any) => (navListeners.navigate ?? []).forEach(f => f(e))
   const tap = () => fire("pointerdown")
   return {
-    fetchRef, aborts, expire, clock, history, navTo, tap, win, loc, seen, events, replaced, assigned, backs, root, body, fire, click, flushTimers, listeners,
+    fetchRef, aborts, expire, clock, history, navTo, navEvent, tap, win, loc, seen, events, replaced, assigned, backs, root, body, fire, click, flushTimers, listeners,
     release: () => releaseExchange?.(),
     types: () => events.map(e => e[0]),
     conn: () => win.McpApp.connect() as Promise<any>,
@@ -648,6 +649,121 @@ describe("window.open fallback", () => {
     h.win.open = (...a: unknown[]) => opened.push(a)
     await (await h.conn()).openLink("https://example.com/z")
     expect(opened).toEqual([["https://example.com/z", "_blank", "noopener"]])
+  })
+})
+
+describe("moving to another page of the same app", () => {
+  const CODE2 = "aoc_handover-one-time-code"
+  const handoverReply = { status: 200, body: { ok: true, code: CODE2 } }
+  const keyReply = { status: 200, body: { ok: true, key: KEY } }
+
+  it("keeps the key out of the URL: asks handover with the key in the header, then assigns with the code and the Telegram facts in the fragment, keeping the app's own fragment", async () => {
+    const h = load({ hash: `#view=2&ownerCode=${CODE}&tgPlatform=ios&tgVersion=8.0&tgBg=%2317212b`, replies: [keyReply, handoverReply] })
+    const conn = await h.conn()
+    await conn.navigate(`${ORIGIN}/apps/x/ui/page2#tab=3`)
+    expect(h.seen).toHaveLength(2)
+    const hand = h.seen[1]!
+    expect(hand.url).toBe(`${ORIGIN}/apps/x/open/telegram/handover`)
+    expect(hand.init.method).toBe("POST")
+    expect(hand.init.redirect).toBe("error")
+    expect(hand.init.headers!["x-agentproto-owner-key"]).toBe(KEY)
+    expect(JSON.parse(hand.init.body!)).toEqual({})
+    expect(hand.url).not.toContain(KEY)
+    expect(hand.init.body).not.toContain(KEY)
+    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/page2#tab=3&ownerCode=${CODE2}&tgPlatform=ios&tgVersion=8.0&tgBg=%2317212b`])
+    expect(h.assigned[0]).not.toContain(KEY)
+    expect(JSON.stringify(h.history.state)).not.toContain(KEY)
+    for (const k of Object.keys(h.win)) if (k !== "parent" && k !== "history") expect(JSON.stringify(h.win[k] ?? null) ?? "", k).not.toContain(KEY)
+  })
+
+  it("refuses every URL that is not this app's own page, without asking for a code or navigating", async () => {
+    const h = load({ hash: hashOf(), replies: [keyReply] })
+    const conn = await h.conn()
+    for (const url of [
+      "https://evil.example/apps/x/ui/page2",
+      `${ORIGIN}/apps/y/ui/page2`,
+      "javascript:alert(1)",
+      "data:text/html,x",
+      `${ORIGIN}/apps/x/ui/../other`,
+      `${ORIGIN}/apps/x/ui/%2e%2e/other`,
+      `${ORIGIN}/apps/x/ui/%2fother`,
+      `${ORIGIN}/apps/x/ui/..%2fother`,
+      `${ORIGIN}/apps/x/other`,
+    ]) {
+      await expect(conn.navigate(url), url).rejects.toMatchObject({ code: "bad_target" })
+    }
+    await expect(conn.navigate("page2")).rejects.toMatchObject({ code: "bad_target" })
+    expect(h.seen).toHaveLength(1) // only the opening exchange
+    expect(h.assigned).toEqual([])
+  })
+
+  it("shows the existing notice and does not navigate when the handover fails", async () => {
+    const h = load({ hash: hashOf(), replies: [keyReply, { status: 403, body: { ok: false, error: "owner_access_withdrawn" } }] })
+    const conn = await h.conn()
+    await expect(conn.navigate(`${ORIGIN}/apps/x/ui/page2`)).rejects.toMatchObject({ code: "owner_access_withdrawn" })
+    expect(h.assigned).toEqual([])
+    expect(h.notice()!.text).toBe("This account no longer has access.")
+  })
+
+  it("without an owner key (a paired browser or the computer): plain navigation, no request", async () => {
+    const h = load({ hash: "#view=2" })
+    const conn = await h.conn()
+    await conn.navigate(`${ORIGIN}/apps/x/ui/page2#a=1`)
+    expect(h.seen).toEqual([])
+    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/page2#a=1`])
+  })
+
+  it("with window.navigation: intercepts a cross-document move to this app's own page and handles it like navigate", async () => {
+    const h = load({ hash: hashOf(), nav: true, replies: [keyReply, handoverReply] })
+    await h.conn()
+    const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "push", downloadRequest: null, destination: { url: `${ORIGIN}/apps/x/ui/page2#x=1`, sameDocument: false }, preventDefault() { ev.defaultPrevented = true } }
+    h.navEvent(ev)
+    await tick()
+    await tick()
+    expect(ev.defaultPrevented).toBe(true)
+    expect(h.seen.at(-1)!.url).toBe(`${ORIGIN}/apps/x/open/telegram/handover`)
+    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/page2#x=1&ownerCode=${CODE2}`])
+  })
+
+  it("with window.navigation: leaves reloads, downloads, back/forward, non-cancelable, same-document and other pages untouched", async () => {
+    const h = load({ hash: hashOf(), nav: true })
+    await h.conn()
+    const make = (over: Record<string, unknown> = {}): any => {
+      const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "push", downloadRequest: null, destination: { url: `${ORIGIN}/apps/x/ui/page2`, sameDocument: false }, preventDefault() { ev.defaultPrevented = true }, ...over }
+      return ev
+    }
+    const cases: Array<[string, any]> = [
+      ["reload", make({ navigationType: "reload" })],
+      ["traverse", make({ navigationType: "traverse" })],
+      ["download", make({ downloadRequest: "file.bin" })],
+      ["destination download", make({ destination: { url: `${ORIGIN}/apps/x/ui/page2`, sameDocument: false, download: "file.bin" } })],
+      ["not cancelable", make({ cancelable: false })],
+      ["same document", make({ destination: { url: `${ORIGIN}/apps/x/ui/page2`, sameDocument: true } })],
+      ["other origin", make({ destination: { url: "https://evil.example/apps/x/ui/page2", sameDocument: false } })],
+      ["other app", make({ destination: { url: `${ORIGIN}/apps/y/ui/page2`, sameDocument: false } })],
+      ["javascript", make({ destination: { url: "javascript:alert(1)", sameDocument: false } })],
+      ["escape", make({ destination: { url: `${ORIGIN}/apps/x/ui/%2e%2e/other`, sameDocument: false } })],
+      ["already carries a code", make({ destination: { url: `${ORIGIN}/apps/x/ui/page2#ownerCode=aoc_x`, sameDocument: false } })],
+    ]
+    for (const [name, ev] of cases) {
+      h.navEvent(ev)
+      expect(ev.defaultPrevented, name).toBe(false)
+    }
+    expect(h.assigned).toEqual([])
+    expect(h.seen).toHaveLength(1)
+  })
+
+  it("with window.navigation and no owner key: uses the plain browser path once and lets its own navigation through", async () => {
+    const h = load({ hash: "#view=2", nav: true })
+    await h.conn()
+    const dest = `${ORIGIN}/apps/x/ui/page2`
+    const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "push", downloadRequest: null, destination: { url: dest, sameDocument: false }, preventDefault() { ev.defaultPrevented = true } }
+    h.navEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    expect(h.assigned).toEqual([dest])
+    const again: any = { ...ev, defaultPrevented: false, preventDefault() { again.defaultPrevented = true } }
+    h.navEvent(again)
+    expect(again.defaultPrevented).toBe(false) // the navigation this bridge started is not intercepted again
   })
 })
 

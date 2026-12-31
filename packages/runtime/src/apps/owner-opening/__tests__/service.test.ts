@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 import { RENAMED_APPS } from "@agentproto/apps"
 
 import { DurableProofBindings } from "../proof-bindings.js"
-import { createOwnerOpening, KEY_TTL_MS, CODE_TTL_MS, type OwnerAuditEntry, type OwnerOpening, type OwnerOpeningRegistry } from "../service.js"
+import { createOwnerOpening, KEY_TTL_MS, CODE_TTL_MS, HANDOVER_CODE_TTL_MS, type OwnerAuditEntry, type OwnerOpening, type OwnerOpeningRegistry } from "../service.js"
 import type { OwnerOpeningSetting } from "../settings.js"
 import { newTestTelegramKeys, proofFields, signProof } from "../../../__tests__/helpers/telegram-ed25519-fixture.js"
 import type { AgentprotoConfig } from "../../../config/config.js"
@@ -274,6 +274,98 @@ describe("owner opening: the key, on every call", () => {
     expect(await r.svc.checkKey(key.key, A)).toMatchObject({ ok: true, telegramUserId: "99" })
     r.setting.value = on({ telegramIds: [OWNER] })
     expect(await r.svc.checkKey(key.key, A)).toMatchObject({ ok: false, error: "owner_access_withdrawn" })
+  })
+})
+
+describe("owner opening: handover to another page of the same app", () => {
+  async function move(r: Rig, key: string, app = A): Promise<{ code: string; expiresAtMs: number }> {
+    const h = await r.svc.handover(key, app, "203.0.113.7")
+    if (!h.ok) throw new Error(`handover refused: ${h.error}`)
+    return { code: h.code, expiresAtMs: h.expiresAtMs }
+  }
+
+  it("gives a single-use 30 s code of the same app, accepted on a call after the move, while the old key stays valid until its own end", async () => {
+    const r = rig()
+    const oldKey = await open(r)
+    const h = await r.svc.handover(oldKey, A, "203.0.113.7")
+    expect(h).toMatchObject({ ok: true, appId: A })
+    expect(h.ok && h.code).toMatch(/^aoc_[A-Za-z0-9_-]{43}$/)
+    expect(h.ok && h.expiresAtMs - r.clock.ms).toBeLessThanOrEqual(HANDOVER_CODE_TTL_MS)
+    const redeemed = await r.svc.redeem(h.ok ? h.code : "", A, "203.0.113.7")
+    expect(redeemed).toMatchObject({ ok: true, appId: A })
+    const newKey = redeemed.ok ? redeemed.key : ""
+    expect(newKey).toMatch(/^aok_[A-Za-z0-9_-]{43}$/)
+    expect(newKey).not.toBe(oldKey)
+    expect(await r.svc.checkKey(newKey, A)).toEqual({ ok: true, appId: A, telegramUserId: OWNER })
+    expect(await r.svc.checkKey(oldKey, A)).toEqual({ ok: true, appId: A, telegramUserId: OWNER })
+    // Redeeming the same code again is refused.
+    expect(await r.svc.redeem(h.ok ? h.code : "", A, "203.0.113.7")).toEqual({ ok: false, error: "code_invalid" })
+    // The code does not outlive 30 s.
+    const k2 = oldKey
+    const h2 = await move(r, k2)
+    r.clock.ms += HANDOVER_CODE_TTL_MS + 1
+    expect(await r.svc.redeem(h2.code, A, "203.0.113.7")).toEqual({ ok: false, error: "code_invalid" })
+  })
+
+  it("a code of app A is refused on app B and burned", async () => {
+    const r = rig()
+    const key = await open(r, A)
+    const h = await move(r, key, A)
+    expect(await r.svc.redeem(h.code, B, undefined)).toEqual({ ok: false, error: "code_invalid" })
+    expect(await r.svc.redeem(h.code, A, undefined)).toEqual({ ok: false, error: "code_invalid" })
+  })
+
+  it("never lets a new key outlive the first: a chain of ten moves ends at the same moment", async () => {
+    const r = rig()
+    const ex = await r.svc.exchange(r.proof(), A, undefined)
+    if (!ex.ok) throw new Error("exchange")
+    const first = await r.svc.redeem(ex.code, A, undefined)
+    if (!first.ok) throw new Error("redeem")
+    const firstEnd = first.expiresAtMs
+    let key = first.key
+    for (let i = 0; i < 10; i++) {
+      r.clock.ms += 1000
+      const h = await r.svc.handover(key, A, undefined)
+      if (!h.ok) throw new Error(`handover ${i}: ${h.error}`)
+      const next = await r.svc.redeem(h.code, A, undefined)
+      if (!next.ok) throw new Error(`redeem ${i}: ${next.error}`)
+      expect(next.expiresAtMs).toBe(firstEnd)
+      expect(await r.svc.checkKey(next.key, A)).toMatchObject({ ok: true, appId: A, telegramUserId: OWNER })
+      key = next.key
+    }
+    r.clock.ms = firstEnd
+    expect(await r.svc.checkKey(key, A)).toEqual({ ok: false, status: 401, error: "owner_key_expired" })
+  })
+
+  it("rechecks access at the handover and again at redeem: withdrawn account, closed app, wrong app, unknown key", async () => {
+    const r = rig()
+    const key = await open(r)
+    const h = await move(r, key)
+    r.setting.value = on({ telegramIds: ["1"] })
+    expect(await r.svc.redeem(h.code, A, undefined)).toEqual({ ok: false, error: "access_withdrawn" })
+    expect(await r.svc.handover(key, A, undefined)).toEqual({ ok: false, status: 403, error: "owner_access_withdrawn" })
+    r.setting.value = on({ closedApps: [A] })
+    expect(await r.svc.handover(key, A, undefined)).toEqual({ ok: false, status: 403, error: "owner_access_withdrawn" })
+    r.setting.value = on()
+    expect(await r.svc.handover("aok_" + "z".repeat(43), A, undefined)).toEqual({ ok: false, status: 401, error: "owner_key_expired" })
+    expect(await r.svc.handover(key, B, undefined)).toEqual({ ok: false, status: 403, error: "owner_key_wrong_app" })
+  })
+
+  it("keeps the mark absent when the opening had no button, and never logs a code or a key", async () => {
+    const r = rig()
+    const key = await open(r)
+    const before = await r.svc.checkKey(key, A)
+    expect(before).toEqual({ ok: true, appId: A, telegramUserId: OWNER })
+    const h = await move(r, key)
+    const redeemed = await r.svc.redeem(h.code, A, "203.0.113.7")
+    if (!redeemed.ok) throw new Error(redeemed.error)
+    expect(await r.svc.checkKey(redeemed.key, A)).toEqual({ ok: true, appId: A, telegramUserId: OWNER })
+    const text = JSON.stringify(r.audit)
+    expect(text).not.toContain(h.code)
+    expect(text).not.toContain(key)
+    expect(text).not.toContain(redeemed.key)
+    const line = r.audit.find(e => e.route === "handover" && e.ok)
+    expect(line).toMatchObject({ ok: true, route: "handover", appId: A, telegramUserId: OWNER, ip: "203.0.113.7" })
   })
 })
 

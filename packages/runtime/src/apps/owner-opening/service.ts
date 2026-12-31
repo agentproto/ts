@@ -8,6 +8,7 @@ import { linkPolicyOfFile, telegramPolicyRefusal, type LinkPolicy } from "../../
  * The flow, each step refusing on its own:
  *   exchange: proof -> code   (single use, 60 s, bound to the app; the proof is bound to the first app it opens)
  *   redeem:   code  -> key    (opaque, 12 h at most, memory only, one app and one account)
+ *   handover: key   -> code   (single use, 30 s, same app, account, bot and mark; never past the old key's own end)
  *   call:     key + tool-call -> the checks again, then `decideOwnerTool`
  * With `access.doors.telegram` switched on, every one of these checks also asks the access registry (`access-door.ts`).
  * The key is a kind of its own, carried in its own header (`OWNER_KEY_HEADER`), never as a bearer: it is not a link-session token, a device
@@ -31,6 +32,8 @@ import { newSecret, sha256hex, MAX_PROOF_BINDINGS, ProofBindings, RateLimiter, S
 
 export { OWNER_KEY_HEADER } from "./header.js"
 export const CODE_TTL_MS = 60_000
+/** A code for another page of the same app (`handover`): single use, 30 s, never past the key that asked for it. */
+export const HANDOVER_CODE_TTL_MS = 30_000
 export const KEY_TTL_MS = 12 * 60 * 60_000
 /** The one app whose key may be traded for a session link (fixed here: nothing a caller sends names it). */
 export const SESSION_LINK_APP_ID = "@agentproto/session-chat"
@@ -45,7 +48,7 @@ export type { AccessRefusal, OwnerOpeningRegistry } from "./entry.js"
 
 export interface OwnerAuditEntry {
   ok: boolean
-  /** `page`, `exchange`, `key`, `call`, `session_link`, `button_mint`. */
+  /** `page`, `exchange`, `key`, `handover`, `call`, `session_link`, `button_mint`. */
   route: string
   appId?: string
   telegramUserId?: string
@@ -123,6 +126,10 @@ export type RedeemResult =
   | { ok: true; key: string; expiresAtMs: number; appId: string }
   | { ok: false; error: "code_invalid" | "access_withdrawn"; message?: string }
 
+export type HandoverResult =
+  | { ok: true; code: string; expiresAtMs: number; appId: string }
+  | { ok: false; status: 401 | 403; error: "owner_key_expired" | "owner_key_wrong_app" | "owner_access_withdrawn"; message?: string }
+
 export type SessionLinkResult =
   | { ok: true; token: string; exp: number; sessionId: string }
   | { ok: false; status: 401 | 403 | 404 | 429 | 503; error: string; message?: string }
@@ -139,6 +146,8 @@ interface OpeningGrant extends Grant {
   botId: string
   launcher?: LauncherGrant
   button?: number
+  /** Handover only: the old key's own end, a ceiling for the key this code becomes (and for every later move). */
+  notAfterMs?: number
 }
 export type MintButtonResult =
   | { ok: true; value: string; exp: number; appId: string }
@@ -163,6 +172,11 @@ export interface OwnerOpening {
   /** Makes a button value for a listed account and bot and an open app. The caller must already have proved it is the operator. */
   mintButton(input: Record<string, unknown>, ip: string | undefined): Promise<MintButtonResult>
   redeem(code: string, appId: string, ip: string | undefined): Promise<RedeemResult>
+  /**
+   * Trades a live key for a single-use 30 s code for another page of the SAME app: same account, bot, button mark and launcher grant,
+   * every call check run again, and the new key never past the old key's own end. The old key stays valid until its own end.
+   */
+  handover(key: string, appId: string, ip: string | undefined): Promise<HandoverResult>
   /** Synchronous: is this a key the daemon issued for this app and not expired? Used by the tunnel gate, which cannot wait. */
   keyLive(key: string, appId: string): boolean
   /** The full per-call check: the key, then everything that can withdraw access, read afresh. */
@@ -396,10 +410,49 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       return { ok: false, error: "access_withdrawn", ...messageOf(verdict) }
     }
     const key = newSecret(KEY_PREFIX)
-    const expiresAtMs = now() + KEY_TTL_MS
-    keys.put(key, { appId: verdict.appId, telegramUserId: grant.telegramUserId, botId: grant.botId, expiresAtMs, launcher: grant.launcher, button: grant.button }, nowMs)
+    const nowKey = now()
+    // A handover code carries the end of the old key: the new key never outlives it, however many moves came before.
+    const expiresAtMs = Math.min(nowKey + KEY_TTL_MS, grant.notAfterMs ?? Number.POSITIVE_INFINITY)
+    if (expiresAtMs <= nowKey) {
+      audit({ ok: false, ...base, telegramUserId: grant.telegramUserId, reason: "key_ceiling_reached" })
+      return { ok: false, error: "access_withdrawn" }
+    }
+    keys.put(key, { appId: verdict.appId, telegramUserId: grant.telegramUserId, botId: grant.botId, expiresAtMs, launcher: grant.launcher, button: grant.button }, nowKey)
     audit({ ok: true, ...base, appId: verdict.appId, telegramUserId: grant.telegramUserId, ...verdict.access })
     return { ok: true, key, expiresAtMs, appId: verdict.appId }
+  }
+
+  async function handover(key: string, appIdIn: string, ip: string | undefined): Promise<HandoverResult> {
+    const base = { route: "handover", appId: appIdIn, ...(ip ? { ip } : {}) }
+    const nowMs = now()
+    const grant = keys.get(key, nowMs)
+    if (grant === undefined) {
+      audit({ ok: false, ...base, reason: "owner_key_expired" })
+      return { ok: false, status: 401, error: "owner_key_expired" }
+    }
+    if (!sameAppAs(grant.appId, appIdIn)) {
+      audit({ ok: false, ...base, telegramUserId: grant.telegramUserId, reason: "owner_key_wrong_app" })
+      return { ok: false, status: 403, error: "owner_key_wrong_app" }
+    }
+    // The same checks as a normal call, with the tools judged too (a withdrawn account, a closed app, the door, the registry, the launcher).
+    const { checked } = await judgeKey(key, appIdIn, true)
+    if (!checked.ok) {
+      audit({ ok: false, ...base, telegramUserId: grant.telegramUserId, reason: checked.error, ...(checked.access ?? {}) })
+      return { ok: false, status: checked.status, error: checked.error, ...(checked.message ? { message: checked.message } : {}) }
+    }
+    const t = now()
+    // The end of this key is the ceiling: it may not have moved while the checks were reading.
+    const live = keys.get(key, t)
+    const ceiling = live === undefined ? t : Math.min(grant.expiresAtMs, live.expiresAtMs)
+    if (ceiling <= t) {
+      audit({ ok: false, ...base, telegramUserId: grant.telegramUserId, reason: "owner_key_expired" })
+      return { ok: false, status: 401, error: "owner_key_expired" }
+    }
+    const code = newSecret(CODE_PREFIX)
+    const expiresAtMs = Math.min(t + HANDOVER_CODE_TTL_MS, ceiling)
+    codes.put(code, { appId: checked.appId, telegramUserId: grant.telegramUserId, botId: grant.botId, expiresAtMs, launcher: grant.launcher, button: grant.button, notAfterMs: ceiling }, t)
+    audit({ ok: true, ...base, appId: checked.appId, telegramUserId: checked.telegramUserId, ...(checked.access ?? {}) })
+    return { ok: true, code, expiresAtMs, appId: checked.appId }
   }
 
   /** A read that failed or cannot be used proves nothing either way. */
@@ -537,6 +590,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     },
     exchange,
     redeem,
+    handover,
     async mintButton(input, ip) {
       const route = "button_mint"
       const { appId, accountId, botId, ttlSeconds } = input

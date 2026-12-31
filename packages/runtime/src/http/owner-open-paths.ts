@@ -1,9 +1,9 @@
-/** The routes of the owner opening (the entry page, the proof for a code, the code for a key, a key for a session link), in one place for the server, the tunnel gate and the proof gate's open list. */
+/** The routes of the owner opening (the entry page, the proof for a code, the code for a key, a key for a session link, a key for a code to another page of the same app), in one place for the server, the tunnel gate and the proof gate's open list. */
 
-/** The GET page (`/apps/<id>/open/telegram` with an optional page below it; the id stops at the first `/open/telegram`) and the POSTs (the proof for a code, the code for a key, a key for the link of one session). */
+/** The GET page (`/apps/<id>/open/telegram` with an optional page below it; the id stops at the first `/open/telegram`) and the POSTs (the proof for a code, the code for a key, a key for the link of one session, a key for a handover code). */
 const OWNER_OPEN_ROUTES = {
   page: /^\/apps\/(.+?)\/open\/telegram(?:\/(.+?))?\/?$/,
-  post: /^\/apps\/(.+?)\/open\/telegram\/(exchange|key|session-link)$/,
+  post: /^\/apps\/(.+?)\/open\/telegram\/(exchange|key|session-link|handover)$/,
 } as const
 export const OWNER_OPEN_PAGE_RE = OWNER_OPEN_ROUTES.page
 export const OWNER_OPEN_POST_RE = OWNER_OPEN_ROUTES.post
@@ -16,7 +16,7 @@ export const OWNER_APP_ID_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$
 
 export type OwnerOpenRoute =
   | { kind: "page"; appId: string; rest: string | undefined }
-  | { kind: "exchange" | "key" | "session-link"; appId: string }
+  | { kind: "exchange" | "key" | "session-link" | "handover"; appId: string }
 
 /** Which of the routes this is, with a plain app id, or undefined. The one reading the server, the tunnel gate and the proof gate share. */
 export function matchOwnerOpenRoute(method: string, path: string): OwnerOpenRoute | undefined {
@@ -30,7 +30,7 @@ export function matchOwnerOpenRoute(method: string, path: string): OwnerOpenRout
   if (method === "POST") {
     const m = OWNER_OPEN_POST_RE.exec(path)
     const appId = m?.[1] === undefined ? undefined : decode(m[1])
-    return m && appId !== undefined && OWNER_APP_ID_RE.test(appId) ? { kind: m[2] as "exchange" | "key" | "session-link", appId } : undefined
+    return m && appId !== undefined && OWNER_APP_ID_RE.test(appId) ? { kind: m[2] as "exchange" | "key" | "session-link" | "handover", appId } : undefined
   }
   if (method === "GET" || method === "HEAD") {
     const m = OWNER_OPEN_PAGE_RE.exec(path)
