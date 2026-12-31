@@ -152,11 +152,20 @@ async function readStoredClient(
 }
 
 /** Replace every occurrence of the secret (raw and URL-encoded) in a message. */
-function scrubSecret(text: string, secret: string | undefined): string {
+function scrubSecret(text: string, secret: string | undefined, clientId?: string): string {
   if (!secret) return text
-  let out = text.split(secret).join("[redacted]")
-  const encoded = encodeURIComponent(secret)
-  if (encoded !== secret) out = out.split(encoded).join("[redacted]")
+  const forms = new Set([secret, encodeURIComponent(secret)])
+  if (clientId) {
+    // The HTTP Basic credential (RFC 6749 §2.3.1), raw and form-encoded.
+    for (const [i, s] of [
+      [clientId, secret],
+      [encodeURIComponent(clientId), encodeURIComponent(secret)],
+    ] as const) {
+      forms.add(Buffer.from(`${i}:${s}`).toString("base64"))
+    }
+  }
+  let out = text
+  for (const f of forms) out = out.split(f).join("[redacted]")
   return out
 }
 
@@ -656,12 +665,14 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
   let clientId = opts.clientId
   let clientSecret = opts.clientSecret
   let clientFromCaller = opts.clientId !== undefined
+  let usedStoredClient = false
   if (clientId === undefined && opts.clientMetadataUrl === undefined) {
     const stored = await readStoredClient(opts.io, opts.importId)
     if (stored) {
       clientId = stored.clientId
       clientSecret = stored.clientSecret
       clientFromCaller = false
+      usedStoredClient = true
     }
   }
   if (clientSecret && !opts.scope) {
@@ -818,8 +829,14 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
           JSON.stringify({ client_id: clientId, client_secret: clientSecret })
         )
       } catch {
-        throw new Error("oauth: failed to store the client (old access kept)")
+        throw new Error(
+          "oauth: the new login was stored but its client could not be; run the login again so it can renew"
+        )
       }
+    } else if (!usedStoredClient && (await readStoredClient(realIO, opts.importId))) {
+      // This login used another kind of client: an old own client must not
+      // shadow it when the daemon renews, nor stay in the secret store.
+      await realIO.write(mcpOAuthClientRef(opts.importId), "").catch(() => {})
     }
     // The browser page says "received" only once the code exchange succeeded.
     await callback.complete({ ok: true })
@@ -834,8 +851,8 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
       ...(refusal ? { refusal } : {}),
     })
     if (clientSecret) {
-      described.message = scrubSecret(described.message, clientSecret)
-      delete described.stack
+      described.message = scrubSecret(described.message, clientSecret, clientId)
+      if (described.stack) described.stack = scrubSecret(described.stack, clientSecret, clientId)
       delete (described as { cause?: unknown }).cause
     }
     await callback.complete({ ok: false, message: described.message })
