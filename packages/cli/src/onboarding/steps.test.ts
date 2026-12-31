@@ -475,6 +475,8 @@ describe("agents", () => {
     expect(marked).toMatchObject({ status: "warn", data: { mode: "observe" } })
     expect(marked.fix).toContain("/h/agent-env-filter.json")
     expect(markerFs.writes).toEqual([])
+    const broken = byId(await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_HOME: "/h" }, fs: createFakeFs({ "/h/agent-env-filter.json": "{not json" }) })), "agents.env-keys")
+    expect(broken).toMatchObject({ data: { mode: "undecided" } })
     const undecided = byId(await agentsStep.detect(createFakeContext({ env })), "agents.env-keys")
     expect(undecided).toMatchObject({ status: "warn", data: { mode: "undecided" } })
     expect(JSON.stringify(observe)).not.toContain('"x"')

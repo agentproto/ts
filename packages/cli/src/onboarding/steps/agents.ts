@@ -206,10 +206,10 @@ async function envKeysCheck(ctx: StepContext): Promise<StepCheck> {
   const markerPath = join(home, "agent-env-filter.json")
   const forcedMode = parseFilterMode(ctx.env.AGENTPROTO_AGENT_ENV_FILTER)
   // Read through the step's own fs; the daemon decides (and writes) the marker on its first spawn.
-  const marker = await ctx.fs.readFile(markerPath).then(
-    raw => parseFilterMode((JSON.parse(raw) as { mode?: unknown }).mode),
-    () => undefined,
-  )
+  const marker = await ctx.fs
+    .readFile(markerPath)
+    .then(raw => parseFilterMode((JSON.parse(raw) as { mode?: unknown } | null)?.mode))
+    .catch(() => undefined)
   const mode: string = forcedMode ?? marker ?? "undecided"
   const where = "this environment"
   const forced = forcedMode !== undefined
@@ -218,7 +218,9 @@ async function envKeysCheck(ctx: StepContext): Promise<StepCheck> {
       ? `no secret-looking variable in ${where} (filter: ${mode})`
       : mode === "on"
         ? `${count} secret-looking variable(s) in ${where}; an agent gets only the key of its route (filter: on)`
-        : `${count} secret-looking variable(s) in ${where}; with the filter ${mode}, an agent still inherits them`
+        : mode === "undecided"
+          ? `${count} secret-looking variable(s) in ${where}; the filter is not decided yet (the daemon starts it in on on a fresh install, observe on an existing one)`
+          : `${count} secret-looking variable(s) in ${where}; with the filter ${mode}, an agent still inherits them`
   return {
     id: "agents.env-keys",
     title: "Secret-looking variables an agent could inherit",
