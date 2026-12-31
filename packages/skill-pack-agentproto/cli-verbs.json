@@ -35,6 +35,9 @@
     "daemon": {
       "skill": "ap-run-command"
     },
+    "github": {
+      "exception": "operator-managed GitHub App profile setup and verification on this host; documented in docs/cli/verbs/github.md"
+    },
     "help": {
       "exception": "prints usage, nothing to teach"
     },
