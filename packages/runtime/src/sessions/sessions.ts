@@ -582,6 +582,7 @@ export type {
 
 import type { SessionDescriptor } from "./descriptor.js"
 export type { SessionDescriptor } from "./descriptor.js"
+import { isHumanMessage, isHumanQueuedPrompt, turnAuthorOf, type TurnAuthor } from "./turn-author.js"
 
 import { isShellOnlyRow, stampHarness, toSessionSummary, type SessionSummary } from "./summary.js"
 export { isShellOnlyRow, stampHarness, type SessionSummary } from "./summary.js"
@@ -701,6 +702,8 @@ interface SessionRuntime {
   steeredPromptAt?: Map<string, string>
   /** Prompt ticket of the turn now running (`enqueuePrompt`'s `promptId`). In-memory only. */
   activePromptId?: string
+  /** Who authored the turn now running (absent when idle). In-memory only. */
+  turnAuthor?: TurnAuthor
   /** Tickets steered into the running turn: they end with it. In-memory only. */
   steeredTickets?: Set<string>
   /** Ticket sliced off the queue whose turn has not started yet (the async admission window). In-memory only. */
@@ -5832,13 +5835,13 @@ export function createSessionsRegistry(opts?: {
    *  the agent said no turn is running — means "deliver as next-turn". */
   const trySteer = async (rt: SessionRuntime, msg: SessionMessage): Promise<boolean> => {
     const agent = rt.agentSession
+    if (rt.turnAuthor === "human" && !isHumanMessage(msg)) return false
     // Host-turn gate: only while OUR prompt is in flight, never during an
     // agent-autonomous cycle (#1410/#1412 — a steer there folds into a
     // result the daemon never sees), and only for an agent that steers.
     if (!agent?.steer || agent.steeringSupported !== true) return false
     if (!rt.busy || rt.autonomousTurn || holdsPrompts(rt)) return false
-    const now = Date.now()
-    if (rt.lastSteerAt !== undefined && now - rt.lastSteerAt < STEER_MIN_INTERVAL_MS) return false
+    const now = Date.now(); if (rt.lastSteerAt !== undefined && now - rt.lastSteerAt < STEER_MIN_INTERVAL_MS) return false
     const at = new Date().toISOString()
     const stamped: SessionMessage = {
       ...msg,
@@ -5865,10 +5868,8 @@ export function createSessionsRegistry(opts?: {
     return true
   }
 
-  const canSteerPrompt = (rt: SessionRuntime): boolean => {
-    const agent = rt.agentSession
-    return !!agent?.steer && agent.steeringSupported === true && rt.busy && !rt.autonomousTurn && !holdsPrompts(rt)
-  }
+  const canSteerPrompt = (rt: SessionRuntime): boolean =>
+    !!rt.agentSession?.steer && rt.agentSession.steeringSupported === true && rt.busy && !rt.autonomousTurn && !holdsPrompts(rt)
 
   /** Inject one queued prompt into the running turn (ACP steering). Records it
    *  as a user prompt in the transcript, like a turn it would have become. */
@@ -5908,7 +5909,7 @@ export function createSessionsRegistry(opts?: {
     const run = async (): Promise<void> => {
       try {
         while (canSteerPrompt(rt)) {
-          const head = rt.desc.promptQueue?.find(p => p.steer && !p.envelope)
+          const head = rt.desc.promptQueue?.find(p => p.steer && !p.envelope && (rt.turnAuthor !== "human" || isHumanQueuedPrompt(p)))
           if (!head) break
           rt.steerInFlight = head.id
           let ok = false
@@ -5947,7 +5948,7 @@ export function createSessionsRegistry(opts?: {
       // Retry an opted-in injection once per sweep if the adapter initially
       // refused it. Never upgrade an opt-out to a steer or cancel a turn.
       if (canSteerPrompt(rt) && rt.desc.promptQueue?.some(p =>
-        p.steer && !p.deliverBy && isControllerPrompt(rt.desc, p) && now - Date.parse(p.queuedAt) >= pendingPromptStaleMs
+        p.steer && !p.deliverBy && isControllerPrompt(rt.desc, p) && now - Date.parse(p.queuedAt) >= pendingPromptStaleMs && (rt.turnAuthor !== "human" || isHumanQueuedPrompt(p))
       )) {
         await flushSteerableQueue(rt)
       }
@@ -5955,22 +5956,19 @@ export function createSessionsRegistry(opts?: {
         if (!rt.desc.promptQueue?.some(p => p.id === item.id)) continue
         if (!holdsPrompts(rt) && item.deliverBy && Date.parse(item.deliverBy) <= now) {
           const via = item.deliverVia ?? "auto"
-          if (via !== "interrupt" && canSteerPrompt(rt) && !isCompactPrompt(item.message)) {
+          const holdForHumanTurn = rt.turnAuthor === "human" && !isHumanQueuedPrompt(item) && via !== "interrupt"
+          if (via !== "interrupt" && !holdForHumanTurn && canSteerPrompt(rt) && !isCompactPrompt(item.message)) {
             rt.desc.promptQueue = rt.desc.promptQueue.map(p => (p.id === item.id ? { ...p, steer: true } : p))
             await flushSteerableQueue(rt)
           }
-          if (rt.desc.promptQueue?.some(p => p.id === item.id) && via !== "steer") {
+          if (rt.desc.promptQueue?.some(p => p.id === item.id) && via !== "steer" && !holdForHumanTurn) {
             try {
               await registry.deliverQueuedPrompt(rt.desc.id, item.id)
             } catch (err) {
               appendLine(rt, `[error] deliverWithin: ${err instanceof Error ? err.message : String(err)}`, "stderr")
             }
           }
-          if (!rt.desc.promptQueue?.some(p => p.id === item.id)) {
-            summary.forced++
-            summary.ids.push(item.id)
-            continue
-          }
+          if (!rt.desc.promptQueue?.some(p => p.id === item.id)) { summary.forced++; summary.ids.push(item.id); continue }
         }
         const age = now - Date.parse(item.queuedAt)
         // Typed-message envelopes are skipped: a notice about a notice would loop.
@@ -6238,6 +6236,7 @@ export function createSessionsRegistry(opts?: {
       }
     }
     const generation = rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
+    rt.turnAuthor = turnAuthorOf(turnOpts, messageTurn, reattachTurn)
     rt.busy = true
     rt.desc.busy = true             // mirror onto the public descriptor for session_monitor
     rt.emitter.emit("busy", true); sessionEvents?.emit({ type: "session:turn-start", sessionId: rt.desc.id, ts: new Date().toISOString(), ...(turnOpts?.promptSource ? { promptSource: turnOpts.promptSource } : (turnOpts?.queueBatch?.human ?? (!messageTurn && !reattachTurn)) ? { unattributed: true } : {}) })
@@ -6539,7 +6538,7 @@ export function createSessionsRegistry(opts?: {
       const interruptedBy = rt.interruptRequested
       rt.interruptRequested = undefined
       const endedTickets = [...(rt.activePromptId ? [rt.activePromptId] : []), ...(rt.steeredTickets ?? [])]
-      rt.activePromptId = undefined
+      rt.activePromptId = undefined; rt.turnAuthor = undefined
       rt.steeredTickets = undefined
       closeTurnStats(rt, turnStoppedAt)
       if (turnCompleted && rt.readUsage) {
@@ -7110,6 +7109,7 @@ export function createSessionsRegistry(opts?: {
     // It woke itself — the registry's fallback wake is moot.
     const settled = takeBackgroundTaskWake(rt)
     rt.autonomousTurn = newAutonomousTurnState()
+    rt.turnAuthor = "other"
     rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.busy = true
     rt.desc.busy = true
@@ -7162,7 +7162,7 @@ export function createSessionsRegistry(opts?: {
     transcriptWriter.recordEvent(rt.desc.id, turnEnd)
     projectEvent(rt, turnEnd)
     closeTurnStats(rt)
-    rt.busy = false
+    rt.busy = false; rt.turnAuthor = undefined
     rt.desc.busy = false
     rt.emitter.emit("busy", false)
     releaseBlockedOn(rt.desc)

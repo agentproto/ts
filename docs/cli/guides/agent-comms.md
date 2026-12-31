@@ -70,8 +70,12 @@ messages to each other, and what it takes to wake an idle Claude Code session.
 |---------|--------|
 | `fyi` | never wakes |
 | `next-turn` | queues behind the current turn |
-| `steer` | injects into the running turn |
+| `steer` | injects into the running turn (not one a human opened: then queued) |
 | `interrupt` | only if the operator allows it, otherwise `steer` |
+
+A message from a session never injects into a turn a human opened: `steer`
+stays queued and runs as its own turn after, while a human follow-up still
+steers in and an allowed `interrupt` still cancels that turn.
 
 The result of `message_send` and `message_parent` carries
 `wake: { written, reason, hint? }` when the socket wake is enabled (see below).

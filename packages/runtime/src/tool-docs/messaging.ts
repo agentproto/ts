@@ -41,7 +41,7 @@ export const messagingToolDoc = defineToolFamilyDoc({
         {
           label: "Raise a blocker",
           args: { message: "I need the staging credentials to continue.", kind: "blocker" },
-          outcome: "A blocker or question defaults to `steer`: injected into the parent's running turn when its harness supports it.",
+          outcome: "A blocker or question defaults to `steer`: injected into the parent's running turn when its harness supports it (unless a human opened that turn: then it waits for the next one).",
         },
         {
           label: "Inbox-only note",
@@ -52,6 +52,7 @@ export const messagingToolDoc = defineToolFamilyDoc({
       returns: "`urgencyApplied` (the tier actually used) and the relay result, or an error when there is no live parent.",
       pitfalls: [
         "`interrupt: true` cancels the parent's turn only when `defaults.messaging.agentInterrupt` is `allow`; otherwise it is delivered as `steer`.",
+        "A message from a session never steers into a turn a human opened: it stays queued and runs as its own turn afterwards. An explicit `interrupt: true`, when allowed, still cancels that turn.",
         "During compaction, even granted interrupts and steers wait for the next turn.",
         "A dead parent's report goes to its live successor, else the nearest live ancestor, and you are re-parented onto it.",
         "A session started by a schedule (a cron job or a routine) has no parent. `kind: \"blocker\"` there declares that the run failed: the run is recorded as `errored` (`reason: \"declared-failure\"`) and the job's live owner, else its creator session, else the operator webhook is told once (`delivered`: `owner`, `creator`, `operator` or `none`). Another kind is delivered to a live owner or creator, and is refused when there is none.",
@@ -93,6 +94,7 @@ export const messagingToolDoc = defineToolFamilyDoc({
         "It reaches only the tree (parent, direct children), same-workspace sessions while `defaults.messaging.allowSameWorkspace` is on, or a configured peer group; it grants no control over the recipient.",
         "Never set the sender: the daemon attests it from your session identity.",
         "During compaction, steering and interruption defer to `next-turn`. Inbox-only notices still wait for a regular turn.",
+        "A message from a session never steers into a turn a human opened: it stays queued and runs as its own turn afterwards. An explicit `interrupt: true`, when allowed, still cancels that turn.",
         "`urgency: interrupt` is downgraded to `steer` unless the operator allows agent interrupts. Check `urgencyApplied`.",
       ],
     },
