@@ -14,7 +14,7 @@
  */
 
 import { join } from "node:path"
-import { countUnneededKeys, resolveAgentEnvFilterMode, type AgentCliHandle } from "@agentproto/harness"
+import { countUnneededKeys, type AgentCliHandle } from "@agentproto/harness"
 import { isMissingAdapterPackageError } from "../../registry/adapter-bootstrap.js"
 import { catalogByType } from "../../registry/catalog.js"
 import { interpretVersionCheck } from "../../commands/install.js"
@@ -192,23 +192,33 @@ async function probeAdapter(ctx: StepContext, slug: string, name: string): Promi
 /**
  * How many secret-looking variables this environment holds. An agent keeps at
  * most the one key of its own route; the rest is what the filter removes (or
- * would remove). Names only. `ctx.env` is the environment `doctor` runs in; the
- * daemon's own count is reported by the daemon. Read-only: nothing is written.
+ * would remove). Names only. `ctx.env` is the environment `doctor` runs in.
+ * Read-only: nothing is written.
  */
-function envKeysCheck(ctx: StepContext): StepCheck {
+function parseFilterMode(raw: unknown): "on" | "observe" | "off" | undefined {
+  const v = typeof raw === "string" ? raw.trim().toLowerCase() : ""
+  return v === "on" || v === "observe" || v === "off" ? v : undefined
+}
+
+async function envKeysCheck(ctx: StepContext): Promise<StepCheck> {
   const { count, names } = countUnneededKeys(ctx.env)
-  const mode = resolveAgentEnvFilterMode(
-    { ...ctx.env, AGENTPROTO_HOME: ctx.env.AGENTPROTO_HOME ?? join(ctx.homedir, ".agentproto") },
-    ctx.now(),
-    { persist: false },
+  const home = ctx.env.AGENTPROTO_HOME?.trim() || join(ctx.homedir, ".agentproto")
+  const markerPath = join(home, "agent-env-filter.json")
+  const forcedMode = parseFilterMode(ctx.env.AGENTPROTO_AGENT_ENV_FILTER)
+  // Read through the step's own fs; the daemon decides (and writes) the marker on its first spawn.
+  const marker = await ctx.fs.readFile(markerPath).then(
+    raw => parseFilterMode((JSON.parse(raw) as { mode?: unknown }).mode),
+    () => undefined,
   )
-  const forced = Boolean(ctx.env.AGENTPROTO_AGENT_ENV_FILTER?.trim())
+  const mode: string = forcedMode ?? marker ?? "undecided"
+  const where = "this environment"
+  const forced = forcedMode !== undefined
   const detail =
     count === 0
-      ? `no secret-looking variable in this environment (filter: ${mode})`
+      ? `no secret-looking variable in ${where} (filter: ${mode})`
       : mode === "on"
-        ? `${count} secret-looking variable(s) in this environment; an agent gets only the key of its route (filter: on)`
-        : `${count} secret-looking variable(s) in this environment; with the filter ${mode}, an agent still inherits them`
+        ? `${count} secret-looking variable(s) in ${where}; an agent gets only the key of its route (filter: on)`
+        : `${count} secret-looking variable(s) in ${where}; with the filter ${mode}, an agent still inherits them`
   return {
     id: "agents.env-keys",
     title: "Secret-looking variables an agent could inherit",
@@ -218,7 +228,7 @@ function envKeysCheck(ctx: StepContext): StepCheck {
       ? {
           fix: forced
             ? "unset AGENTPROTO_AGENT_ENV_FILTER or set it to on, then restart the daemon"
-            : 'write {"mode":"on"} to ~/.agentproto/agent-env-filter.json, then restart the daemon',
+            : `write {"mode":"on"} to ${markerPath}, then restart the daemon`,
         }
       : {}),
     data: { count, mode, names },
@@ -303,7 +313,7 @@ export const agentsStep: OnboardingStep = {
         data: { notInstalled, unresolvable },
       })
     }
-    checks.push(envKeysCheck(ctx))
+    checks.push(await envKeysCheck(ctx))
     return checks
   },
   async plan(checks, ctx, previous, options) {

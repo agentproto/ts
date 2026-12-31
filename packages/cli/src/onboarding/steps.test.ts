@@ -466,7 +466,17 @@ describe("agents", () => {
     const env = { NPM_TOKEN: "x", E2B_API_KEY: "y", PATH: "/usr/bin" }
     const observe = byId(await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_AGENT_ENV_FILTER: "observe" } })), "agents.env-keys")
     expect(observe).toMatchObject({ status: "warn", data: { count: 2, mode: "observe", names: ["E2B_API_KEY", "NPM_TOKEN"] } })
-    expect(observe.fix).toContain("agent-env-filter.json")
+    expect(observe.fix).toContain("unset AGENTPROTO_AGENT_ENV_FILTER")
+    const markerFs = createFakeFs({ "/h/agent-env-filter.json": '{"mode":"observe"}' })
+    const marked = byId(
+      await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_HOME: "/h" }, fs: markerFs })),
+      "agents.env-keys",
+    )
+    expect(marked).toMatchObject({ status: "warn", data: { mode: "observe" } })
+    expect(marked.fix).toContain("/h/agent-env-filter.json")
+    expect(markerFs.writes).toEqual([])
+    const undecided = byId(await agentsStep.detect(createFakeContext({ env })), "agents.env-keys")
+    expect(undecided).toMatchObject({ status: "warn", data: { mode: "undecided" } })
     expect(JSON.stringify(observe)).not.toContain('"x"')
     const on = byId(await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_AGENT_ENV_FILTER: "on" } })), "agents.env-keys")
     expect(on.status).toBe("ok")
