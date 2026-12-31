@@ -65,6 +65,7 @@ export function createHostGithubGrants(
       await kernel.grant({
         sandboxId, profileRef, repository, providerSlug: entry.provider,
         approver: userInfo().username, expiresAt: Date.now() + approvalDurationMs,
+        installation: { appId: profile.appId, installationId: profile.installationId, owner: profile.owner },
       })
       return { sandboxId, repository, status: "granted" as const }
     },

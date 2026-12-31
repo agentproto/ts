@@ -16,16 +16,25 @@ export interface GithubRepository {
   name: string
 }
 
+export interface GithubInstallationIdentity {
+  appId: number
+  installationId: number
+  owner: string
+}
+
+type TokenReference = { ref: string; expiresAt?: number }
+
 export interface GithubGrant {
   id: string
   sandboxId: string
   profileRef: string
   providerSlug?: string
+  installation?: GithubInstallationIdentity
   repository: GithubRepository
   approver: string
   expiresAt: number
   phase: "active" | "revocation-pending" | "revoked"
-  tokenRefs: string[]
+  tokenRefs: TokenReference[]
   installed: boolean
   installationAttempted?: boolean
   renewAt?: number
@@ -50,10 +59,14 @@ type GithubGrantEvent = {
   expiresAt: number
   permissions: typeof githubGrantPermissions
   event: "grant" | "mint" | "renew" | "revoke" | "failure"
+  result: "ok" | "pending" | "failed"
 }
 
 export interface GithubGrantIssuer {
-  mint(profileRef: string, repositoryId: number, permissions: typeof githubGrantPermissions): Promise<{
+  mint(
+    profileRef: string, repositoryId: number, permissions: typeof githubGrantPermissions,
+    expectedInstallation?: GithubInstallationIdentity,
+  ): Promise<{
     token: string
     expiresAt: number
     permissions: Record<string, string>
@@ -119,18 +132,23 @@ export function createGithubGrantKernel(deps: {
     })
   }
 
-  function event(grant: GithubGrant, kind: GithubGrantEvent["event"]) {
+  function event(grant: GithubGrant, kind: GithubGrantEvent["event"], result: GithubGrantEvent["result"] = "ok") {
     return deps.store.journal({
       timestamp: parisTimestamp(now()), sandboxId: grant.sandboxId,
       profileRef: grant.profileRef, repository: grant.repository, approver: grant.approver,
-      expiresAt: grant.expiresAt, permissions: githubGrantPermissions, event: kind,
+      expiresAt: grant.expiresAt, permissions: githubGrantPermissions, event: kind, result,
     })
   }
 
-  async function revokeToken(ref: string): Promise<void> {
-    const token = await deps.vault.get(ref)
-    if (token) await deps.issuer.revoke(token)
-    await deps.vault.remove(ref)
+  async function revokeToken(reference: TokenReference, retainedToken?: string): Promise<void> {
+    if (reference.expiresAt !== undefined && reference.expiresAt <= now()) {
+      await deps.vault.remove(reference.ref)
+      return
+    }
+    const token = await deps.vault.get(reference.ref)
+    if (token === undefined) throw new Error("The unexpired token could not be read.")
+    if (token !== retainedToken) await deps.issuer.revoke(token)
+    await deps.vault.remove(reference.ref)
   }
 
   async function renewOne(sandboxId: string): Promise<void> {
@@ -141,20 +159,23 @@ export function createGithubGrantKernel(deps: {
     if (grant.renewAt !== undefined && grant.renewAt > now()) return
 
     let untrackedToken: string | undefined
-    let rejectionRef: string | undefined
-    let retiredRefs: string[] = []
+    let rejectionRef: TokenReference | undefined
+    let retiredRefs: TokenReference[] = []
     try {
       const provider = await deps.provider(sandboxId)
-      const issued = await deps.issuer.mint(grant.profileRef, grant.repository.id, githubGrantPermissions)
+      const issued = await deps.issuer.mint(grant.profileRef, grant.repository.id, githubGrantPermissions, grant.installation)
       untrackedToken = issued.token
-      const tokenRef = randomUUID()
+      const tokenRef: TokenReference = {
+        ref: randomUUID(),
+        ...(Number.isFinite(issued.expiresAt) ? { expiresAt: issued.expiresAt } : {}),
+      }
       await mutate(sandboxId, async () => {
         const current = await deps.store.read(sandboxId)
         if (!current || current.id !== grant.id) {
           throw new GithubGrantError("github_grant_inactive", "The GitHub grant is inactive or expired.")
         }
         await deps.store.write({ ...current, tokenRefs: [...current.tokenRefs, tokenRef] })
-        await deps.vault.put(tokenRef, issued.token)
+        await deps.vault.put(tokenRef.ref, issued.token)
         untrackedToken = undefined
         rejectionRef = tokenRef
       })
@@ -176,34 +197,46 @@ export function createGithubGrantKernel(deps: {
         await deps.store.write({ ...current, installationAttempted: true })
         const install = current.installed ? provider.rotateGithub : provider.attachGithub
         await install.call(provider, sandboxId, grant.id, issued.token)
-        retiredRefs = current.tokenRefs.filter(ref => ref !== tokenRef)
+        retiredRefs = current.tokenRefs.filter(ref => ref.ref !== tokenRef.ref)
         await deps.store.write({
           ...current, installed: true, installationAttempted: true, retryAt: 0,
           renewAt: Math.min(now() + renewalInterval, issued.expiresAt - expiryMargin),
         })
       })
       rejectionRef = undefined
-      const retired = await Promise.allSettled(retiredRefs.map(revokeToken))
-      const gone = new Set(retiredRefs.filter((_, index) => retired[index]?.status === "fulfilled"))
+      const retired = await Promise.allSettled(retiredRefs.map(ref => revokeToken(ref, issued.token)))
+      const gone = new Set(retiredRefs.filter((_, index) => retired[index]?.status === "fulfilled").map(ref => ref.ref))
       if (gone.size > 0) {
         await mutate(sandboxId, async () => {
           const current = await deps.store.read(sandboxId)
           if (current?.id === grant.id) {
-            await deps.store.write({ ...current, tokenRefs: current.tokenRefs.filter(ref => !gone.has(ref)) })
+            await deps.store.write({ ...current, tokenRefs: current.tokenRefs.filter(ref => !gone.has(ref.ref)) })
           }
         })
       }
       await event(grant, grant.installed ? "renew" : "mint")
     } catch (error) {
       if (untrackedToken) await deps.issuer.revoke(untrackedToken).catch(() => undefined)
-      if (rejectionRef) await revokeToken(rejectionRef).catch(() => undefined)
+      let discardedRef: string | undefined
+      if (rejectionRef) {
+        try {
+          await revokeToken(rejectionRef)
+          discardedRef = rejectionRef.ref
+        } catch {
+          // The durable reference stays available for the next revocation attempt.
+        }
+      }
       await mutate(sandboxId, async () => {
         const current = await deps.store.read(sandboxId)
-        if (current?.id === grant.id && current.phase === "active") {
-          await deps.store.write({ ...current, retryAt: now() + 5 * 60_000 })
+        if (current?.id === grant.id) {
+          await deps.store.write({
+            ...current,
+            tokenRefs: current.tokenRefs.filter(ref => ref.ref !== discardedRef),
+            ...(current.phase === "active" ? { retryAt: now() + 5 * 60_000 } : {}),
+          })
         }
       })
-      await event(grant, "failure")
+      await event(grant, "failure", "failed")
       if (error instanceof GithubGrantError) throw error
       throw new GithubGrantError("github_grant_renewal_failed", "GitHub credential renewal failed.")
     }
@@ -225,7 +258,7 @@ export function createGithubGrantKernel(deps: {
       if (!grant || grant.phase !== "active") return grant
       const pending = { ...grant, phase: "revocation-pending" as const }
       await deps.store.write(pending)
-      await event(pending, "revoke")
+      await event(pending, "revoke", "pending").catch(() => undefined)
       return pending
     })
     if (!cut || cut.phase === "revoked") return "revoked"
@@ -244,7 +277,7 @@ export function createGithubGrantKernel(deps: {
           // Token revocation proceeds independently of provider availability.
         }
       }
-      const revokedTokens = await Promise.allSettled(grant.tokenRefs.map(revokeToken))
+      const revokedTokens = await Promise.allSettled(grant.tokenRefs.map(ref => revokeToken(ref)))
       const remaining = grant.tokenRefs.filter((_, index) => revokedTokens[index]?.status !== "fulfilled")
       let rulesRemoved = !grant.installationAttempted
       if (destroyed && provider) {
@@ -256,7 +289,8 @@ export function createGithubGrantKernel(deps: {
       }
       const phase = rulesRemoved && remaining.length === 0 ? "revoked" : "revocation-pending"
       await deps.store.write({ ...grant, phase, tokenRefs: remaining, retryAt: now() + 60_000 })
-      if (phase === "revocation-pending") await event(grant, "failure")
+      if (phase === "revocation-pending") await event(grant, "failure", "pending")
+      else await event(grant, "revoke")
       return phase
     })
     return deps.store.renewalLock ? deps.store.renewalLock(sandboxId, finish) : finish()
@@ -269,7 +303,8 @@ export function createGithubGrantKernel(deps: {
         !/^[a-z0-9](?:[a-z0-9-]{0,38})\/[a-z0-9_.-]{1,100}$/i.test(request.repository.name) ||
         /\/(?:\.|\.\.)$/.test(request.repository.name) ||
         !Number.isSafeInteger(request.repository.id) || request.repository.id <= 0 ||
-        !request.profileRef || !request.approver || !request.sandboxId) {
+        !/^[a-z0-9][a-z0-9_-]{0,62}$/i.test(request.profileRef) ||
+        !request.approver || request.approver.length > 256 || !request.sandboxId || request.sandboxId.length > 256) {
         throw new GithubGrantError("github_grant_invalid", "The GitHub grant request is invalid.")
       }
       await mutate(request.sandboxId, async () => {
@@ -277,10 +312,10 @@ export function createGithubGrantKernel(deps: {
         if (existing && existing.phase !== "revoked") {
           throw new GithubGrantError("github_grant_exists", "This sandbox already has a GitHub grant.")
         }
+        await deps.provider(request.sandboxId)
         if (await deps.legacyAccess(request.sandboxId)) {
           throw new GithubGrantError("github_legacy_access_present", "The sandbox already has legacy GitHub access.")
         }
-        await deps.provider(request.sandboxId)
         const grant: GithubGrant = {
           ...request, id: randomUUID(), phase: "active", tokenRefs: [], installed: false,
         }

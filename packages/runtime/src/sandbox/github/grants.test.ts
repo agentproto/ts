@@ -110,6 +110,17 @@ test("retries provider and issuer revocation independently after restart", async
   expect(await restarted.revoke(request.sandboxId)).toBe("revocation-pending")
   expect(await restarted.revoke(request.sandboxId)).toBe("revoked")
   expect(issuer.revoke).toHaveBeenCalledTimes(2)
+  const journal = await readFile(join(directory, "events.jsonl"), "utf8")
+  const rows = journal.trim().split("\n").map(line => JSON.parse(line))
+  expect(rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({ event: "grant", result: "ok", approver: "operator", repository }),
+    expect.objectContaining({ event: "mint", result: "ok", permissions: githubGrantPermissions }),
+    expect.objectContaining({ event: "revoke", result: "pending" }),
+    expect.objectContaining({ event: "failure", result: "pending" }),
+    expect.objectContaining({ event: "revoke", result: "ok" }),
+  ]))
+  expect(journal).not.toContain(testToken)
+  expect(journal).not.toContain("e2b.secrets.v2.")
 })
 
 test("isolates grants by sandbox and refuses a token that outlives approval", async () => {

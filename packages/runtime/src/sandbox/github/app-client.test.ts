@@ -64,3 +64,11 @@ test("does not propagate an API error containing a credential", async () => {
     message: "The GitHub API could not be reached.",
   })
 })
+
+test("binds a grant to the selected installation even if the profile is recreated", async () => {
+  const { client, fetch } = fixture()
+  await expect(client.mint("app", 56, githubGrantPermissions, {
+    appId: 12, installationId: 35, owner: "example",
+  })).rejects.toMatchObject({ code: "github_installation_mismatch" })
+  expect(fetch).not.toHaveBeenCalled()
+})

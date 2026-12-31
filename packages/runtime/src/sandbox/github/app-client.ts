@@ -1,6 +1,6 @@
 import { createPrivateKey, sign } from "node:crypto"
 import {
-  GithubGrantError, type GithubGrantIssuer, type GithubRepository,
+  GithubGrantError, type GithubGrantIssuer, type GithubInstallationIdentity, type GithubRepository,
   type githubGrantPermissions,
 } from "./grants.js"
 
@@ -91,13 +91,17 @@ export function createGithubAppClient(deps: {
     }
   }
 
-  async function installation(ref: string) {
+  async function installation(ref: string, expected?: GithubInstallationIdentity) {
     const profile = await deps.profile(ref)
     if (!profile) throw new GithubGrantError("github_profile_not_found", "The GitHub App profile was not found.")
     if (!profile.enabled) throw new GithubGrantError("github_profile_disabled", "The GitHub App profile is disabled.")
     if (!Number.isSafeInteger(profile.appId) || profile.appId <= 0 ||
       !Number.isSafeInteger(profile.installationId) || profile.installationId <= 0) {
       throw new GithubGrantError("github_profile_invalid", "The GitHub App profile is invalid.")
+    }
+    if (expected && (expected.appId !== profile.appId || expected.installationId !== profile.installationId ||
+      expected.owner.toLowerCase() !== profile.owner.toLowerCase())) {
+      throw new GithubGrantError("github_installation_mismatch", "The GitHub App installation could not be verified.")
     }
     let pem: string | undefined
     try {
@@ -121,11 +125,11 @@ export function createGithubAppClient(deps: {
     async verify(ref) {
       return (await installation(ref)).profile
     },
-    async mint(ref: string, repositoryId: number, requested: Permissions) {
+    async mint(ref: string, repositoryId: number, requested: Permissions, expected?: GithubInstallationIdentity) {
       if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
         throw new GithubGrantError("github_repo_not_allowed", "The requested repository is not allowed.")
       }
-      const { profile, auth } = await installation(ref)
+      const { profile, auth } = await installation(ref, expected)
       const result = await json(await request(
         `/app/installations/${profile.installationId}/access_tokens`, auth, "POST",
         { repository_ids: [repositoryId], permissions: requested },

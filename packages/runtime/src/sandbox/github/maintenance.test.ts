@@ -6,7 +6,7 @@ function grant(sandboxId: string, updates: Partial<GithubGrant> = {}): GithubGra
   return {
     id: sandboxId, sandboxId, profileRef: "app", repository: { id: 5, name: "example/project" },
     approver: "operator", phase: "active", installed: true, expiresAt: 500,
-    tokenRefs: ["handle"], ...updates,
+    tokenRefs: [{ ref: "handle" }], ...updates,
   }
 }
 
