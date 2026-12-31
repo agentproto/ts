@@ -133,7 +133,7 @@ export function registerCreateAgentTool(
     "create_agent",
     "Create an AIP-42 agent manifest (agent/v1 AGENT.md) for a slug in this workspace's " +
       "`.agents/<id>/AGENT.md` layout. Writes only when absent unless force:true. Returns the " +
-      "resolved path, plus `warnings` when no default model is set and `claude-sonnet-5` was used. " +
+      "resolved path. " +
       "Validation failures (bad slug/description) are tool errors. `grants` " +
       "(default none) writes `actions.granted`; you can only grant actions your own manifest holds.",
     {
@@ -145,10 +145,7 @@ export function registerCreateAgentTool(
       model: z
         .string()
         .optional()
-        .describe(
-          "Model id string. Omit to use this installation's default (model role `agent.default`, else the " +
-            "default harness presets' model); when neither is set it falls back to `claude-sonnet-5` and returns a warning.",
-        ),
+        .describe("Model id string. Omit for this installation's default."),
       force: z.boolean().optional().describe("Overwrite an existing manifest. Defaults to false."),
       grants: z
         .array(z.string())

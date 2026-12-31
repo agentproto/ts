@@ -19,7 +19,7 @@
   },
   {
     "name": "create_agent",
-    "description": "Create an AIP-42 agent manifest (agent/v1 AGENT.md) for a slug in this workspace's `.agents/<id>/AGENT.md` layout. Writes only when absent unless force:true. Returns the resolved path, plus `warnings` when no default model is set and `claude-sonnet-5` was used. Validation failures (bad slug/description) are tool errors. `grants` (default none) writes `actions.granted`; you can only grant actions your own manifest holds.",
+    "description": "Create an AIP-42 agent manifest (agent/v1 AGENT.md) for a slug in this workspace's `.agents/<id>/AGENT.md` layout. Writes only when absent unless force:true. Returns the resolved path. Validation failures (bad slug/description) are tool errors. `grants` (default none) writes `actions.granted`; you can only grant actions your own manifest holds.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -32,7 +32,7 @@
           "type": "string"
         },
         "model": {
-          "description": "Model id string. Omit to use this installation's default (model role `agent.default`, else the default harness presets' model); when neither is set it falls back to `claude-sonnet-5` and returns a warning.",
+          "description": "Model id string. Omit for this installation's default.",
           "type": "string"
         },
         "force": {
