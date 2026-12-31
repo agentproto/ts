@@ -417,7 +417,7 @@ describe("command_list — compact default (provenance kept) / full / fields / p
 })
 
 describe("mcp_discovered_list — compact default / full / fields / pagination", () => {
-  it("default entries drop spawn details + secrets; full:true restores them", async () => {
+  it("default entries drop spawn details; full:true restores spawn details with secrets redacted", async () => {
     const { client, close } = await buildHarness({ registry })
     try {
       const def = parse<{ mcps: Array<Record<string, unknown>> }>(
@@ -435,8 +435,12 @@ describe("mcp_discovered_list — compact default / full / fields / pagination",
       const full = parse<{ mcps: Array<Record<string, unknown>> }>(
         await call(client, "mcp_discovered_list", { full: true }),
       )
-      expect(full.mcps[0]).toMatchObject({ command: "npx", env: { TOKEN: "secret" } })
-      expect(full.mcps[1]).toMatchObject({ url: "https://mcp.example.test/github" })
+      expect(JSON.stringify(full)).not.toContain("secret")
+      expect(full.mcps[0]).toMatchObject({ command: "npx", env: { TOKEN: "[redacted]" } })
+      expect(full.mcps[1]).toMatchObject({
+        url: "https://mcp.example.test/github",
+        headers: { Authorization: "[redacted]" },
+      })
 
       const fields = parse<{ items: Array<Record<string, unknown>> }>(
         await call(client, "mcp_discovered_list", {
