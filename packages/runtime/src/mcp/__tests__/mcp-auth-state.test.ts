@@ -26,7 +26,7 @@ function memoryIO(): McpOAuthSecretIO & { data: Map<string, string> } {
   }
 }
 
-function entryFor(server: FakeOAuthServer): ImportedMcpEntry {
+function entryFor(server: FakeOAuthServer, type: "http" | "sse" = "http"): ImportedMcpEntry {
   return {
     id: "manual:test:shop",
     alias: "shop",
@@ -36,7 +36,7 @@ function entryFor(server: FakeOAuthServer): ImportedMcpEntry {
       source: "workspace",
       scope: "manual",
       name: "shop",
-      type: "http",
+      type,
       url: server.url,
     },
     resolve: "snapshot",
@@ -169,6 +169,56 @@ describe("MCP OAuth auth-state truthfulness", () => {
     server.setMcpResponse(undefined)
     expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
   })
+
+  it.each([
+    ["without WWW-Authenticate", undefined],
+    ["with insufficient_scope", 'Bearer error="insufficient_scope", scope="catalog.write"'],
+  ] as const)(
+    "a 403 on the SSE message endpoint keeps the connection and tokens (%s)",
+    async (_name, wwwAuthenticate) => {
+      await server.close()
+      server = await startFakeOAuthServer({ sse: true })
+      io = memoryIO()
+      setMcpCredentialDeps({ resolveMcpSecret: io.read, storeMcpSecret: io.write })
+      await saveImportedMcps({ version: 1, imports: [entryFor(server, "sse")] }, IMPORTED_MCPS_PATH())
+      await login()
+      const reg = new McpProxyRegistry()
+      expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
+      const ref = "agentproto/mcp-import/manual:test:shop#oauth:state"
+      const storedBefore = await io.read(ref)
+      const tokensBefore = server.counts.token
+      const authorizeBefore = server.counts.authorize
+      const mcpCallsBefore = server.counts.mcp
+
+      server.setMcpResponse({
+        status: 403,
+        ...(wwwAuthenticate ? { headers: { "www-authenticate": wwwAuthenticate } } : {}),
+      })
+      const failed = await reg.callTool("shop", "search_catalog", {})
+      expect(server.counts.mcp).toBe(mcpCallsBefore + 1)
+      expect(failed.ok).toBe(false)
+      if (!failed.ok) {
+        expect(failed.answered).toBe(true)
+        expect(failed.error).toContain("HTTP 403")
+        expect(failed.error).toMatch(/access denied|refused/i)
+        if (wwwAuthenticate) {
+          expect(failed.error).toMatch(/authorization is missing the required scope/i)
+        } else {
+          expect(failed.error).not.toMatch(/insufficient_scope/i)
+        }
+      }
+      const status = (await reg.listAliases()).find(a => a.alias === "shop")!
+      expect(status.status).toBe("connected")
+      expect(status.authRequired).toBeUndefined()
+      expect(status.lastError).toBeUndefined()
+      expect(await io.read(ref)).toBe(storedBefore)
+      expect(server.counts.token).toBe(tokensBefore)
+      expect(server.counts.authorize).toBe(authorizeBefore)
+
+      server.setMcpResponse(undefined)
+      expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
+    }
+  )
 
   it("a 503 from the token endpoint keeps tokens and recovers without a new sign-in", async () => {
     await login()

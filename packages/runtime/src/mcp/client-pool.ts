@@ -211,6 +211,36 @@ export function markForwardsCallHeaders(config: McpConnectionConfig): void {
   headerMounts.add(config)
 }
 
+/** A JSON-RPC 2.0 message (or batch) as sent by the SSE transport's POST. */
+function isJsonRpcMessage(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0 && value.every(isJsonRpcMessage)
+  if (!value || typeof value !== "object") return false
+  const message = value as Record<string, unknown>
+  return (
+    message.jsonrpc === "2.0" &&
+    (typeof message.method === "string" || "result" in message || "error" in message)
+  )
+}
+
+function isJsonRpcPost(init: RequestInit | undefined): boolean {
+  if ((init?.method ?? "GET").toUpperCase() !== "POST") return false
+  const body = init?.body
+  if (typeof body !== "string") return false
+  try {
+    return isJsonRpcMessage(JSON.parse(body))
+  } catch {
+    return false
+  }
+}
+
+function isOAuthTokenGrantPost(init: RequestInit | undefined): boolean {
+  if ((init?.method ?? "GET").toUpperCase() !== "POST") return false
+  const body = init?.body
+  if (typeof body === "string") return /(?:^|&)grant_type=/.test(body)
+  if (body instanceof URLSearchParams) return body.has("grant_type")
+  return false
+}
+
 /**
  * Capture a 403 from the MCP endpoint before the SDK sees it. The SDK's
  * `StreamableHTTPError` only keeps the status and text, and with an OAuth
@@ -218,20 +248,28 @@ export function markForwardsCallHeaders(config: McpConnectionConfig): void {
  * (refreshing/saving tokens). Throwing here instead keeps the response headers
  * on the error so callers can name the missing scope, and leaves credentials
  * untouched: a 403 is a refused action on a kept connection, never a sign-in.
+ *
+ * For SSE the initial GET goes to the configured URL, but MCP messages are
+ * POSTed to the endpoint announced on the stream (same origin, separate path).
+ * Match those JSON-RPC POSTs too, while leaving OAuth token grants to
+ * `wrapOAuthFetch`.
  */
 function forbiddenResponseFetch(base: FetchLike, endpointUrl: string): FetchLike {
-  const endpoint = new URL(endpointUrl).href
+  const endpoint = new URL(endpointUrl)
   return async (input, init) => {
     const res = await base(input, init)
     if (res.status !== 403) return res
+    if (isOAuthTokenGrantPost(init)) return res
     const requested = typeof input === "string" ? input : input.href
-    let requestedHref: string
+    let requestedUrl: URL
     try {
-      requestedHref = new URL(requested, endpoint).href
+      requestedUrl = new URL(requested, endpoint)
     } catch {
       return res
     }
-    if (requestedHref !== endpoint) return res
+    const isEndpoint = requestedUrl.href === endpoint.href
+    const isSseMessagePost = requestedUrl.origin === endpoint.origin && isJsonRpcPost(init)
+    if (!isEndpoint && !isSseMessagePost) return res
     const text = await res.text().catch(() => "")
     const method = (init?.method ?? "GET").toUpperCase()
     const detail =
