@@ -1,7 +1,8 @@
 /**
  * P0 hardening of imported-MCP connections: 0600 file mode, `${VAR}` header
- * expansion on the proxy path, 401/403 → drop + reconnect on both registries,
- * and one shared resolver for the proxy and the apps host.
+ * expansion on the proxy path, legacy untyped 401/403 text → drop + reconnect
+ * on both registries (structured HTTP 403 is a kept-connection refusal), and
+ * one shared resolver for the proxy and the apps host.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdir, mkdtemp, stat, writeFile, chmod } from "node:fs/promises"
@@ -103,6 +104,29 @@ describe("McpProxyRegistry", () => {
     }
   )
 
+  it("re-lists after a status-bearing unknown-tool error (400/404)", async () => {
+    await saveImportedMcps({ version: 1, imports: [entry] }, importsPath())
+    let lists = 0
+    const client = {
+      listTools: async () => {
+        lists++
+        return { tools: lists === 1 ? [{ name: "gone" }] : [{ name: "fresh" }] }
+      },
+      callTool: async () => {
+        throw Object.assign(new Error("unknown tool gone"), { status: 404 })
+      },
+      close: async () => {},
+    }
+    openMock.mockResolvedValue(client)
+    const reg = new McpProxyRegistry()
+    expect((await reg.listTools("up")).ok).toBe(true)
+    const call = await reg.callTool("up", "gone", {})
+    expect(call.ok).toBe(false)
+    expect(lists).toBe(2)
+    const after = await reg.listTools("up")
+    expect(after.ok && after.tools.map(t => t.name)).toEqual(["fresh"])
+  })
+
   it("does not reset on an unrelated tool error", async () => {
     await saveImportedMcps({ version: 1, imports: [entry] }, importsPath())
     openMock.mockResolvedValue(
@@ -118,6 +142,26 @@ describe("McpProxyRegistry", () => {
 })
 
 describe("McpClientPool", () => {
+  it("invalidates the cached tools after a status-bearing unknown-tool error", async () => {
+    let lists = 0
+    const opener = vi.fn(async () => ({
+      listTools: async () => {
+        lists++
+        return { tools: lists === 1 ? [{ name: "gone" }] : [{ name: "fresh" }] }
+      },
+      callTool: async () => {
+        throw Object.assign(new Error("unknown tool gone"), { status: 404 })
+      },
+      close: async () => {},
+    })) as never
+    const pool = new McpClientPool(opener as never)
+    const cfg = { type: "http" as const, url: "https://up.example/mcp" }
+    const pooled = pool.get(cfg, "up")
+    expect((await pooled.listTools()).map(t => t.name)).toEqual(["gone"])
+    await expect(pooled.callTool("gone", {})).rejects.toThrow(/unknown tool/)
+    expect((await pooled.listTools()).map(t => t.name)).toEqual(["fresh"])
+  })
+
   it("drops the pooled client on 401 so the next call reconnects", async () => {
     let n = 0
     const opener = vi.fn(async () => {

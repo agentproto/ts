@@ -99,4 +99,17 @@ describe("fake-oauth-server test bench", () => {
 
     expect(res.status).toBe(401)
   })
+
+  it("can answer /mcp with a scripted 403 response and then clear it", async () => {
+    server = await startFakeOAuthServer()
+    server.setMcpResponse({ status: 403, body: "forbidden", headers: { "www-authenticate": 'Bearer error="insufficient_scope"' } })
+    const refused = await fetch(server.url, { method: "POST", body: "{}" })
+    expect(refused.status).toBe(403)
+    expect(refused.headers.get("www-authenticate")).toContain("insufficient_scope")
+    expect(await refused.text()).toBe("forbidden")
+
+    server.setMcpResponse(undefined)
+    const cleared = await fetch(server.url, { method: "POST", body: "{}" })
+    expect(cleared.status).toBe(401)
+  })
 })

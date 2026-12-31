@@ -23,7 +23,7 @@ export const mcpAppsToolDoc = defineToolFamilyDoc({
   tools: {
     mcp_app_ui_index: {
       effect: "read",
-      examples: [{ label: "Find the UI tools of a server", args: { sessionId: "sess_example", server: "acme" }, outcome: "Returns `{server, status, tools, appOnlyTools, allToolNames, notAppVisibleTools}`; `status` is `ok`, `unresolved`, `unreachable` or `auth_required`." }],
+      examples: [{ label: "Find the UI tools of a server", args: { sessionId: "sess_example", server: "acme" }, outcome: "Returns `{server, status, tools, appOnlyTools, allToolNames, notAppVisibleTools}`; `status` is `ok`, `unresolved`, `unreachable`, `auth_required` or `refused` (the server answered 403 to this action)." }],
       returns: "`tools[]` with their `resourceUri`, and `status`.",
       pitfalls: [
         "The server is looked up in the session's scope in this order: session config, project, user, imports.",

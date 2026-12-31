@@ -10,6 +10,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 
 export interface FakeOAuthServerCounts {
@@ -41,6 +42,8 @@ export interface FakeOAuthServer {
   refuseRefreshAs(code: string): void
   /** Toggle whether /authorize denies the request. */
   setDeny(deny: boolean): void
+  /** Make `/mcp` answer this response instead of serving MCP (undefined clears it). */
+  setMcpResponse(response: { status: number; body?: string; headers?: Record<string, string> } | undefined): void
   close(): Promise<void>
 }
 
@@ -55,7 +58,7 @@ const json = (res: ServerResponse, status: number, value: unknown): void => {
 }
 
 export async function startFakeOAuthServer(
-  opts: { deny?: boolean; tool?: string; tokenPath?: string } = {}
+  opts: { deny?: boolean; tool?: string; tokenPath?: string; sse?: boolean } = {}
 ): Promise<FakeOAuthServer> {
   const pending = new Map<string, { challenge: string; redirect: string }>()
   const valid = new Set<string>()
@@ -64,6 +67,15 @@ export async function startFakeOAuthServer(
   let refreshRefusal: string | undefined
   const tokenPath = opts.tokenPath ?? "/token"
   let deny = opts.deny === true
+  let mcpResponse: { status: number; body?: string; headers?: Record<string, string> } | undefined
+  const sseSessions = new Map<string, { transport: SSEServerTransport; mcp: McpServer }>()
+  const newMcp = (): McpServer => {
+    const mcp = new McpServer({ name: "fake-shop", version: "0.0.0" })
+    mcp.tool(opts.tool ?? "search_catalog", "Search the catalog (read-only)", async () => ({
+      content: [{ type: "text", text: "[]" }],
+    }))
+    return mcp
+  }
   const state: FakeOAuthServer = {
     url: "",
     origin: "",
@@ -87,6 +99,9 @@ export async function startFakeOAuthServer(
     },
     setDeny(value: boolean) {
       deny = value
+    },
+    setMcpResponse(response) {
+      mcpResponse = response
     },
     close: async () => {},
   }
@@ -162,21 +177,40 @@ export async function startFakeOAuthServer(
       state.issued.push(access, refresh)
       return json(res, 200, { access_token: access, token_type: "Bearer", refresh_token: refresh, expires_in: 3600, scope: "catalog.read" })
     }
+    const authorized = (): boolean => {
+      const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1]
+      if (bearer && valid.has(bearer)) return true
+      res
+        .writeHead(401, {
+          "www-authenticate": `Bearer resource_metadata="${state.origin}/.well-known/oauth-protected-resource/mcp"`,
+        })
+        .end()
+      return false
+    }
     if (u.pathname === "/mcp") {
       state.counts.mcp++
-      const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1]
-      if (!bearer || !valid.has(bearer)) {
-        res
-          .writeHead(401, {
-            "www-authenticate": `Bearer resource_metadata="${state.origin}/.well-known/oauth-protected-resource/mcp"`,
-          })
-          .end()
+      if (mcpResponse) {
+        res.writeHead(mcpResponse.status, mcpResponse.headers ?? {}).end(mcpResponse.body ?? "")
         return
       }
-      const mcp = new McpServer({ name: "fake-shop", version: "0.0.0" })
-      mcp.tool(opts.tool ?? "search_catalog", "Search the catalog (read-only)", async () => ({
-        content: [{ type: "text", text: "[]" }],
-      }))
+      if (!authorized()) return
+      if (opts.sse) {
+        if (req.method !== "GET") {
+          res.writeHead(405).end()
+          return
+        }
+        const transport = new SSEServerTransport("/messages", res)
+        const mcp = newMcp()
+        sseSessions.set(transport.sessionId, { transport, mcp })
+        res.on("close", () => {
+          sseSessions.delete(transport.sessionId)
+          void transport.close()
+          void mcp.close()
+        })
+        await mcp.connect(transport)
+        return
+      }
+      const mcp = newMcp()
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
       res.on("close", () => {
         void transport.close()
@@ -184,6 +218,24 @@ export async function startFakeOAuthServer(
       })
       await mcp.connect(transport)
       await transport.handleRequest(req, res, JSON.parse((await readBody(req)) || "null"))
+      return
+    }
+    if (u.pathname === "/messages" && req.method === "POST") {
+      state.counts.mcp++
+      if (!authorized()) return
+      if (mcpResponse) {
+        await readBody(req).catch(() => "")
+        res.writeHead(mcpResponse.status, mcpResponse.headers ?? {}).end(mcpResponse.body ?? "")
+        return
+      }
+      const sessionId = u.searchParams.get("sessionId") ?? ""
+      const session = sseSessions.get(sessionId)
+      if (!session) {
+        await readBody(req).catch(() => "")
+        res.writeHead(404).end("unknown SSE session")
+        return
+      }
+      await session.transport.handlePostMessage(req, res)
       return
     }
     res.writeHead(404).end()
