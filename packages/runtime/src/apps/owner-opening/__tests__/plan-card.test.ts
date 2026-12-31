@@ -20,4 +20,10 @@ describe("what a card says of an install plan's source", () => {
     const shown = planPresentation({ root: "@a/b", steps: [{ appId: "@a/b", version: "1.0.0", source: { kind: "local" }, ownerOpens: ["x"] }, { appId: "@a/c", source: { kind: "local" } }] }, { allowBuild: true })
     expect(shown).toEqual({ root: "@a/b", steps: [{ appId: "@a/b", version: "1.0.0", source: "local directory", asksRemoteOpening: ["x"] }, { appId: "@a/c", source: "local directory" }], runsBuild: true })
   })
+
+  it("names the pinned revision of a download, and says that what it opens is not known yet", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567"
+    const shown = planPresentation({ root: "@a/b", steps: [{ appId: "@a/b", source: { kind: "git", url: "https://git.example/a/b.git", sha } }] }, {})
+    expect(shown).toEqual({ root: "@a/b", steps: [{ appId: "@a/b", source: "git.example a/b", revision: "0123456789ab", asksRemoteOpening: "not known before the download" }], runsBuild: false })
+  })
 })

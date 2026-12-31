@@ -29,6 +29,20 @@ export function sourceLabel(source: unknown): string {
   return scp ? place(scp[1]!, scp[2]!) : "unnamed source"
 }
 
+/** The pinned revision or digest of a downloaded source, shortened. */
+function revisionOf(source: unknown): string | undefined {
+  const { sha, sha256 } = (source ?? {}) as { sha?: unknown; sha256?: unknown }
+  const pin = typeof sha === "string" ? sha : sha256
+  return typeof pin === "string" && /^[0-9a-f]{12,}$/i.test(pin) ? pin.slice(0, 12) : undefined
+}
+
+/** What a step opens to its owner from a messaging client. Only a folder is read before the install; a download says that it is not known yet. */
+function remoteOpening(step: PlanStepLike): { asksRemoteOpening?: string[] | string } {
+  if (step.ownerOpens !== undefined && step.ownerOpens.length > 0) return { asksRemoteOpening: [...step.ownerOpens] }
+  const kind = (step.source as { kind?: unknown } | null | undefined)?.kind
+  return kind === "dir" || kind === "local" ? {} : { asksRemoteOpening: "not known before the download" }
+}
+
 /** The one presentation of a plan, for the card, its preview and the payload bound to the call. */
 export function planPresentation(plan: PlanSummary, args: Record<string, unknown>): Record<string, unknown> {
   return {
@@ -37,7 +51,8 @@ export function planPresentation(plan: PlanSummary, args: Record<string, unknown
       appId: step.appId,
       ...(step.version !== undefined ? { version: step.version } : {}),
       source: sourceLabel(step.source),
-      ...(step.ownerOpens !== undefined && step.ownerOpens.length > 0 ? { asksRemoteOpening: [...step.ownerOpens] } : {}),
+      ...(revisionOf(step.source) !== undefined ? { revision: revisionOf(step.source) } : {}),
+      ...remoteOpening(step),
     })),
     runsBuild: args.allowBuild === true,
   }

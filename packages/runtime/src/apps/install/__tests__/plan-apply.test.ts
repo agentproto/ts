@@ -106,6 +106,21 @@ async function fixture(opts: { versions?: Record<string, string> } = {}): Promis
 }
 
 describe("applyInstallPlan", () => {
+  it("installs a folder that opens what the plan showed, and stops when it opens more", async () => {
+    const f = await fixture()
+    const step = f.steps[0]!
+    const dir = (step.source as { dir: string }).dir
+    const manifest = (tools: string[]) => writeFile(join(dir, ".agentproto", "APP.md"), `---\nid: '${step.appId}'\nversion: 1.0.0\nui:\n  remote:\n    open:\n${tools.map(t => `      - '${t}'\n`).join("")}---\n# App\n`)
+    step.ownerOpens = ["notes.save"]
+    await manifest(["notes.save", "notes.erase"])
+    const refused = await applyInstallPlan(f.deps(), f.plan)
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) expect(refused.error).toContain("now asks to open notes.erase")
+    expect(f.installed).toEqual([])
+    await manifest(["notes.save"])
+    expect((await applyInstallPlan(f.deps(), f.plan)).ok).toBe(true)
+  })
+
   it("installs every step in order on an empty registry", async () => {
     const f = await fixture()
     const r = await applyInstallPlan(f.deps(), f.plan)

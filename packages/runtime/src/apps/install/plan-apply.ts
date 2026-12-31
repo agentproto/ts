@@ -115,6 +115,11 @@ function receivedProblem(step: PlanStep, req: LocalRequirements | { problem: str
   if (step.version !== undefined && req.version !== step.version) {
     return `received version ${req.version ?? "(none)"} of "${step.appId}" instead of ${step.version}.`
   }
+  // A folder can change after the plan was read (a downloaded package is pinned): it may not open more than the plan showed.
+  if (step.source.kind === "dir") {
+    const added = (req.ownerOpens ?? []).filter(tool => !(step.ownerOpens ?? []).includes(tool))
+    if (added.length > 0) return `"${step.appId}" now asks to open ${added.join(", ")} (ui.remote.open), which the accepted plan did not show. Ask for a new plan.`
+  }
   return dependencyProblem(req, plan, registry)
 }
 
