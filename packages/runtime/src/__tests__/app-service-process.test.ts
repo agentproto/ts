@@ -9,7 +9,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import EventEmitter from "node:events"
@@ -43,6 +43,17 @@ const APP_ID = "@test/proc-app"
  *  a low fake pid like 10000 can be a sibling vitest worker on a CI runner. */
 const FAKE_PID_BASE = 2_000_000_000
 const MAX_OS_PID = 4_194_304
+
+/** Wait until the spawned child has exec'd its target: /proc/<pid>/cmdline
+ *  still names this test runner between spawn() returning and exec completing,
+ *  so the legacy-pid verifier can otherwise read the parent's command line. */
+async function waitForChildCmdline(pid: number | undefined, expected: string): Promise<void> {
+  if (pid === undefined) throw new Error("child process did not start")
+  await vi.waitFor(
+    () => expect(readFileSync(`/proc/${pid}/cmdline`, "utf8")).toContain(expected),
+    { timeout: 5_000, interval: 10 },
+  )
+}
 
 /** Minimal fake ChildProcess: enough for registry.register (event emitter +
  *  pid) and for the runner's exit/error wiring — NO OS process. */
@@ -554,6 +565,7 @@ describe("cleanupLegacyServicePidFile (pre-managed-process upgrade)", () => {
 
   it.skipIf(process.platform !== "linux")("kills a verified matching legacy pid and removes the file", async () => {
     child = spawn("sleep", ["30"], { stdio: "ignore" })
+    await waitForChildCmdline(child.pid, "sleep")
     const file = join(dir, "services", "web.pid")
     await writeFile(file, String(child.pid))
     const result = await cleanupLegacyServicePidFile(dir, "web", "sleep")
@@ -574,6 +586,7 @@ describe("cleanupLegacyServicePidFile (pre-managed-process upgrade)", () => {
 
   it.skipIf(process.platform !== "linux")("keeps the file when a live pid does not match the entry", async () => {
     child = spawn("sleep", ["30"], { stdio: "ignore" })
+    await waitForChildCmdline(child.pid, "sleep")
     const file = join(dir, "services", "web.pid")
     await writeFile(file, String(child.pid))
     const result = await cleanupLegacyServicePidFile(dir, "web", "not-this-command-xyz")
