@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto"
 import { getAuthProfile, type AuthProfile } from "@agentproto/auth"
 import type { AutomaticAccessChange, AutomaticAccessKind } from "../sessions/event-bus.js"
-import { resolvePolicy } from "../approvals/rules/resolve.js"
-import { readRulesNow } from "../approvals/call-gate/rules-read.js"
+import { allowSealedRule } from "../approvals/call-gate/gate.js"
 
 export class AutomaticAccessPending extends Error {}
 
@@ -33,21 +32,11 @@ export function automaticAccessApprovalTarget(kind: AutomaticAccessKind, identit
   return `action:automatic-access/${kind}/${identity}`
 }
 
-export async function allowAutomaticAccess(
+export function allowAutomaticAccess(
   change: AutomaticAccessChange,
   configPath: string,
   stateDir: string,
   operator?: string,
 ): Promise<boolean> {
-  const target = change.approvalTarget
-  if (target === undefined) return false
-  const loaded = await readRulesNow(configPath, stateDir)
-  if (loaded === "unreadable" || loaded.sealMissing || loaded.input.reports?.length) return false
-  const decision = resolvePolicy({
-    agent: operator ? { operator } : {},
-    call: { target },
-    rules: loaded.input,
-  })
-  return decision.verdict === "allow" && decision.source === "sealed" &&
-    decision.ruleIds.length === 1 && decision.ruleIds[0]?.endsWith(`:${target}`) === true
+  return allowSealedRule(change.approvalTarget, configPath, stateDir, operator)
 }
