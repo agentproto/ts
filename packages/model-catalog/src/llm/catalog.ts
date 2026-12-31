@@ -50,7 +50,12 @@ export interface LLMPricingEndpoint {
  * total: for `web_search_per_request` and `per_request` that unit is one
  * request, for `image` / `audio` / `internal_reasoning` one token of that
  * modality (the same unit the source prices it in). Scale it by the count the
- * call actually incurs — the source does not state that count. Absent `usd`
+ * call actually incurs — the source does not state that count. An `unknown`
+ * row's `usd` is NOT comparable with a per-request row's: the source prices an
+ * unmodelled key in whatever unit that key means (often one token, e.g.
+ * `image_output` or `input_audio_cache`), so an `unknown` amount is a per-unit
+ * rate of its own kind. The amount keeps the source's precision (a per-token
+ * charge can be below 1e-6) and is never rounded to a rate grid. Absent `usd`
  * means the charge exists but its amount could not be read: treat the call as
  * unbounded, never as free.
  *

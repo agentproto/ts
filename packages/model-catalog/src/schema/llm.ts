@@ -32,6 +32,26 @@ export const LlmPricingEndpointSchema = z.object({
 })
 export type LlmPricingEndpoint = z.infer<typeof LlmPricingEndpointSchema>
 
+/**
+ * One charge a source bills besides its token rates. Mirrors
+ * `LLMPricingSurcharge` in `../llm/catalog.ts`: `kind` names the unit, `usd`
+ * is the amount per unit (absent = unknown, never free), and `key` carries the
+ * source's own price key on `unknown` rows.
+ */
+export const LlmPricingSurchargeSchema = z.object({
+  kind: z.enum([
+    "web_search_per_request",
+    "per_request",
+    "image",
+    "audio",
+    "internal_reasoning",
+    "unknown",
+  ]),
+  usd: z.number().positive().optional(),
+  key: z.string().optional(),
+})
+export type LlmPricingSurcharge = z.infer<typeof LlmPricingSurchargeSchema>
+
 export const LlmPricingSchema = z.object({
   inputPer1M: z.number().nonnegative(),
   outputPer1M: z.number().nonnegative(),
@@ -47,6 +67,9 @@ export const LlmPricingSchema = z.object({
   // Per-hosting-provider rates from OpenRouter's /endpoints route. Optional:
   // existing rows and consumers keep the flat route-level fields.
   endpoints: z.array(LlmPricingEndpointSchema).optional(),
+  // Charges billed besides the token rates (per search, per request, per
+  // image/audio/reasoning token). See `LLMPricing.surcharges`.
+  surcharges: z.array(LlmPricingSurchargeSchema).optional(),
   // Prompt-length tiers (Claude Haiku 5.5 over 100k, …). See `LLMPricing.tiers`.
   tiers: z
     .array(

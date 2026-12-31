@@ -503,8 +503,9 @@ describe("llm:openrouter generator", () => {
       // One row per non-token key, each carrying the dollar amount.
       expect(block).toContain('surcharges: [')
       expect(block).toContain('{ kind: "web_search_per_request", usd: 0.01 }')
-      // Rounded to the generator's 6-decimal grid like every other rate.
-      expect(block).toContain('{ kind: "image", usd: 0 }')
+      // A per-token charge keeps its full source precision (below the 6-decimal
+      // rate grid), never a rounded `usd: 0`.
+      expect(block).toContain('{ kind: "image", usd: 0.0000004 }')
       expect(block).toContain('{ kind: "audio", usd: 0.00001 }')
       expect(block).toContain('{ kind: "internal_reasoning", usd: 0.000002 }')
       expect(block).toContain('{ kind: "per_request", usd: 0.0001 }')
@@ -559,6 +560,72 @@ describe("llm:openrouter generator", () => {
       expect(entryBlock(files[OUTPUT_PATH]!, "vendor/billed-extra")).toBe("")
     })
 
+    it("keeps a route with zero token rates that bills a per-request charge", async () => {
+      const files = await llmOpenRouterGenerator.generate(
+        chargeCtx([
+          {
+            id: "vendor/flat-only",
+            // No token rate at all, but every call costs $0.1: not a free route.
+            pricing: { prompt: "0", completion: "0", request: "0.1" },
+          },
+          {
+            id: "vendor/really-free",
+            pricing: { prompt: "0", completion: "0" },
+          },
+        ])
+      )
+      const src = files[OUTPUT_PATH]!
+
+      expect(entryBlock(src, "vendor/flat-only")).toContain(
+        '{ kind: "per_request", usd: 0.1 }'
+      )
+      // A route with nothing to bill is still skipped.
+      expect(entryBlock(src, "vendor/really-free")).toBe("")
+    })
+
+    it("keeps a positive per-token charge below 1e-6 instead of rounding it to zero", async () => {
+      const files = await llmOpenRouterGenerator.generate(
+        chargeCtx([
+          {
+            id: "vendor/sub-micro",
+            pricing: {
+              prompt: "0.000003",
+              completion: "0.000015",
+              // Per-token charges, well under the file's 6-decimal rate grid.
+              image: "0.0000004",
+              audio: "0.0000003",
+              internal_reasoning: "0.00000005",
+            },
+          },
+        ])
+      )
+      const block = entryBlock(files[OUTPUT_PATH]!, "vendor/sub-micro")
+
+      expect(block).toContain('{ kind: "audio", usd: 0.0000003 }')
+      expect(block).toContain('{ kind: "image", usd: 0.0000004 }')
+      expect(block).toContain('{ kind: "internal_reasoning", usd: 0.00000005 }')
+      // A billed charge never reads as free, whatever the client's precision.
+      expect(block).not.toMatch(/kind: "\w+", usd: 0[,}]/)
+    })
+
+    it("treats an inherited object property as an unknown key, not a known kind", async () => {
+      const files = await llmOpenRouterGenerator.generate(
+        chargeCtx([
+          {
+            id: "vendor/inherited",
+            // A JSON-parsed source key can name an Object.prototype member.
+            pricing: JSON.parse(
+              '{"prompt":"0.000001","completion":"0.000002","constructor":"0.003","toString":"0.004"}'
+            ),
+          },
+        ])
+      )
+      const block = entryBlock(files[OUTPUT_PATH]!, "vendor/inherited")
+
+      expect(block).toContain('{ kind: "unknown", key: "constructor", usd: 0.003 }')
+      expect(block).toContain('{ kind: "unknown", key: "toString", usd: 0.004 }')
+    })
+
     it("carries charges found in the committed snapshot", async () => {
       const files = await llmOpenRouterGenerator.generate(offlineCtx())
       const src = files[OUTPUT_PATH]!
@@ -569,6 +636,18 @@ describe("llm:openrouter generator", () => {
       for (const route of withCharges) {
         expect(entryBlock(src, route.id), route.id).toContain('kind: "web_search_per_request"')
       }
+    })
+
+    it("emits nothing the committed catalog file does not already carry", async () => {
+      // The committed drop-in is generated from this same offline snapshot, so
+      // it must match byte for byte: a missing regenerate is a red test, not a
+      // drift found later by the next sync.
+      const files = await llmOpenRouterGenerator.generate(offlineCtx())
+      const committed = await readFile(
+        join(SNAPSHOTS_DIR, "..", "..", "model-catalog", "src", "llm", "openrouter-routes.generated.ts"),
+        "utf8"
+      )
+      expect(files[OUTPUT_PATH]).toBe(committed)
     })
   })
 

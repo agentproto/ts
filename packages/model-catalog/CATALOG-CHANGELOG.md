@@ -1000,3 +1000,8 @@ for that.
 
 ### llm:openai
 - Added: gpt-oss-120b:tee
+
+## 2026-12-31
+
+### llm:openrouter
+- Added: google/lyria-3-clip-preview, google/lyria-3-pro-preview, google/lyria-4

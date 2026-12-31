@@ -195,7 +195,10 @@ interface LLMPricingSurchargeEntry {
     | "audio"
     | "internal_reasoning"
     | "unknown"
-  /** USD per unit of `kind`; absent when the source's amount is unreadable. */
+  /**
+   * USD per unit of `kind`, at full source precision (a per-token charge can
+   * be below 1e-6); absent when the amount is unreadable or zero.
+   */
   usd?: number
   /** The source's own price key, on `unknown` rows only. */
   key?: string
@@ -232,6 +235,20 @@ interface LLMPricingEntry {
 /** Round to 6 decimal places, killing binary-float noise from the per-token × 1e6 product. */
 function round6(n: number): number {
   return Math.round(n * 1_000_000) / 1_000_000
+}
+
+/**
+ * A charge amount at full source precision: per-token charges are routinely
+ * below the 1e-6 per-token rate grid (1e-7, 7.5e-8), and rounding them would
+ * turn a billed charge into a free one in the generated file. Plain decimal
+ * notation (`0.0000004`), never an exponent, so the generated file stays
+ * readable and stable.
+ */
+function fmtCharge(n: number): string {
+  if (!Number.isFinite(n)) return "0"
+  const plain = `${n}`
+  if (!plain.includes("e")) return plain
+  return n.toFixed(20).replace(/\.?0+$/, "")
 }
 
 /** Convert a per-token USD string to USD-per-1M-tokens, or undefined if unpriced. */
@@ -336,8 +353,13 @@ const TOKEN_PRICING_KEYS: ReadonlySet<string> = new Set([
  * Every charge the source bills besides its token rates. A known key maps to
  * its own kind; any other key is kept as `unknown` rather than dropped, so a
  * consumer bounding a call's cost never under-estimates on a key this
- * generator does not model yet. A `"-1"` (variable) or non-numeric amount is
- * emitted without `usd`: the charge exists, its amount is unreadable.
+ * generator does not model yet. A `"-1"` (variable), non-numeric or zero
+ * amount means the charge bills nothing readable, and is emitted without
+ * `usd`: the charge exists, its amount is unknown, never free.
+ *
+ * Amounts are NOT rounded to the generated file's per-token grid: a per-token
+ * charge can be far below 1e-6 (5e-7, 1e-7), and rounding it would turn a
+ * billed charge into `usd: 0`.
  */
 function surchargesFor(
   pricing: Record<string, unknown> | undefined
@@ -348,10 +370,12 @@ function surchargesFor(
     if (TOKEN_PRICING_KEYS.has(key)) continue
     const raw = pricing[key]
     const n = typeof raw === "string" ? Number(raw) : typeof raw === "number" ? raw : NaN
-    const amount = Number.isFinite(n) && n > 0 ? round6(n) : undefined
-    // A zero/absent amount bills nothing: not a charge worth a row.
-    if (amount === undefined && Number.isFinite(n) && n === 0) continue
-    const known = SURCHARGE_KINDS[key]
+    // A source that prices the key at zero bills nothing: not a charge at all.
+    if (Number.isFinite(n) && n === 0) continue
+    const amount = Number.isFinite(n) && n > 0 ? n : undefined
+    // Own-property lookup: a source key such as `constructor` or `toString`
+    // must not resolve to an inherited function and pass for a known kind.
+    const known = Object.hasOwn(SURCHARGE_KINDS, key) ? SURCHARGE_KINDS[key] : undefined
     if (known) {
       out.push(amount === undefined ? { kind: known } : { kind: known, usd: amount })
       continue
@@ -612,7 +636,7 @@ function serializeEndpoint(e: LLMPricingEndpointEntry): string {
 function serializeSurcharge(s: LLMPricingSurchargeEntry): string {
   const fields: string[] = [`kind: ${JSON.stringify(s.kind)}`]
   if (s.key !== undefined) fields.push(`key: ${JSON.stringify(s.key)}`)
-  if (s.usd !== undefined) fields.push(`usd: ${fmt(s.usd)}`)
+  if (s.usd !== undefined) fields.push(`usd: ${fmtCharge(s.usd)}`)
   return `{ ${fields.join(", ")} }`
 }
 
@@ -738,9 +762,14 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
     const inputPer1M = isVariablePrice(pricing.prompt) ? 0 : per1m(pricing.prompt)
     const outputPer1M = isVariablePrice(pricing.completion) ? 0 : per1m(pricing.completion)
     if (inputPer1M === undefined || outputPer1M === undefined) continue
+    // Charges billed besides the tokens (a flat per-request price, a billed
+    // search). Read before the free-route skip: a route with zero token rates
+    // is NOT free when it bills one of these.
+    const surcharges = surchargesFor(pricing)
     // Skip unpriced routes (zero pricing, e.g. free routes) unless the source
-    // explicitly marks the price as variable.
-    if (!variablePricing && inputPer1M === 0 && outputPer1M === 0) continue
+    // explicitly marks the price as variable, or the route bills a charge
+    // that a zero token rate does not cover.
+    if (!variablePricing && inputPer1M === 0 && outputPer1M === 0 && !surcharges) continue
 
     const tools = supportsTools(model)
     const imageInput = supportsImageInput(model)
@@ -760,7 +789,6 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
     if (endpoints) entry.endpoints = endpoints
     const tiers = promptLengthTiers(pricing)
     if (tiers) entry.tiers = tiers
-    const surcharges = surchargesFor(pricing)
     if (surcharges) entry.surcharges = surcharges
 
     entries[model.id] = entry
