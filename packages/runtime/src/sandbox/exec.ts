@@ -22,7 +22,7 @@
  * truncate the streams for display before returning.
  */
 
-import { hasLegacyGithubEnv } from "./github/legacy.js"
+import { grantsBlockLegacyAccess, hasLegacyGithubEnv } from "./github/legacy.js"
 import { hostGithubGrantStore } from "./github/host-grants.js"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -322,7 +322,7 @@ export async function execSandboxCommand(
     ok: false, code: "github_legacy_access_conflict",
     message: "Revoke the sandbox GitHub grant before passing legacy GitHub credentials.",
   } as const
-  if (legacyGithubEnv && githubGrant && githubGrant.phase !== "revoked") return legacyConflict
+  if (legacyGithubEnv && grantsBlockLegacyAccess(githubGrant)) return legacyConflict
   const githubEgress = githubGrant?.phase === "active" && githubGrant.installed &&
     githubGrant.expiresAt > Date.now() && githubGrant.providerSlug === opts.provider
   const ephemeral = opts.sandboxId === undefined
@@ -447,7 +447,7 @@ export async function execSandboxCommand(
     const result = legacyGithubEnv && sandboxId !== undefined
       ? await githubStore.lock!(sandboxId, async () => {
           const latest = await githubStore.read(sandboxId)
-          return latest && latest.phase !== "revoked" ? undefined : run()
+          return grantsBlockLegacyAccess(latest) ? undefined : run()
         })
       : await run()
     if (!result) return legacyConflict

@@ -1,5 +1,11 @@
 import type { SandboxExecOpts, SandboxExecResult } from "@agentproto/sandbox"
 
+import type { GithubGrant } from "./grants.js"
+
+export function grantsBlockLegacyAccess(grant: Pick<GithubGrant, "phase"> | undefined): boolean {
+  return grant !== undefined && grant.phase !== "revoked"
+}
+
 export function hasLegacyGithubEnv(env: Record<string, unknown> | undefined): boolean {
   return Object.keys(env ?? {}).some(name =>
     /^(?:GH_TOKEN|GITHUB_TOKEN|AGENTPROTO_GIT_TOKEN|GIT_CONFIG(?:_.*)?)$/i.test(name),

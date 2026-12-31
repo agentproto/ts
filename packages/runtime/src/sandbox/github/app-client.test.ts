@@ -72,3 +72,19 @@ test("binds a grant to the selected installation even if the profile is recreate
   })).rejects.toMatchObject({ code: "github_installation_mismatch" })
   expect(fetch).not.toHaveBeenCalled()
 })
+
+
+test("refuses unknown or disabled profiles before any GitHub request", async () => {
+  const unknown = fixture()
+  await expect(unknown.client.verify("unknown")).rejects.toMatchObject({ code: "github_profile_not_found" })
+  expect(unknown.fetch).not.toHaveBeenCalled()
+
+  const fetch = vi.fn<typeof globalThis.fetch>()
+  const client = createGithubAppClient({
+    profile: async () => ({ ...profile, enabled: false }),
+    privateKey: async () => pem,
+    fetch,
+  })
+  await expect(client.verify("app")).rejects.toMatchObject({ code: "github_profile_disabled" })
+  expect(fetch).not.toHaveBeenCalled()
+})

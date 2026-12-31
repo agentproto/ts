@@ -102,7 +102,7 @@ test("records a revocation cut before a concurrent renewal can install a token",
 test("retries provider and issuer revocation independently after restart", async () => {
   const { kernel, deps, issuer, provider } = fixture()
   await kernel.grant(request)
-  provider.destroyGithubSecrets.mockRejectedValueOnce(new Error(testToken))
+  provider.destroyGithubSecrets.mockRejectedValueOnce(new Error(`${testToken} \${e2b.secrets.v2.synthetic}`))
   issuer.revoke.mockRejectedValueOnce(new Error(testToken))
   expect(await kernel.revoke(request.sandboxId)).toBe("revocation-pending")
   expect(issuer.revoke).toHaveBeenCalledTimes(1)

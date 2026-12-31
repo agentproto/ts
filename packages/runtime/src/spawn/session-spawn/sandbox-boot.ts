@@ -5,6 +5,7 @@ import type { AcpMcpServer } from "@agentproto/acp"
 import { randomBytes } from "node:crypto"
 import { GIT_TOKEN_ENV } from "@agentproto/cloud-agent"
 import { mintRelayForBox, revokeParentRelayGrant } from "../../orchestration/parent-relay.js"
+import { grantsBlockLegacyAccess } from "../../sandbox/github/legacy.js"
 import { hostGithubGrantStore } from "../../sandbox/github/host-grants.js"
 import { restoreAdapterStore } from "../../sandbox/adapter-store.js"
 import { sessionTranscriptDir } from "../../transcripts/transcript-writer.js"
@@ -484,7 +485,7 @@ export async function bootSandboxAgentSession(opts: {
     try {
       const reserved = await store.lock!(sandboxId, async () => {
         const grant = await store.read(sandboxId)
-        if (grant && grant.phase !== "revoked") return false
+        if (grantsBlockLegacyAccess(grant)) return false
         const entry = readSandboxLedger().find(row => row.sandboxId === sandboxId)
         if (entry) {
           upsertSandboxLedger({ ...entry, gitTokenWorkspace: workspaceSlug })
