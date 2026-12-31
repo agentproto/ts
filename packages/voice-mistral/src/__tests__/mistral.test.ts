@@ -198,7 +198,7 @@ describe("TTS over a simulated transport", () => {
     const tts = makeMistralTts({ apiKey: KEY, fetch: f, voiceId: "voice_478" })
     const r = await tts.synthesize({ text: "Bonjour, ceci est un test de la voix.", language: "fr" })
     expect(Array.from(r.bytes)).toEqual(Array.from(Buffer.from(ttsBody.audio_data, "base64")))
-    expect(r.mimeType).toBe("audio/mpeg")
+    expect(r.mimeType).toBe("audio/pcm")
     expect(requests).toHaveLength(1)
     expect(requests[0]!.url).toBe("https://api.mistral.ai/v1/audio/speech")
     expect(requests[0]!.headers.Authorization).toBe(`Bearer ${KEY}`)
@@ -208,7 +208,7 @@ describe("TTS over a simulated transport", () => {
       input: "Bonjour, ceci est un test de la voix.",
       voice_id: "voice_478",
       language: "fr",
-      response_format: "mp3",
+      response_format: "pcm",
     })
   })
 

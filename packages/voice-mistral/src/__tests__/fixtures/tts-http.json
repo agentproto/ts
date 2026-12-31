@@ -10,13 +10,13 @@
       "input": "Bonjour, ceci est un test de la voix.",
       "voice_id": "voice_478",
       "language": "fr",
-      "response_format": "wav"
+      "response_format": "pcm"
     }
   },
   "response": {
     "status": 200,
     "body": {
-      "audio_data": "UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA="
+      "audio_data": "AAECAwQFBgc="
     },
     "contentType": "application/json"
   }

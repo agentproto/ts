@@ -130,7 +130,7 @@ export function registerVoiceTranscribeTool(server: McpServer, voice: VoiceRegis
           return fail(
             args.provider
               ? `voice provider "${args.provider}" has no ready file STT (check its API key on the host)`
-              : "no voice provider with file STT is ready; set GROQ_API_KEY (or OPENAI_API_KEY) on the daemon host",
+              : "no voice provider with file STT is ready; set GROQ_API_KEY (or OPENAI_API_KEY, MISTRAL_API_KEY) on the daemon host",
           )
         }
         const bytes = Buffer.from(args.audioBase64, "base64")

@@ -42,7 +42,7 @@ export interface MistralTtsConfig {
   modelId?: string
   /** Default voice for calls that omit `voiceId`. Every Mistral request needs one. */
   voiceId?: string
-  /** Default `mp3` per the docs. */
+  /** Default `pcm` so file-only TTS feeds the cascade (`audio/pcm`, mono 24 kHz). */
   responseFormat?: MistralTtsFormat
   /** Default: global `fetch`. */
   fetch?: typeof fetch
@@ -53,7 +53,7 @@ export interface MistralTtsConfig {
 export function makeMistralTts(cfg: MistralTtsConfig = {}): TtsProvider {
   const model = () => cfg.modelId ?? DEFAULT_TTS_MODEL
   const format = () => {
-    const f = cfg.responseFormat ?? "mp3"
+    const f = cfg.responseFormat ?? "pcm"
     if (!(TTS_FORMATS as readonly string[]).includes(f)) {
       throw new Error(`mistral tts: unsupported response format ${f} (one of ${TTS_FORMATS.join(", ")})`)
     }

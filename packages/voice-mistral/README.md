@@ -18,8 +18,8 @@ directly over HTTP; no agent framework is imported.
 - **TTS (file)**: Voxtral TTS, `POST /v1/audio/speech` (JSON: `model`,
   `input`, `voice_id`, optional `language`, `response_format`). Default model
   `voxtral-mini-tts-3-1`; `voxtral-mini-tts-3-0` remains selectable through
-  `tts.modelId`. Formats `mp3` (default), `wav`, `pcm`, `flac`,
-  `opus`, mono 24 kHz. Every request needs a voice (`voice_id` or `ref_audio`);
+  `tts.modelId`. Formats `pcm` (default, for the cascade), `wav`, `mp3`,
+  `flac`, `opus`, mono 24 kHz. Every request needs a voice (`voice_id` or `ref_audio`);
   pass the default through the `voiceId` config parameter or per call, or let
   `VOICE_ID` / `MISTRAL_VOICE_ID` supply it through the voice kit. `language`
   is a base language code and the 39 documented base codes are declared.
