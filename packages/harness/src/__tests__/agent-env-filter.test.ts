@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -22,7 +22,7 @@ const ambient = {
   E2B_API_KEY: "e2b",
 }
 
-const codex = { id: "codex", provider: "openai", models: { env: { openai: "OPENAI_API_KEY" } } } as unknown as AgentCliDefinition
+const codex = { id: "codex", provider: "openai", models: { env: { openai: "OPENAI_API_KEY" } }, auth: { state: { env: ["OPENAI_API_KEY"] } } } as unknown as AgentCliDefinition
 
 describe("agent env filter", () => {
   it("recognises secret-looking names and leaves ordinary ones", () => {
@@ -88,5 +88,41 @@ describe("mode resolution", () => {
     expect(resolveAgentEnvFilterMode({ AGENTPROTO_HOME: h, AGENTPROTO_AGENT_ENV_FILTER: "off" })).toBe("off")
     writeFileSync(join(h, "agent-env-filter.json"), JSON.stringify({ mode: "observe" }))
     expect(resolveAgentEnvFilterMode({ AGENTPROTO_HOME: h })).toBe("observe")
+  })
+})
+
+describe("multi-provider route", () => {
+  const hermes = {
+    id: "hermes",
+    models: { env: { openrouter: "OPENROUTER_API_KEY", openai: "OPENAI_API_KEY", huggingface: "HF_TOKEN" }, default: "openai/gpt-x" },
+    auth: { state: { env: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "HF_TOKEN"] } },
+  } as unknown as AgentCliDefinition
+
+  it("keeps the route's key only, not the CLI's whole key list", () => {
+    const keep = routeKeyNames(hermes, { model: "openai/gpt-x" })
+    expect(keep).toContain("OPENAI_API_KEY")
+    expect(keep).not.toContain("OPENROUTER_API_KEY")
+    expect(keep).not.toContain("HF_TOKEN")
+  })
+
+  it("ignores a subscription bearer scoped to another provider", () => {
+    const pi = {
+      id: "pi",
+      models: { env: { anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY" }, default: "openai/gpt-x" },
+      authSubscription: { setEnv: "ANTHROPIC_OAUTH_TOKEN", provider: "anthropic" },
+    } as unknown as AgentCliDefinition
+    expect(routeKeyNames(pi, { model: "openai/gpt-x" })).not.toContain("ANTHROPIC_OAUTH_TOKEN")
+    expect(routeKeyNames(pi, { model: "anthropic/claude-x" })).toContain("ANTHROPIC_OAUTH_TOKEN")
+  })
+
+  it("flags connection-string variables", () => {
+    expect(looksLikeSecretName("DATABASE_URL")).toBe(true)
+    expect(looksLikeSecretName("OPENAI_BASE_URL")).toBe(false)
+  })
+
+  it("resolves a mode without writing when asked not to persist", () => {
+    const h = mkdtempSync(join(tmpdir(), "env-filter-ro-"))
+    expect(resolveAgentEnvFilterMode({ AGENTPROTO_HOME: h }, Date.now(), { persist: false })).toBe("on")
+    expect(existsSync(join(h, "agent-env-filter.json"))).toBe(false)
   })
 })

@@ -190,25 +190,37 @@ async function probeAdapter(ctx: StepContext, slug: string, name: string): Promi
 }
 
 /**
- * How many secret-looking variables of this environment an agent would not
- * need. Names only. `ctx.env` is the environment `doctor` runs in, which is
- * the daemon's when the daemon was started from the same shell.
+ * How many secret-looking variables this environment holds. An agent keeps at
+ * most the one key of its own route; the rest is what the filter removes (or
+ * would remove). Names only. `ctx.env` is the environment `doctor` runs in; the
+ * daemon's own count is reported by the daemon. Read-only: nothing is written.
  */
 function envKeysCheck(ctx: StepContext): StepCheck {
   const { count, names } = countUnneededKeys(ctx.env)
-  const mode = resolveAgentEnvFilterMode({ ...ctx.env, AGENTPROTO_HOME: ctx.env.AGENTPROTO_HOME ?? join(ctx.homedir, ".agentproto") })
+  const mode = resolveAgentEnvFilterMode(
+    { ...ctx.env, AGENTPROTO_HOME: ctx.env.AGENTPROTO_HOME ?? join(ctx.homedir, ".agentproto") },
+    ctx.now(),
+    { persist: false },
+  )
+  const forced = Boolean(ctx.env.AGENTPROTO_AGENT_ENV_FILTER?.trim())
   const detail =
     count === 0
-      ? `no unneeded key in this environment (filter: ${mode})`
+      ? `no secret-looking variable in this environment (filter: ${mode})`
       : mode === "on"
-        ? `${count} unneeded key(s) in this environment, removed before an agent starts`
-        : `${count} unneeded key(s) in this environment would reach an agent (filter: ${mode})`
+        ? `${count} secret-looking variable(s) in this environment; an agent gets only the key of its route (filter: on)`
+        : `${count} secret-looking variable(s) in this environment; with the filter ${mode}, an agent still inherits them`
   return {
     id: "agents.env-keys",
-    title: "Keys an agent would not need",
+    title: "Secret-looking variables an agent could inherit",
     status: count === 0 || mode === "on" ? "ok" : "warn",
     detail,
-    ...(count > 0 && mode !== "on" ? { fix: "AGENTPROTO_AGENT_ENV_FILTER=on (or write {\"mode\":\"on\"} to ~/.agentproto/agent-env-filter.json)" } : {}),
+    ...(count > 0 && mode !== "on"
+      ? {
+          fix: forced
+            ? "unset AGENTPROTO_AGENT_ENV_FILTER or set it to on, then restart the daemon"
+            : 'write {"mode":"on"} to ~/.agentproto/agent-env-filter.json, then restart the daemon',
+        }
+      : {}),
     data: { count, mode, names },
   }
 }

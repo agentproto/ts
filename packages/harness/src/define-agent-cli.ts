@@ -330,16 +330,13 @@ export function createAgentCliRuntime(
       // The daemon's own keys that this spawn's route does not need. The
       // declared env (`opts.env`) and the mode's env come on top, untouched.
       {
-        const subscriptions = definition.authSubscription === undefined ? [] : [definition.authSubscription].flat()
         const filtered = filterAgentEnv(ambientEnv, {
           mode: resolveAgentEnvFilterMode(),
           keep: [
             ...routeKeyNames(definition, {
               model: opts?.model,
               routeKey: opts?.auth?.setEnv || undefined,
-              subscriptionEnv: subscriptions.flatMap(s => (s.setEnv ? [s.setEnv] : [])),
             }),
-            ...(definition.gatewayAuth ? [definition.gatewayAuth.setEnv] : []),
           ],
         })
         if (filtered.flagged.length > 0) {

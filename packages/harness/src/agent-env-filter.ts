@@ -16,6 +16,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
+import { ambientKeyNames } from "./ambient-key-names.js"
 import { modelProvider } from "./model-provider.js"
 import type { AgentCliDefinition } from "./types.js"
 
@@ -26,7 +27,7 @@ const MARKER_FILE = "agent-env-filter.json"
 const EXISTING_INSTALL_AGE_MS = 24 * 60 * 60 * 1000
 
 /** Names that look like a secret. Matched on the upper-cased name. */
-const SECRET_NAME = /(?:API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|BEARER|AUTH[_-]?KEY|SESSION[_-]?KEY)|(?:_KEY|_KEY_ID|_PAT|_DSN)$/
+const SECRET_NAME = /(?:API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|BEARER|AUTH[_-]?KEY|SESSION[_-]?KEY)|(?:_KEY|_KEY_ID|_PAT|_DSN|_CONNECTION_STRING)$|^(?:DATABASE|REDIS|MONGO|MONGODB|AMQP|POSTGRES|POSTGRESQL|MYSQL)_(?:URL|URI)$/
 /** Look like a secret by name but are not: paths, sockets, counters, the daemon's own wiring. */
 const NOT_SECRET = new Set([
   "SSH_AUTH_SOCK", "GPG_AGENT_INFO", "XDG_SESSION_ID", "TERM_SESSION_ID", "KEYCHAIN_PATH",
@@ -68,24 +69,23 @@ export function filterAgentEnv(
   return { env, flagged: flagged.sort(), mode: opts.mode }
 }
 
-/** The names a spawn's own route legitimately finds in the ambient environment. */
+/**
+ * The names a spawn's own route legitimately finds in the ambient environment:
+ * the same rule an app's session follows (`ambientKeyNames`) plus the bearer of
+ * a subscription surface that is scoped to this route's provider (or to none).
+ * A multi-provider CLI keeps its route's key only, never its whole key list.
+ */
 export function routeKeyNames(
   definition: AgentCliDefinition,
-  input: { model?: string | undefined; routeKey?: string | undefined; subscriptionEnv?: readonly string[] | undefined },
+  input: { model?: string | undefined; routeKey?: string | undefined },
 ): string[] {
-  const byProvider = definition.models?.env ?? {}
   const provider = modelProvider(definition, input.model)
-  const names = new Set<string>()
+  const names = new Set<string>(ambientKeyNames(definition, input.model, input.routeKey))
   if (input.routeKey) names.add(input.routeKey)
-  for (const k of input.subscriptionEnv ?? []) names.add(k)
-  for (const k of definition.auth?.state?.env ?? []) names.add(k)
   if (definition.stateHome) names.add(definition.stateHome.env)
-  if (provider !== undefined && Object.hasOwn(byProvider, provider)) {
-    const own = byProvider[provider]
-    if (own) names.add(own)
-  } else if (provider === undefined && Object.keys(byProvider).length === 0 && definition.provider !== undefined) {
-    // No menu: a single-provider CLI reads the provider's conventional key.
-    names.add(`${definition.provider.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`)
+  const surfaces = definition.authSubscription === undefined ? [] : [definition.authSubscription].flat()
+  for (const surface of surfaces) {
+    if (surface.setEnv && (surface.provider === undefined || surface.provider === provider)) names.add(surface.setEnv)
   }
   return [...names]
 }
@@ -117,11 +117,13 @@ function isExistingInstall(home: string, now: number): boolean {
 /**
  * The mode for this daemon: `AGENTPROTO_AGENT_ENV_FILTER`, else the operator's
  * `<home>/agent-env-filter.json`, else decided once (`on` fresh, `observe`
- * existing) and written to that file so the answer stays the same.
+ * existing) and written to that file so the answer stays the same. With
+ * `persist: false` (a read-only caller such as `doctor`) nothing is written.
  */
 export function resolveAgentEnvFilterMode(
   env: NodeJS.ProcessEnv = process.env,
   now: number = Date.now(),
+  opts: { persist?: boolean } = {},
 ): AgentEnvFilterMode {
   const forced = parseMode(env[AGENT_ENV_FILTER_ENV])
   if (forced) return forced
@@ -136,6 +138,7 @@ export function resolveAgentEnvFilterMode(
     // An unreadable marker is decided again below.
   }
   const mode: AgentEnvFilterMode = isExistingInstall(home, now) ? "observe" : "on"
+  if (opts.persist === false) return mode
   try {
     mkdirSync(home, { recursive: true })
     writeFileSync(file, `${JSON.stringify({ mode, decidedAt: new Date(now).toISOString() }, null, 2)}\n`)
@@ -146,8 +149,8 @@ export function resolveAgentEnvFilterMode(
 }
 
 /**
- * Counts for `agentproto doctor`: how many secret-looking names of this
- * environment an agent would not need.
+ * Counts the secret-looking names of an environment. This is a raw count: an
+ * agent keeps at most the one key of its own route out of them.
  */
 export function countUnneededKeys(env: Readonly<Record<string, string | undefined>>): { count: number; names: string[] } {
   const names = Object.entries(env)

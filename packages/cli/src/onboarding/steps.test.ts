@@ -462,6 +462,18 @@ describe("globalNodeModulesDir", () => {
 })
 
 describe("agents", () => {
+  it("reports the secret-looking variables by name, per filter mode, without writing anything", async () => {
+    const env = { NPM_TOKEN: "x", E2B_API_KEY: "y", PATH: "/usr/bin" }
+    const observe = byId(await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_AGENT_ENV_FILTER: "observe" } })), "agents.env-keys")
+    expect(observe).toMatchObject({ status: "warn", data: { count: 2, mode: "observe", names: ["E2B_API_KEY", "NPM_TOKEN"] } })
+    expect(observe.fix).toContain("agent-env-filter.json")
+    expect(JSON.stringify(observe)).not.toContain('"x"')
+    const on = byId(await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_AGENT_ENV_FILTER: "on" } })), "agents.env-keys")
+    expect(on.status).toBe("ok")
+    const none = byId(await agentsStep.detect(createFakeContext({ env: { PATH: "/usr/bin", AGENTPROTO_AGENT_ENV_FILTER: "off" } })), "agents.env-keys")
+    expect(none).toMatchObject({ status: "ok", data: { count: 0 } })
+  })
+
   it("lists installed harnesses and one skipped line for the rest", async () => {
     const checks = await agentsStep.detect(createFakeContext())
     expect(byId(checks, "agents.claude-code")).toMatchObject({ status: "ok", detail: "v2.0.0" })
