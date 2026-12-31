@@ -1274,8 +1274,33 @@ async function claimTargetIsLive(
 ): Promise<boolean> {
   const result = await claim.result
   if (!result.ok) return false
-  const status = registry.get(result.descriptor.id)?.status
+  const status = (await registry.get(result.descriptor.id))?.status
   return status === "running" || status === "starting"
+}
+
+/**
+ * Drop a SETTLED claim whose session has died, so the caller falls through to
+ * a fresh spawn (#3648). Returns the claim the caller should now go on with:
+ * `undefined` when the stale one was dropped, or the claim that replaced it
+ * under the same key while this check was awaiting.
+ *
+ * The re-read after the await is what keeps two concurrent retries from both
+ * dropping the dead claim and both installing a fresh one — one session for
+ * one intent, never two. In-flight claims (`resolvedAt` unset) are never
+ * judged here: the retry they serve is exactly the one dedupe exists for.
+ */
+export async function dropStaleClaim(
+  claims: Map<string, SpawnClaim>,
+  key: string,
+  registry: SpawnContext["registry"],
+): Promise<SpawnClaim | undefined> {
+  const existing = claims.get(key)
+  if (existing === undefined || existing.resolvedAt === undefined) return existing
+  if (await claimTargetIsLive(existing, registry)) return existing
+  const current = claims.get(key)
+  if (current !== existing) return current
+  claims.delete(key)
+  return undefined
 }
 
 export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAgentSessionResult | undefined> {
@@ -1311,18 +1336,15 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
     gcSpawnClaims(claims, Date.now())
     const claimSource: "explicit" | "implicit" =
       dedupeSource === "implicit" ? "implicit" : "explicit"
-    const existing = claims.get(key)
     // A claim is a validation ("one session for one intent"), not a lease on
     // the session it produced: by the time a retry arrives — up to the whole
     // window later — that session may have been killed, exited or reaped, and
     // handing back its id would send the caller to a corpse (#3648). The
-    // target is therefore re-checked against the registry AT THE MOMENT of
-    // returning; a dead one drops the claim and falls through to a fresh
-    // spawn below, exactly as if the window had expired.
-    const stale = existing !== undefined && existing.resolvedAt !== undefined &&
-      !(await claimTargetIsLive(existing, registry))
-    if (stale) claims.delete(key)
-    if (existing && !stale) {
+    // target is re-checked against the registry AT THE MOMENT of returning; a
+    // dead one drops the claim and this call falls through to a fresh spawn
+    // below, exactly as if the window had expired (see `dropStaleClaim`).
+    const existing = await dropStaleClaim(claims, key, registry)
+    if (existing) {
       const result = await existing.result
       if (result.ok) {
         const claimCheck: SpawnAdmissionCheck = {
@@ -1370,19 +1392,20 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
       throw new Error("unreachable spawn admission outcome")
     }
     let resolveClaim!: (result: SpawnAgentSessionResult) => void
-    claims.set(key, {
+    const ownClaim: SpawnClaim = {
       result: new Promise(resolve => { resolveClaim = resolve }),
       // An implicit claim expires sooner than an explicit one — see
       // `IMPLICIT_SPAWN_CLAIM_WINDOW_MS`'s docblock.
       ...(dedupeSource === "implicit" ? { windowMs: IMPLICIT_SPAWN_CLAIM_WINDOW_MS } : {}),
-    })
+    }
+    claims.set(key, ownClaim)
+    // Mutate THIS claim only. Reading `claims.get(key)` back could land on a
+    // successor a retry installed after this one went stale, stamping
+    // `resolvedAt` on the wrong entry (or deleting it) — the same race the
+    // stale re-check above guards (#3648 review).
     settleClaim = result => {
-      if (result.ok) {
-        const claim = claims.get(key)
-        if (claim) claim.resolvedAt = Date.now()
-      } else {
-        claims.delete(key)
-      }
+      if (result.ok) ownClaim.resolvedAt = Date.now()
+      else if (claims.get(key) === ownClaim) claims.delete(key)
       resolveClaim(result)
     }
   }

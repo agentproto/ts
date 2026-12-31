@@ -1747,6 +1747,122 @@ describe("spawnAgentSession — implicit dedupe default (spawn.dedupe policy, WP
     expect(superseded[0]).toContain(first.descriptor.id)
   })
 
+  // ── the idle/busy axis of the hand-over (#3648) ────────────────────────
+  // `running` covers two very different holders: IDLE (between turns) and
+  // BUSY (a turn is in flight). A spawn that OWNS the label
+  // (`exclusiveLabel`, operator root — how `maintain_run`'s permanent agent
+  // and the `keepAlive` supervisor convention spawn) supersedes an idle
+  // holder: the label moves, the old row is left alone but no longer
+  // exclusive. A BUSY holder is never taken over — its turn is left to
+  // finish, the label stays its own, and the caller is warned by id.
+  const setBusy = (registry: ReturnType<typeof baseDeps>["registry"], id: string, busy: boolean) => {
+    const desc = registry.get(id)!
+    desc.busy = busy
+  }
+
+  it("an IDLE holder hands its label over to a spawn that owns the label exclusively (#3648)", async () => {
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const { registry, deps } = baseDeps({
+      resolveAgentAdapter: makeResolver(startSession),
+      resolveSpawnDedupe: alwaysDedupe,
+    })
+    const first = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", label: "recycled" })
+    expect(first.ok).toBe(true)
+    if (!first.ok) throw new Error("expected success")
+    // Fresh, between turns: the row a scheduled wake-up or restart recycles.
+    setBusy(registry, first.descriptor.id, false)
+
+    const second = await spawnAgentSession(deps, {
+      adapter: "mock-2", cwd: "/tmp", label: "recycled", exclusiveLabelOwner: true,
+    })
+    if (!second.ok) throw new Error("expected success")
+    expect(second.descriptor.id).not.toBe(first.descriptor.id)
+    // The hand-over: the old row is untouched, but it no longer CARRIES the
+    // label — the successor is the one session for this intent, and later
+    // spawns no longer see the demoted row as a holder.
+    const holder = registry.get(first.descriptor.id)!
+    expect(holder.status).toMatch(/running|starting/)
+    expect(holder.endedReason).toBeUndefined()
+    expect(holder.label).toBeUndefined()
+    expect(registry.get(second.descriptor.id)?.label).toBe("recycled")
+    const superseded = (second.warnings ?? []).filter(w => w.includes("superseded"))
+    expect(superseded).toHaveLength(1)
+    expect(superseded[0]).toContain(first.descriptor.id)
+    expect(superseded[0]).toContain("hands the label over")
+  })
+
+  it("a STARTING holder (never took a turn) hands its label over to a spawn that owns the label (#3648)", async () => {
+    // The wiring the review flagged: `exclusiveLabelOwner` must reach the
+    // spawn core through SpawnContext, or this path is dead code.
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const { registry, deps } = baseDeps({
+      resolveAgentAdapter: makeResolver(startSession),
+      resolveSpawnDedupe: alwaysDedupe,
+    })
+    const first = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", label: "booting" })
+    if (!first.ok) throw new Error("expected success")
+    registry.get(first.descriptor.id)!.status = "starting"
+
+    const second = await spawnAgentSession(deps, {
+      adapter: "mock-2", cwd: "/tmp", label: "booting", exclusiveLabelOwner: true,
+    })
+    if (!second.ok) throw new Error("expected success")
+    const holder = registry.get(first.descriptor.id)!
+    expect(holder.status).toBe("starting")
+    expect(holder.label).toBeUndefined()
+    const superseded = (second.warnings ?? []).filter(w => w.includes("superseded"))
+    expect(superseded).toHaveLength(1)
+    expect(superseded[0]).toContain("hands the label over")
+  })
+
+  it("a BUSY holder (a turn in flight) is NEVER taken over, even by a spawn that owns the label (#3648)", async () => {
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const { registry, deps } = baseDeps({
+      resolveAgentAdapter: makeResolver(startSession),
+      resolveSpawnDedupe: alwaysDedupe,
+    })
+    const first = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", label: "mid-turn" })
+    if (!first.ok) throw new Error("expected success")
+    setBusy(registry, first.descriptor.id, true)
+
+    const second = await spawnAgentSession(deps, {
+      adapter: "mock-2", cwd: "/tmp", label: "mid-turn", exclusiveLabelOwner: true,
+    })
+    if (!second.ok) throw new Error("expected success")
+    // Never stopped silently: still running, still mid-turn, still labelled.
+    const holder = registry.get(first.descriptor.id)!
+    expect(holder.status).toMatch(/running|starting/)
+    expect(holder.endedReason).toBeUndefined()
+    expect(holder.busy).toBe(true)
+    expect(holder.label).toBe("mid-turn")
+    const superseded = (second.warnings ?? []).filter(w => w.includes("superseded"))
+    expect(superseded).toHaveLength(1)
+    expect(superseded[0]).toContain(first.descriptor.id)
+    expect(superseded[0]).toContain("NOT stopped")
+  })
+
+  it("two concurrent retries after the claimed session died spawn ONE replacement, not two (#3648 review)", async () => {
+    // The stale check awaits; both retries must not both drop the dead claim
+    // and install a fresh one. Whichever loses the race joins the winner's
+    // claim instead of forking a second session.
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const { registry, deps } = baseDeps({
+      resolveAgentAdapter: makeResolver(startSession),
+      resolveSpawnDedupe: alwaysDedupe,
+    })
+    const input = { adapter: "mock", cwd: "/tmp", label: "worker", prompt: "do the thing" }
+    const first = await spawnAgentSession(deps, input)
+    if (!first.ok) throw new Error("expected success")
+    expect(registry.kill(first.descriptor.id, "SIGKILL", "operator-stopped")).toBe(true)
+
+    const [a, b] = await Promise.all([spawnAgentSession(deps, input), spawnAgentSession(deps, input)])
+
+    expect(startSession).toHaveBeenCalledTimes(2)
+    if (!a.ok || !b.ok) throw new Error("expected success")
+    expect(a.descriptor.id).toBe(b.descriptor.id)
+    expect(registry.list().filter(s => s.status === "running" || s.status === "starting")).toHaveLength(1)
+  })
+
   it("integration: the default policy supersedes the label+cwd warning backstop for its own incident shape — the second call is DEDUPED, not just warned", async () => {
     const startSession = vi.fn(async () => fakeAgentSession())
     const { registry, deps } = baseDeps({

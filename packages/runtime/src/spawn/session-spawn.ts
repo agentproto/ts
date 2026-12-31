@@ -784,7 +784,7 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho, CostCapField
    *  — unchanged reap-eligible behaviour. Toggleable later via the
    *  `session_set_keepalive` MCP verb. */
   keepAlive?: boolean
-  /** The caller OWNS `label` exclusively (`exclusiveLabel`, operator root). Read by the label-supersession check (#3648): a still-`starting` holder hands the label over, a `running` one is never stopped. */
+  /** The caller OWNS `label` exclusively (`exclusiveLabel`, operator root) — see `label-supersession.ts`. */
   exclusiveLabelOwner?: boolean
   /** Caller-declared "this is the same logical spawn" token — a PROMISE, not
    *  a guess. A second `agent_start` with the same `(adapter, cwd,
@@ -1061,7 +1061,7 @@ async function spawnAgentSessionOnce(
   if (composeSpawnPromptEarly !== undefined) return composeSpawnPromptEarly
   const claimSpawnIdempotencyEarly = await claimSpawnIdempotency(ctx)
   if (claimSpawnIdempotencyEarly !== undefined) return claimSpawnIdempotencyEarly
-  const { accessProfileEcho, accessSlotByProfile, additionalReadPaths, agentsMdResolution, appBoundary, appendSystemPromptChannel, attachDecision, authEcho, bindOrchestratorLifecycle, boundaryFsZones, boundaryIsolateContext, boundaryWarnings, boxCwdRequest, bundleIds, callerAgentId, callerAgentManifestPath, callerAgentRoleHash, callerAgentToolsHash, callerExposedToolOptIn, callerToolDenyGrants, clerkHook, cloudRepoEnv, cloudResolved, configDefaults, daemonMcpUrl, descriptorRoute, explicitCwd, explicitWorkspaceSlug, finish, initialTitle, launchConfig, memoryMeta, memoryProjection, mintedSessionId, notifyParent, notifyParentOnCrash, notifySpawnAdmission, parentSessionId, preparationLink, provisionWorktree, reactionStamp, recordedDepth, recordedOperator, recordedOperatorDigest, registry, resolveFooterOwnerOrgs, resolveFooterSkipRepos, resolveProvenanceWrapGh, resolveSandboxProvider, resolved, resolvedContextContinuity, resolvedSlug, resumeBranch, resumeCheckpoint, resumeLabel, resumeSource, resumeTarget, resumeTaskId, sandboxOrchestratorForward, sandboxTarWorkspace, sandboxWorkspace, secretSessionProvider, sessionSkills, spawnDefaults, spawnWarnings, turnRetryInput, webhookNotifier, workspaceRulesResolution, worktreeAutoProvisioned, worktreeRequest } = ctx
+  const { accessProfileEcho, accessSlotByProfile, additionalReadPaths, agentsMdResolution, appBoundary, appendSystemPromptChannel, attachDecision, authEcho, bindOrchestratorLifecycle, boundaryFsZones, boundaryIsolateContext, boundaryWarnings, boxCwdRequest, bundleIds, callerAgentId, callerAgentManifestPath, callerAgentRoleHash, callerAgentToolsHash, callerExposedToolOptIn, callerToolDenyGrants, clerkHook, cloudRepoEnv, cloudResolved, configDefaults, daemonMcpUrl, descriptorRoute, exclusiveLabelOwner, explicitCwd, explicitWorkspaceSlug, finish, initialTitle, launchConfig, memoryMeta, memoryProjection, mintedSessionId, notifyParent, notifyParentOnCrash, notifySpawnAdmission, parentSessionId, preparationLink, provisionWorktree, reactionStamp, recordedDepth, recordedOperator, recordedOperatorDigest, registry, resolveFooterOwnerOrgs, resolveFooterSkipRepos, resolveProvenanceWrapGh, resolveSandboxProvider, resolved, resolvedContextContinuity, resolvedSlug, resumeBranch, resumeCheckpoint, resumeLabel, resumeSource, resumeTarget, resumeTaskId, sandboxOrchestratorForward, sandboxTarWorkspace, sandboxWorkspace, secretSessionProvider, sessionSkills, spawnDefaults, spawnWarnings, turnRetryInput, webhookNotifier, workspaceRulesResolution, worktreeAutoProvisioned, worktreeRequest } = ctx
 
   try {
     // Independent of cwd/the worktree — safe to resolve before either the
@@ -1475,6 +1475,7 @@ async function spawnAgentSessionOnce(
         })
         throw err
       }
+      reportSupersession({ registry, desc: pendingDesc, warnings: spawnWarnings, exclusiveLabelOwner }) // never reaches the sync tail's call
       const earlyResult = finish({
         ok: true,
         descriptor: pendingDesc,
@@ -2268,8 +2269,7 @@ async function spawnAgentSessionOnce(
         console.warn(`[agent_start] ${warn}`)
       }
     }
-    // Supersession is never silent (#3648) — see `label-supersession.ts`.
-    reportSupersession({ registry, desc, warnings: spawnWarnings, exclusiveLabelOwner: ctx.exclusiveLabelOwner })
+    reportSupersession({ registry, desc, warnings: spawnWarnings, exclusiveLabelOwner }) // #3648
     // Bind the scope-token's lifetime to the child session — once
     // it exits, the token is revoked so it can't outlive its child.
     bindOrchestratorLifecycle?.(desc.id)

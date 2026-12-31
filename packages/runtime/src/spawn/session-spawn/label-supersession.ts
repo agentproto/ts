@@ -10,13 +10,21 @@
  * differently-resolved adapter/cwd key), but the response now says what it
  * did, naming the superseded id.
  *
- * The smallest rule that fits `exclusiveLabel`: a holder that is `running`
- * keeps its label and its turn — nothing here ever stops a session — while a
- * holder still `starting` has not taken a turn yet, so a spawn that OWNS the
- * label (`exclusiveLabel: true`, forwarded as `exclusiveLabelOwner`) takes it
- * over and the successor goes on carrying it. Same shape as the
- * declared-succession release in agent-tools.ts: the label moves with the row
- * that is actually the intent's session.
+ * The rule, on the holder's own axis:
+ *
+ * | holder    | spawn owns the label | outcome                                 |
+ * |-----------|----------------------|-----------------------------------------|
+ * | `running`, busy (mid-turn) | yes or no | never taken over; turn finishes, label stays, warning says NOT stopped |
+ * | `running`, idle (between turns) | yes | label hands over (the restart/recycle case), warning |
+ * | `running`, idle | no  | warning only, label stays                       |
+ * | `starting` | yes                  | label hands over, warning                       |
+ * | `starting` | no                   | warning only, label stays                       |
+ *
+ * The hand-over is what a scheduled wake-up, a handoff or a restart relies on
+ * (see `tools/agent-start/handover.ts`). It never stops a session: the holder
+ * keeps running, it only loses the label, with the same `label` move the
+ * restart path already performs (`lifecycle/restart-carry.ts`,
+ * `registry.inheritDisplayName`).
  *
  * Matched on the descriptor's `label`, NOT `operatorLabel` (what
  * `findLiveLabelHolder` reads): the implicit-dedupe caller passes a `label`
@@ -27,13 +35,65 @@
 
 import type { SessionsRegistry } from "../../sessions/contract.js"
 
+/** What `supersessionWarning` decided about the live holder, if any. */
+export interface SupersessionDecision {
+  warning: string
+  /** The holder that hands the label over (present only when `handsOver`). */
+  handsOverLabelFrom?: string
+}
+
 /**
- * Push the supersession warning onto `warnings` (and the daemon log), and
- * hand the label over when the rule says so. Never stops a session: the
- * `starting` holder's row is left running, it only loses the label.
+ * Decide whether a live same-label holder sits beside this spawn, and what
+ * the response must say. Pure read: nothing here mutates the holder.
+ */
+export function supersessionWarning(input: {
+  registry: Pick<SessionsRegistry, "list">
+  id: string
+  label: string
+  cwd: string | undefined
+  exclusiveLabelOwner: boolean | undefined
+}): SupersessionDecision | undefined {
+  const { registry, id, label, cwd, exclusiveLabelOwner } = input
+  const holder = registry
+    .list()
+    .find(s => s.id !== id && s.label === label && (s.status === "running" || s.status === "starting"))
+  if (!holder) return undefined
+  // `running` is two holders in one status: BUSY (a turn is in flight —
+  // `descriptor.busy`, the persisted mirror of the runtime flag) and IDLE
+  // (between turns). A busy holder is never taken over: its turn is left to
+  // finish, it keeps the label, the caller is only told. An idle holder is
+  // the one a scheduled wake-up / restart recycles, so a spawn that OWNS the
+  // label takes it over. `busy` is stamped from the runtime flag
+  // (descriptor.ts) and is absent unless a turn has run, so only an explicit
+  // `true` means mid-turn.
+  const midTurn = holder.status === "running" && holder.busy === true
+  const owns = exclusiveLabelOwner === true
+  const handsOver = owns && (holder.status === "starting" || !midTurn)
+  const why =
+    holder.status === "starting" ? "It had not taken a turn yet" : midTurn ? "It is mid-turn" : "It is idle between turns"
+  const whatHappened = handsOver
+    ? `${why} (not stopped), so it hands the label over`
+    : `${why} and was NOT stopped${owns ? "" : " (this spawn does not own the label exclusively)"}; the label stays its own`
+  return {
+    warning:
+      `agent_start: superseded the live session "${holder.id}", which already carried the ` +
+      `label "${label}"${holder.cwd === cwd ? ` and cwd ("${cwd}")` : ""}. ` +
+      `${whatHappened}; this call returned the new session "${id}" instead.`,
+    ...(handsOver ? { handsOverLabelFrom: holder.id } : {}),
+  }
+}
+
+/** The registry surface a hand-over needs: `renameSession` (the `label` move the restart path uses) and the operator label. */
+export type LabelHandoverRegistry = Pick<SessionsRegistry, "list" | "renameSession" | "setOperatorLabel">
+
+/**
+ * Report the supersession on `warnings` (and the daemon log) and perform the
+ * label hand-over when the rule says so. Called on EVERY spawn path that
+ * returns a descriptor — the async worktree one included, which never reaches
+ * the sync tail.
  */
 export function reportSupersession(input: {
-  registry: Pick<SessionsRegistry, "list" | "setOperatorLabel">
+  registry: LabelHandoverRegistry
   desc: { id: string; label?: string; cwd?: string }
   warnings: string[]
   exclusiveLabelOwner: boolean | undefined
@@ -47,46 +107,15 @@ export function reportSupersession(input: {
   warnings.push(superseded.warning)
   console.warn(`[agent_start] ${superseded.warning}`)
   if (superseded.handsOverLabelFrom === undefined) return
+  // The label moves to the row that IS the intent's session — the same move
+  // the restart path makes (`inheritDisplayName`). Clearing only
+  // `operatorLabel` would leave the demoted row matching as a live same-label
+  // holder forever, and later spawns would keep reporting it. Best-effort:
+  // the warning above already told the caller.
   try {
+    registry.renameSession(superseded.handsOverLabelFrom, { label: null })
     registry.setOperatorLabel(superseded.handsOverLabelFrom, undefined)
   } catch {
-    // best-effort: the warning above already told the caller
+    // best-effort
   }
-}
-
-/**
- * The warning text when a spawn supersedes a live same-label session, or
- * `undefined` when no live session holds the label. `holder` is the LIVE
- * (running/starting) session other than `id` that carries `label`.
- */
-export function supersessionWarning(input: {
-  registry: Pick<SessionsRegistry, "list">
-  id: string
-  label: string
-  cwd: string | undefined
-  exclusiveLabelOwner: boolean | undefined
-}): { warning: string; handsOverLabelFrom?: string } | undefined {
-  const { registry, id, label, cwd, exclusiveLabelOwner } = input
-  const holder = registry
-    .list()
-    .find(s => s.id !== id && s.label === label && (s.status === "running" || s.status === "starting"))
-  if (!holder) return undefined
-  const handsOver = holder.status === "starting" && exclusiveLabelOwner === true
-  const whatHappened = handsOver
-    ? "It had not taken a turn yet, so it hands the label over"
-    : holder.status === "starting"
-      ? "It had not taken a turn yet but is NOT stopped (this spawn does not own the label exclusively)"
-      : "It is mid-run and was NOT stopped"
-  return {
-    warning:
-      `agent_start: superseded the live session "${holder.id}", which already carried the ` +
-      `label "${label}"${holder.cwd === cwd ? ` and cwd ("${cwd}")` : ""}. ` +
-      `${whatHappened}; this call returned the new session "${id}" instead.`,
-    ...(handsOver ? { handsOverLabelFrom: holder.id } : {}),
-  }
-}
-
-/** The refusal when another exclusive spawn with this label is already starting. */
-export function exclusiveStartingError(): { content: { type: "text"; text: string }[]; isError: true } {
-  return { isError: true, content: [{ type: "text", text: "agent_start: label_in_use - an exclusive spawn with this label is already starting." }] }
 }

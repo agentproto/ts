@@ -125,7 +125,7 @@ import { linkSpawnedTask, taskBoardPin } from "./orchestration/task-links.js"
 import { redactSessionMounts } from "./sessions/descriptor-public.js"
 import { currentTurnTaskReservation } from "./lifecycle/turn-task-context.js"
 import { registerDesktopConversationAskTool } from "./conversations/desktop-conversations.js"
-import { exclusiveStartingError } from "./spawn/session-spawn/label-supersession.js"
+import { exclusiveStartingError, labelInUseError } from "./tools/agent-start/handover.js"
 // The response projection lives in its own module (runtime file-size cap);
 // re-exported here so every existing importer keeps its single entry point.
 export { buildAgentStartResponseBody, compactAgentStartDescriptor, SESSION_COMMANDS_TOOL, type AgentStartCompactDescriptor } from "./tools/agent-start/response.js"
@@ -726,7 +726,7 @@ export function registerAgentTools(
       if (exclusiveRoot) {
         const holder = findLiveLabelHolder(registry, exclusiveLabelValue!, succeedsFrom?.id)
         if (holder) {
-          return { content: [{ type: "text", text: `agent_start: label_in_use - live session "${holder.id}" already carries the operatorLabel "${exclusiveLabelValue}". Pass \`succeeds: "${holder.id}"\` to take it over, or pick another label.` }], isError: true }
+          return labelInUseError(holder.id, exclusiveLabelValue)
         }
       }
       // MCP task projection: the host reserved the session id and the first turn's ticket before this call ran.
