@@ -1,3 +1,5 @@
+import type { SandboxEgressCredentials } from "./egress-credentials.js"
+
 /**
  * AIP-36 sandbox-backed `AgentSessionHost`.
  *
@@ -219,6 +221,8 @@ export interface BootedSandbox {
 /** One-shot command-execution request, as passed to `BootedSandbox.exec` by
  *  the runtime's `sandbox_exec` MCP tool. */
 export interface SandboxExecOpts {
+  /** Trusted host opt-in to a configured egress credential for this process. */
+  githubEgress?: boolean
   /** Shell command to run inside the box, passed verbatim to the provider's
    *  SDK (e.g. e2b's `sandbox.commands.run`, which shells it itself). */
   command: string
@@ -563,6 +567,7 @@ export interface SandboxUsageWindow {
  * vendor SDK dependencies — see `@agentproto/sandbox-e2b`.
  */
 export interface SandboxProvider {
+  readonly egressCredentials?: SandboxEgressCredentials
   boot(spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox>
   /** Supports `config.retain` at boot and removes paused expiry on an
    *  existing box. Returns a warning if provider-side protection is partial. */

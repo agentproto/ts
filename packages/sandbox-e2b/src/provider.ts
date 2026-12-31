@@ -28,6 +28,7 @@
  */
 
 import { randomBytes } from "node:crypto"
+import { checkGithubNodeReachability, createE2bEgressCredentials, nodeTrustEnv, scrubEgressPlaceholders } from "./egress-credentials.js"
 import { CommandExitError, Sandbox, SandboxNotFoundError, TemplateNotFoundError } from "e2b"
 import type { SandboxInfo } from "e2b"
 import type {
@@ -1109,10 +1110,13 @@ function toBootedSandbox(
      */
     async exec(opts: SandboxExecOpts): Promise<SandboxExecResult> {
       const startedAt = Date.now()
+      const envs = opts.githubEgress
+        ? { ...opts.env, ...await egressCredentials.processEnvironment(sandbox.sandboxId) }
+        : opts.env
       try {
         const result = await sandbox.commands.run(opts.command, {
           ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
-          ...(opts.env !== undefined ? { envs: opts.env } : {}),
+          ...(envs !== undefined ? { envs } : {}),
           // e2b's per-command timeout DEFAULTS TO 60 SECONDS: an omitted
           // timeoutMs would SIGKILL any real test run after one minute. 0
           // disables it, so the command lives as long as the box (lifetime
@@ -1121,16 +1125,16 @@ function toBootedSandbox(
         })
         return {
           exitCode: result.exitCode,
-          stdout: result.stdout ?? "",
-          stderr: result.stderr ?? "",
+          stdout: scrubEgressPlaceholders(result.stdout ?? ""),
+          stderr: scrubEgressPlaceholders(result.stderr ?? ""),
           durationMs: Date.now() - startedAt,
         }
       } catch (err) {
         if (err instanceof CommandExitError) {
           return {
             exitCode: err.exitCode,
-            stdout: err.stdout ?? "",
-            stderr: err.stderr ?? "",
+            stdout: scrubEgressPlaceholders(err.stdout ?? ""),
+            stderr: scrubEgressPlaceholders(err.stderr ?? ""),
             durationMs: Date.now() - startedAt,
           }
         }
@@ -1138,7 +1142,7 @@ function toBootedSandbox(
         // (`error starting process '/bin/bash -l -c <command>'`): cut it down so
         // a 9 KB script is not dumped and a secret inlined in it does not leak.
         if (err instanceof Error) {
-          const scrubbed = scrubCommandFromMessage(err.message, opts.command)
+          const scrubbed = scrubEgressPlaceholders(scrubCommandFromMessage(err.message, opts.command))
           if (scrubbed !== err.message) {
             const wrapped = new Error(scrubbed)
             wrapped.name = err.name
@@ -1374,7 +1378,10 @@ function orBootCancelled<T>(work: () => Promise<T>, signal: AbortSignal | undefi
 }
 
 /** `e2bSandboxProvider.boot`/`.connect` — see module docs. */
+const egressCredentials = createE2bEgressCredentials()
+
 export const e2bSandboxProvider: SandboxProvider = {
+  egressCredentials,
   async boot(spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
     const retained = spec.config?.retain === true
     const config = readE2bConfig(spec)
@@ -1418,6 +1425,8 @@ export const e2bSandboxProvider: SandboxProvider = {
     // (observed live 2026-09-05, six leaked boxes). This single catch is the
     // only owner of that cleanup — `ensureDaemonHealthy` never kills.
     try {
+      if (!config.network) await egressCredentials.recordDefaultNetwork(sandbox.sandboxId).catch(() => undefined)
+      await egressCredentials.prepareResumedSandbox(sandbox.sandboxId, sandbox.sandboxId)
       if (retained) opts.onRetainedSandboxCreated?.(sandbox.sandboxId)
       return await orBootCancelled(async () => {
         const host = sandbox.getHost(port)
@@ -1537,6 +1546,10 @@ export const e2bSandboxProvider: SandboxProvider = {
       // Paused retention survives resume. E2B restarts its clock when a run
       // ends, and reconnect leaves the stored setting alone.
       if (arm.armTimeout) await sandbox.setTimeout(requestedLifetimeMs)
+      const needsEgressTrust = await egressCredentials.prepareResumedSandbox(sandboxId, sandbox.sandboxId)
+      if (needsEgressTrust) {
+        await checkGithubNodeReachability((command, options) => sandbox.commands.run(command, options))
+      }
       const host = sandbox.getHost(port)
       // Not re-run on connect: the profile.d file (and the swap file) written
       // at boot survive on the resumed box — same contract as `enableSwap`.
@@ -1544,7 +1557,8 @@ export const e2bSandboxProvider: SandboxProvider = {
       // reconnect has to (re)start, and any setup hook it runs, get the same
       // env a fresh boot would give them.
       const buildEnv = await resolveBuildEnv(sandbox, config)
-      const env = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
+      const baseEnv = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
+      const env = needsEgressTrust ? { ...baseEnv, ...nodeTrustEnv } : baseEnv
       const daemonToken = await ensureDaemonHealthy(
         sandbox,
         host,
@@ -1575,6 +1589,7 @@ export const e2bSandboxProvider: SandboxProvider = {
     const config = readE2bConfig(spec)
     const port = config.port ?? DEFAULT_PORT
     const lifetimeMs = config.connectTimeoutMs ?? config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS
+    const observation = await observeBeforeConnect(sandboxId)
     let sandbox
     try {
       sandbox = await Sandbox.connect(sandboxId, {
@@ -1584,6 +1599,10 @@ export const e2bSandboxProvider: SandboxProvider = {
     } catch (err) {
       if (err instanceof SandboxNotFoundError) throw new SandboxBoxGoneError(sandboxId, err)
       throw err
+    }
+    const needsEgressTrust = await egressCredentials.prepareResumedSandbox(sandboxId, sandbox.sandboxId)
+    if (needsEgressTrust && observation.wasPaused !== false) {
+      await checkGithubNodeReachability((command, options) => sandbox.commands.run(command, options))
     }
     const host = sandbox.getHost(port)
     const base = toBootedSandbox(sandbox, host, undefined, spec.extraPorts, lifetimeMs)

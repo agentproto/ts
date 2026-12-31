@@ -67,3 +67,9 @@ export {
 export { SandboxQuotaError, isSandboxQuotaError } from "./quota-error.js"
 
 export { resolveLifecyclePolicy, type SandboxLifecyclePolicy } from "./lifecycle.js"
+
+export {
+  requireSandboxEgressCredentials,
+  SandboxEgressCredentialUnsupportedError,
+  type SandboxEgressCredentials,
+} from "./egress-credentials.js"
