@@ -479,6 +479,67 @@ describe('GET /v1/endpoints health budget', () => {
 
 
 
+
+describe('redactUrl — only a well-formed host may be printed after the strip', () => {
+  // Review counter-examples: the post-strip check was still gated on
+  // `authority.includes(':')`, so malformed authorities WITHOUT a colon passed
+  // through with the secret intact.
+  const NO_COLON: Array<[string, string[]]> = [
+    ['http://foo@secret%zz/v1', ['secret', '%zz']],
+    ['http://foo@secret value/v1', ['secret value', 'secret']],
+    // variants: invalid percent escape, spaces, several '@', tab
+    ['http://foo@secret%2/v1', ['secret']],
+    ['http://foo@sec ret/v1?x=1', ['sec ret', 'secret']],
+    ['http://a@b@secret%zz/v1', ['secret']],
+    ['http://foo@sec\tret/v1', ['sec\tret']],
+  ];
+
+  it('malformed colon-less authorities never print the secret', async () => {
+    const { redactUrl } = await import('../url-redact.js');
+    for (const [input, secrets] of NO_COLON) {
+      const out = redactUrl(input);
+      for (const secret of secrets) expect(out).not.toContain(secret);
+    }
+  });
+
+  it('keeps printing a genuine host, and still strips userinfo from it', async () => {
+    const { redactUrl } = await import('../url-redact.js');
+    // Positive controls: these must NOT be reduced to the bare scheme.
+    expect(redactUrl('http://alice@example.com/v1')).toBe('http://example.com/v1');
+    expect(redactUrl('http://alice:bob@example.com/v1')).toBe('http://example.com/v1');
+    expect(redactUrl('http://[::1]:8080/v1')).toBe('http://[::1]:8080/v1');
+    expect(redactUrl('http://[2001:db8::1]/v1')).toBe('http://[2001:db8::1]/v1');
+    expect(redactUrl('http://127.0.0.1:8081/v1')).toBe('http://127.0.0.1:8081/v1');
+    expect(redactUrl('http://my-host.local/v1')).toBe('http://my-host.local/v1');
+  });
+
+  it('the endpoints.ts diagnostics and loader log stay clean on colon-less cases', async () => {
+    const { parseEndpointsConfig, getConfiguredEndpoints, resetConfiguredEndpointsCache } = await import('../endpoints.js');
+    const urls = ['http://foo@secret%zz/v1', 'http://foo@secret value/v1', 'http://a@b@secret%zz/v1'];
+    for (const baseUrl of urls) {
+      const { errors } = parseEndpointsConfig({ endpoints: [{ id: 'a', kind: 'openai', baseUrl }] });
+      expect(errors.length).toBeGreaterThan(0);
+      const text = errors.join('\n');
+      expect(text).not.toContain('secret');
+    }
+
+    const cleanup = await pointEndpointsAt(urls.map((baseUrl, i) => ({ id: `c${i}`, kind: 'openai', baseUrl })));
+    const captured: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => { captured.push(args.map(String).join(' ')); };
+    try {
+      resetConfiguredEndpointsCache();
+      getConfiguredEndpoints();
+    } finally {
+      console.warn = original;
+      await cleanup();
+    }
+    const logs = captured.join('\n');
+    expect(logs.length).toBeGreaterThan(0);
+    expect(logs).not.toContain('secret');
+  });
+});
+
 describe('redactUrl — an authority left secret-shaped after stripping is never printed', () => {
   // Review counter-examples: the host-shape check used to be gated on there
   // being NO '@' in the authority, so every value that HAD a delimiter skipped

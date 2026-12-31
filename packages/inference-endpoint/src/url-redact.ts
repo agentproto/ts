@@ -27,17 +27,34 @@
  * Secrets are dropped, never relocated. When in doubt the output is the
  * authority alone (`scheme//host[:port]`), which cannot carry a secret.
  */
-/** True when an authority segment looks like `host` or `host:port` (a hostname
- *  cannot contain ':' except as a port separator, and a port is numeric).
- *  `user:SECRET` is therefore NOT host-shaped; `127.0.0.1:8080` is. */
-function looksLikeHostPort(authority: string): boolean {
+/**
+ * True when the authority is a well-formed host we are willing to print.
+ *
+ * This is a POSITIVE check on purpose: rather than trying to recognise the
+ * dangerous shapes (`user:secret`, a stray `@query`), we only accept an
+ * authority that is unambiguously a hostname, and render nothing else. That is
+ * what stops the endless regressions where a check was gated on some symptom
+ * (has a ':', has an '@' …) and the next malformed value slipped past.
+ *
+ * Accepted: a bracketed IPv6 literal with optional port, or a DNS hostname /
+ * IPv4 label with optional numeric port, drawn from a conservative character
+ * set and with a well-formed percent-encoding if any.
+ */
+function isPrintableHost(authority: string): boolean {
   if (!authority) return false;
-  // Bracketed IPv6 literal, optionally with a port.
-  if (/^\[[0-9a-fA-F:]+\](:\d+)?$/.test(authority)) return true;
-  const parts = authority.split(':');
-  if (parts.length === 1) return parts[0]!.length > 0;
-  if (parts.length !== 2) return false;
-  return parts[0]!.length > 0 && /^\d+$/.test(parts[1]!);
+  // Bracketed IPv6, optionally with a port.
+  if (/^\[[0-9a-fA-F:.]+\](:\d{1,5})?$/.test(authority)) return true;
+  const m = /^([A-Za-z0-9._~-]+)(:(\d{1,5}))?$/.exec(authority);
+  if (!m) return false;
+  const host = m[1]!;
+  if (host.length === 0) return false;
+  // A bare '%' or an incomplete escape is a malformed URL, not a host: those
+  // are exactly the values a userinfo strip can leave behind.
+  let percentCount = 0;
+  for (const ch of host) if (ch === '%') percentCount += 1;
+  const validEscapes = (host.match(/%[0-9A-Fa-f]{2}/g) ?? []).length;
+  if (percentCount !== validEscapes) return false;
+  return true;
 }
 
 export function redactUrl(value: string): string {
@@ -68,13 +85,15 @@ export function redactUrl(value: string): string {
   const lastAt = authority.lastIndexOf('@');
   if (lastAt !== -1) authority = authority.slice(lastAt + 1);
 
-  // 4. Validate what REMAINS, whatever was stripped. An authority that still
-  //    looks like `user:secret` is secret-shaped, not a host, and must never be
-  //    printed — `http://foo@user:secret/v1` leaves exactly that after the
-  //    strip, and `postgres:foo@user:secret` leaves it with no '@' at all. The
-  //    check therefore runs on the post-strip value, not behind `lastAt === -1`
-  //    (which skipped every value that HAD a delimiter).
-  if (authority.includes(':') && !looksLikeHostPort(authority)) {
+  // 4. Validate what REMAINS, whatever was stripped and with NO precondition
+  //    on its shape: only a well-formed host may be printed. `http://foo@user:secret/v1`
+  //    leaves `user:secret`, `http://foo@secret%zz/v1` leaves `secret%zz` and
+  //    `http://foo@secret value/v1` leaves `secret value`; none is a host, so
+  //    none is printed. Gating this on `includes(':')` or on `lastAt === -1`
+  //    (both previous attempts) let the next malformed shape through.
+  if (!isPrintableHost(authority)) {
+    // Render the scheme alone. A scheme is a fixed token, so this can never
+    // carry a secret; the tail is dropped with it.
     return scheme;
   }
 
