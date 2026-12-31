@@ -193,7 +193,7 @@ describe("mcp login with your own client", () => {
 })
 
 describe("own client replaced by another kind of client", () => {
-  it("clears the stored own client when a later login does not use it", async () => {
+  it("clears the stored own client after a successful login with a public client", async () => {
     const server = await startFakeOAuthServer()
     const io = memoryIO()
     io.data.set(mcpOAuthClientRef(IMPORT_ID), JSON.stringify({ client_id: "old", client_secret: "old-secret-1" }))
@@ -203,16 +203,14 @@ describe("own client replaced by another kind of client", () => {
         alias: "shop",
         serverUrl: server.url,
         io,
-        clientMetadataUrl: "https://client.example/meta/client.json",
+        clientId: "public-client",
         onAuthorizationUrl: async url => {
           void fetch(await browserApproves(url.toString())).catch(() => {})
         },
         timeoutMs: 10_000,
-      }).catch(() => {})
-      // metadata documents are unsupported by the fake server, so it registers dynamically
-      // or fails; either way a success must clear, a failure must keep.
-      const kept = io.data.get(mcpOAuthClientRef(IMPORT_ID))
-      expect(kept === undefined || kept === "" || kept.includes("old-secret-1")).toBe(true)
+      })
+      expect(io.data.get(mcpOAuthClientRef(IMPORT_ID))).toBe("")
+      expect([...io.data.values()].join("\n")).not.toContain("old-secret-1")
     } finally {
       await server.close()
     }
