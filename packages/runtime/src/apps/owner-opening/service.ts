@@ -148,6 +148,8 @@ interface OpeningGrant extends Grant {
   button?: number
   /** Handover only: the old key's own end, a ceiling for the key this code becomes (and for every later move). */
   notAfterMs?: number
+  /** Handover only: the hash of the key that asked for this code. The code is worth nothing once that key is gone. */
+  fromKeyRef?: string
 }
 export type MintButtonResult =
   | { ok: true; value: string; exp: number; appId: string }
@@ -413,6 +415,10 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     const nowKey = now()
     // A handover code carries the end of the old key: the new key never outlives it, however many moves came before.
     const expiresAtMs = Math.min(nowKey + KEY_TTL_MS, grant.notAfterMs ?? Number.POSITIVE_INFINITY)
+    if (grant.fromKeyRef !== undefined && keys.getByHash(grant.fromKeyRef, nowKey) === undefined) {
+      audit({ ok: false, ...base, telegramUserId: grant.telegramUserId, reason: "source_key_gone" })
+      return { ok: false, error: "access_withdrawn" }
+    }
     if (expiresAtMs <= nowKey) {
       audit({ ok: false, ...base, telegramUserId: grant.telegramUserId, reason: "key_ceiling_reached" })
       return { ok: false, error: "access_withdrawn" }
@@ -450,7 +456,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     }
     const code = newSecret(CODE_PREFIX)
     const expiresAtMs = Math.min(t + HANDOVER_CODE_TTL_MS, ceiling)
-    codes.put(code, { appId: checked.appId, telegramUserId: grant.telegramUserId, botId: grant.botId, expiresAtMs, launcher: grant.launcher, button: grant.button, notAfterMs: ceiling }, t)
+    codes.put(code, { appId: checked.appId, telegramUserId: grant.telegramUserId, botId: grant.botId, expiresAtMs, launcher: grant.launcher, button: grant.button, notAfterMs: ceiling, fromKeyRef: sha256hex(key) }, t)
     audit({ ok: true, ...base, appId: checked.appId, telegramUserId: checked.telegramUserId, ...(checked.access ?? {}) })
     return { ok: true, code, expiresAtMs, appId: checked.appId }
   }

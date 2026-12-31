@@ -12,6 +12,7 @@
  */
 import { OWNER_KEY_HEADER } from "./header.js"
 import type { OwnerRefusalWhere } from "./closed-set.js"
+import { UI_SUBPATH_RULES } from "../ui-page-path.js"
 
 const CALL_MESSAGES = {
   en: {
@@ -125,7 +126,17 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     if (u.origin !== location.origin || !/\/tool-call$/.test(u.pathname)) return null;
     return u.pathname.replace(/\/tool-call$/, "/ui");
   })();
-  // Only a same-origin URL below this app's own /ui path: no other origin, app, scheme, credentials, dot segment or encoded escape.
+  // The page grammar of the server (ui-page-path.ts): a file such as /ui/assets/x is not a page, so no code is made for it.
+  var UI_SEGMENT = new RegExp(${JSON.stringify(UI_SUBPATH_RULES.segment)}), UI_RESERVED = ${JSON.stringify(UI_SUBPATH_RULES.reserved)};
+  function ownerPagePath(sub) {
+    if (sub === "" || sub === "/") return true;
+    var parts = sub.replace(/^\//, "").replace(/\/$/, "").split("/");
+    return parts.length <= ${UI_SUBPATH_RULES.max} && parts.every(function (s) {
+      var low = s.toLowerCase();
+      return UI_SEGMENT.test(s) && !/^\.+$/.test(s) && UI_RESERVED.indexOf(low) < 0 && low.indexOf("manifest") !== 0 && low.indexOf("icon") !== 0;
+    });
+  }
+  // Only a same-origin URL of one of this app's own pages: no other origin, app, scheme, credentials, dot segment or encoded escape.
   function ownerNavTarget(raw) {
     var base = ownerUiBase;
     if (!base) return null;
@@ -136,6 +147,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     if (u.origin !== location.origin || u.username || u.password) return null;
     var p = u.pathname;
     if (p !== base && p.indexOf(base + "/") !== 0) return null;
+    if (!ownerPagePath(p.slice(base.length))) return null;
     var rawPath = text.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:[^/]*/, "").replace(/^\/\/[^/]*/, "");
     var cut = rawPath.search(/[?#]/);
     if (cut >= 0) rawPath = rawPath.slice(0, cut);
@@ -154,14 +166,20 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
   }
   // The pages of this app left behind in this opening, oldest first: path and query only, never a fragment. Read from the address, so each
   // one is checked again as a target when used.
+  function ownerTrailEntry(p) {
+    var u = typeof p === "string" && p.length <= 512 && p.charAt(0) === "/" ? ownerNavTarget(p) : null;
+    return !!u && u.pathname + u.search === p;
+  }
   function ownerTrail() {
-    try { var t = JSON.parse(facts.ownerTrail || "[]"); return Array.isArray(t) ? t.filter(function (p) { return typeof p === "string" && p.charAt(0) === "/" && !!ownerNavTarget(p); }).slice(-8) : []; } catch (e) { return []; }
+    var raw = facts.ownerTrail || "[]";
+    if (raw.length > 4200) return [];
+    try { var t = JSON.parse(raw); return Array.isArray(t) ? t.filter(ownerTrailEntry).slice(-8) : []; } catch (e) { return []; }
   }
   // The trail the next page gets: one page longer for a move forward, one shorter for a move to the page just left, the same otherwise.
   function ownerTrailAfter(target, replace) {
     var t = ownerTrail(), to = target.pathname + target.search, here = location.pathname + location.search;
     if (t[t.length - 1] === to) t.pop();
-    else if (!replace && to !== here) t.push(here);
+    else if (!replace && to !== here && ownerTrailEntry(here)) t.push(here);
     return t.slice(-8);
   }
   // Exactly the opening's fragment: the code, the Telegram facts, and whatever fragment the target page already had.

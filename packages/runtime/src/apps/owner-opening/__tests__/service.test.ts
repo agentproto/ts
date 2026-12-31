@@ -569,4 +569,17 @@ describe("the enabled owner link policy", () => {
     })
     expect(await r.svc.checkKey(key, A)).toMatchObject({ ok: false, message: "Open it in the paired browser." })
   })
+  it("a handover code ends with the key that asked for it, even when access is back before the code is used", async () => {
+    const r = rig()
+    r.apps.set(A, { ui: { linkRoute: "telegram-allowed" } })
+    r.config.apps = { linkPolicy: { enabled: true } }
+    const key = await open(r)
+    const moved = await r.svc.handover(key, A, undefined)
+    if (!moved.ok) throw new Error(moved.error)
+    r.config.apps.linkPolicy = { enabled: true, overrides: { [A]: "end-to-end-only" } }
+    expect(await r.svc.checkKey(key, A)).toMatchObject({ ok: false })
+    r.config.apps.linkPolicy = { enabled: true }
+    expect(await r.svc.checkKey(key, A)).toMatchObject({ ok: false, error: "owner_key_expired" })
+    expect(await r.svc.redeem(moved.code, A, undefined)).toEqual({ ok: false, error: "access_withdrawn" })
+  })
 })

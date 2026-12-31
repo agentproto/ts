@@ -5,6 +5,7 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
 import { STANDALONE_REST_BRIDGE_SCRIPT } from "../ui-apps.js"
+import { parseAppUiPagePath } from "../ui-page-path.js"
 
 const ORIGIN = "https://h.example"
 const KEY = "aok_secret-key-value"
@@ -689,6 +690,11 @@ describe("moving to another page of the same app", () => {
       `${ORIGIN}/apps/x/ui/%2fother`,
       `${ORIGIN}/apps/x/ui/..%2fother`,
       `${ORIGIN}/apps/x/other`,
+      `${ORIGIN}/apps/x/ui/assets/help.html`,
+      `${ORIGIN}/apps/x/ui/Assets/help.html`,
+      `${ORIGIN}/apps/x/ui/icons/1`,
+      `${ORIGIN}/apps/x/ui/a/b/c/d/e`,
+      `${ORIGIN}/apps/x/ui//page2`,
     ]) {
       await expect(conn.navigate(url), url).rejects.toMatchObject({ code: "bad_target" })
     }
@@ -765,6 +771,15 @@ describe("moving to another page of the same app", () => {
     expect(second.assigned).toEqual([`replace ${ORIGIN}/apps/x/ui#ownerCode=${CODE2}&tgVersion=8.0`])
   })
 
+  it("asks for a code for every path the server serves as a page, and for no other", async () => {
+    for (const sub of ["", "/", "/a", "/a/", "/a/b/c/d", "/a.b", "/a~_-1", "/assets", "/assets/x.js", "/tool-call", "/external-blob", "/ui", "/x/ui", "/manifest.webmanifest", "/icon.png", "/...", "/a/b/c/d/e", "/a//b", "/a%20b", `/${"a".repeat(65)}`]) {
+      const h = load({ hash: hashOf(), replies: [keyReply, handoverReply] })
+      const conn = await h.conn()
+      const went = await conn.navigate(`${ORIGIN}/apps/x/ui${sub}`).then(() => true, () => false)
+      expect(went, sub).toBe(parseAppUiPagePath(`/apps/x/ui${sub}`)?.rawAppId === "x")
+    }
+  })
+
   it("stays inside this app after the page changed its own address", async () => {
     const h = load({ hash: hashOf(), nav: true, replies: [keyReply, handoverReply] })
     const conn = await h.conn()
@@ -784,7 +799,7 @@ describe("moving to another page of the same app", () => {
   })
 
   it("a trail naming another app, another origin or something else is ignored", () => {
-    for (const t of ['["/apps/other/ui"]', '["//evil.example/apps/x/ui"]', '["https://evil.example/"]', '["/apps/x/ui/../../y/ui"]', '{"a":1}', "not json", "[1]"]) {
+    for (const t of ['["/apps/other/ui"]', '["//evil.example/apps/x/ui"]', '["https://evil.example/"]', '["/apps/x/ui/../../y/ui"]', '{"a":1}', "not json", "[1]", '["/apps/x/ui/game#a=1"]', '["/apps/x/ui/assets/help.html"]', JSON.stringify(["/apps/x/ui?q=" + "a".repeat(600)]), JSON.stringify(Array(600).fill("/apps/x/ui"))]) {
       const h = load({ hash: hashOf(`&tgVersion=8.0&ownerTrail=${encodeURIComponent(t)}`) })
       expect(h.types(), t).not.toContain("web_app_setup_back_button")
     }
@@ -808,6 +823,7 @@ describe("moving to another page of the same app", () => {
       ["other app", make({ destination: { url: `${ORIGIN}/apps/y/ui/page2`, sameDocument: false } })],
       ["javascript", make({ destination: { url: "javascript:alert(1)", sameDocument: false } })],
       ["escape", make({ destination: { url: `${ORIGIN}/apps/x/ui/%2e%2e/other`, sameDocument: false } })],
+      ["a file, not a page", make({ destination: { url: `${ORIGIN}/apps/x/ui/assets/help.html`, sameDocument: false } })],
       ["already carries a code", make({ destination: { url: `${ORIGIN}/apps/x/ui/page2#ownerCode=aoc_x`, sameDocument: false } })],
     ]
     for (const [name, ev] of cases) {
