@@ -125,8 +125,7 @@ import { linkSpawnedTask, taskBoardPin } from "./orchestration/task-links.js"
 import { redactSessionMounts } from "./sessions/descriptor-public.js"
 import { currentTurnTaskReservation } from "./lifecycle/turn-task-context.js"
 import { registerDesktopConversationAskTool } from "./conversations/desktop-conversations.js"
-import { exclusiveStartingError, labelInUseError } from "./tools/agent-start/handover.js"
-import { moveLabel } from "./spawn/session-spawn/label-supersession.js"
+import { exclusiveStartingError, labelInUseError } from "./tools/agent-start/handover.js"; import { moveLabel } from "./spawn/session-spawn/label-supersession.js"
 // The response projection lives in its own module (runtime file-size cap);
 // re-exported here so every existing importer keeps its single entry point.
 export { buildAgentStartResponseBody, compactAgentStartDescriptor, SESSION_COMMANDS_TOOL, type AgentStartCompactDescriptor } from "./tools/agent-start/response.js"
@@ -953,11 +952,11 @@ export function registerAgentTools(
           }
         }
         // Declared succession: the label moves to the successor as a
-        // PROGRAMMATIC move, both halves — a holder that kept its `label`
-        // would stay the first live match for every later spawn (#3648).
+        // PROGRAMMATIC move, both halves (a holder that kept its `label`
+        // stays the first live match for every later spawn, #3648).
         if (exclusiveRoot && !result.deduped && succeedsFrom && spawnLabel &&
           (succeedsFrom.operatorLabel === spawnLabel || succeedsFrom.label === spawnLabel)) {
-          moveLabel(registry, { warning: "", handsOverLabelFrom: succeedsFrom.id })
+          moveLabel(registry, { warning: "", label: spawnLabel, handsOverLabelFrom: succeedsFrom.id })
         }
         // Built AFTER the handover so its failure warning rides back too.
         const warnings = [...(result.warnings ?? []), ...attachWarnings]

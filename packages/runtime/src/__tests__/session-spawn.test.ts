@@ -1841,6 +1841,55 @@ describe("spawnAgentSession — implicit dedupe default (spawn.dedupe policy, WP
     expect(superseded[0]).toContain("NOT stopped")
   })
 
+  it("the caller that LOSES the claim race spawns itself when the holder fails, instead of blocking (#3648 review)", async () => {
+    // A joined caller must not be left waiting on a dead attempt: the failed
+    // spawn drops its claim (a failure is never cached), so the loser takes
+    // the freed slot and starts its own session.
+    let calls = 0
+    const startSession = vi.fn(async () => {
+      calls++
+      if (calls === 1) throw new Error("adapter boot failed")
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return fakeAgentSession()
+    })
+    const { registry, deps } = baseDeps({
+      resolveAgentAdapter: makeResolver(startSession),
+      resolveSpawnDedupe: alwaysDedupe,
+    })
+    const input = { adapter: "mock", cwd: "/tmp", label: "worker", prompt: "do the thing" }
+
+    const [a, b] = await Promise.all([spawnAgentSession(deps, input), spawnAgentSession(deps, input)])
+    const outcomes = [a, b]
+    const succeeded = outcomes.filter(r => r.ok)
+    expect(succeeded).toHaveLength(1)
+    expect(startSession).toHaveBeenCalledTimes(2)
+    expect(registry.list().filter(s => s.status === "running" || s.status === "starting")).toHaveLength(1)
+  })
+
+  it("two concurrent FIRST spawns with the same key spawn ONE session — the slot is taken synchronously (#3648 review)", async () => {
+    // The regression the review found: with any await between reading the
+    // claim map and installing the placeholder, both calls see an empty map
+    // and both spawn. There is none now, so the loser joins the winner.
+    const startSession = vi.fn(async () => {
+      // A turn of the event loop, so the two calls truly interleave.
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return fakeAgentSession()
+    })
+    const { registry, deps } = baseDeps({
+      resolveAgentAdapter: makeResolver(startSession),
+      resolveSpawnDedupe: alwaysDedupe,
+    })
+    const input = { adapter: "mock", cwd: "/tmp", label: "worker", prompt: "do the thing" }
+
+    const [a, b] = await Promise.all([spawnAgentSession(deps, input), spawnAgentSession(deps, input)])
+
+    expect(startSession).toHaveBeenCalledTimes(1)
+    expect(registry.list()).toHaveLength(1)
+    if (!a.ok || !b.ok) throw new Error("expected success")
+    expect(a.descriptor.id).toBe(b.descriptor.id)
+    expect([a.deduped, b.deduped].filter(Boolean)).toHaveLength(1)
+  })
+
   it("two concurrent retries after the claimed session died spawn ONE replacement, not two (#3648 review)", async () => {
     // The stale check awaits; both retries must not both drop the dead claim
     // and install a fresh one. Whichever loses the race joins the winner's

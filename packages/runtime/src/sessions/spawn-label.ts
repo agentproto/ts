@@ -12,7 +12,12 @@
 
 import type { SessionDescriptor } from "./contract.js"
 
-/** Clear `desc.label` in place. Returns whether anything changed. */
+/**
+ * Clear `desc.label` in place. Returns whether anything changed.
+ *
+ * The caller is responsible for the persistence side effects (the row write
+ * and the index sidecar) — `registry.clearSpawnLabel` does both.
+ */
 export function clearSpawnLabel(desc: Pick<SessionDescriptor, "label">): boolean {
   if (desc.label === undefined) return false
   delete desc.label

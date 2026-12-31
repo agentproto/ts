@@ -38,6 +38,8 @@ import type { SessionsRegistry } from "../../sessions/contract.js"
 /** What `supersessionWarning` decided about the live holder, if any. */
 export interface SupersessionDecision {
   warning: string
+  /** The label being handed over. */
+  label: string
   /** The holder that hands the label over (present only when `handsOver`). */
   handsOverLabelFrom?: string
 }
@@ -79,6 +81,7 @@ export function supersessionWarning(input: {
       `agent_start: superseded the live session "${holder.id}", which already carried the ` +
       `label "${label}"${holder.cwd === cwd ? ` and cwd ("${cwd}")` : ""}. ` +
       `${whatHappened}; this call returned the new session "${id}" instead.`,
+    label,
     ...(handsOver ? { handsOverLabelFrom: holder.id } : {}),
   }
 }
@@ -99,6 +102,8 @@ export function reportSupersession(input: {
   desc: { id: string; label?: string; cwd?: string }
   warnings: string[]
   exclusiveLabelOwner: boolean | undefined
+  /** `false` = warn now, move later (once a provisioning settles), so the
+   *  wording must not promise a move that may never happen. */
   handOver?: boolean
 }): SupersessionDecision | undefined {
   const { registry, desc, warnings, exclusiveLabelOwner, handOver = true } = input
@@ -107,6 +112,12 @@ export function reportSupersession(input: {
     registry, id: desc.id, label: desc.label, cwd: desc.cwd, exclusiveLabelOwner,
   })
   if (!superseded) return undefined
+  if (handOver === false && superseded.handsOverLabelFrom !== undefined) {
+    // Deferred: say the label WILL move once this spawn is up, not that it did.
+    const deferred = superseded.warning
+      .replace("(not stopped), so it hands the label over", "(not stopped), and will hand the label over once this start completes")
+    superseded.warning = deferred
+  }
   warnings.push(superseded.warning)
   console.warn(`[agent_start] ${superseded.warning}`)
   if (handOver) moveLabel(registry, superseded)
@@ -124,6 +135,13 @@ export function reportSupersession(input: {
 export function moveLabel(registry: LabelHandoverRegistry, decision: SupersessionDecision | undefined): void {
   const holderId = decision?.handsOverLabelFrom
   if (holderId === undefined) return
+  // Re-validate at MOVE time. A deferred move (the async worktree branch can
+  // provision for seconds) must not strip the label from a holder that has
+  // since started a turn, been renamed, or already handed the label on: the
+  // decision was a snapshot, this is the live row.
+  const now = registry.list().find(d => d.id === holderId)
+  if (now === undefined || now.label !== decision?.label) return
+  if (now.status !== "starting" && (now.status !== "running" || now.busy === true)) return
   // Clearing only `operatorLabel` would leave the demoted row matching as a
   // live same-label holder forever, and later spawns would keep reporting it;
   // `clearSpawnLabel` (not `renameSession`) because this is a programmatic
@@ -134,8 +152,12 @@ export function moveLabel(registry: LabelHandoverRegistry, decision: Supersessio
   } catch {
     // best-effort
   }
+  // Only an `operatorLabel` that IS the hand-over label goes with it: one set
+  // later by `agent_set_operator_label` for grant addressing is not ours.
   try {
-    registry.setOperatorLabel(holderId, undefined)
+    if (registry.list().find(d => d.id === holderId)?.operatorLabel === decision?.label) {
+      registry.setOperatorLabel(holderId, undefined)
+    }
   } catch {
     // best-effort
   }

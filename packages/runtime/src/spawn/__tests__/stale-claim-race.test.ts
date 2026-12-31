@@ -1,21 +1,26 @@
 /**
- * `dropStaleClaim` — the settled-claim re-check of `claimSpawnIdempotency`
- * (#3648).
+ * The spawn-claim slot (#3648, and the reviews that followed).
  *
- * Kept as its own suite because the interesting case is a race: two retries
- * reach the check while the claim they see is dead, and the check awaits. A
- * pure unit test parks both of them inside that await instead of hoping for
- * the interleaving, which a full `spawnAgentSession` run rarely produces.
+ * The rule under test is one sentence: the read of the claim map and the
+ * install of a placeholder happen in ONE synchronous section, with no `await`
+ * between them. Everything else — a dead target, a holder that fails — must
+ * leave the losers joining a claim instead of spawning a second session.
+ *
+ * These are unit tests on purpose: they park two callers inside the only
+ * await the path has (the liveness check), which a full `spawnAgentSession`
+ * run rarely produces on demand. The end-to-end shape is covered separately
+ * in `session-spawn.test.ts` (two concurrent fresh spawns, two concurrent
+ * retries after a dead target).
  */
 
 import { describe, expect, it } from "vitest"
 import type { SessionDescriptor, SessionsRegistry } from "../../sessions/contract.js"
-import type { SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnClaim } from "../session-spawn/spawn-helpers.js"
-import { dropStaleClaim } from "../session-spawn/spawn-steps-launch.js"
+import { claimSlot, takeoverDeadClaim } from "../session-spawn/spawn-steps-launch.js"
 
-const okResult = (id: string): SpawnAgentSessionResult =>
-  ({ ok: true, descriptor: { id, status: "running" } as SessionDescriptor })
+const okResult = (id: string) => ({ ok: true as const, descriptor: { id, status: "running" } as SessionDescriptor })
+
+const settled = (id: string): SpawnClaim => ({ result: Promise.resolve(okResult(id)), resolvedAt: 1 })
 
 /** A registry whose `get` resolves only once the test releases it. */
 function gatedRegistry(statuses: Record<string, SessionDescriptor["status"]>) {
@@ -39,95 +44,122 @@ function gatedRegistry(statuses: Record<string, SessionDescriptor["status"]>) {
   }
 }
 
-const settled = (id: string): SpawnClaim => ({ result: Promise.resolve(okResult(id)), resolvedAt: 1 })
+describe("claimSlot — the synchronous read-and-take (#3648)", () => {
+  it("installs a placeholder on a free slot, and every later caller joins that same claim", () => {
+    const claims = new Map<string, SpawnClaim>()
+    const first = claimSlot(claims, "k", undefined)
+    const second = claimSlot(claims, "k", undefined)
+    const third = claimSlot(claims, "k", undefined)
 
-describe("dropStaleClaim — the settled-claim liveness re-check (#3648)", () => {
-  it("keeps an in-flight claim untouched — it is never even judged", async () => {
-    const claims = new Map<string, SpawnClaim>([["k", { result: new Promise(() => {}) }]])
-    const { registry, getEntered } = gatedRegistry({})
-    const back = await dropStaleClaim(claims, "k", registry as never)
-    expect(back).toEqual({ claim: claims.get("k"), staleDropped: false })
-    expect(claims.has("k")).toBe(true)
-    expect(getEntered()).toBe(0)
+    expect("owned" in first).toBe(true)
+    // The losers must never get their own claim: one intent, one session.
+    expect("existing" in second && second.existing).toBe(claims.get("k"))
+    expect("existing" in third && third.existing).toBe(claims.get("k"))
+    expect(claims.size).toBe(1)
   })
 
-  it("keeps a settled claim whose session is still live", async () => {
-    const claims = new Map<string, SpawnClaim>([["k", settled("sess_live")]])
-    const { registry, release } = gatedRegistry({ sess_live: "running" })
-    const pending = dropStaleClaim(claims, "k", registry as never)
-    release()
-    await pending
-    expect(claims.has("k")).toBe(true)
+  it("two concurrent fresh spawns (no await between them) collapse onto ONE claim", async () => {
+    // The regression the review reported: with an await on the empty path,
+    // both callers saw an empty map and both installed. Called synchronously
+    // back to back, the second MUST find the first.
+    const claims = new Map<string, SpawnClaim>()
+    const [a, b] = await Promise.all([
+      Promise.resolve().then(() => claimSlot(claims, "k", 120_000)),
+      Promise.resolve().then(() => claimSlot(claims, "k", 120_000)),
+    ])
+    const owners = [a, b].filter(s => "owned" in s)
+    expect(owners).toHaveLength(1)
+    expect(claims.size).toBe(1)
   })
 
-  it("drops a settled claim whose session died, so the caller spawns fresh", async () => {
-    const claims = new Map<string, SpawnClaim>([["k", settled("sess_dead")]])
-    const { registry, release } = gatedRegistry({ sess_dead: "killed" })
-    const pending = dropStaleClaim(claims, "k", registry as never)
-    release()
-    expect(await pending).toEqual({ claim: undefined, staleDropped: true })
+  it("joins an in-flight claim rather than replacing it", () => {
+    const inFlight: SpawnClaim = { result: new Promise(() => {}) }
+    const claims = new Map<string, SpawnClaim>([["k", inFlight]])
+    const slot = claimSlot(claims, "k", undefined)
+    expect("existing" in slot && slot.existing).toBe(inFlight)
+    expect(claims.get("k")).toBe(inFlight)
+  })
+
+  it("a failing owner drops its own claim, so the next caller takes the slot instead of blocking", async () => {
+    const claims = new Map<string, SpawnClaim>()
+    const owned = claimSlot(claims, "k", undefined)
+    if (!("owned" in owned)) throw new Error("expected ownership")
+    const joiner = claimSlot(claims, "k", undefined)
+    if (!("existing" in joiner)) throw new Error("expected to join")
+
+    owned.owned.settle({ ok: false, code: "agent_spawn_failed", message: "boot failed" })
+    const joined = await joiner.existing.result
+    expect(joined.ok).toBe(false)
+    // A failed spawn is never cached: the slot is free again.
     expect(claims.has("k")).toBe(false)
+    const next = claimSlot(claims, "k", undefined)
+    expect("owned" in next).toBe(true)
+  })
+})
+
+describe("takeoverDeadClaim — termination (#3648)", () => {
+  it("a LIVE settled claim returns a final outcome (never a re-check loop)", async () => {
+    // The hang: a live settled claim keeps `resolvedAt`, so a caller looping
+    // on that field re-entered the check forever. `takeoverDeadClaim` must
+    // answer once, with the claim to join.
+    const live = settled("sess_live")
+    const claims = new Map<string, SpawnClaim>([["k", live]])
+    const slot = claimSlot(claims, "k", undefined)
+    if (!("existing" in slot)) throw new Error("expected to join")
+    expect(slot.existing.resolvedAt).toBeDefined() // would have re-looped
+
+    const { registry, release } = gatedRegistry({ sess_live: "running" })
+    const pending = takeoverDeadClaim(claims, "k", slot.existing, undefined, registry as never)
+    release()
+    const outcome = await pending
+    expect("existing" in outcome && outcome.existing).toBe(live)
+    expect("owned" in outcome).toBe(false)
+  })
+})
+
+describe("takeoverDeadClaim — a settled claim whose session died (#3648)", () => {
+  it("keeps a claim whose session is still live", async () => {
+    const dead = settled("sess_live")
+    const claims = new Map<string, SpawnClaim>([["k", dead]])
+    const { registry, release } = gatedRegistry({ sess_live: "running" })
+    const pending = takeoverDeadClaim(claims, "k", dead, undefined, registry as never)
+    release()
+    expect(await pending).toEqual({ existing: dead })
+    expect(claims.get("k")).toBe(dead)
   })
 
-  it("two concurrent retries on one dead claim: exactly one drops it, the other joins the replacement", async () => {
-    // The review's scenario: the check awaits, so both retries are inside it
-    // at the same moment, both having read the SAME dead claim.
+  it("swaps a dead claim for exactly ONE placeholder, and the concurrent caller joins it", async () => {
+    const dead = settled("sess_dead")
+    const claims = new Map<string, SpawnClaim>([["k", dead]])
+    const { registry, release, waitUntilEntered } = gatedRegistry({ sess_dead: "killed" })
+
+    const first = takeoverDeadClaim(claims, "k", dead, undefined, registry as never)
+    const second = takeoverDeadClaim(claims, "k", dead, undefined, registry as never)
+    await waitUntilEntered(2)
+    release()
+
+    const results = await Promise.all([first, second])
+    const owners = results.filter(r => "owned" in r)
+    expect(owners).toHaveLength(1)
+    const installed = claims.get("k")
+    expect(installed).toBeDefined()
+    expect(installed).not.toBe(dead)
+    // The loser joins the winner's placeholder — never its own.
+    expect(results.filter(r => "existing" in r)).toEqual([{ existing: installed }])
+  })
+
+  it("joins a replacement a concurrent retry installed while this check awaited", async () => {
     const dead = settled("sess_dead")
     const claims = new Map<string, SpawnClaim>([["k", dead]])
     const { registry, release, waitUntilEntered } = gatedRegistry({ sess_dead: "exited" })
 
-    const first = dropStaleClaim(claims, "k", registry as never)
-    const second = dropStaleClaim(claims, "k", registry as never)
-    await waitUntilEntered(2)
-
-    // While both are parked, the winner of the real code path installs its
-    // fresh claim under the same key.
-    const replacement = settled("sess_new")
-    claims.set("k", replacement)
-    release()
-
-    const results = await Promise.all([first, second])
-    // Neither call may drop the replacement the other installed, and neither
-    // may think it won the slot (that would mean a second spawn).
-    expect(claims.get("k")).toBe(replacement)
-    expect(results).toEqual([
-      { claim: replacement, staleDropped: false },
-      { claim: replacement, staleDropped: false },
-    ])
-  })
-
-  it("two concurrent retries on one dead claim, with NO injected replacement: exactly one wins the slot", async () => {
-    // The natural ordering the review called out: the winner deletes the dead
-    // claim synchronously and only installs its replacement on the next turn
-    // of the loop. The loser must see `staleDropped: false` here, so it never
-    // treats the empty slot as its own and spawns a second session.
-    const claims = new Map<string, SpawnClaim>([["k", settled("sess_dead")]])
-    const { registry, release, waitUntilEntered } = gatedRegistry({ sess_dead: "killed" })
-
-    const first = dropStaleClaim(claims, "k", registry as never)
-    const second = dropStaleClaim(claims, "k", registry as never)
-    await waitUntilEntered(2)
-    release()
-
-    const results = await Promise.all([first, second])
-    expect(results.filter(r => r.staleDropped)).toHaveLength(1)
-    expect(results.filter(r => !r.staleDropped && r.claim === undefined)).toHaveLength(1)
-    expect(claims.has("k")).toBe(false)
-  })
-
-  it("the loser of the race never deletes a claim it did not judge", async () => {
-    const dead = settled("sess_dead")
-    const claims = new Map<string, SpawnClaim>([["k", dead]])
-    const { registry, release, waitUntilEntered } = gatedRegistry({ sess_dead: "error" })
-
-    const first = dropStaleClaim(claims, "k", registry as never)
+    const pending = takeoverDeadClaim(claims, "k", dead, undefined, registry as never)
     await waitUntilEntered(1)
-    // Second retry replaces the key BEFORE the first one resumes.
-    const replacement = settled("sess_new")
-    claims.set("k", replacement)
+    const replacement = claimSlot(claims, "k", undefined, dead)
+    if (!("owned" in replacement)) throw new Error("expected ownership")
     release()
 
-    expect(await first).toEqual({ claim: replacement, staleDropped: false })
-    expect(claims.get("k")).toBe(replacement)
+    expect(await pending).toEqual({ existing: claims.get("k") })
+    expect(claims.get("k")).toBe(replacement.owned.claim)
   })
 })

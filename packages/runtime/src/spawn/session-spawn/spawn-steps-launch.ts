@@ -1263,10 +1263,14 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
 
 
 /**
- * The session a settled spawn claim points at, re-read from the registry and
- * checked live at the moment a retry would be answered with it. `starting`
- * and `running` are alive — the same pair `exclusiveLabel`'s
- * `findLiveLabelHolder` uses.
+ * Is the session behind this settled claim still alive? A claim is a
+ * validation ("one session for one intent"), not a lease on the session it
+ * produced: by the time a retry arrives — up to the whole window later — that
+ * session may have been killed, exited or reaped, and handing back its id
+ * would send the caller to a corpse (#3648).
+ *
+ * This is the ONLY await on the claim path, and it runs only while the slot
+ * still holds this very claim (see `claimSpawnIdempotency`).
  */
 async function claimTargetIsLive(
   claim: SpawnClaim,
@@ -1278,38 +1282,78 @@ async function claimTargetIsLive(
   return status === "running" || status === "starting"
 }
 
+/** A claim this caller created: it owns the slot and must settle it. */
+interface OwnedClaim {
+  claim: SpawnClaim
+  settle: (result: SpawnAgentSessionResult) => void
+}
+
 /**
- * Drop a SETTLED claim whose session has died, so the caller falls through to
- * a fresh spawn (#3648). Returns the claim the caller should now go on with:
- * `undefined` when the stale one was dropped, or the claim that replaced it
- * under the same key while this check was awaiting.
+ * Read the claim slot and, when it must OWN one, take it with an in-flight
+ * placeholder — in ONE synchronous section, with no `await` between the read
+ * and the write. That single rule is what collapses concurrent calls onto one
+ * session: whoever reaches this function first installs the placeholder
+ * before yielding, so the other caller finds it and joins its `result`
+ * promise instead of spawning a second session.
  *
- * The re-read after the await is what keeps two concurrent retries from both
- * dropping the dead claim and both installing a fresh one — one session for
- * one intent, never two. In-flight claims (`resolvedAt` unset) are never
- * judged here: the retry they serve is exactly the one dedupe exists for.
+ * There is no "absent" outcome to reason about: either the caller owns the
+ * slot it just wrote, or it joins the claim it found. `replace` is how a
+ * caller that judged a DEAD claim swaps it in place — the dead entry is never
+ * deleted into a gap that another caller could read as free.
  */
-export async function dropStaleClaim(
+export function claimSlot(
   claims: Map<string, SpawnClaim>,
   key: string,
-  registry: SpawnContext["registry"],
-): Promise<{ claim: SpawnClaim | undefined; staleDropped: boolean }> {
+  windowMs: number | undefined,
+  /** Replace exactly this entry (a dead claim this caller judged), never a
+   *  different one a concurrent retry may have installed meanwhile. */
+  replace?: SpawnClaim,
+): { existing: SpawnClaim } | { owned: OwnedClaim } {
   const existing = claims.get(key)
-  if (existing === undefined) return { claim: undefined, staleDropped: false }
-  if (existing.resolvedAt === undefined || (await claimTargetIsLive(existing, registry))) {
-    return { claim: existing, staleDropped: false }
+  if (existing !== undefined && existing !== replace) return { existing }
+  let resolve!: (result: SpawnAgentSessionResult) => void
+  const claim: SpawnClaim = {
+    result: new Promise(done => { resolve = done }),
+    ...(windowMs !== undefined ? { windowMs } : {}),
   }
-  // The await above is where a concurrent retry can interleave. Everything
-  // below is one synchronous critical section: re-read, and delete ONLY if
-  // the entry is still the one judged. A `current === undefined` here means
-  // another retry already dropped the same dead claim and has not installed
-  // its own yet — that caller owns the slot, so this one must not claim it
-  // too (both would spawn). `staleDropped` says who won, which `undefined`
-  // alone cannot.
+  claims.set(key, claim)
+  const settle = (result: SpawnAgentSessionResult): void => {
+    // Mutate THIS claim only: reading the key back could land on a successor
+    // a later retry installed, stamping `resolvedAt` on the wrong entry.
+    if (result.ok) claim.resolvedAt = Date.now()
+    else if (claims.get(key) === claim) claims.delete(key)
+    resolve(result)
+  }
+  return { owned: { claim, settle } }
+}
+
+/**
+ * The slot held a SETTLED claim whose session may have died. Verify it
+ * outside the synchronous section, then decide ownership again — still
+ * synchronously — because a concurrent retry may have replaced the claim
+ * while this check awaited: whoever finds the slot changed simply joins
+ * what is there now, and only the caller that removes the dead claim
+ * installs its replacement. No `undefined` is ever used to mean two things.
+ */
+export async function takeoverDeadClaim(
+  claims: Map<string, SpawnClaim>,
+  key: string,
+  dead: SpawnClaim,
+  windowMs: number | undefined,
+  registry: SpawnContext["registry"],
+): Promise<{ existing: SpawnClaim } | { owned: OwnedClaim }> {
+  const live = await claimTargetIsLive(dead, registry)
+  // From here to the return there is NO await: this is the synchronous
+  // section that decides who owns the slot, and it must decide for both
+  // concurrent retries at once.
   const current = claims.get(key)
-  if (current !== existing) return { claim: current, staleDropped: false }
-  claims.delete(key)
-  return { claim: undefined, staleDropped: true }
+  // A concurrent retry already replaced the dead claim: join theirs.
+  if (current !== undefined && current !== dead) return { existing: current }
+  if (live) return { existing: dead }
+  // Still dead (or gone): swap in a fresh placeholder in ONE step. The dead
+  // entry is never deleted into a gap another retry could read as "free", so
+  // exactly one caller installs the replacement and the other joins it.
+  return claimSlot(claims, key, windowMs, dead)
 }
 
 export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAgentSessionResult | undefined> {
@@ -1343,32 +1387,31 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
     const claims = claimsFor(registry)
     const key = `${ctx.input.adapter}\x1f${ctx.cwd}\x1f${claimKey}`
     gcSpawnClaims(claims, Date.now())
+    const windowMs = dedupeSource === "implicit" ? IMPLICIT_SPAWN_CLAIM_WINDOW_MS : undefined
     const claimSource: "explicit" | "implicit" =
       dedupeSource === "implicit" ? "implicit" : "explicit"
-    // A claim is a validation ("one session for one intent"), not a lease on
-    // the session it produced: by the time a retry arrives — up to the whole
-    // window later — that session may have been killed, exited or reaped, and
-    // handing back its id would send the caller to a corpse (#3648). The
-    // target is re-checked against the registry AT THE MOMENT of returning; a
-    // dead one drops the claim and this call falls through to a fresh spawn
-    // below, exactly as if the window had expired (see `dropStaleClaim`).
-    // `staleDropped` says THIS call removed the dead claim and therefore owns
-    // the slot for the fresh one. Without it, a key that another retry has
-    // already dropped but not replaced looks the same as "nothing there", and
-    // two retries would both install a claim and both spawn — so re-read
-    // instead of claiming.
-    let dropped = await dropStaleClaim(claims, key, registry)
-    for (let rewait = 0; !dropped.staleDropped && dropped.claim === undefined && rewait < 3; rewait++) {
-      // The retry that dropped the dead claim installs its own replacement
-      // synchronously right after ITS await, so yielding a macrotask lets
-      // that install land. One yield settles it; the bound only keeps a
-      // pathological case from spinning.
-      await new Promise(resolve => setTimeout(resolve, 0))
-      dropped = await dropStaleClaim(claims, key, registry)
+    // ONE synchronous read-then-write decides the slot (see `claimSlot`); the
+    // only await on this whole path is the liveness check of a settled claim,
+    // which runs while that claim still occupies the slot.
+    // A settled claim needs the (async) liveness check. `takeoverDeadClaim`
+    // re-reads after that await and always returns a FINAL outcome: it joins
+    // whatever claim is there now, keeps a live one, or installs the one
+    // placeholder this caller owns. So this runs at most once — never a loop
+    // on `resolvedAt`, which a live settled claim keeps forever.
+    let slot = claimSlot(claims, key, windowMs)
+    if (slot.existing !== undefined && slot.existing.resolvedAt !== undefined) {
+      slot = await takeoverDeadClaim(claims, key, slot.existing, windowMs, registry)
     }
-    const existing = dropped.claim
-    if (existing) {
-      const result = await existing.result
+    if ("owned" in slot) {
+      settleClaim = slot.owned.settle
+      const freshClaimCheck: SpawnAdmissionCheck = { stage: "claim", source: claimSource, existing: undefined }
+      const freshClaimAdmission = evaluateSpawnAdmission(freshClaimCheck)
+      notifySpawnAdmission(freshClaimCheck, freshClaimAdmission)
+      if (spawnAdmissionOutcome(freshClaimAdmission) !== "allow") {
+        throw new Error("unreachable spawn admission outcome")
+      }
+    } else {
+      const result = await slot.existing.result
       if (result.ok) {
         const claimCheck: SpawnAdmissionCheck = {
           stage: "claim",
@@ -1399,37 +1442,12 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
       }
       const failedClaimAdmission = evaluateSpawnAdmission(failedClaimCheck)
       notifySpawnAdmission(failedClaimCheck, failedClaimAdmission)
-      if (spawnAdmissionOutcome(failedClaimAdmission) === "deny") {
-        return result
-      }
-      throw new Error("unreachable spawn admission outcome")
-    }
-    const freshClaimCheck: SpawnAdmissionCheck = {
-      stage: "claim",
-      source: claimSource,
-      existing: undefined,
-    }
-    const freshClaimAdmission = evaluateSpawnAdmission(freshClaimCheck)
-    notifySpawnAdmission(freshClaimCheck, freshClaimAdmission)
-    if (spawnAdmissionOutcome(freshClaimAdmission) !== "allow") {
-      throw new Error("unreachable spawn admission outcome")
-    }
-    let resolveClaim!: (result: SpawnAgentSessionResult) => void
-    const ownClaim: SpawnClaim = {
-      result: new Promise(resolve => { resolveClaim = resolve }),
-      // An implicit claim expires sooner than an explicit one — see
-      // `IMPLICIT_SPAWN_CLAIM_WINDOW_MS`'s docblock.
-      ...(dedupeSource === "implicit" ? { windowMs: IMPLICIT_SPAWN_CLAIM_WINDOW_MS } : {}),
-    }
-    claims.set(key, ownClaim)
-    // Mutate THIS claim only. Reading `claims.get(key)` back could land on a
-    // successor a retry installed after this one went stale, stamping
-    // `resolvedAt` on the wrong entry (or deleting it) — the same race the
-    // stale re-check above guards (#3648 review).
-    settleClaim = result => {
-      if (result.ok) ownClaim.resolvedAt = Date.now()
-      else if (claims.get(key) === ownClaim) claims.delete(key)
-      resolveClaim(result)
+      // The spawn this caller waited on failed and dropped its claim, exactly
+      // as it would have for a sequential retry (a failed spawn is never
+      // cached). Take the slot now instead of replaying the holder's error:
+      // the spinning caller must not be left blocked behind a dead attempt.
+      settleClaim = claimSlot(claims, key, windowMs).owned?.settle
+      if (settleClaim === undefined) return result
     }
   }
   const finish = (result: SpawnAgentSessionResult): SpawnAgentSessionResult => {

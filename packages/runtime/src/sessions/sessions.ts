@@ -10995,7 +10995,7 @@ export function createSessionsRegistry(opts?: {
       stampReadLiveness(rt.desc)
       return rt.desc
     },
-    clearSpawnLabel(id) { const rt = sessions.get(id); if (rt && clearSpawnLabel(rt.desc)) schedulePersist() },
+    clearSpawnLabel(id) { const rt = sessions.get(id); if (rt && clearSpawnLabel(rt.desc)) { writeIndexNow(rt); stampReadLiveness(rt.desc); schedulePersist() } },
     setOperator(id, operator, operatorDigest, operatorProved) {
       const rt = sessions.get(id)
       if (!rt) throw new Error(`setOperator: no session "${id}"`)
