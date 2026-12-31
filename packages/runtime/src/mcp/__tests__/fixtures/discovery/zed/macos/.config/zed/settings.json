@@ -1,0 +1,20 @@
+{
+  "context_servers": {
+    "fixture-zed": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "fixture-zed-mcp"
+      ],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-zed-macos"
+      }
+    },
+    "fixture-zed-http": {
+      "url": "https://fixture.invalid/zed?token=fixture-fake-url-zed-macos",
+      "headers": {
+        "Authorization": "Bearer fixture-fake-header-zed-macos"
+      }
+    }
+  }
+}

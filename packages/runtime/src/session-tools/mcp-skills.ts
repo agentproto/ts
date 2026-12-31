@@ -2,6 +2,7 @@ import { z } from "zod"
 import { installedLaunchGuard } from "../mcp/client-pool.js"
 import { envNotes } from "../mcp/loader-env.js"
 import { discoverMcps } from "../mcp/discovery.js"
+import { redactImportedMcp } from "../mcp/discovery/redact.js"
 import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecrets, importPreview, removeImport, sessionsUsingMcpImport } from "../mcp/imports.js"
 import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, SKILL_FILE, type ImportedSkillEntry } from "../skill-imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
@@ -88,7 +89,7 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
         // reconnects and re-lists.
         if (mcpProxy) await mcpProxy.invalidate(added.entry.id)
         const out = {
-          ...added.entry,
+          ...redactImportedMcp(added.entry),
           ...envNotes(snapshot.env),
           ...(added.warnings.length > 0 ? { warnings: added.warnings } : {}),
         }

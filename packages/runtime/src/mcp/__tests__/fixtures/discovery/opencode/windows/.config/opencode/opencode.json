@@ -1,0 +1,24 @@
+{
+  "mcp": {
+    "servers": {
+      "fixture-opencode": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "fixture-opencode-mcp"
+        ],
+        "environment": {
+          "FIXTURE_TOKEN": "fixture-fake-env-opencode-windows"
+        }
+      },
+      "fixture-opencode-http": {
+        "type": "remote",
+        "url": "https://fixture.invalid/opencode?token=fixture-fake-url-opencode-windows",
+        "headers": {
+          "Authorization": "Bearer fixture-fake-header-opencode-windows"
+        }
+      }
+    }
+  }
+}

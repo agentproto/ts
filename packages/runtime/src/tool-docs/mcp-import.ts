@@ -10,7 +10,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
   summary:
     "Find MCP servers already configured in other agent tools, import the ones the user wants into the daemon, then list their tools and call them through the daemon.",
   whenToUse: [
-    "The user has an MCP server set up in another tool (claude-code, cursor, goose) and you want to use it without asking them to configure it again.",
+    "The user has an MCP server set up in another supported local tool or editor and you want to use it without asking them to configure it again.",
     "List, call or remove the MCP servers the daemon already imported.",
     "Check which imported servers are connected and how many tools each exposes.",
   ],
@@ -38,8 +38,8 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
     mcp_discovered_list: {
       effect: "read",
       examples: [
-        { label: "List what other tools configured", args: {}, outcome: "Compact entries `{id, source, scope, name, type}` (plus `envNames` and `loaderEnv`, names only, when it sets variables) from claude-code, cursor and goose." },
-        { label: "Full entries", args: { full: true, limit: 20 }, outcome: "Adds command, args, env, headers and url; may contain secrets, so avoid logging it." },
+        { label: "List what other tools configured", args: {}, outcome: "Compact entries `{id, source, scope, name, type}` (plus `envNames` and `loaderEnv`, names only, when it sets variables) from supported local agent tools and editors." },
+        { label: "Full entries", args: { full: true, limit: 20 }, outcome: "Adds command, args, env, headers and url; secret values are redacted in the answer." },
       ],
       returns: "`mcps[].id`, to pass as `sourceMcpId` to `mcp_import`; `nextCursor` for more.",
       pitfalls: ["Read-only: it never changes the other tools' config. Ids contain the source scope and path, so copy them exactly."],
@@ -63,7 +63,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
       effect: "read",
       examples: [
         { label: "List imports", args: {}, outcome: "Compact entries `{id, alias, addedAt, source, name, type}`." },
-        { label: "Full snapshot", args: { full: true }, outcome: "Includes the snapshot (command, args, env, headers)." },
+        { label: "Full snapshot", args: { full: true }, outcome: "Includes the snapshot (command, args, env, headers, url); secret values are redacted in the answer." },
       ],
       returns: "`imports[].alias` and `.id`.",
     },

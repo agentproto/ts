@@ -67,13 +67,14 @@ A stdio server is a command the daemon runs on this machine. It starts one only
 when it has it on record, in `mcp-launch-approvals.json` in the agentproto home:
 
 - the first time, the stdio imports in place (as stored, not as their source
-  reads that day) and the servers of your harness configs under `$HOME`
-  (workspace and project files excluded, as are editor configs such as Cursor's,
-  which the daemon does not read at boot) are recorded without asking, and their
-  names are logged for you to review. A server whose environment changes what
-  runs (see below) is left out, and logged with the variable's name: import it
-  yourself once. This holds at every first start, so at every start of a daemon
-  that keeps no state;
+  reads that day) and the servers from your Claude Code (`claude-code`) and
+  Codex (`codex`) harness configs under `$HOME` (the only sources counted for
+  launch approval; workspace/project files and other discovered sources are
+  excluded, and their files are not read for this) are recorded without asking,
+  and their names are logged for you to review. A server whose environment
+  changes what runs (see below) is left out, and logged with the variable's
+  name: import it yourself once. This holds at every first start, so at every
+  start of a daemon that keeps no state;
 - an import through the daemon (`mcp_import`, `POST /mcps/imports`) made with
   your own tools, outside a workflow step and not from an app's page, is
   recorded;

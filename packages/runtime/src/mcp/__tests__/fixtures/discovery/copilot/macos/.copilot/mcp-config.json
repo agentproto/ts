@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "fixture-copilot": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "fixture-copilot-mcp"
+      ],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-copilot-macos"
+      }
+    }
+  }
+}

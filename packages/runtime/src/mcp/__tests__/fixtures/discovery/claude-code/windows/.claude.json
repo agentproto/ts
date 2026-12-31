@@ -1,0 +1,29 @@
+{
+  "mcpServers": {
+    "fixture-claude-code": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "fixture-claude-code-mcp",
+        "--api-key",
+        "fixture-fake-arg-claude-code-windows"
+      ],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-claude-code-windows"
+      }
+    }
+  },
+  "projects": {
+    "/fixture/project": {
+      "mcpServers": {
+        "fixture-claude-code-project": {
+          "type": "http",
+          "url": "https://fixture.invalid/claude-code?token=fixture-fake-url-claude-code-windows",
+          "headers": {
+            "Authorization": "Bearer fixture-fake-header-claude-code-windows"
+          }
+        }
+      }
+    }
+  }
+}

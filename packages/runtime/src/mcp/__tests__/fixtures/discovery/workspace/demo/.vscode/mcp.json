@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "fixture-workspace-vscode": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "fixture-workspace-vscode-mcp"],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-workspace-vscode"
+      }
+    }
+  }
+}

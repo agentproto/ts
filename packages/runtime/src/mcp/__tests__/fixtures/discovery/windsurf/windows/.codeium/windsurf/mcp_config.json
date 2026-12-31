@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "fixture-windsurf-stable": {
+      "serverUrl": "https://fixture.invalid/windsurf?token=fixture-fake-url-windsurf-windows",
+      "headers": {
+        "Authorization": "Bearer fixture-fake-header-windsurf-windows"
+      }
+    }
+  }
+}

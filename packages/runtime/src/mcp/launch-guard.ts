@@ -5,10 +5,11 @@
  * one only when it has it on record (`mcp-launch-approvals.json`). A record is
  * written in three ways:
  *
- *   - once, the first time: the stdio imports in place and the servers of the
- *     owner's harness configs under `$HOME` (never a workspace or project
- *     file, and no editor's own configuration, which the daemon does not read
- *     at boot). Only stored copies, and no environment that changes what runs.
+ *   - once, the first time: the stdio imports in place and the servers from the
+ *     owner's Claude Code (`claude-code`) and Codex (`codex`) harness configs
+ *     under `$HOME` (the only sources counted for launch approval; never a
+ *     workspace or project file, and no other discovered source is read at boot).
+ *     Only stored copies, and no environment that changes what runs.
  *     Their names are logged;
  *   - by an import made with the operator's proof, outside a workflow step and
  *     not from an app's page;
@@ -260,7 +261,8 @@ const isOperatorBridge = (c: McpConnectionConfig): boolean =>
 async function launchesInPlace(): Promise<Array<{ label: string; config: McpConnectionConfig }>> {
   const imports = (await loadImportedMcps()).imports.filter(e => e.snapshot.type === "stdio")
   // A workspace file is one a session can write: it is never taken as accepted.
-  const own = (await discoverMcps({ editors: false }))
+  // Only claude-code and codex count as harness launch approval (see source definition).
+  const own = (await discoverMcps({ launchApprovalOnly: true }))
     .filter(m => m.type === "stdio" && m.source !== "workspace")
     .map(m => ({ id: m.id, alias: m.name, addedAt: "", snapshot: m }))
   const out: Array<{ label: string; config: McpConnectionConfig }> = []

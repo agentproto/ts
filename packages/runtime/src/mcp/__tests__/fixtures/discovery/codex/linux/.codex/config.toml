@@ -1,0 +1,8 @@
+[mcp_servers.fixture-codex]
+command = "npx"
+args = ["-y", "fixture-codex-mcp"]
+env = { FIXTURE_TOKEN = "fixture-fake-env-codex-linux" }
+
+[mcp_servers.fixture-codex-http]
+url = "https://fixture.invalid/codex?token=fixture-fake-url-codex-linux"
+http_headers = { "X-Fixture" = "fixture-fake-header-codex-linux" }

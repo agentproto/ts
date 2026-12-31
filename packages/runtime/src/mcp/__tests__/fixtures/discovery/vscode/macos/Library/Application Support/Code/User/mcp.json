@@ -1,0 +1,15 @@
+{
+  "servers": {
+    "fixture-vscode-profile": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "fixture-vscode-profile-mcp"
+      ],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-vscode-profile-macos"
+      }
+    }
+  }
+}
