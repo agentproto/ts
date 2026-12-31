@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
-import { loginMcpOAuth, mcpOAuthClientRef, revokeMcpOAuthTokens, type McpOAuthSecretIO } from "../oauth.js"
+import { loginMcpOAuth, McpOAuthProvider, mcpOAuthClientRef, revokeMcpOAuthTokens, type McpOAuthSecretIO } from "../oauth.js"
 import { browserApproves } from "./fake-oauth-server.js"
 
 const CLIENT = { id: "own-client", secret: "WITNESS-binding-9f3k" }
@@ -178,4 +178,23 @@ describe("own client bound to its authorization server", () => {
     }
     expect(leaked).toEqual([])
   }, 90_000)
+
+  it("stamps the verified authorization server on a caller-supplied client too", async () => {
+    const good = await authorizationServer("honest")
+    const resource = await resourceServer(good.origin)
+    const provider = new McpOAuthProvider({
+      importId: IMPORT_ID,
+      alias: "bound",
+      serverUrl: resource.url,
+      io: memoryIO(),
+      clientId: CLIENT.id,
+      clientSecret: CLIENT.secret,
+      interactive: { redirectUrl: "http://127.0.0.1:1/callback", onAuthorize: () => {} },
+    })
+    expect(await provider.clientInformation()).toMatchObject({
+      client_id: CLIENT.id,
+      client_secret: CLIENT.secret,
+      issuer: good.origin,
+    })
+  })
 })

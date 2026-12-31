@@ -134,7 +134,7 @@ export function assertAuthorizationParams(params: Record<string, string> | undef
   }
 }
 
-/** An own client as stored: bound to the exact server URL and the issuer of
+/** An own client as stored: bound to the exact server URL and the address of
  *  the authorization server it was obtained for. */
 export interface StoredOwnClient {
   clientId: string
@@ -503,7 +503,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   /** Before a secret is handed to the SDK: the token endpoint must be https
    *  (or loopback), and a stored client must belong to this exact server URL
    *  and this authorization server's issuer. Otherwise nothing is sent. */
-  private async allowSecret(stored: StoredOwnClient | undefined): Promise<void> {
+  private async allowSecret(stored: StoredOwnClient | undefined): Promise<string> {
     if (stored && exactUrl(stored.serverUrl) !== exactUrl(this.opts.serverUrl)) {
       throw new McpOAuthLoginRequiredError(this.opts.alias, "the stored client belongs to another server")
     }
@@ -511,9 +511,10 @@ export class McpOAuthProvider implements OAuthClientProvider {
     if (!isSafeEndpoint(as.tokenEndpoint)) {
       throw new Error("oauth: refusing to use a client secret with a token endpoint that is not https")
     }
-    if (stored && stored.authorizationServer !== as.url) {
+    if (stored && exactUrl(stored.authorizationServer) !== exactUrl(as.url)) {
       throw new McpOAuthLoginRequiredError(this.opts.alias, "the stored client belongs to another authorization server")
     }
+    return as.url
   }
 
   /** The explicit client of this provider, else the stored own client. */
@@ -523,6 +524,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
         clientId: this.opts.clientId,
         ...(this.opts.clientSecret ? { clientSecret: this.opts.clientSecret } : {}),
         serverUrl: this.opts.serverUrl,
+        authorizationServer: "",
       }
     }
     return readStoredClient(this.opts.io, this.opts.importId)
@@ -533,9 +535,9 @@ export class McpOAuthProvider implements OAuthClientProvider {
     const own = await this.ownClient()
     if (own && (!info || info.client_id === own.clientId)) {
       if (own.clientSecret) {
-        await this.allowSecret(this.opts.clientId ? this.opts.boundClient : own)
-        const bound = this.opts.clientId ? this.opts.boundClient : own
-        return { ...(info ?? {}), client_id: own.clientId, client_secret: own.clientSecret, ...(bound ? { issuer: bound.authorizationServer } : {}) } as OAuthClientInformationMixed
+        // The SDK discards the client when its own discovery picks another server.
+        const verified = await this.allowSecret(this.opts.clientId ? this.opts.boundClient : own)
+        return { ...(info ?? {}), client_id: own.clientId, client_secret: own.clientSecret, issuer: verified } as OAuthClientInformationMixed
       }
       return info ?? { client_id: own.clientId }
     }
@@ -1314,7 +1316,7 @@ export async function revokeMcpOAuthTokens(opts: {
     const own =
       ownRaw &&
       exactUrl(ownRaw.serverUrl) === exactUrl(opts.serverUrl) &&
-      ownRaw.authorizationServer === String(info.authorizationServerUrl) &&
+      exactUrl(ownRaw.authorizationServer) === exactUrl(String(info.authorizationServerUrl)) &&
       (!state.clientInformation || state.clientInformation.client_id === ownRaw.clientId)
         ? ownRaw
         : undefined
