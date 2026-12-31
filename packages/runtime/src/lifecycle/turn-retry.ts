@@ -587,13 +587,13 @@ export function createTurnRetryController(opts: {
   const automaticAccessGate = async (
     desc: SessionDescriptor,
     p: PendingRetry,
-    profileRef?: string,
-    model?: string,
+    profileRef?: string, model?: string,
+    unresolvedTarget = false,
   ): Promise<RecheckAutomaticAccess | false | undefined> => {
     if (!desc.turnRetry?.protectAutomaticAccess) return undefined
     const source = desc.accessProfile?.profileRef
-    // Ambient → ambient is no access change; a move to a named profile still fails closed below.
-    if (source === undefined && profileRef === undefined) return undefined
+    // Ambient → ambient is no access change; unresolved targets still hold.
+    if (!unresolvedTarget && source === undefined && profileRef === undefined) return undefined
     const change: AutomaticAccessChange = {
       id: randomUUID(),
       from: { ...(source ? { profileRef: source } : {}), kind: "unknown" },
@@ -891,7 +891,7 @@ export function createTurnRetryController(opts: {
       next = await resolveSlot(slotRef(slot), { ...(desc.model !== undefined ? { model: desc.model } : {}) })
     } catch (err) {
       if (desc.turnRetry?.protectAutomaticAccess) {
-        await automaticAccessGate(desc, p)
+        await automaticAccessGate(desc, p, undefined, undefined, true)
         return true
       }
       registry.recordNotice(
@@ -994,7 +994,7 @@ export function createTurnRetryController(opts: {
           accessSlot = picked.slot
         } catch (err) {
           if (desc.turnRetry?.protectAutomaticAccess) {
-            await automaticAccessGate(desc, p)
+            await automaticAccessGate(desc, p, undefined, undefined, true)
             return true
           }
           rejected.push(`fallback[${step}]: ${err instanceof Error ? err.message : String(err)}`)
@@ -1005,7 +1005,7 @@ export function createTurnRetryController(opts: {
       try {
         why = await fallbackRejection(desc, target)
       } catch {
-        await automaticAccessGate(desc, p)
+        await automaticAccessGate(desc, p, undefined, undefined, true)
         return true
       }
       if (why) {

@@ -72,6 +72,7 @@ describe("turnRetry implicit slot step", () => {
     rotate?: boolean
     kinds?: Record<string, AutomaticAccessKind>
     allow?: (profile: string | undefined, kind: AutomaticAccessKind) => boolean
+    checkFallbackTarget?: () => Promise<string | undefined>
     beforeRestart?: () => void
     replacementProfile?: string
     on?: Array<"usage-limit">
@@ -111,6 +112,7 @@ describe("turnRetry implicit slot step", () => {
       now: () => T0,
       classifyAutomaticAccess: async ref => ({ kind: opts.kinds?.[ref] ?? "unknown", identity: ref }),
       allowAutomaticAccess: async (_desc, change) => opts.allow?.(change.to.profileRef, change.to.kind) ?? false,
+      ...(opts.checkFallbackTarget ? { checkFallbackTarget: async () => opts.checkFallbackTarget!() } : {}),
       handoffSession: async (prev, target, recheckAccess, accessSlot) => {
         const profile = target.access?.profileRef
         if (recheckAccess) await recheckAccess(profile, true, "api-key", profile)
@@ -315,6 +317,37 @@ describe("turnRetry implicit slot step", () => {
       expect(h.restarts).toHaveLength(0)
       expect(h.pendingEvents).toHaveLength(1)
       expect(h.pendingEvents[0]?.accessChange?.to).toMatchObject({ profileRef: "paid", kind: "credits" })
+    } finally { h.done() }
+  })
+
+  it("holds an ambient protected fallback whose slot cannot resolve", async () => {
+    const h = harness({
+      slots: {}, profileRef: null,
+      fallback: [{ access: { profileRef: "slot:missing" } }],
+      protectAutomaticAccess: true,
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.pendingEvents.length === 1 || h.restarts.length > 0, "unresolved slot decision")
+      expect(h.restarts).toHaveLength(0)
+      expect(h.pendingEvents).toHaveLength(1)
+      expect(h.notices.join("\n")).toContain("automatic access change pending")
+    } finally { h.done() }
+  })
+
+  it("holds an ambient protected fallback whose eligibility check throws", async () => {
+    const h = harness({
+      slots: {}, profileRef: null,
+      fallback: [{ model: "opencode-go/other-model" }],
+      protectAutomaticAccess: true,
+      checkFallbackTarget: async () => { throw new Error("eligibility unavailable") },
+    })
+    try {
+      await h.registry.sendPrompt(h.desc.id, "go")
+      await until(() => h.pendingEvents.length === 1 || h.restarts.length > 0, "throwing check decision")
+      expect(h.restarts).toHaveLength(0)
+      expect(h.pendingEvents).toHaveLength(1)
+      expect(h.notices.join("\n")).toContain("automatic access change pending")
     } finally { h.done() }
   })
 
