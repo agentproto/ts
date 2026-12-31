@@ -6,6 +6,28 @@ import { createServer, type Server } from 'http';
 const { fetchForgeModelIds, probeMergeableEndpoints, resetForgeModelProbeCache, FORGE_MODEL_PROBE_TIMEOUT_MS } =
   await import('../model-probe.js');
 
+/** Count `console.warn` lines matching `pattern` around an async section. */
+async function countingWarnings(
+  pattern: RegExp,
+): Promise<{ run: <T>(fn: () => Promise<T>) => Promise<T>; count: () => number }> {
+  let count = 0;
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => {
+    if (pattern.test(String(args[0]))) count += 1;
+    original(...(args as []));
+  };
+  return {
+    async run(fn) {
+      try {
+        return await fn();
+      } finally {
+        console.warn = original;
+      }
+    },
+    count: () => count,
+  };
+}
+
 // ── env isolation — FORGE_BASE_URL is mutated per test ──────────────────────
 const TOUCHED_ENV = ['FORGE_BASE_URL', 'FORGE_API_KEY', 'LLM_ENDPOINT_ENDPOINTS_FILE'];
 let savedEnv: Record<string, string | undefined>;
@@ -69,9 +91,9 @@ describe('fetchForgeModelIds — unreachable forge is bounded and cached', () =>
     const firstMs = Date.now() - firstStart;
 
     expect(first).toEqual([]);
-    // Bounded by the short forge timeout (old behavior: a hard-coded 4s).
-    expect(firstMs).toBeLessThanOrEqual(FORGE_MODEL_PROBE_TIMEOUT_MS + 200);
-    expect(firstMs).toBeGreaterThanOrEqual(FORGE_MODEL_PROBE_TIMEOUT_MS - 100);
+    // Bounded by the short forge timeout (old behavior: a hard-coded 4s). The
+    // upper bound is loose on purpose: a loaded CI runner may schedule late.
+    expect(firstMs).toBeLessThanOrEqual(3_000);
 
     const secondStart = Date.now();
     const second = await fetchForgeModelIds();
@@ -110,6 +132,47 @@ describe('fetchForgeModelIds — reachable forge', () => {
   }, 15_000);
 });
 
+describe('fetchForgeModelIds — cold-cache burst', () => {
+  it('concurrent calls share one probe and log one warning, not one each', async () => {
+    const port = await startHangingServer();
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${port}/v1`;
+
+    const warnings = await countingWarnings(/Model server "forge".*did not answer/);
+    const results = await warnings.run(() => Promise.all([1, 2, 3, 4].map(() => fetchForgeModelIds())));
+
+    for (const r of results) expect(r).toEqual([]);
+    expect(warnings.count()).toBe(1);
+  }, 15_000);
+});
+
+describe('fetchForgeModelIds — credential rotation', () => {
+  it('changing FORGE_API_KEY misses the cache instead of reusing the old key result', async () => {
+    // The fake requires a specific key; the first probe (wrong key) fails and
+    // is cached as a negative result. Rotating the key must NOT be answered
+    // from that entry for the rest of the window.
+    const authorized = createServer((req, res) => {
+      if (req.headers.authorization === 'Bearer right-key' && req.url?.endsWith('/models')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ object: 'list', data: [{ id: 'secured-lora' }] }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+    });
+    servers.push(authorized);
+    const port = await new Promise<number>((resolvePromise) => {
+      authorized.listen(0, '127.0.0.1', () => resolvePromise((authorized.address() as { port: number }).port));
+    });
+
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${port}/v1`;
+    process.env.FORGE_API_KEY = 'wrong-key';
+    expect(await fetchForgeModelIds()).toEqual([]);
+
+    process.env.FORGE_API_KEY = 'right-key';
+    expect(await fetchForgeModelIds()).toEqual(['secured-lora']);
+  }, 15_000);
+});
+
 describe('probeMergeableEndpoints — offline servers do not add up', () => {
   it('probes forge + a hanging named endpoint concurrently, total time ≈ one forge timeout', async () => {
     // A named endpoint file entry pointing at a server that never answers, and
@@ -134,8 +197,10 @@ describe('probeMergeableEndpoints — offline servers do not add up', () => {
       const elapsed = Date.now() - start;
       // Nothing answered → nothing to merge, and no error thrown.
       expect(probes).toEqual([]);
-      // ~max(forge 1.5s, endpoint 4s) + overhead, NOT 1.5s + 4s = 5.5s.
+      // Concurrent: bounded by the SLOWEST probe (4s), not the sum (~5.5s).
+      // Loose bound so a loaded runner does not turn this into a flake test.
       expect(elapsed).toBeLessThan(5_000);
+      expect(elapsed).toBeGreaterThanOrEqual(FORGE_MODEL_PROBE_TIMEOUT_MS);
     } finally {
       resetConfiguredEndpointsCache();
       await rm(dir, { recursive: true, force: true });

@@ -1,4 +1,5 @@
 import { RequestOptions } from 'https';
+import { createHash } from 'node:crypto';
 import { isRecord } from './packs.js';
 import { getConfiguredEndpoints, parseUpstreamUrl, type ConfigurableUpstream, type EndpointConfig } from './endpoints.js';
 import { resolveForgeBaseUrl, sendUpstreamRequest } from './providers.js';
@@ -68,23 +69,77 @@ const _endpointProbeCache = new Map<string, { expiresAt: number; result: ModelPr
 /** One cache entry per resolved forge base URL (`protocol://host:port/prefix`),
  *  so pointing FORGE_BASE_URL somewhere else in-process misses the old entry
  *  instead of serving the previous box's ids. Negative results are cached too:
- *  an offline forge must not cost a timeout on every /v1/models call. */
+ *  an offline forge must not cost a timeout on every /v1/models call.
+ *  `expiresAt` is set when the probe RESOLVES, so a window is a full 30s of
+ *  cache, not 30s minus the probe's own duration. */
 const _forgeProbeCache = new Map<string, { expiresAt: number; result: ModelProbeResult }>();
+
+/** Probes in flight, keyed like the cache above. Concurrent /v1/models calls
+ *  during a cold cache share ONE upstream probe instead of stampeding it —
+ *  and, on failure, log one warning between them rather than one each. */
+const _probeInFlight = new Map<string, Promise<ModelProbeResult>>();
 
 /** Drop the cached forge probe (all base URLs) — tests, and any future
  *  explicit invalidation hook. */
 export function resetForgeModelProbeCache(): void {
   _forgeProbeCache.clear();
+  _probeInFlight.clear();
+}
+
+/** Drop the cached named-endpoint probes — tests, and any future explicit
+ *  invalidation hook. */
+export function resetEndpointModelProbeCache(): void {
+  _endpointProbeCache.clear();
+  _probeInFlight.clear();
 }
 
 /**
- * Warn once per 30s cache window per endpoint. GET /v1/models is called
- * often (every client discovery); an unreachable local server is expected
- * and stays visible through GET /v1/endpoints' `reachable:false`, so this is
- * a single line per window, not a line per request.
+ * Cache + in-flight dedup around one probe. `cacheKey` identifies the target
+ * conclusively (see the forge key's credential fingerprint); `run` performs
+ * the actual upstream request. Both the resolved result and the in-flight
+ * promise are shared, so a cold-cache burst costs one request and one warning.
+ */
+async function cachedProbe(
+  cacheKey: string,
+  cache: Map<string, { expiresAt: number; result: ModelProbeResult }>,
+  run: () => Promise<ModelProbeResult>,
+): Promise<ModelProbeResult> {
+  const cached = cache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.result;
+  const inFlight = _probeInFlight.get(cacheKey);
+  if (inFlight) return inFlight;
+  const pending = (async () => {
+    try {
+      const result = await run();
+      // Deadline computed AFTER the probe resolves.
+      cache.set(cacheKey, { expiresAt: Date.now() + ENDPOINT_MODEL_CACHE_TTL_MS, result });
+      return result;
+    } finally {
+      _probeInFlight.delete(cacheKey);
+    }
+  })();
+  _probeInFlight.set(cacheKey, pending);
+  return pending;
+}
+
+/**
+ * Warn when a probe failed. Called from the shared probe, so a cold-cache
+ * burst produces exactly one line per key per 30s window — no longer once per
+ * requesting call. GET /v1/models is called often (every client discovery);
+ * an unreachable local server is expected and stays visible through GET
+ * /v1/endpoints' `reachable:false`.
  */
 function warnEndpointUnreachable(id: string, baseUrl: string): void {
   console.warn(`[llm-endpoint] Model server "${id}" (${baseUrl}) did not answer its /models probe — its models are left out of /v1/models; see GET /v1/endpoints for health.`);
+}
+
+/** Stable, non-reversible fingerprint of a credential, for cache keys only —
+ *  never the secret itself. A rotated FORGE_API_KEY must not keep serving the
+ *  previous key's (possibly negative) result for the rest of the window. */
+function credentialFingerprint(cred: UpstreamCredential | undefined): string {
+  const value = cred?.value ?? '';
+  if (!value) return 'none';
+  return `#${createHash('sha256').update(value).digest('hex').slice(0, 16)}`;
 }
 
 /** Probe result of one mergeable model server (forge or a named endpoint). */
@@ -117,15 +172,16 @@ export async function fetchForgeModelIds(): Promise<string[]> {
 export async function probeForgeModels(): Promise<ModelProbeResult> {
   const forge = resolveForgeBaseUrl();
   if (!forge) return { ok: false, ids: [] };
-  const key = `${forge.protocol}://${forge.hostname}:${forge.port}${forge.pathPrefix}`;
-  const now = Date.now();
-  const cached = _forgeProbeCache.get(key);
-  if (cached && cached.expiresAt > now) return cached.result;
+  const baseUrl = `${forge.protocol}://${forge.hostname}:${forge.port}${forge.pathPrefix}`;
   const cred = await resolveUpstreamCredential('forge');
-  const result = await probeOpenAiModels(forge, cred, FORGE_MODEL_PROBE_TIMEOUT_MS);
-  _forgeProbeCache.set(key, { expiresAt: now + ENDPOINT_MODEL_CACHE_TTL_MS, result });
-  if (!result.ok) warnEndpointUnreachable('forge', key);
-  return result;
+  // Base URL AND credential: either can change in-process (env), and neither
+  // change may be answered from the other's cache entry.
+  const key = `${baseUrl}${credentialFingerprint(cred)}`;
+  return cachedProbe(key, _forgeProbeCache, async () => {
+    const result = await probeOpenAiModels(forge, cred, FORGE_MODEL_PROBE_TIMEOUT_MS);
+    if (!result.ok) warnEndpointUnreachable('forge', baseUrl);
+    return result;
+  });
 }
 
 /**
@@ -137,9 +193,6 @@ export async function probeForgeModels(): Promise<ModelProbeResult> {
  * round-trips on every /v1/models call.
  */
 export async function probeFileEndpointModels(endpoint: EndpointConfig): Promise<ModelProbeResult> {
-  const now = Date.now();
-  const cached = _endpointProbeCache.get(endpoint.id);
-  if (cached && cached.expiresAt > now) return cached.result;
   const upstream = parseUpstreamUrl(endpoint.baseUrl);
   if (!upstream) {
     // Config-invalid at load time; nothing to probe, no warning (the config
@@ -147,10 +200,14 @@ export async function probeFileEndpointModels(endpoint: EndpointConfig): Promise
     return { ok: false, ids: [] };
   }
   const cred = await resolveUpstreamCredential(endpoint.id);
-  const result = await probeOpenAiModels(upstream, cred, ENDPOINT_MODEL_PROBE_TIMEOUT_MS);
-  _endpointProbeCache.set(endpoint.id, { expiresAt: now + ENDPOINT_MODEL_CACHE_TTL_MS, result });
-  if (!result.ok) warnEndpointUnreachable(endpoint.id, endpoint.baseUrl);
-  return result;
+  // Same reasoning as forge: the id alone would serve a stale list across a
+  // baseUrl/apiKey edit, so both are part of the key.
+  const key = `${endpoint.id}|${endpoint.baseUrl}${credentialFingerprint(cred)}`;
+  return cachedProbe(key, _endpointProbeCache, async () => {
+    const result = await probeOpenAiModels(upstream, cred, ENDPOINT_MODEL_PROBE_TIMEOUT_MS);
+    if (!result.ok) warnEndpointUnreachable(endpoint.id, endpoint.baseUrl);
+    return result;
+  });
 }
 
 /**
