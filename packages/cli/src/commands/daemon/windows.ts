@@ -8,6 +8,7 @@
  * Moved out of `../daemon.ts`, which re-exports the public names.
  */
 
+import { daemonServiceEnv, filterDaemonEnv } from "./environment.js"
 import { spawn } from "node:child_process"
 import { promises as fs } from "node:fs"
 import { homedir } from "node:os"
@@ -20,7 +21,6 @@ import { renderServiceTarget } from "../../registry/install-source.js"
 import {
   buildServeArgv,
   computeFreshDaemonPath,
-  daemonServiceEnv,
   fetchHealth,
   humaniseUptime,
   indent,
@@ -476,6 +476,7 @@ export function renderWinDaemonScript(
    *  because cmd `set "K=V"` cannot preserve them literally (embedded quotes
    *  are not un-doubled, and `%VAR%` is expanded at runtime). */
   env?: Record<string, string>,
+  redactEnv = false,
 ): string {
   const q = (a: string): string =>
     a.includes(" ") || a.includes('"') ? `"${a.replace(/"/g, '""')}"` : a
@@ -483,12 +484,9 @@ export function renderWinDaemonScript(
     ? `cd /d "${cwd.replace(/"/g, '""')}"`
     : `cd /d "%USERPROFILE%"`
   const pathLine = path ? `set "PATH=${path.replace(/"/g, '""')}"\n` : ""
-  const envLines = Object.entries(env ?? {})
-    .filter(([key, value]) =>
-      key !== "PATH" && key !== "HOME" &&
-      /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) &&
-      typeof value === "string" && !/[\r\n"%]/.test(value))
-    .map(([key, value]) => `set "${key}=${value}"\n`)
+  const envLines = Object.entries(filterDaemonEnv(env, "win32"))
+    .filter(([, value]) => !/[\r\n"%]/.test(value))
+    .map(([key, value]) => `set "${key}=${redactEnv ? "[redacted]" : value}"\n`)
     .join("")
   return `@echo off\nchcp 65001 > nul\n${cdLine}\n${pathLine}${envLines}${argv.map(q).join(" ")} >> "${logPath}" 2>&1\n`
 }
@@ -849,6 +847,7 @@ export async function runWinInstall(
   const installPath = values["dry-run"]
     ? null
     : await computeFreshDaemonPath(undefined, "win32").catch(() => null)
+  const env = daemonServiceEnv(cfg)
   const script = renderWinDaemonScript(
     [...p.argv, ...buildServeArgv(cfg)],
     p.log,
@@ -857,7 +856,8 @@ export async function runWinInstall(
     // otherwise %USERPROFILE% expanded at run time by cmd.
     cfg.daemon?.workspace,
     installPath ?? undefined,
-    daemonServiceEnv(cfg),
+    env,
+    values["dry-run"],
   )
   const create = [
     "/Create", "/TN", SCHTASKS_TASK_NAME,

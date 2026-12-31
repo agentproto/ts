@@ -9,7 +9,7 @@ import { homedir, platform as osPlatform } from "node:os"
 import { readDaemonRegistry } from "@agentproto/runtime"
 import { loadConfig } from "@agentproto/runtime/config"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
-import { isPidAlive } from "../_daemon-helpers.js"
+import { isPidAlive, registryTokenFor } from "../_daemon-helpers.js"
 import { findInstalledAppDir } from "../../app-serve.js"
 import { controlCenterAppId } from "../../onboarding/steps/first-run.js"
 import { fetchHealth, launchctl, launchdPlistPath, parseLaunchdJobPid, LAUNCHD_LABEL } from "../daemon.js"
@@ -35,6 +35,7 @@ import {
   type AutostartBackend,
 } from "./autostart.js"
 import { collectDaemonStatus, type DaemonStatusDocument, hasStopMarker } from "./contract.js"
+import type { DaemonEnvStatus } from "./environment.js"
 import { resolveDaemonPort } from "../../daemon-target.js"
 
 export function realBackend(platform: NodeJS.Platform = osPlatform()): AutostartBackend | null {
@@ -89,6 +90,47 @@ async function daemonEndpoint(): Promise<{ port: number; bind: string }> {
   return { port, bind: cfg.daemon?.bind ?? "127.0.0.1" }
 }
 
+/** Older daemons, unavailable credentials and malformed responses leave the
+ *  field absent. Send the credential only to the same local registry target. */
+export async function fetchDaemonEnvStatus(
+  url: string,
+  findToken = registryTokenFor,
+  doFetch = fetch,
+): Promise<DaemonEnvStatus | undefined> {
+  try {
+    const token = await findToken(url)
+    if (!token) return undefined
+    const response = await doFetch(`${url}/daemon/env-status`, {
+      headers: { authorization: `Bearer ${token}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(800),
+    })
+    if (!response.ok) return undefined
+    const { applied, stale } = await response.json() as Partial<DaemonEnvStatus>
+    const isNameList = (names: unknown): names is string[] =>
+      Array.isArray(names) && names.every(name => typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+    if (isNameList(applied) && isNameList(stale)) return { applied, stale }
+  } catch {
+    // Best effort, like the health probe.
+  }
+  return undefined
+}
+
+export function daemonEnvStatusLine(status: DaemonEnvStatus | undefined, platform = process.platform): string {
+  const command = platform === "win32"
+    ? "Run `agentproto daemon install`, then `agentproto daemon restart`."
+    : "Run `agentproto daemon restart`."
+  return status?.stale.length
+    ? `  daemon.env needs a restart for: ${status.stale.join(", ")}. ${command}\n`
+    : ""
+}
+
+export async function printStaleDaemonEnv(): Promise<void> {
+  const running = await fetchHealth()
+  const line = daemonEnvStatusLine(running ? await fetchDaemonEnvStatus(running.url) : undefined)
+  if (line) process.stdout.write(line)
+}
+
 /** `daemon status --json`: always exit 0 once the document is printed; the state is in the document. */
 export async function runDaemonStatusJson(): Promise<number> {
   const backend = realBackend()
@@ -100,6 +142,7 @@ export async function runDaemonStatusJson(): Promise<number> {
       const h = await fetchHealth()
       return h ? { version: h.version, pid: h.pid } : null
     },
+    daemonEnv: fetchDaemonEnvStatus,
     probeService: async () =>
       backend
         ? backend.probe()

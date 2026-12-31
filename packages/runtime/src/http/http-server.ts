@@ -202,7 +202,7 @@ import { openEventRecords } from "../transcripts/events-jsonl-reader.js"
 import { sendEventsTail } from "./session-events-tail.js"
 import { handleUsageAndTurns } from "./routes/usage-and-turns.js"
 import { handleEvents } from "./routes/events.js"
-import { handleHealth } from "./routes/health.js"
+import { handleDaemonEnvStatus, handleHealth } from "./routes/health.js"
 import { loadInstanceId } from "./instance-id.js"
 import { sendJsonWithEtag } from "./json-etag.js"
 import { healthDetailAllowed, tokenFromQuery } from "./health-detail.js"
@@ -2311,8 +2311,7 @@ export async function startHttpServer(
           return
         }
 
-        // DNS-rebinding guard on the loopback path. /health is exempt — it's a
-        // harmless public probe uptime monitors may hit via any hostname.
+        // The public /health probe is exempt from the loopback DNS-rebinding guard.
         if (path !== "/health" && !edgeVetted(req) && !validateHost(req)) {
           res.writeHead(403, { "content-type": "application/json" })
           res.end(
@@ -2344,9 +2343,7 @@ export async function startHttpServer(
           return
         }
 
-        // Cross-origin READ gate. CORS answers `*` to an untrusted origin (that is what lets a page probe
-        // `/health`), so every other GET/HEAD route that returns local state must refuse a foreign browser
-        // Origin (including `null`) itself: otherwise any web page the user visits could read it.
+        // CORS lets any page probe /health. Gate other GET/HEAD routes that return local state on origin.
         // `guardBrowserOrigin` lets through no-Origin native clients, allowlisted
         // origins, a widget embed token and the bearer; a link-session credential
         // keeps its own path. Exempt: `/health` (public probe), `/apps/*`, `/mcp*`
@@ -2376,6 +2373,9 @@ export async function startHttpServer(
           const detailed = healthDetailAllowed(req, { presentsPerBootToken, auth: readAuth(), isLoopback, validateHost, originAllowed })
           handleHealth(req, res, opts.meta, { startedAt, instanceId }, detailed)
           return
+        }
+        if (path === "/daemon/env-status" && req.method === "GET" && opts.daemonEnvStatus) {
+          return await handleDaemonEnvStatus(req, res, opts.token, opts.daemonEnvStatus)
         }
         if (path === "/events" && req.method === "GET") {
           handleEvents(req, res, { events: opts.events, guardBrowserOrigin, authorize })

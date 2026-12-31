@@ -136,6 +136,10 @@ describe("parseServicePort", () => {
     expect(parseServicePort("ExecStart=/usr/bin/node cli.mjs serve --port 18796 --bind x")).toBe(18796)
     expect(parseServicePort("serve --port=18797")).toBe(18797)
   })
+  it("reads ExecStart even when a unit environment value contains a port flag", () => {
+    expect(parseServicePort('Environment="EXAMPLE_FLAG=--port 10000"\nExecStart=node cli.mjs serve --port 18796')).toBe(18796)
+  })
+
   it("returns null when the definition carries no port", () => {
     expect(parseServicePort("<string>serve</string>")).toBeNull()
   })

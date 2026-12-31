@@ -74,7 +74,8 @@ import {
 import { discoverDaemon, httpGetJson, isPidAlive } from "./_daemon-helpers.js"
 import { resolveDaemonPort } from "../daemon-target.js"
 import { clearStopMarker, writeCliJson, writeStopMarker } from "./daemon/contract.js"
-import { realBackend, runDaemonAutostart, runDaemonStatusJson } from "./daemon/contract-wiring.js"
+import { daemonServiceEnv, filterDaemonEnv, previewDaemonEnv } from "./daemon/environment.js"
+import { printStaleDaemonEnv, realBackend, runDaemonAutostart, runDaemonStatusJson } from "./daemon/contract-wiring.js"
 import { renderServiceTarget } from "../registry/install-source.js"
 import {
   extractPlistNodeBinary,
@@ -181,7 +182,9 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
         ? await runWinInstall(rest)
         : linux
           ? await runLinuxInstall(rest)
-          : await withLaunchdAutostartLifted(() => runInstall(rest))
+          : rest.includes("--dry-run")
+            ? await runInstall(rest)
+            : await withLaunchdAutostartLifted(() => runInstall(rest))
       if (code === 0 && !rest.includes("--dry-run")) await writeCliJson()
       return code
     }
@@ -201,8 +204,11 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
           : runRestartDetached()
     case "stop":
       return win ? runWinStop() : linux ? runLinuxStop() : runStop()
-    case "status":
-      return win ? runWinStatus() : linux ? runLinuxStatus() : runStatus()
+    case "status": {
+      const code = await (win ? runWinStatus() : linux ? runLinuxStatus() : runStatus())
+      await printStaleDaemonEnv()
+      return code
+    }
     case "logs":
       return runLogs(rest)
     default:
@@ -292,7 +298,8 @@ export function evaluateServiceOwnership(
 
 /** Port in a service definition's `serve … --port N` argv (plist, unit, task). */
 export function parseServicePort(definition: string): number | null {
-  const m = /--port(?:<\/string>\s*<string>|\s+|=)(\d+)/.exec(definition)
+  const command = /^ExecStart=(.*)$/m.exec(definition)?.[1] ?? definition
+  const m = /--port(?:<\/string>\s*<string>|\s+|=)(\d+)/.exec(command)
   return m ? Number(m[1]) : null
 }
 
@@ -678,16 +685,7 @@ async function writePlist(path: string, data: string): Promise<void> {
   await fs.chmod(path, 0o600)
 }
 
-/** `daemon.env` as rendered into the service definition. The config file is
- *  hand-edited, so an entry launchd could not take (malformed name, non-string
- *  value) is dropped here rather than breaking the plist. */
-export function daemonServiceEnv(cfg: AgentprotoConfig): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(cfg.daemon?.env ?? {}).filter(
-      ([name, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && typeof value === "string",
-    ),
-  )
-}
+export { daemonServiceEnv } from "./daemon/environment.js"
 
 /** Builds the `serve` argv from `daemon.*` config keys — shared between the
  *  one-time `install` snapshot and the PATH self-heal on `start`/`restart`,
@@ -731,6 +729,7 @@ async function runInstall(args: readonly string[]): Promise<number> {
   const p = paths()
   const argv = buildServeArgv(cfg)
 
+  const env = daemonServiceEnv(cfg)
   const plist = renderPlist({
     label: LABEL,
     // `node /path/to/cli.mjs` first, then the serve verb + flags.
@@ -745,7 +744,7 @@ async function runInstall(args: readonly string[]): Promise<number> {
     // install never inherits launchd's default cwd (/) and then fails writing
     // `<workspace>/.agentproto`.
     workingDirectory: cfg.daemon?.workspace ?? (process.env.HOME ?? homedir()),
-    env: daemonServiceEnv(cfg),
+    env: values["dry-run"] ? previewDaemonEnv(env) : env,
   })
 
   if (values["dry-run"]) {
@@ -1050,7 +1049,8 @@ export async function fetchHealth(deps: FetchHealthDeps = {}): Promise<DaemonHea
   }
   const bind = cfg.daemon?.bind ?? "127.0.0.1"
   const host = bind === "0.0.0.0" || bind === "::" ? "127.0.0.1" : bind
-  return fetchHealthAt(`http://${host}:${port}`, doFetch)
+  const urlHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host
+  return fetchHealthAt(`http://${urlHost}:${port}`, doFetch)
 }
 
 export async function waitForHealth(
@@ -2469,8 +2469,7 @@ export function renderPlist(opts: PlistOpts): string {
   const argEls = opts.fullArgv
     .map(a => `    <string>${xmlEscape(a)}</string>`)
     .join("\n")
-  const envEls = Object.entries(opts.env ?? {})
-    .filter(([k]) => k !== "PATH" && k !== "HOME")
+  const envEls = Object.entries(filterDaemonEnv(opts.env))
     .map(([k, v]) => `    <key>${xmlEscape(k)}</key><string>${xmlEscape(v)}</string>`)
     .join("\n")
   const envBlock = envEls ? envEls + "\n" : ""

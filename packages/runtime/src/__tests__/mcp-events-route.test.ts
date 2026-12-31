@@ -63,6 +63,30 @@ const eventsMcp = {
     }),
 }
 
+describe("daemon environment status", () => {
+  it("requires the per-boot bearer header and keeps the response off /health", async () => {
+    const status = { applied: ["EXAMPLE_FLAG"], stale: ["EXAMPLE_MISSING"] }
+    await withServer({ token: DAEMON_TOKEN, daemonEnvStatus: async () => status }, async base => {
+      const url = `${base}/daemon/env-status`
+      const anonymous = await fetch(url)
+      expect(anonymous.status).toBe(401)
+      expect(await anonymous.text()).not.toContain("EXAMPLE_FLAG")
+      const query = await fetch(`${url}?token=${DAEMON_TOKEN}`)
+      expect(query.status).toBe(401)
+      const headers = { authorization: `Bearer ${DAEMON_TOKEN}` }
+      const authorized = await fetch(url, { headers })
+      expect(authorized.status).toBe(200)
+      expect(authorized.headers.get("cache-control")).toBe("no-store")
+      expect(await authorized.json()).toEqual(status)
+
+      for (const init of [undefined, { headers }]) {
+        const health = await fetch(`${base}/health`, init)
+        expect(await health.text()).not.toMatch(/daemonEnv|EXAMPLE_FLAG|EXAMPLE_MISSING/)
+      }
+    })
+  })
+})
+
 describe("events surface: /mcp/events route", () => {
   it("404s when eventsMcp is not configured, even with a plausible secret", async () => {
     await withServer({}, async base => {

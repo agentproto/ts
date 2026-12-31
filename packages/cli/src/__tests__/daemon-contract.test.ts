@@ -24,6 +24,7 @@ import {
   type ServiceProbe,
   type StatusDeps,
 } from "../commands/daemon/contract.js"
+import { daemonEnvStatusLine, fetchDaemonEnvStatus } from "../commands/daemon/contract-wiring.js"
 import { ensureDaemon, STOPPED_BY_USER_MESSAGE, type EnsureDaemonDeps } from "../commands/ensure-daemon.js"
 
 const ok = (stdout = ""): CmdResult => ({ code: 0, stdout, stderr: "" })
@@ -91,6 +92,35 @@ describe("collectDaemonStatus", () => {
     uiAppId: () => "@agentproto/session-chat",
     cli: { node: "/n/node", entry: "/n/cli.mjs", version: "2.3.0" },
     ...over,
+  })
+
+  it("includes the authenticated names-only status and omits the field for an older daemon", async () => {
+    const url = "http://127.0.0.1:18790"
+    const token = async () => "fixture-token"
+    const doFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      applied: ["EXAMPLE_A"], stale: ["EXAMPLE_MISSING"], extra: "private-fixture-value",
+    })).mockResolvedValueOnce(new Response("", { status: 404 }))
+    const statusDeps = deps({
+      health: async () => ({ pid: 42 }),
+      daemonEnv: endpoint => fetchDaemonEnvStatus(endpoint, token, doFetch),
+    })
+    const running = await collectDaemonStatus(statusDeps)
+    expect(doFetch).toHaveBeenCalledWith(`${url}/daemon/env-status`, expect.objectContaining({
+      headers: { authorization: "Bearer fixture-token" }, redirect: "error",
+    }))
+    expect(running.daemonEnv).toEqual({ applied: ["EXAMPLE_A"], stale: ["EXAMPLE_MISSING"] })
+    expect(JSON.stringify(running)).not.toContain("private-fixture-value")
+    const line = daemonEnvStatusLine(running.daemonEnv, "linux")
+    expect(line).toContain("EXAMPLE_MISSING")
+    expect(line).toContain("agentproto daemon restart")
+    expect(daemonEnvStatusLine(running.daemonEnv, "win32")).toContain(
+      "Run `agentproto daemon install`, then `agentproto daemon restart`.",
+    )
+    expect(line).not.toContain("private-fixture-value")
+    expect(daemonEnvStatusLine({ applied: ["EXAMPLE_A"], stale: [] })).toBe("")
+    const old = await collectDaemonStatus(statusDeps)
+    expect(old).not.toHaveProperty("daemonEnv")
+    expect(daemonEnvStatusLine(old.daemonEnv)).toBe("")
   })
 
   it("running: version, pid, interface address", async () => {

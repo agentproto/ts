@@ -42,7 +42,8 @@ Logs (stdout + stderr) go to `~/.agentproto/daemon.log`.
   snapshot the plist/`.cmd` use, with the same captured (and
   start/restart-self-healed) `Environment=PATH`, and stdout+stderr
   appended to `~/.agentproto/daemon.log`. `install` writes the unit,
-  `daemon-reload`s and `enable --now`s it; `start`/`restart`/`stop`
+  reloads systemd and enables the service. When an existing unit changes,
+  `install` announces and requests a restart. `start`/`restart`/`stop`
   map to `systemctl --user start` / `restart` / `stop`, and `status`
   shows unit + active state + `/health`. **No usable systemd user
   session** (containers, minimal VMs, E2B sandboxes — `systemctl`
@@ -107,6 +108,29 @@ Logs (stdout + stderr) go to `~/.agentproto/daemon.log`.
   process and removes every generated launcher/supervisor file. The
   fallback is used only after `schtasks /Create` fails; a successful task
   registration removes any stale Startup launcher.
+
+## Daemon environment
+
+Set a variable with `agentproto config set daemon.env.<NAME> <value>`, then
+run `agentproto daemon restart`. On Windows, run `agentproto daemon install` before restarting.
+Service launchers use the configured values
+in preference to inherited ones. When you run `agentproto serve` by hand,
+an existing variable in your environment takes precedence, including an empty
+value. Spawned harnesses inherit the daemon's environment, with session-specific
+variables taking precedence. The launcher manages `PATH` and `HOME`.
+
+- Linux writes these variables into the owner-only systemd unit or passes them
+  directly to the detached process when there is no user manager. The unit
+  rejects values containing line breaks. `start` can refresh an installed
+  unit while leaving its running process in place.
+- macOS writes the values into the launchd plist. If the generated definition
+  changes, `start` can reload the launchd job and replace the running process.
+- Windows writes supported values into the launcher at install time. Re-run
+  `daemon install` to update the launcher before restarting. The underlying
+  `.cmd` format omits values it cannot preserve, including double quotes,
+  percent signs and newlines.
+
+Install previews redact configured environment values.
 
 ## Subverbs
 
@@ -182,9 +206,9 @@ agentproto daemon restart  # launchctl kickstart -k (kill + relaunch)
 agentproto daemon stop     # launchctl kill SIGTERM
 ```
 
-`start` is idempotent: it asks launchd to start the service if it isn't
-running and is a no-op if a healthy daemon already is. It never kills the
-incumbent. `restart` is the force-cycle: it stops the running daemon through
+On macOS, `start` asks launchd to start the service if it is down. It leaves
+a healthy daemon alone when the service definition is current. `restart`
+stops the running daemon through
 launchd and starts a fresh one — the clean replacement for manually killing
 the port. On macOS the launchd stop/start sequence runs in a detached helper
 reparented to launchd, so the restart still completes when the command was
@@ -274,6 +298,9 @@ published tarball of the same version. `bin` shows the exact Node executable and
 script launchd (or the shell) invoked — useful when multiple Node managers are
 in play.
 
+When the daemon reports stale environment variables, status lists their names
+and prints the restart command.
+
 Exit code is `0` only when plist exists AND launchctl reports the
 service loaded. `/health` reachability is informational — it can be
 red briefly during a restart without changing the exit code. On Linux
@@ -295,6 +322,7 @@ printed; read `state`.
   "url": "http://127.0.0.1:18790",
   "serviceInstalled": true, "serviceManager": "launchd",
   "autostart": true, "stoppedByUser": false,
+  "daemonEnv": { "applied": ["EXAMPLE_FLAG"], "stale": ["EXAMPLE_MODE"] },
   "uiUrl": "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui/",
   "cli": { "node": "/usr/local/bin/node", "entry": "/usr/local/lib/node_modules/@agentproto/cli/dist/cli.mjs", "version": "2.3.0" }
 }
@@ -306,6 +334,12 @@ running) or `not-installed`. `autostart` is `null` when the backend has no
 switch (Linux without a systemd user session, the Windows Startup-folder
 fallback). `uiUrl` is `null` unless the daemon is running; the CLI picks it
 (Session Chat when installed, else the built-in sessions panel).
+
+The optional `daemonEnv` field comes from an authenticated status route.
+`applied` lists configured names whose running values match the current config.
+`stale` lists configured names whose running values are missing or different.
+Both arrays are sorted and contain names only. If the daemon is older,
+unreachable or cannot be authenticated, the CLI omits the field.
 
 ### `autostart on|off`
 

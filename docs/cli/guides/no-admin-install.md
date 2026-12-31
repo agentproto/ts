@@ -113,9 +113,11 @@ agentproto config set daemon.env.NO_PROXY 127.0.0.1,localhost
 agentproto daemon restart
 ```
 
-`daemon install`, `start` and `restart` render `daemon.env` into the launchd
-`EnvironmentVariables` dict, so a restart and a re-run of `daemon install`
-keep these values. See [`daemon.md`](../verbs/daemon.md) for the full key.
+The configured values take precedence when a service launcher starts the
+daemon, including Linux without a systemd user session. When you run
+`agentproto serve` in a terminal, your existing environment takes precedence.
+Use `agentproto daemon status` to see which configured variables need a restart.
+See [Daemon environment](../verbs/daemon.md#daemon-environment).
 
 With `HTTPS_PROXY` reaching the daemon's own environment, its rendezvous
 dial routes through the proxy automatically (see

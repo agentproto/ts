@@ -104,7 +104,7 @@ export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineA
  * The token of the central registry entry for the daemon at `url`: same port, a live pid, a local address (loopback, or the bind the entry
  * records). `undefined` when no entry fits: a token is never handed to another daemon's address.
  */
-async function registryTokenFor(url: string, machine: MachineAddresses = realMachine()): Promise<string | undefined> {
+export async function registryTokenFor(url: string, machine: MachineAddresses = realMachine()): Promise<string | undefined> {
   let parsed: URL
   try {
     parsed = new URL(url)
