@@ -30,7 +30,7 @@ import { runWithLinkSender } from "../../messaging/turn-origin.js"
 import { resolveExposedToolsMode } from "../../tools/exposed-tools-policy.js"
 import { errorResult } from "../../apps/install/tool-result.js"
 import { ownerCallMessage } from "../../apps/owner-opening/bridge-script.js"
-import { ownerFailureReason } from "../../apps/owner-opening/failure-reason.js"
+import { ownerFailureReason, refusalWhere, type OwnerRefusalSurface } from "../../apps/owner-opening/failure-reason.js"
 
 /** The longest a call made with a key may run, and the largest answer it may return. */
 export const OWNER_CALL_TIMEOUT_MS = 60_000
@@ -223,8 +223,8 @@ function pageFailure(result: unknown): { result: unknown; code: string } | undef
   return undefined
 }
 
-function pageError(call: OwnerCall, code: string, where?: OwnerRefusalWhere, timedOut = false): unknown {
-  return { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: code, message: ownerCallMessage(timedOut ? "approval_timed_out" : code, where, call.french), ...(where ? { where } : {}), ...(timedOut ? { timedOut: true } : {}) }) }] }
+function pageError(call: OwnerCall, code: string, where?: OwnerRefusalWhere, timedOut = false, action?: OwnerRefusalSurface): unknown {
+  return { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: code, message: ownerCallMessage(timedOut ? "approval_timed_out" : code, where, call.french), ...(where ? { where } : {}), ...(timedOut ? { timedOut: true } : {}), ...(action ? { action } : {}) }) }] }
 }
 function stableFailure(result: unknown): { kind: "failed"; body: unknown } | { kind: "changed" } | undefined {
   if ((result as { isError?: boolean } | undefined)?.isError !== true) return undefined
@@ -347,10 +347,12 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
         const reserved = /reserves compaction to the operator|requires the operator's agreement to compact/.test(JSON.stringify(failure.result))
         const terminal = JSON.stringify(failure.result).includes(AGENT_ONLY_RESTART_REFUSAL)
         const code = terminal ? "terminal_restart" : reserved ? "compaction_reserved" : pending || timedOut || importReason === "imported_guard_needs_approval" ? "approval_required" : failure.code === "access_withdrawn" || failure.code === "approval_required" ? failure.code : "call_failed"
-        // A failure that reaches the page as the one generic sentence keeps, in the journal only, the shape of what the tool said: a code it gave,
-        // or a `<tool>: no <thing>` form whose words may be printed. Never the text itself (it can hold a host path, a driver's stderr or a stack).
-        audit(importReason ?? (timedOut ? "approval_timed_out" : code === "call_failed" ? `call_failed:${ownerFailureReason(failure.result) ?? "tool_error"}` : code))
-        return { kind: "answer", status: 200, body: pageError(call, code, code === "approval_required" ? pending || timedOut ? "approval-card" : "paired-browser" : code === "access_withdrawn" ? "reopen" : undefined, timedOut) }
+        // A failure that reaches the page keeps the SHAPE of what the tool said — a code it gave, or a `<tool>: no <thing>` form whose words may be
+        // printed — never the text itself (it can name a host path, a driver's stderr or a stack). The journal gets the shape whole; the page gets
+        // the surface it can act on (`action`), so it can say what to do without reading any tool text.
+        const shape = code === "call_failed" ? ownerFailureReason(failure.result) : undefined
+        audit(importReason ?? (timedOut ? "approval_timed_out" : shape === undefined ? code : `call_failed:${shape}`))
+        return { kind: "answer", status: 200, body: pageError(call, code, code === "approval_required" ? pending || timedOut ? "approval-card" : "paired-browser" : code === "access_withdrawn" ? "reopen" : undefined, timedOut, refusalWhere(failure.result, shape)) }
       }
     } else {
       const failure = stableFailure(result)

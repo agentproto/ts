@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest"
 
-import { ownerFailureReason } from "../failure-reason.js"
+import { ownerFailureReason, refusalWhere } from "../failure-reason.js"
 
 const says = (text: string) => ({ isError: true, content: [{ type: "text", text }] })
 const json = (body: unknown) => ({ isError: true, content: [{ type: "text", text: JSON.stringify(body) }] })
@@ -49,5 +49,25 @@ describe("why an owner's page call failed", () => {
     expect(ownerFailureReason({ isError: true, content: [] })).toBeUndefined()
     expect(ownerFailureReason({ isError: true })).toBeUndefined()
     expect(ownerFailureReason(undefined)).toBeUndefined()
+  })
+})
+
+describe("what the page can tell the person to do", () => {
+  it("reads the surface from the where a refusal named", () => {
+    expect(refusalWhere({ isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "host_only", where: "paired-browser" }) }] }, "host_only")).toBe("paired")
+    expect(refusalWhere({ isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "call_failed" }) }] }, "call_failed")).toBeUndefined()
+  })
+
+  it("reads the surface from the ground words of the shape, in a fixed order", () => {
+    expect(refusalWhere(says("agent_start: no opencode login found — run `opencode auth login` first."), "agent_start:refused/opencode_login")).toBe("sign_in")
+    expect(refusalWhere(says("agent_start: no auth profile \"work\" is configured."), "agent_start:refused/auth_profile")).toBe("choose_account")
+    expect(refusalWhere(says('agent_start: `adapter` "claude" was not found.'), "agent_start:tool_error")).toBeUndefined()
+    expect(refusalWhere(says("auth_profile_denied: the wallet is not configured"), "auth_profile_denied")).toBe("choose_account")
+    expect(refusalWhere(says("auth_source_unresolved: no login"), "auth_source_unresolved")).toBe("sign_in")
+    expect(refusalWhere(says("agent_start: an app's session runs the installed package, which is not installed on this machine."), "tool_error")).toBeUndefined()
+  })
+
+  it("never invents a surface for an answer it could not read", () => {
+    for (const reason of [undefined, "tool_error", "agent_start:tool_error"]) expect(refusalWhere(undefined, reason), String(reason)).toBeUndefined()
   })
 })
