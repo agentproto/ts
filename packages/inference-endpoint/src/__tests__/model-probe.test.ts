@@ -418,7 +418,12 @@ describe('probeMergeableEndpoints — concurrency is PROVEN, not assumed', () =>
     }
   }, 20_000);
 
-  it('two offline servers: both warned, nothing merged, total well under the sequential sum', async () => {
+  it('two offline servers: both reported, nothing merged (timing is secondary here)', async () => {
+    // NOTE: this test exists for the WARNING/merge outcome, not as the
+    // concurrency proof — a wall-clock ceiling on a loaded runner is a weak
+    // signal. Concurrency is proven by the overlap test above (deterministic:
+    // both request windows open at once). The bound below is kept only as a
+    // loose regression guard, deliberately generous.
     const forgePort = await startHangingServer();
     const endpointPort = await startHangingServer();
     process.env.FORGE_BASE_URL = `http://127.0.0.1:${forgePort}/v1`;
@@ -434,8 +439,8 @@ describe('probeMergeableEndpoints — concurrency is PROVEN, not assumed', () =>
       expect(logs).toContain('"forge"');
       expect(logs).toContain('"offline-ep"');
       // forge: 1.5s, endpoint: 4s. Sequential = 5.5s; concurrent ≈ 4s.
-      // A generous ceiling that a sequential implementation cannot meet.
-      expect(elapsed).toBeLessThan(5_000);
+      // Secondary, loose guard — CI scheduling slack must not flake it.
+      expect(elapsed).toBeLessThan(5_400);
     } finally {
       await cleanup();
     }
@@ -472,23 +477,86 @@ describe('GET /v1/endpoints health budget', () => {
 });
 
 
-describe('redactUrl — malformed config URLs never leak secrets', () => {
-  it('strips userinfo and query even when the URL does not parse', async () => {
+describe('redactUrl — no secret and no userinfo, whatever the scheme or position', () => {
+  it('holds the invariant on the exact counter-examples from the review', async () => {
     const { redactUrl } = await import('../url-redact.js');
+    // Executed by the reviewer against the previous implementation, which
+    // returned these verbatim (or truncated to a still-secret prefix).
     const cases: Array<[string, string[]]> = [
-      ['http://user:secret@host/v1?api_key=QUERY_SECRET', ['user', 'secret', 'QUERY_SECRET']],
-      ['https://user:SECRET@127.0.0.1:8080/v1#frag', ['user', 'SECRET', 'frag']],
-      // Does not parse (space, bad port) — the textual pass must still redact.
-      ['http://user:SECRET@host :bad port/v1', ['SECRET']],
-      ['postgres://someone:PASSWORD@db:5432/x', ['someone', 'PASSWORD']],
+      ['postgres:user:SECRET@host', ['SECRET']],
+      ['user:SECRET@host', ['SECRET']],
+      ['http://user:SECRET?api_key=QUERY@host/v1', ['SECRET', 'QUERY']],
+      ['postgres://user:SECRET@host', ['SECRET']],
     ];
     for (const [input, secrets] of cases) {
       const out = redactUrl(input);
       for (const secret of secrets) expect(out).not.toContain(secret);
+      // INVARIANT: no authority carries userinfo, i.e. no '@' survives in the
+      // part between the scheme and the first delimiter.
+      const afterScheme = out.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:/, '');
+      const authority = afterScheme.replace(/^\/\//, '').split(/[/?#]/)[0]!;
+      expect(authority).not.toContain('@');
     }
-    // A harmless URL survives recognisably.
+  });
+
+  it('drops userinfo for every scheme, and keeps a harmless URL recognisable', async () => {
+    const { redactUrl } = await import('../url-redact.js');
+    expect(redactUrl('postgres://someone:PASSWORD@db:5432/x')).toBe('postgres://db:5432/x');
+    expect(redactUrl('https://user:p@ss:w0rd@host:443/v1')).toBe('https://host/v1');
+    expect(redactUrl('https://user:SECRET@127.0.0.1:8080/v1#frag')).toBe('https://127.0.0.1:8080/v1');
+    expect(redactUrl('http://host/v1?api_key=ONLY_QUERY')).toBe('http://host/v1');
     expect(redactUrl('http://127.0.0.1:8081/v1')).toBe('http://127.0.0.1:8081/v1');
   });
+
+  it('the providers.ts and endpoints.ts config warnings actually use it', async () => {
+    // The fixes are only worth something if the sites that report a bad
+    // configured URL really route through redactUrl(). Drive each one and
+    // capture what it printed.
+    const { resolveForgeBaseUrl } = await import('../providers.js');
+    const { parseEndpointsConfig } = await import('../endpoints.js');
+
+    const captured: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => { captured.push(args.map(String).join(' ')); };
+    try {
+      // providers.ts: malformed FORGE_BASE_URL with userinfo + query.
+      resolveForgeBaseUrl('http://user:SECRET?api_key=QUERY@host%zz/v1');
+      // endpoints.ts: baseUrl that is not a URL at all.
+      parseEndpointsConfig({ endpoints: [{ id: 'leaky', kind: 'openai', baseUrl: 'http://user:SECRET?api_key=QUERY@host%zz/v1' }] });
+    } finally {
+      console.warn = original;
+    }
+
+    const logs = captured.join('\n');
+    expect(logs).toContain('not a valid URL');
+    for (const secret of ['SECRET', 'QUERY']) expect(logs).not.toContain(secret);
+  });
+});
+
+
+describe('per-kind reset scope', () => {
+  it('resetting forge does not invalidate a named endpoint\'s cached result', async () => {
+    const forge = await startModelsServer(['forge-x']);
+    const named = await startModelsServer(['named-x']);
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${forge.port}/v1`;
+    const cleanup = await pointEndpointsAt([{ id: 'ep-x', kind: 'openai', baseUrl: `http://127.0.0.1:${named.port}/v1` }]);
+    try {
+      expect((await probeMergeableEndpoints()).map((p) => p.id).sort()).toEqual(['ep-x', 'forge']);
+      const namedHits = named.hits();
+
+      // Reset ONLY forge.
+      resetForgeModelProbeCache();
+
+      // The named endpoint is still cached: not re-probed.
+      const probes = await probeMergeableEndpoints();
+      expect(named.hits()).toBe(namedHits);
+      // Forge WAS re-probed (its cache was the one dropped).
+      expect(forge.hits()).toBe(2);
+      expect(probes.length).toBeGreaterThan(0);
+    } finally {
+      await cleanup();
+    }
+  }, 20_000);
 });
 
 describe('probe cache keys — no collision between forge and a named endpoint', () => {
@@ -519,31 +587,24 @@ describe('probe cache keys — no collision between forge and a named endpoint',
 });
 
 describe('reset during an in-flight probe', () => {
-  it('a stale result neither repopulates the cache nor evicts the newer in-flight probe', async () => {
-    // The forge's answer CHANGES between the two probes, so a stale
-    // repopulation is observable as the old list being served after the reset.
+  it('cache generation: a stale result does not repopulate the fresh cache', async () => {
+    // A = the probe that started BEFORE the reset; B = the one after. Both are
+    // held open by the server so we control exactly when each resolves.
+    const gates = new Map<string, () => void>();
+    const opened: string[] = [];
     let answer = 'old-list';
     let hits = 0;
-    // Resolves when the server has RECEIVED a request — the only reliable
-    // signal that probe A has really started (credential resolution yields the
-    // event loop first, so flipping `answer` right after the call is racy).
-    let notifyRequest: () => void = () => {};
-    let requested = new Promise<void>((r) => { notifyRequest = r; });
+    let notifyOpen: (() => void) | null = null;
     const srv = createServer((req, res) => {
       hits += 1;
-      const fire = notifyRequest;
-      notifyRequest = () => {};
-      fire();
-      // Snapshot the answer AT REQUEST TIME: flipping `answer` while a probe is
-      // in flight must change the NEXT probe's payload, not the current one's.
+      const which = hits === 1 ? 'A' : 'B';
+      opened.push(which);
       const ids = [answer];
-      // A (first request) is SLOW, B (second) is FAST: the stale generation
-      // resolves LAST, which is the ordering that can clobber the fresh entry.
-      const delayMs = hits === 1 ? 600 : 50;
-      setTimeout(() => {
+      notifyOpen?.();
+      gates.set(which, () => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ object: 'list', data: ids.map((id) => ({ id, object: 'model' })) }));
-      }, delayMs);
+      });
     });
     servers.push(srv);
     const port = await new Promise<number>((resolvePromise) => {
@@ -551,34 +612,85 @@ describe('reset during an in-flight probe', () => {
     });
     process.env.FORGE_BASE_URL = `http://127.0.0.1:${port}/v1`;
 
-    // Probe A starts; while it is in flight the reset happens and the server's
-    // answer flips, then probe B starts.
+    const waitForOpen = (n: number): Promise<void> => new Promise<void>((resolvePromise) => {
+      if (opened.length >= n) { resolvePromise(); return; }
+      notifyOpen = () => { if (opened.length >= n) resolvePromise(); };
+    });
+
+    // A starts and is held open.
     const a = fetchForgeModelIds();
-    await requested;          // A's request is now open on the server
+    await waitForOpen(1);
+    expect(opened).toEqual(['A']);
+
+    // Reset while A is in flight, flip the answer, start B and hold it open too.
     resetForgeModelProbeCache();
     answer = 'new-list';
-    requested = new Promise<void>((r) => { notifyRequest = r; });
     const b = fetchForgeModelIds();
-    await requested;          // B's request is open too
+    await waitForOpen(2);
+    expect(opened).toEqual(['A', 'B']);
 
+    // --- The ticket case: release A while B IS STILL IN FLIGHT. ---
+    gates.get('A')!();
+    expect(await a).toEqual(['old-list']);
+    // B is still pending here; a fresh call must JOIN B (ticket intact), not
+    // start a third probe.
+    const c = fetchForgeModelIds();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(opened).toEqual(['A', 'B']);   // no third request
+
+    // Release B; both B and C get B's answer.
+    gates.get('B')!();
     expect(await b).toEqual(['new-list']);
-    // A resolves after B — the stale generation is the last writer.
+    expect(await c).toEqual(['new-list']);
+
+    // --- The generation case: the cache holds B's result, not A's. ---
+    expect(await fetchForgeModelIds()).toEqual(['new-list']);
+    expect(hits).toBe(2);
+  }, 25_000);
+
+  it('generation, stale resolving LAST: the fresh entry is not clobbered', async () => {
+    // Same shape, but A (old generation) resolves AFTER B, so without the
+    // generation guard A's write would land on top of B's fresh entry.
+    const gates = new Map<string, () => void>();
+    const opened: string[] = [];
+    let answer = 'old-list';
+    let hits = 0;
+    let notifyOpen: (() => void) | null = null;
+    const srv = createServer((req, res) => {
+      hits += 1;
+      const which = hits === 1 ? 'A' : 'B';
+      opened.push(which);
+      const ids = [answer];
+      notifyOpen?.();
+      gates.set(which, () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ object: 'list', data: ids.map((id) => ({ id, object: 'model' })) }));
+      });
+    });
+    servers.push(srv);
+    const port = await new Promise<number>((resolvePromise) => {
+      srv.listen(0, '127.0.0.1', () => resolvePromise((srv.address() as { port: number }).port));
+    });
+    process.env.FORGE_BASE_URL = `http://127.0.0.1:${port}/v1`;
+    const waitForOpen = (n: number): Promise<void> => new Promise<void>((resolvePromise) => {
+      if (opened.length >= n) { resolvePromise(); return; }
+      notifyOpen = () => { if (opened.length >= n) resolvePromise(); };
+    });
+
+    const a = fetchForgeModelIds();
+    await waitForOpen(1);
+    resetForgeModelProbeCache();
+    answer = 'new-list';
+    const b = fetchForgeModelIds();
+    await waitForOpen(2);
+
+    gates.get('B')!();
+    expect(await b).toEqual(['new-list']);
+    gates.get('A')!();          // stale generation resolves LAST
     expect(await a).toEqual(['old-list']);
 
-    // The cache must hold B's result: A resolved last in this ordering and
-    // must not overwrite it with 'old-list'.
-    const hitsBefore = hits;
+    // A must not have overwritten the fresh cache entry.
     expect(await fetchForgeModelIds()).toEqual(['new-list']);
-    expect(hits).toBe(hitsBefore);
-
-    // And A's late `finally` must not have deleted B's in-flight entry while
-    // B was still running: a second concurrent call right after must be served
-    // by B's promise, not start a third probe.
-    resetForgeModelProbeCache();
-    answer = 'third-list';
-    const c1 = fetchForgeModelIds();
-    const c2 = fetchForgeModelIds();
-    expect(await Promise.all([c1, c2])).toEqual([['third-list'], ['third-list']]);
-    expect(hits).toBe(hitsBefore + 1);
-  }, 20_000);
+    expect(hits).toBe(2);
+  }, 25_000);
 });

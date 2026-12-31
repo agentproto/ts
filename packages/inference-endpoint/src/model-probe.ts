@@ -138,28 +138,50 @@ const _probeInFlight = new Map<string, Promise<ModelProbeResult>>();
  *  deleting an entry that is no longer its own. */
 const _probeTickets = new Map<string, symbol>();
 
+/** Which kind each ticket belongs to, so a per-kind reset can clear only its
+ *  own in-flight entries without touching the other kind's. */
+const _probeTicketsKind = new Map<symbol, ProbeKind>();
+
+type ProbeKind = 'forge' | 'endpoint';
+
 /** Bumped by every reset. Each probe captures the generation it started in; a
  *  probe that resolves after a reset does NOT write its (now stale) result
  *  into the fresh cache, and does not delete an in-flight entry that a newer
  *  probe may have installed under the same key. */
-let _probeGeneration = 0;
+const _probeGenerations: Record<ProbeKind, number> = { forge: 0, endpoint: 0 };
 
-/** Drop the cached forge probe (all base URLs) — tests, and any future
- *  explicit invalidation hook. */
+/**
+ * Drop the cached forge probe (all base URLs) — tests, and any future
+ * explicit invalidation hook.
+ *
+ * Scope: this clears the forge cache and any FORGE in-flight probe, and bumps
+ * only the forge generation. Named-endpoint entries and in-flight probes are
+ * left running — they belong to a different kind (cache keys are namespaced by
+ * kind), so invalidating forge must not make concurrent named-endpoint probes
+ * discard their result and re-probe. `_probeInFlight`/`_probeTickets` are
+ * shared maps, so entries are removed by kind check rather than wholesale.
+ */
 export function resetForgeModelProbeCache(): void {
-  _forgeProbeCache.clear();
-  _probeInFlight.clear();
-  _probeTickets.clear();
-  _probeGeneration += 1;
+  resetProbeKind('forge', _forgeProbeCache);
 }
 
-/** Drop the cached named-endpoint probes — tests, and any future explicit
- *  invalidation hook. */
+/** Drop the cached named-endpoint probes — same scoping as
+ *  {@link resetForgeModelProbeCache}: the forge cache/in-flight probes are
+ *  untouched. */
 export function resetEndpointModelProbeCache(): void {
-  _endpointProbeCache.clear();
-  _probeInFlight.clear();
-  _probeTickets.clear();
-  _probeGeneration += 1;
+  resetProbeKind('endpoint', _endpointProbeCache);
+}
+
+/** Clear one kind's cache and in-flight entries, and bump only its generation. */
+function resetProbeKind(kind: ProbeKind, cache: Map<string, { expiresAt: number; result: ModelProbeResult }>): void {
+  cache.clear();
+  for (const [key, ticket] of [..._probeTickets]) {
+    if (_probeTicketsKind.get(ticket) === kind) {
+      _probeTickets.delete(key);
+      _probeInFlight.delete(key);
+    }
+  }
+  _probeGenerations[kind] += 1;
 }
 
 /**
@@ -171,13 +193,14 @@ export function resetEndpointModelProbeCache(): void {
 async function cachedProbe(
   cacheKey: string,
   cache: Map<string, { expiresAt: number; result: ModelProbeResult }>,
+  kind: ProbeKind,
   run: () => Promise<ModelProbeResult>,
 ): Promise<ModelProbeResult> {
   const cached = cache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.result;
   const inFlight = _probeInFlight.get(cacheKey);
   if (inFlight) return inFlight;
-  const generation = _probeGeneration;
+  const generation = _probeGenerations[kind];
   // Identity of THIS attempt, used so the finally block only ever clears the
   // in-flight entry it installed (a reset plus a newer probe may own it by then).
   const ticket = Symbol(cacheKey);
@@ -187,7 +210,7 @@ async function cachedProbe(
       // Deadline computed AFTER the probe resolves. A reset during the probe
       // means this result belongs to a cache generation that no longer exists:
       // return it to THIS caller, but never repopulate the fresh cache with it.
-      if (generation === _probeGeneration) {
+      if (generation === _probeGenerations[kind]) {
         cache.set(cacheKey, { expiresAt: Date.now() + ENDPOINT_MODEL_CACHE_TTL_MS, result });
       }
       return result;
@@ -195,11 +218,13 @@ async function cachedProbe(
       // Only clear the entry we installed — a reset + newer probe may own it now.
       if (_probeTickets.get(cacheKey) === ticket) {
         _probeTickets.delete(cacheKey);
+        _probeTicketsKind.delete(ticket);
         _probeInFlight.delete(cacheKey);
       }
     }
   })();
   _probeTickets.set(cacheKey, ticket);
+  _probeTicketsKind.set(ticket, kind);
   _probeInFlight.set(cacheKey, pending);
   return pending;
 }
@@ -295,7 +320,7 @@ export async function probeForgeModels(): Promise<ModelProbeResult> {
   // Base URL AND credential: either can change in-process (env), and neither
   // change may be answered from the other's cache entry.
   const key = probeCacheKey('forge', baseUrl, cred);
-  return cachedProbe(key, _forgeProbeCache, async () => {
+  return cachedProbe(key, _forgeProbeCache, 'forge', async () => {
     const result = await probeOpenAiModels(forge, cred, FORGE_MODEL_PROBE_TIMEOUT_MS);
     if (!result.ok) warnEndpointUnreachable('forge', forge);
     return result;
@@ -325,7 +350,7 @@ export async function probeFileEndpointModels(endpoint: EndpointConfig): Promise
   // URL plus the credential fingerprint — not the raw config string, whose
   // userinfo/query never reach the request and must not sit in a key either.
   const key = probeCacheKey('endpoint', endpoint.id, cred, sanitizedUpstreamUrl(upstream));
-  return cachedProbe(key, _endpointProbeCache, async () => {
+  return cachedProbe(key, _endpointProbeCache, 'endpoint', async () => {
     const result = await probeOpenAiModels(upstream, cred, ENDPOINT_MODEL_PROBE_TIMEOUT_MS);
     if (!result.ok) warnEndpointUnreachable(endpoint.id, upstream);
     return result;
