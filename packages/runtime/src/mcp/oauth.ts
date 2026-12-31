@@ -95,6 +95,71 @@ export function mcpOAuthRef(importId: string): string {
   return `agentproto/mcp-import/${importId}#oauth:state`
 }
 
+/** Keychain ref of an import's own OAuth client (id + secret), kept apart from
+ *  `mcpOAuthRef` so a fresh login's `reset()` never erases it. Written only
+ *  after a successful login; `mcp logout` keeps it, `mcp remove` deletes it. */
+export function mcpOAuthClientRef(importId: string): string {
+  return `agentproto/mcp-import/${importId}#oauth:client`
+}
+
+/** Authorization-request parameters the flow owns: a caller can never set them. */
+const RESERVED_AUTHORIZATION_PARAMS: ReadonlySet<string> = new Set([
+  "client_id",
+  "client_secret",
+  "redirect_uri",
+  "state",
+  "code_challenge",
+  "code_challenge_method",
+  "response_type",
+  "scope",
+  "resource",
+])
+
+/** Throws on a reserved key or an empty one. Messages never carry a value. */
+export function assertAuthorizationParams(params: Record<string, string> | undefined): void {
+  if (!params) return
+  for (const key of Object.keys(params)) {
+    if (key.trim() === "") throw new Error("oauth: an authorization parameter has an empty name")
+    if (RESERVED_AUTHORIZATION_PARAMS.has(key.trim().toLowerCase())) {
+      throw new Error(`oauth: authorization parameter "${key}" is managed by the login flow and cannot be set`)
+    }
+    if (typeof params[key] !== "string") throw new Error(`oauth: authorization parameter "${key}" must be text`)
+  }
+}
+
+/** The stored own client, or undefined when absent or unreadable. */
+async function readStoredClient(
+  io: McpOAuthSecretIO,
+  importId: string
+): Promise<{ clientId: string; clientSecret?: string } | undefined> {
+  let raw: string | undefined
+  try {
+    raw = await io.read(mcpOAuthClientRef(importId))
+  } catch {
+    return undefined
+  }
+  if (!raw) return undefined
+  try {
+    const o = JSON.parse(raw) as { client_id?: unknown; client_secret?: unknown }
+    if (typeof o.client_id !== "string" || o.client_id === "") return undefined
+    return {
+      clientId: o.client_id,
+      ...(typeof o.client_secret === "string" && o.client_secret ? { clientSecret: o.client_secret } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/** Replace every occurrence of the secret (raw and URL-encoded) in a message. */
+function scrubSecret(text: string, secret: string | undefined): string {
+  if (!secret) return text
+  let out = text.split(secret).join("[redacted]")
+  const encoded = encodeURIComponent(secret)
+  if (encoded !== secret) out = out.split(encoded).join("[redacted]")
+  return out
+}
+
 /** What a connection config carries to opt into OAuth. Serializable on
  *  purpose: `mcpConfigKey` hashes the whole config. */
 export interface McpOAuthConfig {
@@ -230,6 +295,8 @@ export interface McpOAuthProviderOptions {
   /** Pre-registered public client_id; takes priority over metadata documents
    *  and dynamic client registration. */
   clientId?: string
+  /** Secret of a confidential `clientId`. Never logged, never put in an error. */
+  clientSecret?: string
   /** Present only for the interactive login; absent = daemon mode. */
   interactive?: {
     redirectUrl: string
@@ -338,7 +405,17 @@ export class McpOAuthProvider implements OAuthClientProvider {
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
     const info = (await this.load())?.clientInformation
     if (info) return info
-    if (this.opts.clientId) return { client_id: this.opts.clientId }
+    if (this.opts.clientId) {
+      return this.opts.clientSecret
+        ? { client_id: this.opts.clientId, client_secret: this.opts.clientSecret }
+        : { client_id: this.opts.clientId }
+    }
+    const own = await readStoredClient(this.opts.io, this.opts.importId)
+    if (own) {
+      return own.clientSecret
+        ? { client_id: own.clientId, client_secret: own.clientSecret }
+        : { client_id: own.clientId }
+    }
     if (!this.opts.interactive) {
       throw new McpOAuthLoginRequiredError(this.opts.alias, "no stored client")
     }
@@ -444,6 +521,10 @@ export interface McpOAuthLoginOptions {
   clientMetadataUrl?: string
   /** Pre-registered public client_id (mutually exclusive with `clientMetadataUrl`). */
   clientId?: string
+  /** Secret of the pre-registered client (requires `clientId` and `scope`). */
+  clientSecret?: string
+  /** Extra query parameters for the authorization URL (never the reserved ones). */
+  authorizationParams?: Record<string, string>
   /** Preferred loopback port for the callback listener; falls back to an
    *  ephemeral port when busy. Defaults to `DEFAULT_LOGIN_CALLBACK_PORT`. */
   callbackPort?: number
@@ -552,6 +633,13 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
   if (opts.clientId !== undefined && opts.clientId.trim() === "") {
     throw new Error("oauth: clientId must not be empty")
   }
+  if (opts.clientSecret !== undefined && opts.clientSecret === "") {
+    throw new Error("oauth: clientSecret must not be empty")
+  }
+  if (opts.clientSecret !== undefined && opts.clientId === undefined) {
+    throw new Error("oauth: a client secret needs its clientId")
+  }
+  assertAuthorizationParams(opts.authorizationParams)
   if (opts.clientMetadataUrl !== undefined && !isValidClientMetadataUrl(opts.clientMetadataUrl)) {
     throw new Error(
       `oauth: invalid client metadata URL '${opts.clientMetadataUrl}' — use an HTTPS URL with a non-root path`
@@ -562,6 +650,22 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     (!Number.isInteger(opts.callbackPort) || opts.callbackPort < 1 || opts.callbackPort > 65_535)
   ) {
     throw new Error("oauth: callbackPort must be an integer between 1 and 65535")
+  }
+  // No client given and no metadata document asked for: a reconnection reuses
+  // the own client stored by an earlier successful login (secret included).
+  let clientId = opts.clientId
+  let clientSecret = opts.clientSecret
+  let clientFromCaller = opts.clientId !== undefined
+  if (clientId === undefined && opts.clientMetadataUrl === undefined) {
+    const stored = await readStoredClient(opts.io, opts.importId)
+    if (stored) {
+      clientId = stored.clientId
+      clientSecret = stored.clientSecret
+      clientFromCaller = false
+    }
+  }
+  if (clientSecret && !opts.scope) {
+    throw new Error("oauth: pass a scope; without one every scope the server advertises would be requested")
   }
   // Keep the new attempt's state apart from the working stored tokens: the real
   // store is only replaced after a successful login, so cancel/refusal/timeout or
@@ -629,9 +733,16 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
       serverUrl: opts.serverUrl,
       ...(opts.scope ? { scope: opts.scope } : {}),
       ...(opts.clientMetadataUrl ? { clientMetadataUrl: opts.clientMetadataUrl } : {}),
-      ...(opts.clientId ? { clientId: opts.clientId } : {}),
+      ...(clientId ? { clientId } : {}),
+      ...(clientSecret ? { clientSecret } : {}),
       io: attemptIO,
-      interactive: { redirectUrl: callback.redirectUrl, onAuthorize: opts.onAuthorizationUrl },
+      interactive: {
+        redirectUrl: callback.redirectUrl,
+        onAuthorize: async url => {
+          for (const [k, v] of Object.entries(opts.authorizationParams ?? {})) url.searchParams.set(k, v)
+          await opts.onAuthorizationUrl(url)
+        },
+      },
     })
     await provider.reset()
     const authOpts = {
@@ -699,18 +810,34 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
         )
       }
     }
+    // The own client (with its secret) is kept only after a login that worked.
+    if (clientFromCaller && clientId && clientSecret) {
+      try {
+        await realIO.write(
+          mcpOAuthClientRef(opts.importId),
+          JSON.stringify({ client_id: clientId, client_secret: clientSecret })
+        )
+      } catch {
+        throw new Error("oauth: failed to store the client (old access kept)")
+      }
+    }
     // The browser page says "received" only once the code exchange succeeded.
     await callback.complete({ ok: true })
     return granted
   } catch (error) {
     const described = describeLoginFailure(error, {
       redirectUrl: callback.redirectUrl,
-      ...(opts.clientId ? { clientId: opts.clientId } : {}),
+      ...(clientId ? { clientId } : {}),
       ...(opts.clientMetadataUrl
         ? { metadataUrl: opts.clientMetadataUrl }
         : { metadataUrl: DEFAULT_CLIENT_METADATA_URL }),
       ...(refusal ? { refusal } : {}),
     })
+    if (clientSecret) {
+      described.message = scrubSecret(described.message, clientSecret)
+      delete described.stack
+      delete (described as { cause?: unknown }).cause
+    }
     await callback.complete({ ok: false, message: described.message })
     throw described
   } finally {
@@ -1001,9 +1128,11 @@ export async function revokeMcpOAuthTokens(opts: {
     if (!isSafeEndpoint(endpoint)) {
       return { status: "failed", reason: "the revocation endpoint is not an https URL" }
     }
-    const clientId = state.clientInformation?.client_id
-    const clientSecret = (state.clientInformation as { client_secret?: string } | undefined)
-      ?.client_secret
+    const own = state.clientInformation ? undefined : await readStoredClient(opts.io, opts.importId)
+    const clientId = state.clientInformation?.client_id ?? own?.clientId
+    const clientSecret =
+      (state.clientInformation as { client_secret?: string } | undefined)?.client_secret ??
+      own?.clientSecret
     const registered = (state.clientInformation as { token_endpoint_auth_method?: string } | undefined)
       ?.token_endpoint_auth_method
     const supported = Array.isArray(meta.token_endpoint_auth_methods_supported)

@@ -124,6 +124,8 @@ export interface ImportedMcpAuth {
   type: "oauth"
   /** Scope to request; omitted = the server's advertised default. */
   scope?: string
+  /** Extra authorization-request parameters (not secret), e.g. `access_type=offline`. */
+  authorizationParams?: Record<string, string>
 }
 
 /** Value written into `snapshot.headers[K]` / `snapshot.env[K]` in place of a
@@ -491,7 +493,12 @@ function parseAuth(v: unknown): ImportedMcpAuth | undefined {
   if (!v || typeof v !== "object") return undefined
   const o = v as Record<string, unknown>
   if (o.type !== "oauth") return undefined
-  return { type: "oauth", ...(typeof o.scope === "string" && o.scope ? { scope: o.scope } : {}) }
+  const params = parseStringMap(o.authorizationParams)
+  return {
+    type: "oauth",
+    ...(typeof o.scope === "string" && o.scope ? { scope: o.scope } : {}),
+    ...(params ? { authorizationParams: params } : {}),
+  }
 }
 
 function parseOrigin(v: unknown): ImportedMcpOrigin | undefined {
