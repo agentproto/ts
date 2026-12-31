@@ -140,6 +140,9 @@ export interface StoredOwnClient {
   clientId: string
   clientSecret?: string
   serverUrl: string
+  /** The authorization server address discovery used (not the issuer a
+   *  metadata document claims for itself). */
+  authorizationServer: string
   issuer?: string
 }
 
@@ -160,12 +163,13 @@ async function readStoredClient(io: McpOAuthSecretIO, importId: string): Promise
   if (!raw) return undefined
   try {
     const o = JSON.parse(raw) as Record<string, unknown>
-    if (typeof o.client_id !== "string" || o.client_id === "" || typeof o.server_url !== "string") {
+    if (typeof o.client_id !== "string" || o.client_id === "" || typeof o.server_url !== "string" || typeof o.authorization_server !== "string") {
       throw new Error("shape")
     }
     return {
       clientId: o.client_id,
       serverUrl: o.server_url,
+      authorizationServer: o.authorization_server,
       ...(typeof o.client_secret === "string" && o.client_secret ? { clientSecret: o.client_secret } : {}),
       ...(typeof o.issuer === "string" && o.issuer ? { issuer: o.issuer } : {}),
     }
@@ -179,6 +183,7 @@ function serializeOwnClient(c: StoredOwnClient): string {
     client_id: c.clientId,
     ...(c.clientSecret ? { client_secret: c.clientSecret } : {}),
     server_url: c.serverUrl,
+    authorization_server: c.authorizationServer,
     ...(c.issuer ? { issuer: c.issuer } : {}),
   })
 }
@@ -186,8 +191,13 @@ function serializeOwnClient(c: StoredOwnClient): string {
 /** Remove every OAuth item (login state and own client) of an import. Used by
  *  each way of removing an import. */
 export async function removeMcpOAuthItems(importId: string, io: McpOAuthSecretIO): Promise<void> {
-  await io.write(mcpOAuthRef(importId), "")
-  await io.write(mcpOAuthClientRef(importId), "")
+  // Try both: a failure on the first must not leave the client secret behind.
+  const results = await Promise.allSettled([
+    io.write(mcpOAuthRef(importId), ""),
+    io.write(mcpOAuthClientRef(importId), ""),
+  ])
+  const failed = results.find(r => r.status === "rejected")
+  if (failed) throw new Error("oauth: an OAuth item of this import could not be erased from the secret store")
 }
 
 /** `removeMcpOAuthItems` through the daemon's secret store, when it has one. A
@@ -467,16 +477,18 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   /** The authorization server's metadata (cached per provider), read lazily. */
-  private asInfo: Promise<{ issuer?: string; tokenEndpoint?: string }> | undefined
-  private authorizationServer(): Promise<{ issuer?: string; tokenEndpoint?: string }> {
+  private asInfo: Promise<{ url: string; tokenEndpoint: string }> | undefined
+  private authorizationServer(): Promise<{ url: string; tokenEndpoint: string }> {
     this.asInfo ??= discoverOAuthServerInfo(this.opts.serverUrl, {
       fetchFn: boundedFetch(fetch, METADATA_TIMEOUT_MS),
     }).then(
       info => {
-        const meta = info.authorizationServerMetadata as { issuer?: unknown; token_endpoint?: unknown } | undefined
+        const meta = info.authorizationServerMetadata as { token_endpoint?: unknown } | undefined
+        const url = String(info.authorizationServerUrl)
         return {
-          ...(typeof meta?.issuer === "string" ? { issuer: meta.issuer } : {}),
-          ...(typeof meta?.token_endpoint === "string" ? { tokenEndpoint: meta.token_endpoint } : {}),
+          url,
+          // Without metadata the SDK falls back to /token on the server's own address.
+          tokenEndpoint: typeof meta?.token_endpoint === "string" ? meta.token_endpoint : new URL("/token", url).href,
         }
       },
       () => {
@@ -496,10 +508,10 @@ export class McpOAuthProvider implements OAuthClientProvider {
       throw new McpOAuthLoginRequiredError(this.opts.alias, "the stored client belongs to another server")
     }
     const as = await this.authorizationServer()
-    if (as.tokenEndpoint && !isSafeEndpoint(as.tokenEndpoint)) {
+    if (!isSafeEndpoint(as.tokenEndpoint)) {
       throw new Error("oauth: refusing to use a client secret with a token endpoint that is not https")
     }
-    if (stored?.issuer && as.issuer && stored.issuer !== as.issuer) {
+    if (stored && stored.authorizationServer !== as.url) {
       throw new McpOAuthLoginRequiredError(this.opts.alias, "the stored client belongs to another authorization server")
     }
   }
@@ -810,6 +822,7 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
   // Started once the fetch wrapper exists (below), before the consent URL is
   // shown, so a callback can never arrive ahead of it.
   let expectation: Promise<IssuerExpectation | undefined> | undefined
+  let discoveredServer: string | undefined
   const issuerCheck: IssuerCheck = async iss => {
     try {
       return checkAuthorizationIssuer(iss, await expectation)
@@ -880,6 +893,7 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     expectation = discoverOAuthServerInfo(opts.serverUrl, {
       fetchFn: boundedFetch(fetchFn, METADATA_TIMEOUT_MS),
     }).then(info => {
+      discoveredServer = String(info.authorizationServerUrl)
       const meta = info.authorizationServerMetadata as
         | { issuer?: unknown; authorization_response_iss_parameter_supported?: unknown }
         | undefined
@@ -941,12 +955,18 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     // bound to this exact server URL and its authorization server's issuer.
     const clientRef = mcpOAuthClientRef(opts.importId)
     if (clientFromCaller && clientId && clientSecret) {
-      let issuer: string | undefined
+      let bound: IssuerExpectation | undefined
       try {
-        issuer = (await expectation)?.issuer
+        bound = await expectation
       } catch {
-        issuer = undefined
+        bound = undefined
       }
+      if (!discoveredServer) {
+        throw new Error(
+          "oauth: the login worked, but the authorization server could not be identified, so the client was not stored; try again"
+        )
+      }
+      const issuer = bound?.issuer
       try {
         await realIO.write(
           clientRef,
@@ -954,6 +974,7 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
             clientId,
             clientSecret,
             serverUrl: exactUrl(opts.serverUrl),
+            authorizationServer: discoveredServer,
             ...(issuer ? { issuer } : {}),
           })
         )
@@ -1286,10 +1307,14 @@ export async function revokeMcpOAuthTokens(opts: {
     if (!isSafeEndpoint(endpoint)) {
       return { status: "failed", reason: "the revocation endpoint is not an https URL" }
     }
-    // A stored own client is used only for the exact server it was made for.
-    const ownRaw = state.clientInformation ? undefined : await readStoredClient(opts.io, opts.importId).catch(() => undefined)
+    // The stored own client authenticates the request, but only for the exact
+    // server and authorization server it was made for, and the same client id.
+    const ownRaw = await readStoredClient(opts.io, opts.importId).catch(() => undefined)
     const own =
-      ownRaw && exactUrl(ownRaw.serverUrl) === exactUrl(opts.serverUrl) && (!ownRaw.issuer || ownRaw.issuer === (meta as { issuer?: unknown }).issuer)
+      ownRaw &&
+      exactUrl(ownRaw.serverUrl) === exactUrl(opts.serverUrl) &&
+      ownRaw.authorizationServer === String(info.authorizationServerUrl) &&
+      (!state.clientInformation || state.clientInformation.client_id === ownRaw.clientId)
         ? ownRaw
         : undefined
     const clientId = state.clientInformation?.client_id ?? own?.clientId
