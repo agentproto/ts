@@ -425,8 +425,8 @@ describe("STT over recorded HTTP (upload, create, poll)", () => {
   })
 
   it("rejects a language together with multilingual before uploading anything", async () => {
-    const fetch = (async () => { throw new Error("fetch must not be called") }) as unknown as typeof fetch
-    const stt = makeAssemblyAIStt({ apiKey: KEY, fetch, pollMs: 1 })
+    const neverFetch = (async () => { throw new Error("fetch must not be called") }) as unknown as typeof fetch
+    const stt = makeAssemblyAIStt({ apiKey: KEY, fetch: neverFetch, pollMs: 1 })
     await expect(
       stt.transcribe({ bytes: new Uint8Array(4), mimeType: "audio/wav" }, { language: "fr", multilingual: true }),
     ).rejects.toThrow(/language.*multilingual|multilingual.*language/i)
