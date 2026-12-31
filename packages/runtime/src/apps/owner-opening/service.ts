@@ -22,7 +22,7 @@ import { telegramChannelAdapter } from "../../messaging/telegram-channel-adapter
 import { proofIdentity, type verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
 import { BUTTON_MAX_TTL_SECONDS, checkButtonValue, mintButtonValue } from "./button-value.js"
 import { doorSwitchOfFile, readDoorState, type DoorAudit, type DoorReaders, type DoorState, type DoorSwitch } from "./access-door.js"
-import { evaluateOwnerEntry, type AccessRefusal, type OwnerOpeningRegistry, type Verdict } from "./entry.js"
+import { evaluateOwnerEntry, type AccessRefusal, type OwnerOpeningRegistry, type ToolAccess, type ToolCheck, type Verdict } from "./entry.js"
 import { loadConfigStrictWithRaw } from "../../config/config-strict.js"
 import { DurableProofBindings } from "./proof-bindings.js"
 import { readOwnerOpeningSetting, type ImportedOpenGrant, type LauncherSetting, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
@@ -129,7 +129,7 @@ export type SessionLinkResult =
 
 export type KeyCheck =
   /** `fromButton`: opened from the host's own button under the current epoch, judged on the setting of the same read. Required for everything that is more than a read. */
-  | { ok: true; appId: string; telegramUserId: string; fromButton?: true; access?: DoorAudit }
+  | { ok: true; appId: string; telegramUserId: string; fromButton?: true; access?: DoorAudit; toolAccess?: ToolAccess }
   | { ok: false; status: 401 | 403; error: "owner_key_expired" | "owner_key_wrong_app" | "owner_access_withdrawn"; access?: DoorAudit; message?: string }
 
 type LauncherError = { ok: false; error: string; message?: string }
@@ -166,7 +166,7 @@ export interface OwnerOpening {
   /** Synchronous: is this a key the daemon issued for this app and not expired? Used by the tunnel gate, which cannot wait. */
   keyLive(key: string, appId: string): boolean
   /** The full per-call check: the key, then everything that can withdraw access, read afresh. */
-  checkKey(key: string, appId: string): Promise<KeyCheck>
+  checkKey(key: string, appId: string, checkTools?: boolean): Promise<KeyCheck>
   /**
    * Trades a live key of the session app for a link-session token about one agent session, bound to that key (AIP-53, owner opening, session link).
    * The token is the one a chat message's link yields (same claims, same tool scope, same reads); what is added is the tie to the key.
@@ -177,7 +177,7 @@ export interface OwnerOpening {
   /** Re-reads the access of the key a bound token names, now, and drops the key when it is withdrawn. */
   linkRefSettle(ref: string): Promise<void>
   /** The same withdrawal checks for ANOTHER app the key's holder reaches through `ui.crossApp`: switch, listed id and bot, installed, not closed by the owner, `access.remote`, not isolated, and the access registry when its door is on. */
-  checkTargetApp(key: string, appId: string): Promise<{ ok: true; appId: string } | { ok: false; access?: DoorAudit }>
+  checkTargetApp(key: string, appId: string, checkTools?: ToolCheck): Promise<{ ok: true; appId: string; toolAccess?: ToolAccess } | { ok: false; access?: DoorAudit }>
   /** Synchronous: may a bound session token minted for `tokenAppId` be used on the route of `appId`? Only when that route serves exactly that installed app. */
   linkRefServes(tokenAppId: string, appId: string): boolean
   /** The owner's agreement for this app's imported tools (`apps.ownerOpening.importedOpen`), read afresh. Undefined when there is none, the opening is off or the setting is invalid. */
@@ -286,12 +286,13 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   }
 
   /** The checks that can withdraw access, in one place: used at opening, at the swap of the code and on every call. Synchronous once `readLive` answered. */
-  function evaluate({ policy, ...live }: { setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }, identity: { telegramUserId: string; botId: string }, appIdIn: string): Verdict {
-    const verdict = evaluateOwnerEntry(live, identity, appIdIn, deps.registry, () => deps.isolation?.(), now)
+  function evaluate({ policy, ...live }: { setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }, identity: { telegramUserId: string; botId: string }, appIdIn: string, checkTools: ToolCheck = false): Verdict {
+    const verdict = evaluateOwnerEntry(live, identity, appIdIn, deps.registry, () => deps.isolation?.(), now, checkTools)
     if (!verdict.ok) return verdict
-    // The host's link policy comes last: it only ever refuses what every other check allowed.
+    // The host's link policy comes last: it only ever refuses what every other check allowed, and what it accepts keeps what the records said (`toolAccess`).
     const { appId, access } = verdict
-    const message = telegramPolicyRefusal(policy, appId, deps.registry.getApp(appId)?.ui?.linkRoute, isSameApp)
+    // The policy says what is opened in a messaging client: an app the page only manages (`"manage"`) is not judged by it.
+    const message = checkTools === "manage" ? undefined : telegramPolicyRefusal(policy, appId, deps.registry.getApp(appId)?.ui?.linkRoute, isSameApp)
     if (!message) return verdict
     return { ok: false, refusal: "access_refused", message, linkPolicyRefusal: policy.state === "invalid" ? "invalid" : "on", ...(access ? { access } : {}) }
   }
@@ -312,14 +313,15 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const sameLauncher = (a: LauncherSetting, b: LauncherSetting): boolean =>
     a.appId === b.appId && a.origin === b.origin && a.credentialFile === b.credentialFile
 
-  function launcherAccess(live: { setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }, grant: LauncherGrant, appId: string): Verdict {
+  function launcherAccess(live: { setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }, grant: LauncherGrant, appId: string, checkTools: ToolCheck = false): Verdict {
     const { setting } = live
     if (setting.state !== "on" || !setting.launcher || !sameLauncher(setting.launcher, grant.launcher)) return { ok: false, refusal: "switch_off" }
     const own = evaluate(live, grant, grant.appId)
     if (!own.ok) return own
-    const target = evaluate(live, grant, appId)
+    const target = evaluate(live, grant, appId, checkTools)
     if (!target.ok) return target
-    return setting.launcher.allowedApps.some(id => isSameApp(id, target.appId)) ? target : { ok: false, refusal: "app_closed" }
+    // The launcher's list says what is opened through it, like the closed list: an app the page only manages is not held to it.
+    return checkTools === "manage" || setting.launcher.allowedApps.some(id => isSameApp(id, target.appId)) ? target : { ok: false, refusal: "app_closed" }
   }
 
   function launcherRefusal(route: string, error: string, ip: string | undefined, appId?: string, telegramUserId?: string, refused?: Verdict): LauncherError {
@@ -419,9 +421,11 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     verdicts.set(ref, { at: prior?.at ?? now(), busy: true, refused: prior?.refused ?? true, check: prior?.check ?? 0 })
     try {
       const live = await readLive()
-      const verdict = grant.launcher ? launcherAccess(live, grant.launcher, grant.appId) : evaluate(live, grant, grant.appId)
+      const verdict = grant.launcher ? launcherAccess(live, grant.launcher, grant.appId, true) : evaluate(live, grant, grant.appId, true)
+      // A session link is the owner's own: without the page tools it ends, and the key stays good for the page.
+      if (verdict.ok && verdict.toolAccess === "screen") recordVerdict(ref, check, true)
       // A bound token exists only for a key opened from the button: a new epoch ends it too.
-      if (verdict.ok && fromButton(grant, live.setting)) recordVerdict(ref, check, false)
+      else if (verdict.ok && fromButton(grant, live.setting)) recordVerdict(ref, check, false)
       else if (unreadable(live.setting, verdict)) {
         if (!prior?.refused && !verdict.ok) audit({ ok: false, route: "revalidate", appId: grant.appId, telegramUserId: grant.telegramUserId, reason: verdict.refusal, ...verdict.access })
         recordVerdict(ref, check, true)
@@ -443,7 +447,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   }
 
   /** The check of one key, with its number. A refusal closes its session links at once. */
-  async function judgeKey(key: string, appId: string): Promise<{ checked: KeyCheck; check: number }> {
+  async function judgeKey(key: string, appId: string, checkTools = false): Promise<{ checked: KeyCheck; check: number }> {
     const check = ++checks
     const answer = (checked: KeyCheck) => ({ checked, check })
     const grant = keys.get(key, now())
@@ -451,8 +455,8 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     if (!sameAppAs(grant.appId, appId)) return answer({ ok: false, status: 403, error: "owner_key_wrong_app" })
     const live = await readLive()
     const verdict = grant.launcher
-      ? launcherAccess(live, grant.launcher, grant.appId)
-      : evaluate(live, grant, grant.appId)
+      ? launcherAccess(live, grant.launcher, grant.appId, checkTools)
+      : evaluate(live, grant, grant.appId, checkTools)
     if (!verdict.ok) {
       const ref = sha256hex(key)
       if (verdict.linkPolicyRefusal === "on" && check > (verdicts.get(ref)?.check ?? 0)) {
@@ -461,8 +465,11 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       } else recordVerdict(ref, check, true)
       return answer({ ok: false, status: 403, error: "owner_access_withdrawn", ...(verdict.access ? { access: verdict.access } : {}), ...messageOf(verdict) })
     }
+    if (verdict.toolAccess !== undefined && resolveInstalledAppId(deps.registry, appId) !== verdict.appId) {
+      return answer({ ok: false, status: 403, error: "owner_key_wrong_app" })
+    }
     const button = fromButton(grant, live.setting) ? { fromButton: true as const } : {}
-    return answer({ ok: true, appId: verdict.appId, telegramUserId: grant.telegramUserId, ...button, ...(verdict.access ? { access: verdict.access } : {}) })
+    return answer({ ok: true, appId: verdict.appId, telegramUserId: grant.telegramUserId, ...button, ...(verdict.access ? { access: verdict.access } : {}), ...(verdict.toolAccess ? { toolAccess: verdict.toolAccess } : {}) })
   }
 
   return {
@@ -578,7 +585,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       const g = keys.get(key, now())
       return g !== undefined && sameAppAs(g.appId, appId)
     },
-    checkKey: async (key, appId) => (await judgeKey(key, appId)).checked,
+    checkKey: async (key, appId, checkTools) => (await judgeKey(key, appId, checkTools)).checked,
     async issueSessionLink(key, appIdIn, sessionId, ip) {
       const route = "session_link"
       const refuse = (status: 401 | 403 | 404 | 429 | 503, error: string, telegramUserId?: string, access?: DoorAudit): SessionLinkResult => {
@@ -589,8 +596,10 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       if (grant === undefined) return refuse(401, "owner_key_expired")
       // Only the key of the session app: any other app's key is refused, before anything else is read.
       if (!isSameApp(grant.appId, SESSION_LINK_APP_ID) || !sameAppAs(grant.appId, appIdIn)) return refuse(403, "owner_key_wrong_app", grant.telegramUserId)
-      const { checked, check } = await judgeKey(key, appIdIn)
+      const { checked, check } = await judgeKey(key, appIdIn, true)
       if (!checked.ok) return { ...refuse(checked.status, checked.error, grant.telegramUserId, checked.access), ...(checked.message ? { message: checked.message } : {}) }
+      // The link carries the owner's tool access: an account that may only open the screen gets none, and its key stays good for the page.
+      if (checked.toolAccess === "screen") return refuse(403, "tool_access_required", checked.telegramUserId)
       if (!checked.fromButton) return refuse(403, "button_required", checked.telegramUserId)
       if (!sessionLinkLimiter.take(checked.telegramUserId, now())) return refuse(429, "rate_limited", checked.telegramUserId)
       if (deps.sessions === undefined) return refuse(503, "session_link_unavailable", checked.telegramUserId)
@@ -629,11 +638,14 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       return !v.refused
     },
     linkRefSettle: revalidate,
-    async checkTargetApp(key, appId) {
+    async checkTargetApp(key, appId, checkTools) {
       const grant = keys.get(key, now())
       if (grant === undefined) return { ok: false }
-      const verdict = evaluate(await readLive(), grant, appId)
-      return verdict.ok ? { ok: true, appId: verdict.appId } : { ok: false, ...(verdict.access ? { access: verdict.access } : {}) }
+      const live = await readLive()
+      const verdict = grant.launcher && live.door.switch !== "absent"
+        ? launcherAccess(live, grant.launcher, appId, checkTools)
+        : evaluate(live, grant, appId, checkTools)
+      return verdict.ok ? { ok: true, appId: verdict.appId, ...(verdict.toolAccess ? { toolAccess: verdict.toolAccess } : {}) } : { ok: false, ...(verdict.access ? { access: verdict.access } : {}) }
     },
     linkRefServes: (tokenAppId, appId) => resolveInstalledAppId(deps.registry, appId) === tokenAppId,
     async importedOpenGrant(appId) {

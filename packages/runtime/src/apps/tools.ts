@@ -1,3 +1,4 @@
+import type { OwnerAppApproval } from "./tool-approval.js"
 import { runBundledAppTool } from "./bundled-tool.js"
 import { installedUiRecord } from "./install/installed-ui.js"
 import { registerAppInstallTool } from "./install/app-install-tool.js"
@@ -57,12 +58,11 @@ import { loadAgent } from "@agentproto/agent"
 import type { AgentHandle, ToolRef } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { AgentRefResolution } from "@agentproto/workflow-runtime"
-import { APP_UI_DISCOVERY_TOOLS } from "@agentproto/app-client/runner-select"
 import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { importedLinkGate, LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"; import { AccessWithdrawnError, recheckBeforeRunning, seamRefusal, unnamedImportRefusal, blankIdentityRefusal, type AppCallSeams } from "./call-seams.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
+import { importedLinkGate, LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"; import { AccessWithdrawnError, importedCallGateOf, recheckBeforeRunning, seamRefusal, unnamedImportRefusal, blankIdentityRefusal, type AppCallSeams, type ImportedCallGate } from "./call-seams.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess, startAppServiceProcess, stopAppServiceSupervisor, cleanupLegacyServicePidFile,
@@ -105,7 +105,7 @@ import { linkRouteNote, type LinkRouteNote } from "./install/owner-opens.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type AppRunSession, type InstalledApp, type InstalledAppLicense, type InstalledAppRef } from "./registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./data-plan.js"
 import { checkDataLocation } from "./data-location.js"
-import { pageToolsDaemonProblem, withoutPageTools, isPageOnly, pageOnlyIds, pageOnlyRefusal } from "./page-only/index.js"
+import { appUiToolAllowlist, pageToolsDaemonProblem, withoutPageTools, isPageOnly, pageOnlyRefusal } from "./page-only/index.js"
 import { exposedCallRefusal } from "./exposed-call-refusal.js"
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 import {
@@ -409,7 +409,7 @@ export interface AppToolCallDeps extends AppCallSeams {
     alias: string,
     tool: string,
     args: Record<string, unknown>,
-    callerSessionId?: string, ownerOpening?: string,
+    callerSessionId?: string, ownerOpening?: string, ownerPage?: ImportedCallGate,
   ) => Promise<unknown>
   /** Who is calling: the session (forwarded to an imported tool), its AGENT.md
    *  opt-in and its app's `requires.apps` grants. A `write`/`approve` exposed
@@ -418,6 +418,9 @@ export interface AppToolCallDeps extends AppCallSeams {
   caller?: ExposedToolCaller
   /** Set only by the page's own route: the request names no session. Without it a `ui.pageTools` id is refused (apps/page-only). */
   pageCall?: boolean
+  ownerPageImport?: true // the owner door admitted the named imported gateway under its guarded import subject
+  /** The owner page's approval recheck; the cross-app route held the exposed entry's approval. */
+  ownerApproval?: OwnerAppApproval; crossAppApproved?: true
   /** `defaults.apps.exposedTools`, resolved by the caller. Set only by the HTTP
    *  twin of `app_tool_call`: it then also accepts an installed app's
    *  `exposes.tools` ids that are not in `ui.tools` (what `agentproto mcp-app`
@@ -442,19 +445,6 @@ export interface AppToolCallDeps extends AppCallSeams {
   appSecrets?: AppSecretSource; unidentifiedCaller?: string; pinnedRunner?: "app" | "host" // pinnedRunner: who the owner opening decided runs the tool (an "app" tool never falls through to a daemon tool, a "host" tool never runs a bundled one); secret source + audit sink (absent = keychain + JSONL audit); who an app tool is judged for when no session made the call and it is not the operator: the owner opening, `owner-opening:<account>`
 }
 
-/**
- * The `app_tool_call` gateway's whole behaviour minus allowlist resolution
- * — allowlist enforcement against the caller-supplied `declaredAllowlist`
- * UNION the read-only, non-secret `APP_UI_DISCOVERY_TOOLS` (`adapter_list`,
- * `harness_list`, `harness_preset_list` — every app UI gets these for free, regardless of
- * what it declared, so `@agentproto/app-client/runner-select`'s
- * `mountRunnerSelect` works out of the box) — then dispatch through the
- * daemon's own tools or an imported MCP server. Factored out of
- * `performAppToolCall` so `performBuiltinPanelToolCall` can share the exact
- * same enforcement + dispatch against a builtin panel's `ui.tools` instead
- * of an `AppRegistry` record's — the allowlist source differs, the
- * enforcement and dispatch must not.
- */
 /**
  * A verified AIP-53 link-SESSION token's claims, paired with the app's own
  * `ui.toolScope` declaration — everything `dispatchAllowlistedAppTool` needs
@@ -562,7 +552,7 @@ async function dispatchAllowlistedAppTool(
     }
     args = scopedArgs
   } else {
-    const effectiveAllowlist: readonly string[] = [...declaredAllowlist, ...APP_UI_DISCOVERY_TOOLS, ...(deps.pageCall ? pageOnlyIds(installed) : [])]
+    const effectiveAllowlist = appUiToolAllowlist(declaredAllowlist, installed, deps.pageCall)
     if (!effectiveAllowlist.includes(input.tool)) {
       return errorResult(
         `app_tool_call: tool "${input.tool}" is not in app "${input.appId}"'s ui.tools allowlist: ` +
@@ -594,6 +584,16 @@ async function dispatchAllowlistedAppTool(
     dispatchArgs = guarded.dispatchArgs
   }
   try {
+    if (input.tool === "mcp_imported_call" && deps.ownerPageImport && deps.importedCallSubject) {
+      const { alias, toolName, args: importedArgs } = dispatchArgs
+      if (typeof alias !== "string" || !alias || typeof toolName !== "string" || !toolName ||
+          (importedArgs !== undefined && (importedArgs === null || typeof importedArgs !== "object" || Array.isArray(importedArgs)))) {
+        return errorResult("mcp_imported_call needs an alias, a tool name and optional arguments.")
+      }
+      if (deps.hostProblem !== undefined) return errorResult(deps.hostProblem)
+      if (!deps.callImportedTool) return notEnabled(input.tool)
+      if (deps.recheckEveryRun) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); return textResult(await deps.callImportedTool(alias, toolName, (importedArgs ?? {}) as Record<string, unknown>, undefined, deps.importedCallSubject, ...importedCallGateOf(deps)))
+    }
     if (input.tool.startsWith("imported:") && !pageOnly) {
       if (deps.hostProblem !== undefined) return errorResult(`app_tool_call: ${deps.hostProblem}`)
       if (!deps.callImportedTool) return notEnabled("app_tool_call"); const unnamed = unnamedImportRefusal(input.tool, deps); if (unnamed !== undefined) return errorResult(unnamed)
@@ -602,10 +602,10 @@ async function dispatchAllowlistedAppTool(
       if (slash === -1) return errorResult(`app_tool_call: malformed imported tool id "${input.tool}" — expected "imported:<alias>/<toolName>".`)
       const link = await importedLinkGate(input, deps.unidentifiedCaller, linkScope?.claims) // a link token: the alias is the app's, and the call is judged as a phone call
       if ("refusal" in link) return errorResult(link.refusal); const subject = link.subject ?? deps.importedCallSubject // a link's own identity and checks come first
-      const result = await deps.callImportedTool(
+      if (deps.recheckEveryRun) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); const result = await deps.callImportedTool(
         rest.slice(0, slash), rest.slice(slash + 1),
         dispatchArgs,
-        deps.caller?.sessionId, ...(subject === undefined ? [] : [subject] as [string]), // 5th argument only for an owner opening, a link token or an imported-call subject
+        deps.caller?.sessionId, ...(subject === undefined ? [] : [subject] as [string]), ...(subject === undefined ? [] : importedCallGateOf(deps)), // 5th argument only for an owner opening, a link token or an imported-call subject
       )
       return textResult(result)
     }
@@ -623,7 +623,7 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, hostProblem: deps.hostProblem, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), recheckBeforeRun: deps.recheckBeforeRun },
+        { appId: input.appId, hostProblem: deps.hostProblem, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), recheckBeforeRun: deps.recheckBeforeRun, ...(deps.recheckEveryRun ? { recheckEveryRun: true as const } : {}), ...(deps.ownerApproval ? { ownerApproval: deps.ownerApproval } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
@@ -636,17 +636,13 @@ async function dispatchAllowlistedAppTool(
     // recursively and depend on this shape — don't flatten it here.
     return textResult(result)
   } catch (err) {
-    return errorResult((err instanceof Error ? err.message : String(err)).replace(/^(?!app_tool_call:)/, "app_tool_call: "), err instanceof AccessWithdrawnError || deps.unidentifiedCaller !== undefined ? (err as { errorCode?: string }).errorCode : undefined) // only the owner opening and a re-check read the code; an imported call's error already starts with the verb's name
+    return errorResult((err instanceof Error ? err.message : String(err)).replace(/^(?!app_tool_call:)/, "app_tool_call: "), err instanceof AccessWithdrawnError || deps.unidentifiedCaller !== undefined || deps.recheckBeforeRun !== undefined ? (err as { errorCode?: string }).errorCode : undefined) // remote callers read the code without relying on the error text
   }
 }
 
 /**
- * The `app_tool_call` gateway's whole behaviour — allowlist enforcement
- * against the installed app's `ui.tools` UNION `APP_UI_DISCOVERY_TOOLS` (see
- * `dispatchAllowlistedAppTool`), then dispatch. Shared verbatim between the
- * MCP verb below and the HTTP twin (`POST /apps/:appId/tool-call`,
- * http-server.ts) so the two surfaces can never drift. Returns the MCP
- * result envelope both callers hand back untouched.
+ * Shared app-page and MCP dispatch. Both surfaces return the original MCP envelope.
+ * Builtin panels share allowlist enforcement below without an installed app record.
  */
 export async function performAppToolCall(
   appRegistry: AppRegistry,
@@ -674,6 +670,10 @@ export async function performAppToolCall(
     }
   }
   const exposedEntry = installed?.exposes?.tools?.find(t => t.id === input.tool)
+  if (installed && exposedEntry?.access === "approve" && deps.crossAppApproved && linkClaims === undefined) {
+    const out = await asAppCall(() => dispatchExposedEntry(appRegistry, { appId: input.appId, id: input.tool, args: input.args ?? {} }, deps, true))
+    return "imported" in out ? textResult(out.imported) : out.result
+  }
   if (
     installed &&
     exposedEntry &&
@@ -714,7 +714,7 @@ export async function performAppToolCall(
 export async function performExposedToolCall(
   appRegistry: AppRegistry,
   input: { appId: string; id: string; args?: Record<string, unknown> },
-  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller" | keyof AppCallSeams>, opts?: { yesGiven?: boolean },
+  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller" | "ownerApproval" | keyof AppCallSeams>, opts?: { yesGiven?: boolean },
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult> | CallToolResult> {
   const blank = blankIdentityRefusal(input.id, deps); if (blank !== undefined) return errorResult(blank); const out = await dispatchExposedEntry(appRegistry, input, deps, opts?.yesGiven)
   if (!("imported" in out)) return out.result
@@ -745,7 +745,7 @@ function argsDeclaredBy(
 async function dispatchExposedEntry(
   appRegistry: AppRegistry,
   input: { appId: string; id: string; args?: Record<string, unknown> },
-  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller" | keyof AppCallSeams>, yesGiven?: boolean,
+  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller" | "ownerApproval" | keyof AppCallSeams>, yesGiven?: boolean,
 ): Promise<{ result: ReturnType<typeof textResult> | ReturnType<typeof errorResult> } | { imported: unknown }> {
   const installed = appRegistry.getApp(input.appId)
   const entry = installed?.exposes?.tools?.find(t => t.id === input.id)
@@ -761,11 +761,11 @@ async function dispatchExposedEntry(
       const rest = entry.id.slice("imported:".length)
       const slash = rest.indexOf("/")
       if (slash === -1) return { result: errorResult(`malformed imported tool id "${entry.id}".`) }; const subject = deps.unidentifiedCaller ?? deps.importedCallSubject
-      if (yesGiven) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); const imported = await deps.callImportedTool(
+      if (yesGiven || deps.recheckEveryRun) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); const imported = await deps.callImportedTool(
         rest.slice(0, slash),
         rest.slice(slash + 1),
         argsDeclaredBy(entry.inputSchema, args),
-        deps.caller?.sessionId, ...(subject === undefined ? [] : [subject] as [string]),
+        deps.caller?.sessionId, ...(subject === undefined ? [] : [subject] as [string]), ...(subject === undefined ? [] : importedCallGateOf(deps)),
       )
       return { imported }
     }
@@ -777,7 +777,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), recheckBeforeRun: deps.recheckBeforeRun, yesGiven },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), recheckBeforeRun: deps.recheckBeforeRun, ...(deps.recheckEveryRun ? { recheckEveryRun: true as const } : {}), ...(deps.ownerApproval ? { ownerApproval: deps.ownerApproval } : {}), yesGiven },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }

@@ -94,6 +94,19 @@ function planStateOf(registry: AppRegistry): { plans: ReturnType<typeof createPl
   return state
 }
 
+/** Holds a plan under a token, as `app_install_plan` does (the plan tools' own tests use it). */
+export function holdInstallPlan(registry: AppRegistry, plan: InstallPlan): string {
+  return planStateOf(registry).plans.issue(plan)
+}
+
+/** What a held plan will install: the app asked for and each step's app, version and source. Nothing is used up. */
+export function installPlanSummary(registry: AppRegistry, token: unknown): { root: string; steps: { appId: string; version?: string; source: unknown; ownerOpens?: readonly string[] }[] } | undefined {
+  if (typeof token !== "string") return undefined
+  const plan = planStateOf(registry).plans.peek(token)
+  if (plan === undefined) return undefined
+  return { root: plan.root, steps: plan.steps.map(step => ({ appId: step.appId, ...(step.version !== undefined ? { version: step.version } : {}), source: step.source, ...(step.ownerOpens !== undefined ? { ownerOpens: step.ownerOpens } : {}) })) }
+}
+
 export function registerInstallPlanTools(server: McpServer, deps: InstallPlanToolsDeps): void {
   const state = planStateOf(deps.appRegistry)
   const { plans } = state

@@ -22,6 +22,8 @@ import { TELEGRAM_PROVIDER } from "../../messaging/telegram-channel-adapter.js"
 
 /** What a person needs on an app to enter it from a channel. */
 export const OPEN_APP_PERMISSION = "app.screen.open"
+/** Covered by the built-in owner role's wildcard. Screen-only bindings do not grant it. */
+export const USE_APP_TOOLS_PERMISSION = "app.tools.use"
 
 export const SWITCH_INVALID_MESSAGE =
   "The access setting cannot be used. All access is refused until it is repaired on the machine that runs the host."
@@ -90,7 +92,7 @@ export interface DoorAudit {
 
 export type DoorVerdict =
   /** No `audit`: the door is not switched on. */
-  | { ok: true; audit?: DoorAudit }
+  | { ok: true; audit?: DoorAudit; toolAccess?: "owner" | "screen" }
   /** `message`: a fixed sentence for a proved owner, set when the records or the switch cannot be used. */
   | { ok: false; refusal: "access_refused" | "access_unavailable"; audit: DoorAudit; message?: string }
 
@@ -139,7 +141,11 @@ function derivedDenies(question: DoorQuestion): { denies: Binding[] } | { malfor
   return { denies }
 }
 
-export function judgeDoor(state: DoorState, question: DoorQuestion): DoorVerdict {
+/**
+ * `denyOnly`: the question is about an app that is not installed yet, which no binding can have named. Only an explicit deny (of opening the app or of
+ * using its tools) refuses; the absence of a grant does not.
+ */
+export function judgeDoor(state: DoorState, question: DoorQuestion, checkTools = false, denyOnly = false): DoorVerdict {
   if (state.switch === "absent") return { ok: true }
   const identity = { provider: TELEGRAM_PROVIDER, subject: question.subject }
   const who = `${identity.provider}:${identity.subject}`
@@ -150,7 +156,11 @@ export function judgeDoor(state: DoorState, question: DoorQuestion): DoorVerdict
   if (registry.state !== "ok") {
     return { ok: false, refusal: "access_unavailable", audit: { identity: who, decision: `registry-${registry.state}` }, message: registry.message }
   }
-  const personId = resolveIdentity(registry.registry, identity).person?.id
+  const resolved = resolveIdentity(registry.registry, identity)
+  const personId = resolved.person?.id
+  // The page tools are for a person who is alive in the registry: an active person with an active identity. A suspended or unlinked identity still
+  // carries the public principals, which is enough to open the page and nothing more.
+  const alive = resolved.person !== undefined && resolved.person.state !== "disabled" && resolved.record?.state === "active"
   const audit = (decision: string, bindingId?: string): DoorAudit => ({
     identity: who,
     ...(personId === undefined ? {} : { personId }),
@@ -168,9 +178,19 @@ export function judgeDoor(state: DoorState, question: DoorQuestion): DoorVerdict
   const derived = derivedDenies(question)
   if ("malformed" in derived) return refused(`derived-deny-malformed:${derived.malformed}:everyone-is-refused`)
 
-  const act = { identity, permission: OPEN_APP_PERMISSION, resource }
-  const decision = decide({ ...act, registry, context: { now: new Date(question.now) }, agent: null, extraDenies: derived.denies })
+  const ask = (permission: string) => {
+    const act = { identity, permission, resource }
+    const decision = decide({ ...act, registry, context: { now: new Date(question.now) }, agent: null, extraDenies: derived.denies })
+    return { decision, allowed: isAllowedDecision(decision, act) }
+  }
+  if (denyOnly) {
+    const denial = [ask(OPEN_APP_PERMISSION), ask(USE_APP_TOOLS_PERMISSION)].find(answer => /^(?:denied|person-disabled)/.test(answer.decision.reason))
+    if (denial) return refused(denial.decision.reason, denial.decision.bindingId)
+    return { ok: true, audit: audit("not-denied"), toolAccess: alive ? "owner" : "screen" }
+  }
+  const { decision, allowed } = ask(OPEN_APP_PERMISSION)
   const { reason, bindingId } = decision
-  if (!isAllowedDecision(decision, act)) return refused(reason, bindingId)
-  return { ok: true, audit: audit(reason, bindingId) }
+  if (!allowed) return refused(reason, bindingId)
+  const toolAccess = checkTools ? (alive && ask(USE_APP_TOOLS_PERMISSION).allowed ? "owner" : "screen") : undefined
+  return { ok: true, audit: audit(reason, bindingId), ...(toolAccess ? { toolAccess } : {}) }
 }

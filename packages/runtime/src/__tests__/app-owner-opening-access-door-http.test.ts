@@ -190,15 +190,12 @@ describe("the access door over HTTP", () => {
     })
   })
 
-  it("leaves what a call may run as it was, switched on or not", async () => {
+  it("preserves the door-off refusal for session actions", async () => {
     await withServer(async base => {
-      await writeRegistry()
-      for (const access of [undefined, ON]) {
-        await writeConfig(access)
-        const key = await openKey(base)
-        const res = await post(base, `/apps/${enc(SC)}/tool-call`, { tool: "agent_prompt", args: { sessionId: "sess_1" } }, { "x-agentproto-owner-key": key })
-        expect(await res.json()).toEqual({ ok: false, error: "host_only" })
-      }
+      await writeConfig(undefined)
+      const key = await openKey(base)
+      const res = await post(base, `/apps/${enc(SC)}/tool-call`, { tool: "agent_prompt", args: { sessionId: "sess_1" } }, { "x-agentproto-owner-key": key })
+      expect(await res.json()).toEqual({ ok: false, error: "host_only" })
       expect(dispatched).toEqual([])
     })
   })
@@ -237,13 +234,14 @@ describe("the access door over HTTP", () => {
     const [before, after] = Object.entries(RENAMED_APPS).find(([, to]) => to === SC)!
     await withServer(async base => {
       await writeConfig(ON)
-      await writeRegistry({ bindings: [binding("one", { permissions: ["app.screen.open"], on: `host/apps/${enc(before)}` })] })
+      await writeRegistry({ bindings: [binding("one", { permissions: ["app.screen.open", "app.tools.use"], on: `host/apps/${enc(before)}` })] })
       const on = (app: string, path: string, body: unknown, headers: Record<string, string> = {}) => post(base, `/apps/${enc(app)}${path}`, body, headers)
       const initData = () => signProof({ ...proofFields({ userId: 42 }), query_id: `h${++seq}` }, BOT, keys)
       expect((await on(after, "/open/telegram/exchange", { initData: initData() })).status).toBe(403)
       const { code } = (await (await on(before, "/open/telegram/exchange", { initData: initData(), button: button(before) })).json()) as { code: string }
       const { key } = (await (await on(before, "/open/telegram/key", { code })).json()) as { key: string }
       const { token } = (await (await on(before, "/open/telegram/session-link", { sessionId: "sess_1" }, { "x-agentproto-owner-key": key })).json()) as { token: string }
+      expect(token).toEqual(expect.any(String))
       const call = (app: string, tool: string, query = "") =>
         fetch(`${base}/apps/${enc(app)}/tool-call${query}`, { method: "POST", headers: { ...FORWARDED, "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ tool, args: { sessionId: "sess_1" } }) })
       for (const tool of ["agent_prompt", "imported:media/list"]) expect((await call(after, tool)).status, tool).toBe(401)

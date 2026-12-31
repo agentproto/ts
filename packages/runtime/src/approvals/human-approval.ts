@@ -41,7 +41,7 @@ export const WAIT_SLICE_MS = 30_000
  */
 export type HumanApprovalOutcome =
   | { outcome: "decided"; status: ApprovalStatus; id: string }
-  | { outcome: "expired" }
+  | { outcome: "expired"; pending?: true }
   | { outcome: "cancelled" }
   | { outcome: "disappeared" }
 
@@ -57,7 +57,7 @@ export async function requestHumanApproval(
   engine: HumanApprovalEngine,
   input: HumanApprovalRequest,
   requester: ApprovalRequester,
-  opts: { deadline: number; signal?: AbortSignal; waitSliceMs?: number },
+  opts: { deadline: number; signal?: AbortSignal; waitSliceMs?: number; leavePending?: boolean },
 ): Promise<HumanApprovalOutcome> {
   // The caller waits here and learns the answer itself: no second message while it waits.
   const record = await engine.request({ ...input, wake: false }, requester)
@@ -67,6 +67,11 @@ export async function requestHumanApproval(
   // A retried waiting call that reuses a request an aborted wait armed takes that wake back above, so the
   // answer comes once; this stop arms it again.
   const stopped = (outcome: HumanApprovalOutcome): HumanApprovalOutcome => {
+    if (opts.leavePending) {
+      const status = engine.get?.(record.id)?.status
+      if (outcome.outcome === "expired" && (!engine.get || status === "pending" || status === "approved")) return { outcome: "expired", pending: true }
+      return outcome
+    }
     if (!("sessionId" in requester)) return outcome
     if (engine.armWake?.(record.id, requester.sessionId) === false) {
       // Refused: the request is no longer pending (or was already armed). The answer may have fallen in the very
@@ -90,6 +95,7 @@ export async function requestHumanApproval(
         }).catch(() => undefined)
       : await waiting
     if (opts.signal?.aborted) return stopped({ outcome: "cancelled" })
+    if (!next && opts.leavePending && remaining <= (opts.waitSliceMs ?? WAIT_SLICE_MS)) return stopped({ outcome: "expired" })
     if (!next) return stopped({ outcome: "disappeared" })
     current = next
   }

@@ -29,6 +29,8 @@ export interface AppCallSeams {
    * itself; an imported tool still connects to its server after it, and a daemon tool still reaches the in-process server.
    */
   recheckBeforeRun?: RecheckBeforeRun
+  /** The owner's page: the recheck also runs right before a call nobody had to say yes to. Every other caller keeps the recheck after a yes alone. */
+  recheckEveryRun?: true
   /**
    * The identity the imported-call guard judges an imported tool for, without making the app's own tools judged as an
    * unidentified caller. What would ask a human is refused, and so is `x-client-resolve`. `unidentifiedCaller`, when
@@ -122,3 +124,8 @@ export async function recheckBeforeRunning(recheck: RecheckBeforeRun | undefined
   if (refusal !== undefined) throw new AccessWithdrawnError(`access withdrawn (${refusal}); tool was not executed`)
   if (signal?.aborted) throw stopped()
 }
+
+/** The owner's page only: what an imported call runs right before it is sent, so access withdrawn while it connects stops it. */
+export type ImportedCallGate = { recheck: (signal?: AbortSignal) => Promise<void>; signal?: AbortSignal }
+export const importedCallGateOf = (seams: Pick<AppCallSeams, "recheckBeforeRun" | "recheckEveryRun"> & { signal?: AbortSignal | undefined }): [ImportedCallGate] | [] =>
+  seams.recheckEveryRun ? [{ recheck: signal => recheckBeforeRunning(seams.recheckBeforeRun, signal), ...(seams.signal ? { signal: seams.signal } : {}) }] : []

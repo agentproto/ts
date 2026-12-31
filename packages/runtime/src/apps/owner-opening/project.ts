@@ -4,6 +4,8 @@
  * served (`full` is dropped before the call); these functions remove what the compact shape still carries that is not an agent's own words.
  */
 
+import { OWNER_PAGE_SESSION_ARGS } from "./closed-set.js"
+
 type Json = unknown
 
 const SCHEME_RE = /\b[a-z][a-z0-9+.-]*:\/\//gi
@@ -110,6 +112,34 @@ export const PROJECTIONS: Readonly<Record<string, (value: Json) => Json>> = {
 export function projectOwnerResult(tool: string, result: Json): Json {
   const project = PROJECTIONS[tool]
   if (project === undefined) return result
+  return projectMcpResult(result, project)
+}
+
+/** Preserve the page result's shape while removing credential fields, including in the native tool envelope. */
+const PAGE_CREDENTIAL_KEY = /^(?:authorization|password|passwd|cookie|secret|api[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token|bearer[-_]?token|private[-_]?key|ptyResumeEnv)$/i
+
+function maskPageCredentials(value: Json): Json {
+  if (Array.isArray(value)) return value.map(maskPageCredentials)
+  if (value === null || typeof value !== "object") return value
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, PAGE_CREDENTIAL_KEY.test(key) ? "[removed]" : maskPageCredentials(child)]))
+}
+
+/**
+ * On the page path these host tools lose the command line, arguments and environment of what they list (a job, a session, a process): they can hold a
+ * secret. Only these tools: transcripts and tool call lists need their `args`. A job's `action` stays, with its kind, tool name, prompt and schedule.
+ */
+const PAGE_DROPPED_KEYS: ReadonlySet<string> = new Set(["command", "args", "argv", "inputs", "toolArgs", "env", "ptyResumeEnv"])
+/** And every host tool that takes a session and may answer with its descriptor. */
+const PAGE_ROW_TOOLS: ReadonlySet<string> = new Set(["cron_get", "cron_list", "routine_list", "session_list", "app_status", ...OWNER_PAGE_SESSION_ARGS.keys()])
+const PAGE_URL_TOOLS: ReadonlySet<string> = new Set(["app_list", "app_catalog"])
+
+export function projectOwnerPageResult(result: Json, tool?: string): Json {
+  const extra = tool !== undefined && PAGE_ROW_TOOLS.has(tool) ? (v: Json) => walk(v, undefined, PAGE_DROPPED_KEYS)
+    : tool !== undefined && PAGE_URL_TOOLS.has(tool) ? projectAppUrls : undefined
+  return projectMcpResult(result, extra === undefined ? maskPageCredentials : v => maskPageCredentials(extra(v)), true)
+}
+
+function projectMcpResult(result: Json, project: (value: Json) => Json, preserveText = false): Json {
   const once = (v: Json): Json => {
     const projected = project(v)
     if (projected === null || typeof projected !== "object") return projected
@@ -118,7 +148,11 @@ export function projectOwnerResult(tool: string, result: Json): Json {
     return { ...(projected as object), content: content.map(block => {
       const text = (block as { text?: unknown } | null)?.text
       if (typeof text !== "string") return block
-      try { return { ...(block as object), text: JSON.stringify(once(JSON.parse(text))) } } catch { return block }
+      try {
+        const parsed = JSON.parse(text) as Json
+        const clean = JSON.stringify(once(parsed))
+        return preserveText && clean === JSON.stringify(parsed) ? block : { ...(block as object), text: clean }
+      } catch { return block }
     }) }
   }
   return once(result)

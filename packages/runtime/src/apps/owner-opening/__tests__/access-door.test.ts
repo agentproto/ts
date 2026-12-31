@@ -2,7 +2,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
-import { binding, raw } from "../../../access/__tests__/fixtures.js"
+import { binding, identity, person, raw } from "../../../access/__tests__/fixtures.js"
 import { INVALID_MESSAGE, MISSING_MESSAGE, registryRead } from "../../../access/read.js"
 import { agentprotoPath } from "../../../agentproto-home.js"
 import { telegramChannelAdapter } from "../../../messaging/telegram-channel-adapter.js"
@@ -12,6 +12,7 @@ import {
   readDoorState,
   readTelegramDoorSwitch,
   SWITCH_INVALID_MESSAGE,
+  USE_APP_TOOLS_PERMISSION,
   telegramDoorSwitch,
   type DoorQuestion,
   type DoorState,
@@ -84,6 +85,27 @@ describe("what the door answers", () => {
 
   it("allows a recorded owner, naming the person and the binding", () => {
     expect(judgeDoor(on(), ask())).toEqual({ ok: true, audit: { identity: `telegram:${SUBJECT}`, personId: "ada", decision: "allowed", bindingId: "own" } })
+  })
+
+  it("asks for page tools separately from entry and honours a deny of just that permission", () => {
+    expect(judgeDoor(on(), ask(), true)).toMatchObject({ ok: true, toolAccess: "owner" })
+    expect(judgeDoor(on({ bindings: [binding("open", { permissions: ["app.screen.open"] })] }), ask(), true))
+      .toMatchObject({ ok: true, toolAccess: "screen" })
+    const deny = binding("deny", { permissions: [USE_APP_TOOLS_PERMISSION], effect: "deny" })
+    expect(judgeDoor(on({ bindings: [owner, deny] }), ask(), true)).toMatchObject({ ok: true, toolAccess: "screen" })
+    expect(judgeDoor({ switch: "absent" }, ask(), true)).toEqual({ ok: true })
+  })
+
+  it("gives the tools only to a person who is alive, whatever the grants are written for", () => {
+    const everyone = binding("everyone", { who: "public://all", permissions: ["app.screen.open", "app.tools.use"] })
+    const suspended = person("ada", { identities: [identity(SUBJECT, { state: "suspended" })] })
+    const cases = [
+      on({ persons: [suspended], bindings: [owner, everyone] }),
+      on({ persons: [person("ada", { state: "disabled" })], bindings: [owner, everyone] }),
+      on({ persons: [person("bob")], bindings: [everyone] }),
+    ]
+    for (const state of cases) expect(judgeDoor(state, ask(), true)).not.toMatchObject({ ok: true, toolAccess: "owner" })
+    expect(judgeDoor(on(), ask(), true)).toMatchObject({ ok: true, toolAccess: "owner" })
   })
 
   it("refuses an identity no record knows, with no message", () => {

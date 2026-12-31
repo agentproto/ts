@@ -36,6 +36,8 @@ export interface GateCall extends PolicyCall {
   /** Only an {@link AssessCall} looks or peeks: a call that is about to run never does. */
   peek?: never
   look?: never
+  /** What a card and its preview show of this call, when `input` is not it. Rules still match on `input`, and the payload is what binds the call. */
+  presented?: unknown
   /** What a notice shows of this call, when `input` is not it. Masked and cut before it is kept. */
   shown?: unknown
   /** The payload does not tell this call apart from another one (the input is not known): its notice is never grouped. */

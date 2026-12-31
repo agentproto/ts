@@ -9,6 +9,7 @@
 
 import { loadAppHandle } from "@agentproto/app"
 import { normalizeToolId } from "@agentproto/driver"
+import { APP_UI_DISCOVERY_TOOLS } from "@agentproto/app-client/runner-select"
 import type { IncomingMessage } from "node:http"
 import { SESSION_TOKEN_HEADER } from "../../sessions/credentials.js"
 import { CALLER_SESSION_ID_HEADER } from "../../sessions/env.js"
@@ -22,6 +23,11 @@ const keys = (id: string): string[] => [id, id.trim(), normalizeToolId(id)]
 /** The ids the app reserves to its page. */
 export function pageOnlyIds(installed: WithPageTools): ReadonlySet<string> {
   return new Set((installed?.ui?.pageTools ?? []).flatMap(keys))
+}
+
+/** Includes the runner-picker reads and the tools reserved to this app's own page. */
+export function appUiToolAllowlist(declared: readonly string[], installed: WithPageTools, pageCall?: boolean): readonly string[] {
+  return [...declared, ...APP_UI_DISCOVERY_TOOLS, ...(pageCall ? pageOnlyIds(installed) : [])]
 }
 
 /** True when `tool` (as received, or normalised like a driver id) is reserved to the page of `installed`. */

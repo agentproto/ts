@@ -9,6 +9,7 @@
  * refused outright). A `tools.modes` pin on the tool, its action or the
  * policy itself overrides the policy's answer.
  */
+import { recheckBeforeRunning, type RecheckBeforeRun } from "./call-seams.js"
 import type { ToolHandle } from "@agentproto/tool"
 import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
@@ -17,6 +18,7 @@ import type { Grant } from "@agentproto/policy"
 import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { reachableNames } from "./reachable-names.js"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
+import { DEFAULT_CARD_TTL_MS } from "../approvals/call-gate/hold.js"
 import { requestHumanApproval, type HumanApprovalRequest } from "../approvals/human-approval.js"
 import { principalOfOrigin } from "../approvals/origin.js"
 import { installedActionGate, type ActionGate } from "../permissions/action-gate.js"
@@ -31,7 +33,7 @@ import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForAp
 
 /** The error `authorizeAppTool` throws when it stops a call: a rule, the call gate, a missing or refused yes, a timeout, a stop. Callers read the class, never the text. */
 export class ApprovalRefusal extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly pending = false, readonly timedOut = false) {
     super(message)
     this.name = "ApprovalRefusal"
   }
@@ -86,7 +88,13 @@ function declaredDefaultOf(approval: string): DeclaredDefault {
   return approval === "auto" || approval === "on-mutate" || approval.startsWith("policy:") ? (approval as DeclaredDefault) : "always"
 }
 
-type AuthorizeOptions = { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; /** A person's yes is used for this call, new or already held. Unlike `onApproved`, every launcher's judgement keeps it. */ onYes?: () => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[]; unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow }
+export interface OwnerAppApproval {
+  requester: string
+  waitUntil: number
+  recheck: RecheckBeforeRun
+}
+
+type AuthorizeOptions = { ownerApproval?: OwnerAppApproval; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; /** A person's yes is used for this call, new or already held. Unlike `onApproved`, every launcher's judgement keeps it. */ onYes?: () => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[]; unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow }
 
 /**
  * Never execute without the declared policy and a human decision when required.
@@ -151,7 +159,7 @@ async function judgeAppTool(
   const gated = await recordingGate(opts.callGate ?? installedCallGate(), opts.onGateCall)?.check({
     site: "app", target, payload,
     // Whoever the call runs for: the session that made it, else the root of the lineage that started it. Nobody: an unknown agent.
-    ...(agentSession !== undefined ? { sessionId: agentSession } : opts.unidentified !== undefined ? { unidentified: opts.unidentified } : {}),
+    ...(agentSession !== undefined ? { sessionId: agentSession } : opts.ownerApproval ? { unidentified: opts.ownerApproval.requester } : opts.unidentified !== undefined ? { unidentified: opts.unidentified } : {}),
     declaredDefault: declaredDefaultOf(tool.approval),
     shown: args,
     mutates: tool.mutates.length > 0,
@@ -164,11 +172,14 @@ async function judgeAppTool(
   // Whoever the gate looked for the approval under is who asks and who consumes: the session of the call, else the root of its lineage.
   const requester: ApprovalRequester = gated !== undefined && gated.kind !== "path" && agentSession !== undefined
     ? { sessionId: agentSession }
-    // A session that is gone is asked for in its own name, never as the operator.
+    // A call made for an owner's page is asked, held and consumed under that owner's requester in every branch (a rule, the tool's own class or an ask
+    // verdict alike), never as the operator; a session that is gone is asked for in its own name too.
+    : opts.ownerApproval ? { sessionId: opts.ownerApproval.requester }
     : opts.callerSessionId ? { sessionId: opts.callerSessionId } : opts.unidentified !== undefined ? { sessionId: opts.unidentified } : { operator: true }
   if (gated?.kind === "approved") {
     // An approval the agent already holds for this very call (a voluntary request, an exception): used once.
     if (!opts.approvals) throw new ApprovalRefusal("approval engine is not available; tool was not executed")
+    if (opts.ownerApproval) await recheckBeforeRunning(opts.ownerApproval.recheck, opts.signal)
     opts.approvals.consume(gated.id, requester, payload)
     opts.onApproved?.(gated.id, gated.exception)
     opts.onYes?.()
@@ -236,9 +247,13 @@ async function judgeAppTool(
     }
   }
   // Only a digest of the input is stored, never a copy of secret-bearing arguments (`payload`, above).
-  const timeoutMs = opts.timeoutMs === undefined ? 45_000 : opts.timeoutMs
+  // A card for an owner's page lives as long as the host's other cards unless a time was named; the wait on it ends at the call's own limit.
+  const timeoutMs = opts.timeoutMs === undefined ? opts.ownerApproval ? DEFAULT_CARD_TTL_MS : 45_000 : opts.timeoutMs
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new ApprovalRefusal("invalid approval timeout; tool was not executed")
   const deadline = Date.now() + timeoutMs
+  // An owner's page call stops waiting a little before its own limit, whichever way the request came to be asked, and the card stays for its yes.
+  const retryable = opts.ownerApproval
+  const detachWait = retryable !== undefined && retryable.waitUntil < deadline
   // Preview redaction uses field names; callers must not put secrets under unrelated names.
   const argsPreview = maskedPreview(args)
   const boundedPreview = JSON.stringify(argsPreview).length > 4000 ? "[preview too large]" : argsPreview
@@ -263,12 +278,14 @@ async function judgeAppTool(
     preview: { appId, toolId: tool.id, approval: tool.approval, args: boundedPreview },
     payload,
     expiresAt: new Date(deadline).toISOString(),
-  }, requester, { deadline, signal: opts.signal })
-  if (outcome.outcome === "expired") throw new ApprovalRefusal("approval timed out; tool was not executed")
+  }, requester, { deadline: detachWait ? retryable.waitUntil : deadline, signal: opts.signal, leavePending: detachWait })
+  if (outcome.outcome === "expired") throw new ApprovalRefusal("approval timed out; tool was not executed", outcome.pending === true, opts.ownerApproval !== undefined && outcome.pending !== true)
   if (outcome.outcome === "cancelled") throw new ApprovalRefusal("approval cancelled; tool was not executed")
   if (outcome.outcome === "disappeared") throw new ApprovalRefusal("approval disappeared; tool was not executed")
-  if (outcome.outcome === "decided" && outcome.status !== "approved") throw new ApprovalRefusal(`approval ${outcome.status}; tool was not executed`)
+  // A request that ended unanswered reads `expired`: for an owner's page that is the same timeout as above.
+  if (outcome.outcome === "decided" && outcome.status !== "approved") throw new ApprovalRefusal(`approval ${outcome.status}; tool was not executed`, false, opts.ownerApproval !== undefined && outcome.status === "expired")
   // Recompute the digest from the arguments about to be passed to the driver.
+  if (opts.ownerApproval) await recheckBeforeRunning(opts.ownerApproval.recheck, opts.signal)
   opts.approvals.consume(outcome.id, requester, { ...payload, inputHash: payloadSha256(args) })
   opts.onApproved?.(outcome.id)
   opts.onYes?.()

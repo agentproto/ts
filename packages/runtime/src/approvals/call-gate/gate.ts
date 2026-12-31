@@ -20,7 +20,7 @@ import type { AgentIdentity, ExceptionSpec, PolicyCall, PolicyResolution, Respon
 import { ApprovalError, type ResponderStepRecord } from "../types.js"
 import type { ApprovalControl, ApprovalHostFacts, ApprovalSource } from "../classification.js"
 import { buildRefusal, codeOfResolution } from "./refusal.js"
-import { holdForApproval, type HoldEngine } from "./hold.js"
+import { holdForApproval, type HoldEngine, type HoldOptions, type HoldResult } from "./hold.js"
 import type { NoticeInput } from "../notices.js"
 import type { AssessCall, GateAssessment, GateCall, GateDecision, GateOpen, PassVerdict } from "./types.js"
 
@@ -67,7 +67,7 @@ export interface CallGate {
   /** The request for the refusal `refusalId`, for the session that was refused. Throws an `ApprovalError`. */
   exception(refusalId: string, sessionId: string | undefined): ExceptionOpening
   /** Opens the request an `ask` decision named and waits for the answer; uses the approval once it is yes. */
-  hold(call: GateCall, g: Extract<GateDecision, { kind: "ask" }>, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<{ allow: true } | { allow: false; reason: string }>
+  hold(call: GateCall, g: Extract<GateDecision, { kind: "ask" }>, opts?: HoldOptions): Promise<HoldResult>
   /** Uses the approval `check` found (`approved`), for a site that has no engine of its own. */
   consume(id: string, sessionId: string | undefined, payload: unknown): void
 }
@@ -153,7 +153,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
   }
 
   const policyCallOf = (call: GateCall | AssessCall): PolicyCall => {
-    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, incomparable: _c, acceptApproval: _aa, noException: _ne, pageOnly: _po, ...rest } = call
+    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, presented: _pr, incomparable: _c, acceptApproval: _aa, noException: _ne, pageOnly: _po, ...rest } = call
     return rest
   }
 

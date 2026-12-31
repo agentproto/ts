@@ -3,7 +3,25 @@ import { describe, expect, it } from "vitest"
 import { READ_ONLY_NATIVE_TOOLS } from "../../../permissions/default-action-declarations.js"
 import { DAEMON_TOOL_NAMES } from "../../../tools/daemon-tool-names.generated.js"
 import { OWN_APP_READS } from "../own-app.js"
-import { closedHostReason, CLOSED_HOST_TOOLS, hostReadArgs, hostReadArgsProblem, NOT_OPENED_YET, OPEN_HOST_READS, OPEN_READ_ARGS, OWNER_DATA_PLANE_TOOLS } from "../closed-set.js"
+import { closedHostReason, CLOSED_HOST_TOOLS, hostReadArgs, hostReadArgsProblem, NOT_OPENED_YET, OPEN_HOST_READS, OPEN_READ_ARGS, OWNER_DATA_PLANE_TOOLS, OWNER_PAGE_HOST_TOOLS, ownerPageClosedTool } from "../closed-set.js"
+
+describe("the registry owner's host tool boundary", () => {
+  it("classifies every daemon tool in exactly one group", () => {
+    for (const name of DAEMON_TOOL_NAMES) {
+      const refusal = ownerPageClosedTool(name)
+      expect(Number(OWNER_PAGE_HOST_TOOLS.has(name)) + Number(refusal !== undefined), name).toBe(1)
+      if (refusal) expect(refusal.reason.length, name).toBeGreaterThan(10)
+    }
+  })
+
+  it.each(["permissions_respond", "approval_consume", "approval_cancel", "workflow_escalation_resolve", "run_request_input"])("keeps %s on its approval card", tool => {
+    expect(ownerPageClosedTool(tool)?.where).toBe("approval-card")
+  })
+
+  it.each(["device_add", "pair_confirm", "config_set", "tool_modes_set", "approval_rules_propose", "auth_profile_update", "app_link_mint", "mcp_app_tool_call"])("keeps %s in the paired browser", tool => {
+    expect(ownerPageClosedTool(tool)?.where).toBe("paired-browser")
+  })
+})
 
 describe("the host reads that are open to an owner's key", () => {
   // Frozen on purpose: a new host read must be classified by hand, in `closed-set.ts`, after reading what it returns. Adding a name here is that decision.

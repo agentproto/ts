@@ -1,5 +1,6 @@
 /**
- * AIP-53, owner opening, rules 7 to 11: the ONE pure decision "may the owner's key call this tool of this app".
+ * AIP-53 screen-access rules for an owner opening. The registry owner's
+ * page-tool rules use `page-decision.ts`.
  *
  * Input: what the host knows about the app (`OwnerAppFacts`, read from the registry and the app's TOOL.md cards by `ownerAppFacts`), the tool id
  * and its arguments. Output: open, with who runs it, or closed, with a fixed reason. The reason is for the audit line and the tests; the caller
@@ -132,15 +133,15 @@ function forceDataPlane(facts: OwnerAppFacts, tool: string, args: Record<string,
 }
 
 /** Looks through the envelope tool, to `MAX_ENVELOPE_DEPTH`. The inner call must address this very app. */
-function unwrap(facts: OwnerAppFacts, tool: string, args: Record<string, unknown>): { tool: string; args: Record<string, unknown> } | OwnerDecision {
+export function unwrapOwnerTool(facts: Pick<OwnerAppFacts, "appId">, tool: string, args: Record<string, unknown>, maxDepth = MAX_ENVELOPE_DEPTH): { tool: string; args: Record<string, unknown> } | Extract<OwnerDecision, { open: false }> {
   let t = tool
   let a = args
   for (let depth = 0; t === ENVELOPE_TOOL; depth++) {
-    if (depth >= MAX_ENVELOPE_DEPTH) return closed("envelope_too_deep")
-    if (typeof a.tool !== "string" || a.tool === "") return closed("envelope_malformed")
-    if (a.appId !== undefined && (typeof a.appId !== "string" || !isSameApp(a.appId, facts.appId))) return closed("envelope_other_app")
+    if (depth >= maxDepth) return { open: false, reason: "envelope_too_deep" }
+    if (typeof a.tool !== "string" || a.tool === "") return { open: false, reason: "envelope_malformed" }
+    if (a.appId !== undefined && (typeof a.appId !== "string" || !isSameApp(a.appId, facts.appId))) return { open: false, reason: "envelope_other_app" }
     const inner = a.args
-    if (inner !== undefined && (inner === null || typeof inner !== "object" || Array.isArray(inner))) return closed("envelope_malformed")
+    if (inner !== undefined && (inner === null || typeof inner !== "object" || Array.isArray(inner))) return { open: false, reason: "envelope_malformed" }
     t = a.tool
     a = (inner as Record<string, unknown> | undefined) ?? {}
   }
@@ -148,7 +149,7 @@ function unwrap(facts: OwnerAppFacts, tool: string, args: Record<string, unknown
 }
 
 export function decideOwnerTool(facts: OwnerAppFacts, toolIn: string, argsIn: Record<string, unknown>): OwnerDecision {
-  const unwrapped = unwrap(facts, toolIn, argsIn)
+  const unwrapped = unwrapOwnerTool(facts, toolIn, argsIn)
   if ("open" in unwrapped) return unwrapped
   const { tool, args } = unwrapped
   if (closedHostReason(tool) !== undefined) return closed("closed_set")

@@ -34,6 +34,10 @@ import { isSameOriginRequest, registerOwnerKeyRefCheck } from "../../apps/link-g
 import type { AppRegistry } from "../../apps/registry.js"
 import type { AppToolCallDeps } from "../../apps/tools.js"
 import { runOwnerCall } from "./owner-call.js"
+import { namesNoSession } from "../../apps/page-only/index.js"
+import { ownerCallMessage } from "../../apps/owner-opening/bridge-script.js"
+import { ownerPageClosedTool, type OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
+import { ownerInnerName } from "../../apps/owner-opening/page-decision.js"
 
 /** Largest body read on the two POSTs, and on a call made with a key. */
 export const MAX_OPEN_BODY_BYTES = 16 * 1024
@@ -389,7 +393,7 @@ async function sessionLinkRoute(svc: OwnerOpening, req: IncomingMessage, res: Se
  * `POST /apps/:appId/tool-call` when the request carries a session key. True when it was answered here: a request with a key never goes on
  * to the other credentials of that route. The key is checked again in full (switch, listed id, app installed and not closed, `access.remote`,
  * not isolated); then `runOwnerCall` decides (`apps/owner-opening/decide.ts`) and, for a tool that is open, runs it through the same path as a
- * page call. Whatever is closed is refused with the stable code `host_only`, whatever the reason; the audit line holds the reason.
+ * page call. The registry owner's tool refusals also carry guidance for the page.
  */
 export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
   const raw = req.headers[OWNER_KEY_HEADER]
@@ -399,10 +403,10 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   if (appId === undefined) return json(res, 400, { ok: false, error: "bad_request" })
   const svc = ownerOpeningFor(host)
   // A refusal is charged to the same budget as the refusals of the two POSTs: once it is spent the answer is a plain 429. A call that ran is never charged.
-  const refuse = (status: number, error: string, appIdForLog: string, extra: Partial<OwnerAuditEntry> = {}, message?: string): true => {
+  const refuse = (status: number, error: string, appIdForLog: string, extra: Partial<OwnerAuditEntry> = {}, message?: string, where?: OwnerRefusalWhere): true => {
     svc?.audit({ ok: false, route: "call", appId: appIdForLog, reason: error, ip: ipOf(req), ...extra })
     if (svc !== undefined && !svc.chargeRefusal()) return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
-    return json(res, status, { ok: false, error, ...(message ? { message } : {}) })
+    return json(res, status, { ok: false, error, ...(message ? { message } : {}), ...(where ? { where } : {}) })
   }
   if (!svc || typeof raw !== "string" || !host.appRegistry) return refuse(401, "owner_key_expired", appId)
   // The cheap form of the key check comes first: a request with no live key for this app never has its body read.
@@ -415,19 +419,24 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   } catch {
     return refuse(413, "payload_too_large", appId)
   }
-  const checked = await svc.checkKey(raw, appId)
-  if (!checked.ok) return refuse(checked.status, checked.error, appId, checked.access, checked.message)
   const call = body !== null && typeof body === "object" ? (body as { tool?: unknown; args?: unknown }) : {}
   const tool = typeof call.tool === "string" ? call.tool : ""
   const args = call.args !== null && typeof call.args === "object" && !Array.isArray(call.args) ? (call.args as Record<string, unknown>) : {}
+  const checked = await svc.checkKey(raw, appId, true)
+  if (!checked.ok) return refuse(checked.status, checked.error, appId, checked.access ? { ...checked.access, tool: ownerInnerName(tool, args) } : {}, checked.message)
+  const french = /^fr\b/i.test(req.headers["accept-language"] ?? "")
   let crossApp: string | null = null
   try {
     crossApp = new URL(req.url ?? "", "http://daemon.invalid").searchParams.get("crossApp")
   } catch {
     crossApp = null
   }
-  const outcome = await runOwnerCall({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId: checked.appId, telegramUserId: checked.telegramUserId, fromButton: checked.fromButton === true, tool, args, crossApp, key: raw })
-  if (outcome.kind === "busy") return json(res, 429, { ok: false, error: "too_many_calls" }, { "retry-after": "1" })
-  if (outcome.kind === "closed") return refuse(403, "host_only", checked.appId, { telegramUserId: checked.telegramUserId, reason: `host_only:${outcome.reason}`, tool: outcome.tool, ...outcome.access })
+  const outcome = await runOwnerCall({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId: checked.appId, telegramUserId: checked.telegramUserId, fromButton: checked.fromButton === true, toolAccess: checked.toolAccess, namesSession: !namesNoSession(req) || (checked.toolAccess === "owner" && /[?&]asSessionId=/i.test(req.url ?? "")), french, tool, args, crossApp, key: raw })
+  if (outcome.kind === "busy") return json(res, 429, { ok: false, error: "too_many_calls", ...(checked.toolAccess === "owner" ? { message: ownerCallMessage("too_many_calls", undefined, french) } : {}) }, { "retry-after": "1" })
+  if (outcome.kind === "closed") {
+    const error = outcome.reason === "button_required" ? "owner_button_required" : "host_only"
+    const where = checked.toolAccess !== "owner" ? undefined : outcome.where ?? ownerPageClosedTool(outcome.tool)?.where ?? "paired-browser"
+    return refuse(403, error, checked.appId, { telegramUserId: checked.telegramUserId, reason: `${error}:${outcome.reason}`, tool: outcome.tool, ...outcome.access }, where ? ownerCallMessage(error, where, french) : undefined, where)
+  }
   return json(res, outcome.status, outcome.body)
 }

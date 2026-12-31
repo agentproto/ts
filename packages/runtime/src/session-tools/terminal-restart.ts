@@ -1,4 +1,5 @@
 import { mcpServerMountsOverrideSchema } from "../spawn/agent-start-schema.js"
+import { AGENT_ONLY_RESTART_REFUSAL, agentSessionsOnly } from "../lifecycle/agent-only-restart.js"
 import { z } from "zod"
 import { getSlug } from "../sessions/contract.js"
 import { collectSubtree } from "../agent-tools.js"
@@ -200,6 +201,11 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
           isError: true,
         }
       }
+      // A restart asked from the owner's page brings an agent session back and nothing else: decided on the row this handler resolved.
+      const agentOnly = agentSessionsOnly()
+      if (agentOnly && (prev.kind !== "agent-cli" || input.preferNativeTerminal === true)) {
+        return { content: [{ type: "text", text: AGENT_ONLY_RESTART_REFUSAL }], isError: true }
+      }
       // Subtree scoping (WP4): mirrors agent_kill — a child orchestrator
       // may only restart sessions it (transitively) spawned. Full list
       // (includeArchived) so an archived ancestor doesn't sever the
@@ -369,6 +375,7 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
       // prior restart), so two consecutive restarts silently landing on
       // different strategies is expected, not a bug — this line is what
       // makes that legible in daemon.log instead of only inferable from argv.
+      if (agentOnly && strategy.kind !== "agent") return { content: [{ type: "text", text: AGENT_ONLY_RESTART_REFUSAL }], isError: true }
       console.log(
         `[session_restart] ${prev.id} (kind=${prev.kind}, adapterSlug=${prev.adapterSlug ?? "-"}, ` +
           `pty=${prev.pty === true}, nativeTerminalResume=${prev.nativeTerminalResume === true}) -> ${strategy.kind}` +

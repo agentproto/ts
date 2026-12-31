@@ -8,6 +8,48 @@
  * Expects `toolTarget`, `newRequestId` and `fr` from the enclosing bridge and defines `OW` (null without a code), `ownerNotice` and `ownerHint`.
  */
 import { OWNER_KEY_HEADER } from "./header.js"
+import type { OwnerRefusalWhere } from "./closed-set.js"
+
+const CALL_MESSAGES = {
+  en: {
+    approval_required: "Confirm in the chat, then try again if needed.",
+    approval_card: "Answer on the approval card in the chat.",
+    approval_timed_out: "The approval card expired. A yes given now will not run this call: do it again to get a new card.",
+    paired_browser: "Use the paired browser or the computer for this action.",
+    reopen_menu: "Open the app again from the menu.",
+    terminal_restart: "A terminal is started in the paired browser or on the computer.",
+    compaction_reserved: "This session reserves its compaction to the operator, and this call was not accepted as theirs.",
+    access_withdrawn: "This account no longer has access.",
+    call_timeout: "The call took too long.",
+    result_too_large: "The answer is too large.",
+    too_many_calls: "Too many requests. Try again in a moment.",
+    call_failed: "The call could not be completed.",
+  },
+  fr: {
+    approval_required: "Confirme dans la discussion, puis recommence si besoin.",
+    approval_card: "Réponds sur la carte d’approbation dans la discussion.",
+    approval_timed_out: "La carte d’approbation a expiré. Un oui donné maintenant ne lancera pas cet appel : refais-le pour avoir une nouvelle carte.",
+    paired_browser: "Fais cette action dans le navigateur associé ou sur l’ordinateur.",
+    reopen_menu: "Rouvre l’app depuis le menu.",
+    terminal_restart: "Un terminal se lance dans le navigateur associé ou sur l’ordinateur.",
+    compaction_reserved: "Cette session réserve sa compaction à l’opérateur, et cet appel n’a pas été accepté comme le sien.",
+    access_withdrawn: "Ce compte n’a plus accès.",
+    call_timeout: "L’appel a pris trop de temps.",
+    result_too_large: "La réponse est trop volumineuse.",
+    too_many_calls: "Trop de requêtes. Réessaie dans un instant.",
+    call_failed: "L’appel n’a pas pu aboutir.",
+  },
+}
+
+export function ownerCallMessage(code: string, where: OwnerRefusalWhere | undefined, french = false): string {
+  const messages = CALL_MESSAGES[french ? "fr" : "en"]
+  if (code === "approval_required" && where === "paired-browser") return messages.paired_browser
+  if (Object.hasOwn(messages, code)) return messages[code as keyof typeof messages]
+  if (where === "approval-card") return messages.approval_card
+  if (where === "paired-browser") return messages.paired_browser
+  if (where === "reopen") return messages.reopen_menu
+  return messages.call_failed
+}
 
 /** The one tool-name shape that may be retried once after a 429: a read. A write is never sent twice. */
 const READ_NAME = String.raw`^(?!.*(?:^|[_.:-])(?:and|or|then|update|replace|write|create|set|delete|remove|add|put|patch|save|send|post|insert|upsert|run|start|stop|cancel|apply|submit|publish|trigger|pin|mark|ack|move|rename|reset|clear)(?:[_.:-]|$))(?:(?:get|list|read|search|find|status|show|view|fetch|count|query)(?:[_.:-]|$)|.*[_.:-](?:get|list|read|status|search)$)`
@@ -17,7 +59,8 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
   function notes() {
     if (NOTES) return NOTES;
     fr = /^fr/i.test(navigator.language || "");
-    return NOTES = fr ? {
+    var callMessages = ${JSON.stringify(CALL_MESSAGES)};
+    return NOTES = Object.assign(fr ? {
     host_only: "Cette action se fait sur ton ordinateur.",
     reopen: "Rouvre l'app depuis la discussion.",
     withdrawn: "Ce compte n'a plus accès.",
@@ -31,7 +74,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     target: "This app cannot read the other app.",
     busy: "Too many requests. Try again in a moment.",
     down: "The host is not answering. Try again in a moment."
-    };
+    }, callMessages[fr ? "fr" : "en"]);
   }
   var tapAt = 0, shownSinceTap = false, noteHost = null, noteTimer = 0;
   // One small notice in a shadow root, never two at once. host_only only for a call made within 3 s of a tap or key press; the other
@@ -92,9 +135,10 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     var key = null, failure = "owner_key_expired", code = ownerCode, READ = /${READ_NAME}/;
     ownerCode = null;
     ["pointerdown", "keydown", "touchstart"].forEach(function (n) { addEventListener(n, function () { tapAt = Date.now(); shownSinceTap = false; }, { capture: true, passive: true }); });
-    var fail = function (slug, message, status) { var e = new Error(message || slug); e.code = slug; if (status) e.status = status; return e; };
+    var fail = function (slug, message, status, where) { var e = new Error(message || slug); e.code = slug; if (status) e.status = status; if (where) e.where = where; return e; };
     var kindOf = function (slug, status) {
       if (slug === "host_only" || slug === "approval_required") return "host_only";
+      if (slug === "owner_button_required") return "reopen_menu";
       if (slug === "bad_target") return "target";
       // Deliberate silences: the app gets the code and handles it (a result too large, a body too large, a call that failed).
       if (slug === "result_too_large" || slug === "payload_too_large" || slug === "call_failed") return "";
@@ -147,8 +191,8 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
             if (res.ok) {
               // A call that ran and failed, or needs a yes on the host, is a 200 with an error result: it resolves as any tool error does.
               var inner = null;
-              try { inner = b && b.isError && b.content && JSON.parse(b.content[0].text).error; } catch (e) {}
-              if (inner === "approval_required") ownerNotice("host_only", madeAt);
+              try { inner = b && b.isError && b.content && JSON.parse(b.content[0].text); } catch (e) {}
+              if (inner && inner.error === "approval_required") ownerNotice(inner.timedOut ? "approval_timed_out" : inner.where === "approval-card" ? "approval_required" : inner.where === "paired-browser" ? "paired_browser" : "host_only", madeAt);
               return b;
             }
             var slug = b && typeof b.error === "string" ? b.error : "http_" + res.status;
@@ -156,9 +200,10 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
               var ra = Number(res.headers && res.headers.get && res.headers.get("retry-after"));
               return pause(Math.min(5000, ra > 0 ? ra * 1000 : 1500)).then(function () { return send(true); });
             }
-            var kind = kindOf(slug, res.status);
+            var where = b && b.where;
+            var kind = where === "approval-card" ? "approval_card" : where === "paired-browser" ? "paired_browser" : kindOf(slug, res.status);
             if (kind) ownerNotice(kind, madeAt);
-            throw fail(slug, b && (b.message || b.error), res.status);
+            throw fail(slug, b && (b.message || (where ? notes()[kind] : undefined) || b.error), res.status, where);
           });
         }, function (e) {
           if (e && e.code) throw e;

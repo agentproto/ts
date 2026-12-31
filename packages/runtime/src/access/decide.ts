@@ -18,7 +18,8 @@
  *
  * Anything missing, invalid or unexpected is a deny. There is no exception for the machine itself: the machine
  * entry does not go through this function yet, and repairing the registry is its
- * operator's own right, exercised without asking here.
+ * operator's own right, exercised without asking here. The Telegram door asks
+ * separately for entry and for the use of an installed app's page tools.
  */
 
 import { evaluateGrants, type Condition, type Grant, type GrantDecision } from "@agentproto/policy"
