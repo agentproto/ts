@@ -3,7 +3,7 @@ import { installedLaunchGuard } from "../mcp/client-pool.js"
 import { envNotes } from "../mcp/loader-env.js"
 import { discoverMcps } from "../mcp/discovery.js"
 import { redactImportedMcp } from "../mcp/discovery/redact.js"
-import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecrets, importPreview, removeImport, sessionsUsingMcpImport } from "../mcp/imports.js"
+import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecrets, importPreview, removeImportedMcp, sessionsUsingMcpImport } from "../mcp/imports.js"
 import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, SKILL_FILE, type ImportedSkillEntry } from "../skill-imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { bundleCapabilitiesSchema, createBundle, updateBundle, deleteBundle, readBundleRows, BundleValidationError, type Bundle } from "../bundles.js"
@@ -145,7 +145,7 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
             isError: true,
           }
         }
-        await withImportsLock(async () => saveImportedMcps(removeImport(await loadImportedMcps(), input.id)))
+        await removeImportedMcp(input.id)
         return {
           content: [
             { type: "text", text: JSON.stringify({ ok: true, id: input.id }) },

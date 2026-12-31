@@ -264,7 +264,7 @@ client registration. `login` runs the whole consent:
 `--client-secret` is refused on purpose: an argument stays in your shell history. The
 secret lives only in the OS keychain (a separate item beside the login, never in
 `imported-mcps.json`), so a reconnection does not ask for it again. `logout` keeps that
-client; `mcp remove` deletes it. The imports file is re-read and written under its lock,
+client; `mcp remove` deletes it. Once the login works, delete the downloaded client file. The stored client is tied to the exact server URL and the authorization server it was made for: if either changes, it is not used and you are asked for the client again. The imports file is re-read and written under its lock,
 so an edit made while you approved is kept.
 
 **Manual mode.** When the browser is on another machine (SSH, remote box), the

@@ -49,6 +49,7 @@ import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
 import {
   loginMcpOAuth,
   mcpOAuthRef,
+  removeMcpOAuthItems,
   revokeMcpOAuthTokens,
   type McpOAuthSecretIO,
   type McpRevocationReport,
@@ -282,6 +283,8 @@ export async function mountDefault(
 }
 
 export interface McpLoginDeps {
+  /** Revokes tokens at the server (default: `revokeMcpOAuthTokens`). */
+  revoke?: typeof revokeMcpOAuthTokens
   load: () => Promise<ImportedMcpsConfig>
   save: (c: ImportedMcpsConfig) => Promise<void>
   io: McpOAuthSecretIO
@@ -396,12 +399,35 @@ export async function mcpLogin(
     },
     ...(opts.allowTools && opts.allowTools.length > 0 ? { allowTools: opts.allowTools } : {}),
   })
+  // A login that ends without a saved import must not leave its login state or
+  // client secret behind: revoke what was granted, then erase both items.
+  const discardLogin = async (): Promise<void> => {
+    try {
+      await (deps.revoke ?? revokeMcpOAuthTokens)({ importId: entry.id, serverUrl: url, io: deps.io })
+    } catch {
+      // erasing the local copy is what matters
+    }
+    await removeMcpOAuthItems(entry.id, deps.io).catch(() => {})
+  }
   // Verify before persisting the entry, so a broken login leaves no half-import.
-  const tools = await deps.verify(build(entry))
+  let tools: string[]
+  try {
+    tools = await deps.verify(build(entry))
+  } catch (error) {
+    if (created) await discardLogin()
+    throw error
+  }
   // Re-read under the lock: the file may have changed while the person was approving.
   const next = await (deps.lock ?? (<T,>(fn: () => Promise<T>) => fn()))(async () => {
     const fresh = await deps.load()
-    const saved = build(findEntry(fresh, entry.id) ?? entry)
+    const current = findEntry(fresh, entry.id)
+    if ((!created && !current) || (current && current.snapshot.url !== url)) {
+      await discardLogin()
+      throw new Error(
+        `import '${key}' was removed or changed while you were approving; nothing was saved and the new login was discarded — run the command again`
+      )
+    }
+    const saved = build(current ?? entry)
     await deps.save({
       ...fresh,
       imports: [...fresh.imports.filter(e => e.id !== saved.id), saved],

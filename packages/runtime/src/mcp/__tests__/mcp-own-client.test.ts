@@ -102,6 +102,8 @@ describe("mcp login with your own client", () => {
     expect(JSON.parse(io.data.get(mcpOAuthClientRef(IMPORT_ID))!)).toEqual({
       client_id: CLIENT.id,
       client_secret: CLIENT.secret,
+      server_url: server.url,
+      issuer: server.origin,
     })
     expect(io.data.get(mcpOAuthRef(IMPORT_ID))).toBeTruthy()
     expect(await listTools()).toEqual(["search_catalog"])

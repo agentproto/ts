@@ -35,6 +35,7 @@ import { withConfigLock } from "../config/config-lock.js"
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { dirname, resolve as resolvePath } from "node:path"
+import { removeMcpOAuthItemsBestEffort } from "./oauth.js"
 import type { DiscoveredMcp } from "./discovery.js"
 import type { SessionDescriptor } from "../sessions/types.js"
 
@@ -432,6 +433,14 @@ export function removeImport(
   id: string
 ): ImportedMcpsConfig {
   return { ...config, imports: config.imports.filter(e => e.id !== id) }
+}
+
+/** Remove an import from the file (under the lock) and then its OAuth login
+ *  and own client from the daemon's secret store. The one removal the HTTP
+ *  route and the session tool share. */
+export async function removeImportedMcp(id: string): Promise<void> {
+  await withImportsLock(async () => saveImportedMcps(removeImport(await loadImportedMcps(), id)))
+  await removeMcpOAuthItemsBestEffort(id)
 }
 
 export function findImport(

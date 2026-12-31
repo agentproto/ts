@@ -185,7 +185,7 @@ import {
   parseCallTimeoutInput,
   MIN_CALL_TIMEOUT_MS,
   MAX_CALL_TIMEOUT_MS,
-  removeImport,
+  removeImportedMcp,
   sessionsUsingMcpImport,
 } from "../mcp/imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
@@ -4221,7 +4221,7 @@ export async function startHttpServer(
             res.end(JSON.stringify({ error: "import_in_use", sessionIds }))
             return
           }
-          await withImportsLock(async () => saveImportedMcps(removeImport(await loadImportedMcps(), id)))
+          await removeImportedMcp(id)
           res.writeHead(200, { "content-type": "application/json" })
           res.end(JSON.stringify({ ok: true, id }))
           return

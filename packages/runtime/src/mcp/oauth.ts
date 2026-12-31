@@ -113,6 +113,13 @@ const RESERVED_AUTHORIZATION_PARAMS: ReadonlySet<string> = new Set([
   "response_type",
   "scope",
   "resource",
+  "request",
+  "request_uri",
+  "response_mode",
+  "client_assertion",
+  "client_assertion_type",
+  "dpop_jkt",
+  "nonce",
 ])
 
 /** Throws on a reserved key or an empty one. Messages never carry a value. */
@@ -127,34 +134,79 @@ export function assertAuthorizationParams(params: Record<string, string> | undef
   }
 }
 
-/** The stored own client, or undefined when absent or unreadable. */
-async function readStoredClient(
-  io: McpOAuthSecretIO,
-  importId: string
-): Promise<{ clientId: string; clientSecret?: string } | undefined> {
+/** An own client as stored: bound to the exact server URL and the issuer of
+ *  the authorization server it was obtained for. */
+export interface StoredOwnClient {
+  clientId: string
+  clientSecret?: string
+  serverUrl: string
+  issuer?: string
+}
+
+const exactUrl = (value: string): string => new URL(value).href
+
+/**
+ * The stored own client. Only a missing (or empty) item means "no client":
+ * a read failure or unreadable content throws, so a locked or broken store is
+ * never mistaken for an absent client. Messages never carry the content.
+ */
+async function readStoredClient(io: McpOAuthSecretIO, importId: string): Promise<StoredOwnClient | undefined> {
   let raw: string | undefined
   try {
     raw = await io.read(mcpOAuthClientRef(importId))
   } catch {
-    return undefined
+    throw new McpOAuthUnavailableError("oauth: the stored client could not be read from the secret store; nothing was changed")
   }
   if (!raw) return undefined
   try {
-    const o = JSON.parse(raw) as { client_id?: unknown; client_secret?: unknown }
-    if (typeof o.client_id !== "string" || o.client_id === "") return undefined
+    const o = JSON.parse(raw) as Record<string, unknown>
+    if (typeof o.client_id !== "string" || o.client_id === "" || typeof o.server_url !== "string") {
+      throw new Error("shape")
+    }
     return {
       clientId: o.client_id,
+      serverUrl: o.server_url,
       ...(typeof o.client_secret === "string" && o.client_secret ? { clientSecret: o.client_secret } : {}),
+      ...(typeof o.issuer === "string" && o.issuer ? { issuer: o.issuer } : {}),
     }
   } catch {
-    return undefined
+    throw new Error("oauth: the stored client is unreadable; nothing was changed — pass your client again (--client-file)")
   }
+}
+
+function serializeOwnClient(c: StoredOwnClient): string {
+  return JSON.stringify({
+    client_id: c.clientId,
+    ...(c.clientSecret ? { client_secret: c.clientSecret } : {}),
+    server_url: c.serverUrl,
+    ...(c.issuer ? { issuer: c.issuer } : {}),
+  })
+}
+
+/** Remove every OAuth item (login state and own client) of an import. Used by
+ *  each way of removing an import. */
+export async function removeMcpOAuthItems(importId: string, io: McpOAuthSecretIO): Promise<void> {
+  await io.write(mcpOAuthRef(importId), "")
+  await io.write(mcpOAuthClientRef(importId), "")
+}
+
+/** `removeMcpOAuthItems` through the daemon's secret store, when it has one. A
+ *  store failure never blocks removing the import itself. */
+export async function removeMcpOAuthItemsBestEffort(importId: string): Promise<void> {
+  const io = fromCredentialDeps()
+  if (!io) return
+  await removeMcpOAuthItems(importId, io).catch(() => {})
 }
 
 /** Replace every occurrence of the secret (raw and URL-encoded) in a message. */
 function scrubSecret(text: string, secret: string | undefined, clientId?: string): string {
   if (!secret) return text
-  const forms = new Set([secret, encodeURIComponent(secret)])
+  const forms = new Set([
+    secret,
+    encodeURIComponent(secret),
+    new URLSearchParams({ s: secret }).toString().slice(2),
+    JSON.stringify(secret).slice(1, -1),
+  ])
   if (clientId) {
     // The HTTP Basic credential (RFC 6749 §2.3.1), raw and form-encoded.
     for (const [i, s] of [
@@ -306,6 +358,9 @@ export interface McpOAuthProviderOptions {
   clientId?: string
   /** Secret of a confidential `clientId`. Never logged, never put in an error. */
   clientSecret?: string
+  /** The stored own client `clientId`/`clientSecret` came from: its server URL
+   *  and issuer are checked before the secret is used. */
+  boundClient?: StoredOwnClient
   /** Present only for the interactive login; absent = daemon mode. */
   interactive?: {
     redirectUrl: string
@@ -411,20 +466,67 @@ export class McpOAuthProvider implements OAuthClientProvider {
     return state
   }
 
+  /** The authorization server's metadata (cached per provider), read lazily. */
+  private asInfo: Promise<{ issuer?: string; tokenEndpoint?: string }> | undefined
+  private authorizationServer(): Promise<{ issuer?: string; tokenEndpoint?: string }> {
+    this.asInfo ??= discoverOAuthServerInfo(this.opts.serverUrl, {
+      fetchFn: boundedFetch(fetch, METADATA_TIMEOUT_MS),
+    }).then(
+      info => {
+        const meta = info.authorizationServerMetadata as { issuer?: unknown; token_endpoint?: unknown } | undefined
+        return {
+          ...(typeof meta?.issuer === "string" ? { issuer: meta.issuer } : {}),
+          ...(typeof meta?.token_endpoint === "string" ? { tokenEndpoint: meta.token_endpoint } : {}),
+        }
+      },
+      () => {
+        throw new McpOAuthUnavailableError(
+          `oauth: could not read the authorization server's metadata for import "${this.opts.alias}" to check where the client secret may go`
+        )
+      }
+    )
+    return this.asInfo
+  }
+
+  /** Before a secret is handed to the SDK: the token endpoint must be https
+   *  (or loopback), and a stored client must belong to this exact server URL
+   *  and this authorization server's issuer. Otherwise nothing is sent. */
+  private async allowSecret(stored: StoredOwnClient | undefined): Promise<void> {
+    if (stored && exactUrl(stored.serverUrl) !== exactUrl(this.opts.serverUrl)) {
+      throw new McpOAuthLoginRequiredError(this.opts.alias, "the stored client belongs to another server")
+    }
+    const as = await this.authorizationServer()
+    if (as.tokenEndpoint && !isSafeEndpoint(as.tokenEndpoint)) {
+      throw new Error("oauth: refusing to use a client secret with a token endpoint that is not https")
+    }
+    if (stored?.issuer && as.issuer && stored.issuer !== as.issuer) {
+      throw new McpOAuthLoginRequiredError(this.opts.alias, "the stored client belongs to another authorization server")
+    }
+  }
+
+  /** The explicit client of this provider, else the stored own client. */
+  private async ownClient(): Promise<StoredOwnClient | undefined> {
+    if (this.opts.clientId) {
+      return {
+        clientId: this.opts.clientId,
+        ...(this.opts.clientSecret ? { clientSecret: this.opts.clientSecret } : {}),
+        serverUrl: this.opts.serverUrl,
+      }
+    }
+    return readStoredClient(this.opts.io, this.opts.importId)
+  }
+
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
     const info = (await this.load())?.clientInformation
+    const own = await this.ownClient()
+    if (own && (!info || info.client_id === own.clientId)) {
+      if (own.clientSecret) {
+        await this.allowSecret(this.opts.clientId ? this.opts.boundClient : own)
+        return { ...(info ?? {}), client_id: own.clientId, client_secret: own.clientSecret }
+      }
+      return info ?? { client_id: own.clientId }
+    }
     if (info) return info
-    if (this.opts.clientId) {
-      return this.opts.clientSecret
-        ? { client_id: this.opts.clientId, client_secret: this.opts.clientSecret }
-        : { client_id: this.opts.clientId }
-    }
-    const own = await readStoredClient(this.opts.io, this.opts.importId)
-    if (own) {
-      return own.clientSecret
-        ? { client_id: own.clientId, client_secret: own.clientSecret }
-        : { client_id: own.clientId }
-    }
     if (!this.opts.interactive) {
       throw new McpOAuthLoginRequiredError(this.opts.alias, "no stored client")
     }
@@ -432,6 +534,12 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   async saveClientInformation(info: OAuthClientInformationMixed): Promise<void> {
+    // An own client's secret lives only in its own item, never in the login state.
+    if (this.opts.clientSecret && info.client_id === this.opts.clientId) {
+      const { client_secret: _omit, ...rest } = info as OAuthClientInformationMixed & { client_secret?: string }
+      await this.update({ clientInformation: rest as OAuthClientInformationMixed })
+      return
+    }
     await this.update({ clientInformation: info })
   }
 
@@ -666,9 +774,16 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
   let clientSecret = opts.clientSecret
   let clientFromCaller = opts.clientId !== undefined
   let usedStoredClient = false
+  let storedClient: StoredOwnClient | undefined
   if (clientId === undefined && opts.clientMetadataUrl === undefined) {
     const stored = await readStoredClient(opts.io, opts.importId)
     if (stored) {
+      if (exactUrl(stored.serverUrl) !== exactUrl(opts.serverUrl)) {
+        throw new Error(
+          "oauth: the stored client was made for another server; pass your client again (--client-file) — nothing was sent"
+        )
+      }
+      storedClient = stored
       clientId = stored.clientId
       clientSecret = stored.clientSecret
       clientFromCaller = false
@@ -746,6 +861,7 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
       ...(opts.clientMetadataUrl ? { clientMetadataUrl: opts.clientMetadataUrl } : {}),
       ...(clientId ? { clientId } : {}),
       ...(clientSecret ? { clientSecret } : {}),
+      ...(storedClient ? { boundClient: storedClient } : {}),
       io: attemptIO,
       interactive: {
         redirectUrl: callback.redirectUrl,
@@ -821,22 +937,47 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
         )
       }
     }
-    // The own client (with its secret) is kept only after a login that worked.
+    // The own client (with its secret) is kept only after a login that worked,
+    // bound to this exact server URL and its authorization server's issuer.
+    const clientRef = mcpOAuthClientRef(opts.importId)
     if (clientFromCaller && clientId && clientSecret) {
+      let issuer: string | undefined
+      try {
+        issuer = (await expectation)?.issuer
+      } catch {
+        issuer = undefined
+      }
       try {
         await realIO.write(
-          mcpOAuthClientRef(opts.importId),
-          JSON.stringify({ client_id: clientId, client_secret: clientSecret })
+          clientRef,
+          serializeOwnClient({
+            clientId,
+            clientSecret,
+            serverUrl: exactUrl(opts.serverUrl),
+            ...(issuer ? { issuer } : {}),
+          })
         )
       } catch {
         throw new Error(
           "oauth: the new login was stored but its client could not be; run the login again so it can renew"
         )
       }
-    } else if (!usedStoredClient && (await readStoredClient(realIO, opts.importId))) {
+    } else if (!usedStoredClient) {
       // This login used another kind of client: an old own client must not
       // shadow it when the daemon renews, nor stay in the secret store.
-      await realIO.write(mcpOAuthClientRef(opts.importId), "").catch(() => {})
+      let had: boolean
+      try {
+        had = Boolean(await realIO.read(clientRef))
+      } catch {
+        throw new Error("oauth: logged in, but the previously stored client could not be checked; remove it with 'mcp remove' if it is no longer wanted")
+      }
+      if (had) {
+        try {
+          await realIO.write(clientRef, "")
+        } catch {
+          throw new Error("oauth: logged in, but the previously stored client could not be removed from the secret store")
+        }
+      }
     }
     // The browser page says "received" only once the code exchange succeeded.
     await callback.complete({ ok: true })
@@ -1145,7 +1286,12 @@ export async function revokeMcpOAuthTokens(opts: {
     if (!isSafeEndpoint(endpoint)) {
       return { status: "failed", reason: "the revocation endpoint is not an https URL" }
     }
-    const own = state.clientInformation ? undefined : await readStoredClient(opts.io, opts.importId)
+    // A stored own client is used only for the exact server it was made for.
+    const ownRaw = state.clientInformation ? undefined : await readStoredClient(opts.io, opts.importId).catch(() => undefined)
+    const own =
+      ownRaw && exactUrl(ownRaw.serverUrl) === exactUrl(opts.serverUrl) && (!ownRaw.issuer || ownRaw.issuer === (meta as { issuer?: unknown }).issuer)
+        ? ownRaw
+        : undefined
     const clientId = state.clientInformation?.client_id ?? own?.clientId
     const clientSecret =
       (state.clientInformation as { client_secret?: string } | undefined)?.client_secret ??

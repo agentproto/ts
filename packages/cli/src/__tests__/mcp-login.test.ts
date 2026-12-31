@@ -550,4 +550,37 @@ describe("own OAuth client options", () => {
     await mcpLogin("drive", {}, deps)
     expect(h.config.imports.map(e => e.alias).sort()).toEqual(["drive", "other"])
   })
+
+  it("a failed verification of a new import erases the login and the client", async () => {
+    const h = harness()
+    h.secrets.set("agentproto/mcp-import/manual:cli:drive#oauth:state", "state")
+    h.secrets.set("agentproto/mcp-import/manual:cli:drive#oauth:client", SECRET)
+    const deps = {
+      ...h.deps,
+      verify: async () => {
+        throw new Error("boom")
+      },
+      revoke: (async () => ({ status: "skipped", reason: "x" })) as never,
+    }
+    await expect(mcpLogin("drive", { url: URL_RO, scope: "s" }, deps)).rejects.toThrow("boom")
+    expect(h.secrets.get("agentproto/mcp-import/manual:cli:drive#oauth:state")).toBe("")
+    expect(h.secrets.get("agentproto/mcp-import/manual:cli:drive#oauth:client")).toBe("")
+    expect(h.config.imports).toEqual([])
+  })
+
+  it("does not write back an import removed during approval, and discards the new login", async () => {
+    const h = harness()
+    await mcpLogin("drive", { url: URL_RO, scope: "s" }, h.deps)
+    const deps = {
+      ...h.deps,
+      revoke: (async () => ({ status: "skipped", reason: "x" })) as never,
+      login: (async () => {
+        await h.deps.save({ version: 1, imports: [] })
+        return {}
+      }) as never,
+    }
+    await expect(mcpLogin("drive", {}, deps)).rejects.toThrow(/removed or changed/)
+    expect(h.config.imports).toEqual([])
+    expect(h.secrets.get("agentproto/mcp-import/manual:cli:drive#oauth:client")).toBe("")
+  })
 })
