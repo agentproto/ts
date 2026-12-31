@@ -289,6 +289,17 @@ describe("registry owner tool calls", () => {
         expect((await toolCall(key, "agent_start", { [field]: "refused" })).status, field).toBe(403)
       }
       expect((await toolCall(key, "agent_start", { access: { profileRef: "profile", env: {} } })).status).toBe(403)
+      // Where a session starts is a plain choice; the configuration forms of the same arguments stay out.
+      for (const settings of [
+        { sandbox: { provider: "e2b", env: {} } }, { sandbox: "" }, { worktree: { base: "main", path: "/tmp/x" } }, { worktree: "main" },
+        { worktree: null }, { orchestrator: { tools: ["all"] } }, { origin: { kind: "cron" } }, { origin: "a b" },
+      ]) expect((await toolCall(key, "agent_start", { adapter: "claude", ...settings })).status, JSON.stringify(settings)).toBe(403)
+      dispatched.length = 0
+      for (const choice of [
+        { origin: "chat-starter" }, { origin: "chat-starter", worktree: true }, { worktree: { base: "main" } }, { sandbox: "e2b" }, { orchestrator: true },
+      ]) expect((await toolCall(key, "agent_start", { adapter: "claude", workspaceSlug: "default", prompt: "go", ...choice })).status, JSON.stringify(choice)).toBe(200)
+      expect(dispatched).toEqual(Array(5).fill("agent_start"))
+      dispatched.length = 0
       for (const [tool, input] of [
         ["agent_prompt", args], ["agent_start", { access: { profileRef: "profile" } }],
         ["user_preset_save", { id: "favorite", label: "Favorite" }], ["user_preset_delete", { id: "favorite" }],
