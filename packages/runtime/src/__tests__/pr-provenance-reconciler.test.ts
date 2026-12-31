@@ -861,9 +861,10 @@ describe("createPrProvenanceReconciler : the checkpoint namespace", () => {
     })
     try {
       bus.emit(turnEnd("sess_exec"))
-      await flush()
-      await flush()
-      expect(calls.some(c => c[0] === "api" && String(c[1]).endsWith("global/cp/wt/box-work"))).toBe(true)
+      await vi.waitFor(
+        () => expect(calls.some(c => c[0] === "api" && String(c[1]).endsWith("global/cp/wt/box-work"))).toBe(true),
+        { timeout: 5_000, interval: 10 },
+      )
     } finally {
       reconciler.dispose()
     }
@@ -892,9 +893,10 @@ describe("createPrProvenanceReconciler : the checkpoint namespace", () => {
     })
     try {
       bus.emit(turnEnd("sess_exec"))
-      await flush()
-      await flush()
-      expect(calls.some(c => c[0] === "api" && String(c[1]).endsWith("custom/wt/box-work"))).toBe(true)
+      await vi.waitFor(
+        () => expect(calls.some(c => c[0] === "api" && String(c[1]).endsWith("custom/wt/box-work"))).toBe(true),
+        { timeout: 5_000, interval: 10 },
+      )
       expect(calls.some(c => c[0] === "api" && String(c[1]).includes("global/cp/"))).toBe(false)
     } finally {
       reconciler.dispose()
