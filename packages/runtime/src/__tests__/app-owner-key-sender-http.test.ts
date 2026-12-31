@@ -56,10 +56,12 @@ describe("the owner's page call from Telegram, as the turn shows it", () => {
   let dir = ""
   let seq = 0
   const savedHome = process.env.AGENTPROTO_HOME
+  const savedOrigin = process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
 
   afterEach(async () => {
     if (savedHome === undefined) delete process.env.AGENTPROTO_HOME
     else process.env.AGENTPROTO_HOME = savedHome
+    if (savedOrigin !== undefined) process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN = savedOrigin
     if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     resetAppLinkSigningKeyCacheForTests()
   })
@@ -75,6 +77,7 @@ describe("the owner's page call from Telegram, as the turn shows it", () => {
     dir = await mkdtemp(join(tmpdir(), "agentproto-owner-sender-"))
     await mkdir(join(dir, "home"), { recursive: true })
     process.env.AGENTPROTO_HOME = join(dir, "home")
+    delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
     initDataRoot(join(dir, "home", "app-data"))
     await writeFile(join(dir, "home", "config.json"), JSON.stringify({
       apps: { ownerOpening: { enabled: true, telegramIds: [OWNER], telegramBotIds: [BOT] } },
