@@ -1110,10 +1110,16 @@ async function restartAgentSessionOnce(
         (prev.auth === undefined && prev.accessProfile === undefined ? {} : undefined))
       : undefined
   if (opts.recheckAccess && accessOverrideRef !== undefined && resolved) {
-    const picked = await resolveAccessProfileAuth({ adapter: adapterSlug, profileRef: accessOverrideRef,
-      authDescriptor: resolved.authDescriptor, route: effRoute, model: effModel, defaultModel: resolved.defaultModel })
+    const picked = await resolveAccessProfileAuth({
+      adapter: adapterSlug, profileRef: accessOverrideRef, authDescriptor: resolved.authDescriptor,
+      ...(effRoute ? { route: effRoute } : {}), ...(effModel ? { model: effModel } : {}),
+      ...(resolved.defaultModel ? { defaultModel: resolved.defaultModel } : {}),
+    })
     if (!picked.ok) throw new RestartOverrideError(picked.message)
-    ;({ authSpec, authEcho, accessProfileEcho, accessIdentity } = picked)
+    authSpec = picked.authSpec
+    authEcho = picked.authEcho
+    accessProfileEcho = picked.accessProfileEcho
+    accessIdentity = picked.accessIdentity
   } else if (accessOverrideRef !== undefined) {
     const resolveProfile = opts.resolveAccessProfile ?? resolveAccessProfileFromStore
     const found = await resolveProfile(accessOverrideRef)
@@ -1215,11 +1221,7 @@ async function restartAgentSessionOnce(
     authEcho = resumeAuth.authEcho
   }
 
-  // BOX-LOGIN BRIDGE declaration for THIS restart — see `spawn-defaults.ts`'s
-  // `boxLoginDeclFor`. Undefined for bearer/api-key sessions and for adapters
-  // that declare no `boxLogin`, which leaves both restart paths below exactly
-  // as they are today. Computed once here so the re-attach path and the
-  // fresh-box path bridge the SAME declaration.
+  // Use the same login bridge for reattachment and a fresh box.
   const boxLogin = boxLoginDeclFor(resolved?.authDescriptor, authSpec, authEcho?.provider)
 
   // Re-stamp carried MCP mounts with the successor's identity so the daemon
@@ -1385,13 +1387,9 @@ async function restartAgentSessionOnce(
         }`,
       )
     }
-    // SESSION IDENTITY TOKEN (shadow): a fresh token for the restarted id, on the adapter's copy and in the
-    // token file only; `restartMcpServers` (the descriptor copy) stays token-free. Mode read now, so a config change applies.
     const restartDefaults = opts.loadDefaultsConfig ? await opts.loadDefaultsConfig() : (await loadConfig()).defaults
     const restartPreCompactCommand = preCompactCommandFor(restartDefaults, { adapter: adapterSlug })
     const restartPermissionAllow = permissionAllowFor(restartDefaults, { adapter: adapterSlug, label: prev.label })
-    // The adapter lists the gateway's tools while it starts, before the
-    // descriptor below exists (spawning-caller-context.ts).
     const unstageSpawningCaller = stageSpawningCaller(restartedSessionId, {
       meta: restartMeta,
       ...(prev.exposedToolOptIn ? { exposedToolOptIn: prev.exposedToolOptIn } : {}),
@@ -1401,10 +1399,8 @@ async function restartAgentSessionOnce(
       mode: sessionTokenModeOf(restartDefaults), adapter: adapterSlug, daemonMcpUrl: opts.daemonMcpUrl,
       sessionId: restartedSessionId, configDir: restartConfigDir, cwd,
     })
-    // Any throw from here to the adapter start (its arguments included) revokes the token just delivered.
     const agentSession = await (async () => {
-      await opts.recheckAccess?.(accessProfileEcho?.profileRef, true, authEcho?.authMode, accessIdentity)
-      return resolved.startSession({
+      const startOptions: Parameters<typeof resolved.startSession>[0] = {
       cwd,
       ...boundaryStart,
       ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -1462,7 +1458,9 @@ async function restartAgentSessionOnce(
       onActivity: () => {
         if (liveSessionId) registry.pulseActivity(liveSessionId)
       },
-    })
+      }
+      if (opts.recheckAccess) await opts.recheckAccess(accessProfileEcho?.profileRef, true, authEcho?.authMode, accessIdentity)
+      return resolved.startSession(startOptions)
     })().catch((err: unknown) => {
       // The adapter never started (a rejected resume id is retried with a NEW id): drop this attempt's credential.
       revokeSessionTokens(restartedSessionId)
@@ -1757,6 +1755,7 @@ async function restartAgentSessionOnce(
     // The persisted ids cover a prev whose proxy is already gone (closed on
     // a failed teardown, or a daemon restart since); rows from before
     // `sandboxRemoteSessionId` existed fall back to the reattach record.
+    if (opts.recheckAccess) await opts.recheckAccess(accessProfileEcho?.profileRef, true, authEcho?.authMode, accessIdentity)
     const releasedRemoteSessionId = registry.releaseSandboxSession(prev.id)
     priorProxyReleased = releasedRemoteSessionId !== undefined
     const priorRemoteSessionId =
@@ -1765,7 +1764,6 @@ async function restartAgentSessionOnce(
       prev.sandboxReattach?.remoteSessionId ??
       prev.hostSessionId
     if (priorRemoteSessionId !== undefined) {
-      if (opts.recheckAccess) await opts.recheckAccess(accessProfileEcho?.profileRef, true, authEcho?.authMode, accessIdentity)
       try {
         // `agent_kill` on an id the box daemon no longer knows is a no-op
         // (`ok: false`), not an error — only a transport failure throws.
@@ -2442,7 +2440,7 @@ async function restartAgentSessionOnce(
       ...(prev.notifyParent ? { notifyParent: prev.notifyParent } : {}), ...(prev.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
       ...(prev.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
       ...(prev.restartPolicy ? { restartPolicy: prev.restartPolicy } : {}),
-      ...(box.turnRetry ? { turnRetry: resolveTurnRetryPolicy(box.turnRetry) } : prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
+      ...(box.turnRetry ? { turnRetry: resolveTurnRetryPolicy({ ...box.turnRetry, ...(prev.turnRetry?.protectAutomaticAccess ? { protectAutomaticAccess: true } : {}) }) } : prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
       ...(prev.modelPolicy ? { modelPolicy: prev.modelPolicy } : {}), ...(prev.toolRestrictions ? { toolRestrictions: prev.toolRestrictions } : {}),
       ...(authEcho?.fingerprint
         ? {

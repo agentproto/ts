@@ -597,7 +597,9 @@ export function createTurnRetryController(opts: {
       to: { ...(profileRef ? { profileRef } : {}), kind: "unknown" },
     }
     const reportPending = () => {
-      registry.recordNotice(desc.id, "[turn-retry] automatic access change pending")
+      const from = change.from
+      const to = change.to
+      registry.recordNotice(desc.id, `[turn-retry] automatic access change pending (${change.id}): ${from.profileRef ?? "unknown"} (${from.kind}) → ${to.profileRef ?? "unknown"} (${to.kind})`)
       emit(desc, { phase: "access-pending", errorClass: p.errorClass, attempt: p.attempt, accessChange: change })
     }
     let targetIdentity: string | undefined
@@ -622,9 +624,9 @@ export function createTurnRetryController(opts: {
     const selectedKind = change.to.kind
     const selectedIdentity = targetIdentity
     return async (actualProfile, starting, authMode, identity) => {
-      if (profileRef === actualProfile && await allowed() && change.to.kind === selectedKind && targetIdentity === selectedIdentity &&
-        (!starting || identity === selectedIdentity) &&
-        (!starting || selectedKind !== "subscription" || authMode === "subscription")) {
+      const bound = !starting || (identity === selectedIdentity && authMode !== undefined &&
+        (selectedKind === "unknown" || (selectedKind === "subscription") === (authMode === "subscription")))
+      if (bound && profileRef === actualProfile && await allowed() && change.to.kind === selectedKind && targetIdentity === selectedIdentity) {
         if (starting && p.kind === "stall") await registry.interruptSession?.(desc.id)
         return
       }
@@ -791,7 +793,10 @@ export function createTurnRetryController(opts: {
       }
       if (target.accessProfileRef !== undefined && opts.getAuthProfile) {
         const profile = await opts.getAuthProfile(target.accessProfileRef)
-        if (!profile) return `profile "${target.accessProfileRef}" is missing`
+        if (!profile) {
+          if (desc.turnRetry?.protectAutomaticAccess) throw new Error("Cannot verify the fallback profile")
+          return `profile "${target.accessProfileRef}" is missing`
+        }
         if (profile.disabled) return `profile "${target.accessProfileRef}" is disabled`
       }
       if (target.model !== undefined) {
@@ -817,6 +822,7 @@ export function createTurnRetryController(opts: {
       }
       return await opts.checkFallbackTarget(checked, target)
     } catch (err) {
+      if (desc.turnRetry?.protectAutomaticAccess) throw err
       return err instanceof Error ? err.message : String(err)
     }
   }
@@ -840,7 +846,7 @@ export function createTurnRetryController(opts: {
   /** Run only the implicit slot step, under the same single-flight guard as the
    *  fallback walk (a duplicate trigger is ignored, not doubled). */
   const applyingSlotStepOnly = async (desc: SessionDescriptor, p: PendingRetry): Promise<boolean> => {
-    if (applyingFallback.has(desc.id) || !(await canAdvanceSlot(desc, p))) return false
+    if (applyingFallback.has(desc.id)) return false
     applyingFallback.add(desc.id)
     try {
       return await advanceSlot(desc, p)
@@ -849,14 +855,7 @@ export function createTurnRetryController(opts: {
     }
   }
 
-  /** Single-flight entry point: one fallback walk per session at a time. A
-   *  duplicate trigger while a step is in flight is ignored with a notice. */
-  /** The session sits on an account slot (a slot listing several accounts,
-   *  one of them the account it bills) and failed on an account cap: the next
-   *  account of the same slot, same model, is a move that needs no preset
-   *  line. A single-account slot is not a multi-account slot (its re-pointing is the
-   *  `fallback` list's job, as before). Never for `auth` (a broken account is
-   *  an alert, not a silent swap). */
+  // An implicit slot step is only considered for account caps in a pool.
   const canAdvanceSlot = async (desc: SessionDescriptor, p: PendingRetry): Promise<boolean> => {
     if (
       p.errorClass !== "usage-limit" ||
@@ -871,18 +870,11 @@ export function createTurnRetryController(opts: {
       const target = slots[desc.accessSlot]
       return target !== undefined && slotMembers(target).length > 1
     } catch {
-      return false
+      return desc.turnRetry?.protectAutomaticAccess === true
     }
   }
 
-  /**
-   * Implicit step BEFORE `turnRetry.fallback`: the account the session bills is
-   * now `exhausted` (the health write of the failing turn), so re-resolve its
-   * slot for the same model and restart, with context, on the next account.
-   * Returns true when the session moved (continuation sent). False when the
-   * slot has nothing else (every account spent, or the failure was not an
-   * account cap): the caller goes on to rotate / the fallback list.
-   */
+  // This step consumes the fallback attempt when it moves or holds a session.
   const advanceSlot = async (desc: SessionDescriptor, p: PendingRetry): Promise<boolean> => {
     if (p.slotStepTried || !(await canAdvanceSlot(desc, p))) return false
     p.slotStepTried = true
@@ -976,10 +968,6 @@ export function createTurnRetryController(opts: {
     }
   }
 
-  /** Walk `turnRetry.fallback` forward from `fallbackStep`, apply the first
-   *  eligible overlay with the least disruptive transition, then re-prompt.
-   *  Returns false when the chain is exhausted (the caller reports the last
-   *  failure and leaves the session idle — never a loop). */
   const walkFallback = async (desc: SessionDescriptor, p: PendingRetry): Promise<boolean> => {
     const chain = desc.turnRetry?.fallback
     if (!chain?.length) return false
@@ -1016,7 +1004,13 @@ export function createTurnRetryController(opts: {
           continue
         }
       }
-      const why = await fallbackRejection(desc, target)
+      let why: string | undefined
+      try {
+        why = await fallbackRejection(desc, target)
+      } catch {
+        await automaticAccessGate(desc, p)
+        return true
+      }
       if (why) {
         rejected.push(`fallback[${step}]: ${why}`)
         continue
@@ -1113,7 +1107,7 @@ export function createTurnRetryController(opts: {
         type: "session:fallback",
         sessionId: id,
         from,
-        to: target,
+        to: protectedAccess && targetDesc ? configOf(targetDesc) : target,
         transition,
         failure: { errorClass: p.errorClass, ...(p.error ? { error: redactErrorText(p.error) } : {}) },
         ...(targetId !== id ? { newSessionId: targetId } : {}),
