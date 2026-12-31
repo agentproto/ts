@@ -418,6 +418,8 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho, CostCapField
   }
   /** The declared tool allowlist a prior session recorded, kept on this one's record. Daemon-internal. */
   carriedAllowTools?: readonly string[]
+  /** The AGENT.md opt-in names the caller derived itself, when it projected the manifest rather than naming `agentPath`. */
+  exposedToolOptIn?: readonly string[]
   /** `none`: without the harness's built-in tools; `web-search`: only web search; `harness`: with them, whatever the launching session has. Unset: as the launching session. Daemon-internal, never a caller's field. */
   nativeTools?: "none" | "web-search" | "harness"
   /** AIP-46 operator binding: `operator:<slug>[@<owner>/<workspace>]` or
@@ -1103,9 +1105,7 @@ async function spawnAgentSessionOnce(
       )
       return secretEnvOpening
     }
-    // `spawnCwd` is the cwd the driver child runs in (the provisioned
-    // worktree on the async-worktree branch) — where the session env file
-    // is looked up.
+    // `spawnCwd` is where the driver child runs (the async branch's provisioned worktree): the env file is looked up there.
     const localSpawnEnv = async (configDir: string, spawnCwd: string | undefined): Promise<Record<string, string>> => {
       const secretEnv = { ...(await openSecretEnv()), ...(await boxBlindEnv(ctx.input.blindSecrets, mintedSessionId)) }
       // Opt-in `gh` provenance shim (provenance.wrapGh): when enabled, prepend

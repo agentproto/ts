@@ -91,7 +91,8 @@ gateway builds its tool list per request). Per-agent policy:
 - `write` and `approve` tools are visible only to a caller whose AGENT.md opted
   in: `tools: [{ kind: mcp, server: agentproto, allow: [crm_leads_upsert] }]`
   (exact names). The opt-in is stored on the session descriptor, like
-  the deny grants.
+  the deny grants. A session `app_run` starts gets the same opt-in from the
+  agent's own AGENT.md, exactly as one `agent_start` starts.
 - A deny grant, `denyTools` or an allow subset always wins: the exposed tools are
   registered on the already-gated server.
 - No id, `mcpName` or computed name starting with `approval` is ever exposed.

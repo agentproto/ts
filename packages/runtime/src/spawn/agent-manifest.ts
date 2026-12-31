@@ -23,12 +23,13 @@
 import { isHostChosenModel } from "../apps/host-chosen-model.js"
 import { isAbsolute, join, resolve as resolvePath } from "node:path"
 import { existsSync } from "node:fs"
-import { loadAgent } from "@agentproto/agent"
-import { exposedToolOptIn, toolDenyGrants } from "@agentproto/operator"
+import { loadAgent, type ToolRef } from "@agentproto/agent"
+import { toolDenyGrants } from "@agentproto/operator"
 import type { Grant } from "@agentproto/policy"
 import { stripOwner } from "@agentproto/app"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import { projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps, type AgentSpawnProjection } from "../agent-projection.js"
+import { exposedToolOptIn as optInNames } from "@agentproto/operator"
 import { NativeToolsDeclarationError, type NativeToolsMode } from "../tools/native-tools/declared.js"
 import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
 import { agentOnEnablesClerk } from "../action-hooks/clerk-on-entry.js"
@@ -142,6 +143,14 @@ export interface AgentManifestDefaultsResult {
 }
 
 /**
+ * An agent's opt-in to `write`/`approve` exposed tools: the exact MCP names its
+ * `{kind: mcp, server: agentproto, allow}` items list. `agent_start` derives it
+ * from the AGENT.md it loads here; `app_run` projects the manifest itself and
+ * calls this, so both grant exactly the same names.
+ */
+export const exposedToolOptInFor = (tools: readonly ToolRef[]): string[] => optInNames(tools)
+
+/**
  * Load the manifest at `path` and project it onto spawn fields through
  * `projectAgentToSpawn`, using the resolved adapter's capability flags
  * (manifest-native option, system-prompt channel, skill delivery). An
@@ -169,7 +178,7 @@ export async function loadAgentManifestDefaults(
   const memory = parseAgentMemoryBinding(loaded.handle.memory)
   const model = typeof loaded.handle.model === "string" && !isHostChosenModel(loaded.handle.model) ? loaded.handle.model : undefined
   const denyGrants = toolDenyGrants(loaded.handle.tools ?? [])
-  const optIn = exposedToolOptIn(loaded.handle.tools ?? [])
+  const optIn = exposedToolOptInFor(loaded.handle.tools ?? [])
   const delegatesTo = resolveManifestDelegatesTo(loaded.handle.delegates_to)
   const input = await withToolsDeclared({ path, handle: loaded.handle, body: loaded.body, ...(model !== undefined ? { model } : {}) })
   let projected: AgentSpawnProjection

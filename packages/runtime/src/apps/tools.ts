@@ -56,6 +56,7 @@ import { collectAgentRefs } from "./agent-ref-graph.js"
 import { appRunChoosesHarness, chooseHarnessForStep, runOnPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
 import { loadAgent } from "@agentproto/agent"
 import type { AgentHandle, ToolRef } from "@agentproto/agent"
+import { exposedToolOptInFor } from "../spawn/agent-manifest.js"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { AgentRefResolution } from "@agentproto/workflow-runtime"
 import type { ToolHandle } from "@agentproto/tool"
@@ -1727,10 +1728,9 @@ export async function performInstall(
     }
 
     // First initialization: seed the REAL config in the data dir from the
-    // example in code, without overwriting an existing file. Best-effort;
-    // an unavailable root already reported above leaves the file missing
-    // and the app shows up as "config not filled" in app_list, but never
-    // fails to start.
+    // example in code, never overwriting an existing file. Best-effort: an
+    // unavailable root already reported above leaves it missing, and the app
+    // shows as "config not filled" in app_list, but never fails to start.
     if (dataReady && dataConfig !== undefined) {
       seedAppConfigExample({
         dir,
@@ -2748,10 +2748,10 @@ export function registerAppTools(
         pick?: PresentAgent,
       ): Promise<PresentAgentStart> => {
         const projected = projectAgentToSpawn(await withToolsDeclared(loaded), await capsFor(adapterSlug), model, { importFiltersApplied: true })
+        const optIn = exposedToolOptInFor(loaded.handle.tools ?? [])
         const spawnModel = projected.model ?? pick?.model
         // Only the PREFIX rides the prompt (no-channel adapter); a channel
-        // adapter's text goes through `appendSystemPrompt` instead, so it
-        // never duplicates here.
+        // adapter's text goes through `appendSystemPrompt` instead.
         const spawnPrompt = prefixPrompt(projected.instructions, input.prompt)
         const importFilters = Object.fromEntries(
           Object.entries(projected.servers ?? {}).filter(([server]) => server !== "agentproto"),
@@ -2776,9 +2776,9 @@ export function registerAppTools(
               ...(opts.daemonWorkspace !== undefined ? { daemonWorkspace: opts.daemonWorkspace } : {}),
             }),
             ...(spawnPrompt ? { prompt: spawnPrompt } : {}),
+            ...(projected.tools ? { allowTools: projected.tools } : {}), ...(optIn.length > 0 ? { exposedToolOptIn: optIn } : {}),
             ...(projected.options ? { options: projected.options } : {}),
             ...(projected.skills ? { skills: projected.skills } : {}),
-            ...(projected.tools ? { allowTools: projected.tools } : {}),
             ...(projected.nativeTools ? { nativeTools: projected.nativeTools } : {}),
             ...(Object.keys(importFilters).length > 0 ? { importToolFilters: importFilters } : {}),
             ...(projected.systemPrompt !== undefined
