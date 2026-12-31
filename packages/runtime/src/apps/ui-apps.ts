@@ -402,6 +402,8 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
     };
   }
   window.McpApp = {
+    // True on a page the owner opened from a chat: only this bridge carries the owner key, so a page that posts its own calls must not here.
+    ownerOpening: OW !== null,
     connect: function (opts) {
       var displayMode = installDisplayMode((opts && opts.displayToggle) ? { toggle: opts.displayToggle } : null);
       window.McpApp.displayMode = displayMode;
@@ -469,6 +471,8 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
           window.open(url, "_blank");
           return Promise.resolve({});
         },
+        // Another page of THIS app (same origin, below its own /ui path). With an owner key the handover code goes in the fragment.
+        navigate: function (url) { return ownerNavigate(url); },
         onTeardown: function () {},
         getHostContext: function () { return hostContext; },
         getHostCapabilities: function () { return {}; },

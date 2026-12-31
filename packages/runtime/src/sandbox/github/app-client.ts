@@ -1,7 +1,7 @@
 import { createPrivateKey, sign } from "node:crypto"
 import {
   GithubGrantError, type GithubGrantIssuer, type GithubInstallationIdentity, type GithubRepository,
-  type githubGrantPermissions,
+  githubGrantPermissions, matchesGithubGrantPermissions,
 } from "./grants.js"
 
 const githubApi = "https://api.github.com"
@@ -129,10 +129,13 @@ export function createGithubAppClient(deps: {
       if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
         throw new GithubGrantError("github_repo_not_allowed", "The requested repository is not allowed.")
       }
+      if (!matchesGithubGrantPermissions(requested)) {
+        throw new GithubGrantError("github_token_scope_unverified", "The requested GitHub permissions do not match the grant policy.")
+      }
       const { profile, auth } = await installation(ref, expected)
       const result = await json(await request(
         `/app/installations/${profile.installationId}/access_tokens`, auth, "POST",
-        { repository_ids: [repositoryId], permissions: requested },
+        { repository_ids: [repositoryId], permissions: githubGrantPermissions },
       ), 201)
       if (typeof result.token !== "string" || !result.token) {
         throw new GithubGrantError("github_app_api_invalid_response", "GitHub returned an invalid token response.")

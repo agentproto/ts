@@ -2,7 +2,7 @@
 * /^\/apps\/(.+)\/device-grant\/(request|exchange|revoke)$/
 * /^\/apps\/(.+?)\/manifest\.webmanifest$/
 * /^\/apps\/(.+?)\/open\/telegram(?:\/(.+?))?\/?$/
-* /^\/apps\/(.+?)\/open\/telegram\/(exchange|key|session-link)$/
+* /^\/apps\/(.+?)\/open\/telegram\/(exchange|key|session-link|handover)$/
 * /^\/apps\/(.+?)\/ui\/assets\/([^/]*)$/
 * /^\/device-pair\/request\/([A-Za-z0-9_]+)$/
 * /^\/icons\/(.+)$/

@@ -91,7 +91,7 @@ export class GithubGrantError extends Error {
   }
 }
 
-function samePermissions(permissions: Record<string, string>): boolean {
+export function matchesGithubGrantPermissions(permissions: Record<string, string>): boolean {
   const expected = Object.entries(githubGrantPermissions)
   return Object.keys(permissions).length === expected.length &&
     expected.every(([name, value]) => Object.hasOwn(permissions, name) && permissions[name] === value)
@@ -170,7 +170,9 @@ export function createGithubGrantKernel(deps: {
       untrackedToken = issued.token
       const tokenRef: TokenReference = {
         ref: randomUUID(),
-        expiresAt: Number.isFinite(issued.expiresAt) ? issued.expiresAt : now() + 65 * 60_000,
+        // Until scope is verified, use the installation token lifetime bound
+        // rather than trusting expiry metadata from a rejected response.
+        expiresAt: now() + 65 * 60_000,
       }
       await mutate(sandboxId, async () => {
         const current = await deps.store.read(sandboxId)
@@ -185,9 +187,9 @@ export function createGithubGrantKernel(deps: {
           throw new GithubGrantError("github_grant_inactive", "The GitHub grant is inactive or expired.")
         }
       })
-      if (!Number.isFinite(issued.expiresAt) || issued.expiresAt <= now() + expiryMargin ||
-        issued.expiresAt > grant.expiresAt ||
-        !samePermissions(issued.permissions) ||
+      const acceptableExpiry = () => Number.isFinite(issued.expiresAt) &&
+        issued.expiresAt > now() + expiryMargin && issued.expiresAt <= grant.expiresAt
+      if (!acceptableExpiry() || !matchesGithubGrantPermissions(issued.permissions) ||
         !oneRepository(issued.repositories, grant.repository) ||
         !oneRepository(await deps.issuer.visibleRepositories(issued.token), grant.repository)) {
         throw new GithubGrantError("github_token_scope_unverified", "The issued token scope or expiry could not be verified.")
@@ -200,12 +202,16 @@ export function createGithubGrantKernel(deps: {
         if (await deps.legacyAccess(sandboxId)) {
           throw new GithubGrantError("github_legacy_access_present", "The sandbox already has legacy GitHub access.")
         }
+        if (!acceptableExpiry()) {
+          throw new GithubGrantError("github_token_scope_unverified", "The issued token is too close to expiry.")
+        }
         await deps.store.write({ ...current, installationAttempted: true })
         const install = current.installed ? provider.rotateGithub : provider.attachGithub
         await install.call(provider, sandboxId, grant.id, issued.token)
         retiredRefs = current.tokenRefs.filter(ref => ref.ref !== tokenRef.ref)
         await deps.store.write({
           ...current, installed: true, installationAttempted: true, retryAt: 0,
+          tokenRefs: current.tokenRefs.map(ref => ref.ref === tokenRef.ref ? { ...ref, expiresAt: issued.expiresAt } : ref),
           renewAt: Math.min(now() + renewalInterval, issued.expiresAt - expiryMargin),
         })
       })
@@ -226,7 +232,10 @@ export function createGithubGrantKernel(deps: {
       let discardedRef: string | undefined
       if (rejectionRef) {
         try {
-          await revokeToken(rejectionRef)
+          const rejected = await deps.vault.get(rejectionRef.ref)
+          if (rejected === undefined) throw new Error("The rejected token could not be read.")
+          await deps.issuer.revoke(rejected)
+          await deps.vault.remove(rejectionRef.ref)
           discardedRef = rejectionRef.ref
         } catch {
           // The durable reference stays available for the next revocation attempt.

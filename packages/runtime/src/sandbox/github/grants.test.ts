@@ -165,3 +165,22 @@ test("refuses a second repository for a sandbox and coalesces due renewals", asy
   await Promise.all([a, b])
   expect(issuer.mint).toHaveBeenCalledTimes(2)
 })
+
+test("revokes a rejected token despite an already expired timestamp in the mint response", async () => {
+  const { kernel, issuer, issued, provider } = fixture()
+  issuer.mint.mockResolvedValueOnce({ ...issued, expiresAt: startTime - 1000 })
+  await expect(kernel.grant(request)).rejects.toMatchObject({ code: "github_token_scope_unverified" })
+  expect(issuer.revoke).toHaveBeenCalledWith(testToken)
+  expect(provider.attachGithub).not.toHaveBeenCalled()
+})
+
+test("rechecks expiry after verifying repository visibility", async () => {
+  const { kernel, issuer, provider, advance } = fixture()
+  issuer.visibleRepositories.mockImplementationOnce(async () => {
+    advance(58 * 60_000)
+    return [repository]
+  })
+  await expect(kernel.grant(request)).rejects.toMatchObject({ code: "github_token_scope_unverified" })
+  expect(issuer.revoke).toHaveBeenCalledWith(testToken)
+  expect(provider.attachGithub).not.toHaveBeenCalled()
+})

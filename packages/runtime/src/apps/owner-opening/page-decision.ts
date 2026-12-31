@@ -39,6 +39,14 @@ function pageRouteOk(value: unknown): boolean {
     Object.keys(route).every(key => key === "gateway") && typeof (route as { gateway?: unknown }).gateway === "string"
 }
 
+/** What a page may say when it starts a session, for the arguments that also take a configuration: the plain choice, never its settings. */
+function pageStartOk(args: Record<string, unknown>): boolean {
+  const { origin, worktree, sandbox, orchestrator } = args
+  const slug = (value: unknown): boolean => value === undefined || (typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value))
+  const flag = (value: unknown): boolean => value === undefined || typeof value === "boolean"
+  return slug(origin) && slug(sandbox) && flag(worktree) && flag(orchestrator)
+}
+
 const nativeReads: ReadonlySet<string> = new Set(READ_ONLY_NATIVE_TOOLS)
 // The in-process dispatcher forwards the object directly to the registration's
 // handler. Keep runner-only fields such as callerApp out of a page request.
@@ -88,6 +96,7 @@ export function decideOwnerPageTool(input: {
           Object.keys(access).some(key => key !== "profileRef") ||
           typeof (access as { profileRef?: unknown }).profileRef !== "string")) return refuse("session_args")
       if (!pageRouteOk(args.route)) return refuse("session_args")
+      if (tool === "agent_start" && !pageStartOk(args)) return refuse("session_args")
     } else if (args.asSessionId !== undefined || args.callerSessionId !== undefined || args.supervisorSessionId !== undefined || args.parentSessionId !== undefined ||
         (args.sessionId !== undefined && OWN_APP_READS[tool]?.field !== "sessionId") || args.idOrName !== undefined ||
         (args.slug !== undefined && /^(?:agent|session|transcript)_/.test(tool))) return refuse("session_named")

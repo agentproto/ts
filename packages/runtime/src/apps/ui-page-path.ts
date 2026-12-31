@@ -27,6 +27,9 @@ const PAGE_RE = /^\/apps\/(.+)\/ui\/?$/
 /** Sub-path form: the appId stops at the FIRST `/ui` segment. */
 const SUBPATH_RE = /^\/apps\/(.+?)\/ui\/(.+?)\/?$/
 
+/** The segment rules as data, for the page bridge: it asks for an opening code only for a path that is served as a page. */
+export const UI_SUBPATH_RULES = { max: MAX_SUBPATH_SEGMENTS, segment: SEGMENT_RE.source, reserved: [...RESERVED_SEGMENTS] } as const
+
 function segmentAllowed(segment: string): boolean {
   if (!SEGMENT_RE.test(segment)) return false
   if (/^\.+$/.test(segment)) return false

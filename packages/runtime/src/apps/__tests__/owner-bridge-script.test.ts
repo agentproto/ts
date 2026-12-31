@@ -5,6 +5,7 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
 import { STANDALONE_REST_BRIDGE_SCRIPT } from "../ui-apps.js"
+import { parseAppUiPagePath } from "../ui-page-path.js"
 
 const ORIGIN = "https://h.example"
 const KEY = "aok_secret-key-value"
@@ -26,7 +27,7 @@ function el(): any {
   return e
 }
 
-function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string; nav?: boolean; toolTarget?: string; ancestor?: string } = {}) {
+function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string; nav?: boolean; toolTarget?: string; ancestor?: string; path?: string } = {}) {
   const seen: Seen[] = []
   const replies = [...(opts.replies ?? [])]
   let releaseExchange: (() => void) | undefined
@@ -41,8 +42,8 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   const assigned: string[] = []
   const backs: number[] = []
   const loc: any = {
-    hash: opts.hash ?? "", pathname: "/apps/x/ui", search: "", href: `${ORIGIN}/apps/x/ui`, origin: ORIGIN,
-    hostname: opts.hostname ?? "h.example", protocol: "https:", ancestorOrigins: opts.ancestor === undefined ? undefined : [opts.ancestor], assign: (u: string) => assigned.push(u),
+    hash: opts.hash ?? "", pathname: opts.path ?? "/apps/x/ui", search: "", href: ORIGIN + (opts.path ?? "/apps/x/ui"), origin: ORIGIN,
+    hostname: opts.hostname ?? "h.example", protocol: "https:", ancestorOrigins: opts.ancestor === undefined ? undefined : [opts.ancestor], assign: (u: string) => assigned.push(u), reload: () => assigned.push("reload"), replace: (u: string) => assigned.push(`replace ${u}`),
   }
   const history: any = {
     state: null, length: 1,
@@ -56,8 +57,8 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   win.parent = win
   win.history = history
   if (opts.proxy !== false) win.TelegramWebviewProxy = { postEvent: (t: string, d: string) => { const v = d ? JSON.parse(d) : undefined; events.push([t, v === "" ? undefined : v]) } }
-  const navListeners: Array<() => void> = []
-  const nav: any = { currentEntry: { index: 5 }, addEventListener: (_n: string, f: () => void) => navListeners.push(f) }
+  const navListeners: Record<string, Array<(e: any) => void>> = {}
+  const nav: any = { currentEntry: { index: 5 }, addEventListener: (n: string, f: (e: any) => void) => (navListeners[n] ??= []).push(f) }
   if (opts.nav) win.navigation = nav
   const sandbox: Record<string, unknown> = {
     window: win, location: loc, history, navigator: { language: opts.language ?? "en-US" },
@@ -97,10 +98,11 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   const flushTimers = () => { for (const t of timers.splice(0)) if (t.ms < 8000) t.f(); else timers.push(t) }
   // Runs the timers set for exactly ms (a request's own time limit).
   const expire = (ms: number) => { for (const t of timers.filter(x => x.ms === ms)) { timers.splice(timers.indexOf(t), 1); t.f() } }
-  const navTo = (i: number) => { nav.currentEntry.index = i; navListeners.forEach(f => f()) }
+  const navTo = (i: number) => { nav.currentEntry.index = i; (navListeners.currententrychange ?? []).forEach(f => f({})) }
+  const navEvent = (e: any) => (navListeners.navigate ?? []).forEach(f => f(e))
   const tap = () => fire("pointerdown")
   return {
-    fetchRef, aborts, expire, clock, history, navTo, tap, win, loc, seen, events, replaced, assigned, backs, root, body, fire, click, flushTimers, listeners,
+    fetchRef, aborts, expire, clock, history, navTo, navEvent, tap, win, loc, seen, events, replaced, assigned, backs, root, body, fire, click, flushTimers, listeners,
     release: () => releaseExchange?.(),
     types: () => events.map(e => e[0]),
     conn: () => win.McpApp.connect() as Promise<any>,
@@ -648,6 +650,210 @@ describe("window.open fallback", () => {
     h.win.open = (...a: unknown[]) => opened.push(a)
     await (await h.conn()).openLink("https://example.com/z")
     expect(opened).toEqual([["https://example.com/z", "_blank", "noopener"]])
+  })
+})
+
+describe("moving to another page of the same app", () => {
+  const CODE2 = "aoc_handover-one-time-code"
+  const handoverReply = { status: 200, body: { ok: true, code: CODE2 } }
+  const keyReply = { status: 200, body: { ok: true, key: KEY } }
+
+  it("keeps the key out of the URL: asks handover with the key in the header, then assigns with the code and the Telegram facts in the fragment, keeping the app's own fragment", async () => {
+    const h = load({ hash: `#view=2&ownerCode=${CODE}&tgPlatform=ios&tgVersion=8.0&tgBg=%2317212b`, replies: [keyReply, handoverReply] })
+    const conn = await h.conn()
+    await conn.navigate(`${ORIGIN}/apps/x/ui/page2#tab=3`)
+    expect(h.seen).toHaveLength(2)
+    const hand = h.seen[1]!
+    expect(hand.url).toBe(`${ORIGIN}/apps/x/open/telegram/handover`)
+    expect(hand.init.method).toBe("POST")
+    expect(hand.init.redirect).toBe("error")
+    expect(hand.init.headers!["x-agentproto-owner-key"]).toBe(KEY)
+    expect(JSON.parse(hand.init.body!)).toEqual({})
+    expect(hand.url).not.toContain(KEY)
+    expect(hand.init.body).not.toContain(KEY)
+    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/page2#tab=3&ownerCode=${CODE2}&tgPlatform=ios&tgVersion=8.0&tgBg=%2317212b&ownerTrail=%5B%22%2Fapps%2Fx%2Fui%22%5D`])
+    expect(h.assigned[0]).not.toContain(KEY)
+    expect(JSON.stringify(h.history.state)).not.toContain(KEY)
+    for (const k of Object.keys(h.win)) if (k !== "parent" && k !== "history") expect(JSON.stringify(h.win[k] ?? null) ?? "", k).not.toContain(KEY)
+  })
+
+  it("refuses every URL that is not this app's own page, without asking for a code or navigating", async () => {
+    const h = load({ hash: hashOf(), replies: [keyReply] })
+    const conn = await h.conn()
+    for (const url of [
+      "https://evil.example/apps/x/ui/page2",
+      `${ORIGIN}/apps/y/ui/page2`,
+      "javascript:alert(1)",
+      "data:text/html,x",
+      `${ORIGIN}/apps/x/ui/../other`,
+      `${ORIGIN}/apps/x/ui/%2e%2e/other`,
+      `${ORIGIN}/apps/x/ui/%2fother`,
+      `${ORIGIN}/apps/x/ui/..%2fother`,
+      `${ORIGIN}/apps/x/other`,
+      `${ORIGIN}/apps/x/ui/assets/help.html`,
+      `${ORIGIN}/apps/x/ui/Assets/help.html`,
+      `${ORIGIN}/apps/x/ui/icons/1`,
+      `${ORIGIN}/apps/x/ui/a/b/c/d/e`,
+      `${ORIGIN}/apps/x/ui//page2`,
+    ]) {
+      await expect(conn.navigate(url), url).rejects.toMatchObject({ code: "bad_target" })
+    }
+    await expect(conn.navigate("page2")).rejects.toMatchObject({ code: "bad_target" })
+    expect(h.seen).toHaveLength(1) // only the opening exchange
+    expect(h.assigned).toEqual([])
+  })
+
+  it("shows the existing notice and does not navigate when the handover fails", async () => {
+    const h = load({ hash: hashOf(), replies: [keyReply, { status: 403, body: { ok: false, error: "owner_access_withdrawn" } }] })
+    const conn = await h.conn()
+    await expect(conn.navigate(`${ORIGIN}/apps/x/ui/page2`)).rejects.toMatchObject({ code: "owner_access_withdrawn" })
+    expect(h.assigned).toEqual([])
+    expect(h.notice()!.text).toBe("This account no longer has access.")
+  })
+
+  it("without an owner key (a paired browser or the computer): plain navigation, no request", async () => {
+    const h = load({ hash: "#view=2" })
+    const conn = await h.conn()
+    await conn.navigate(`${ORIGIN}/apps/x/ui/page2#a=1`)
+    expect(h.seen).toEqual([])
+    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/page2#a=1`])
+  })
+
+  it("with window.navigation: intercepts a cross-document move to this app's own page and handles it like navigate", async () => {
+    const h = load({ hash: hashOf(), nav: true, replies: [keyReply, handoverReply] })
+    await h.conn()
+    const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "push", downloadRequest: null, destination: { url: `${ORIGIN}/apps/x/ui/page2#x=1`, sameDocument: false }, preventDefault() { ev.defaultPrevented = true } }
+    h.navEvent(ev)
+    await tick()
+    await tick()
+    expect(ev.defaultPrevented).toBe(true)
+    expect(h.seen.at(-1)!.url).toBe(`${ORIGIN}/apps/x/open/telegram/handover`)
+    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/page2#x=1&ownerCode=${CODE2}&ownerTrail=%5B%22%2Fapps%2Fx%2Fui%22%5D`])
+  })
+
+  it("with window.navigation: a reload of the open page gets a code too, then loads for real", async () => {
+    const h = load({ hash: hashOf(), nav: true, replies: [keyReply, handoverReply] })
+    await h.conn()
+    const reload = (url: string): any => {
+      const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "reload", downloadRequest: null, destination: { url, sameDocument: false }, preventDefault() { ev.defaultPrevented = true } }
+      return ev
+    }
+    const first = reload(`${ORIGIN}/apps/x/ui`)
+    h.navEvent(first)
+    await tick()
+    await tick()
+    expect(first.defaultPrevented).toBe(true)
+    expect(h.replaced.at(-1)).toBe(`${ORIGIN}/apps/x/ui#ownerCode=${CODE2}`)
+    expect(h.assigned).toEqual(["reload"])
+    const second = reload(`${ORIGIN}/apps/x/ui#ownerCode=${CODE2}`)
+    h.navEvent(second)
+    expect(second.defaultPrevented).toBe(false)
+  })
+
+  it("the Telegram back button goes back to the page just left, with a code, in place of the current one", async () => {
+    const first = load({ hash: hashOf("&tgVersion=8.0"), replies: [keyReply, handoverReply] })
+    expect(first.types()).not.toContain("web_app_setup_back_button")
+    await (await first.conn()).navigate("/apps/x/ui/game?view=1#secret")
+    const href = first.assigned[0]!
+    expect(new URLSearchParams(href.split("#")[1]).get("ownerTrail")).toBe('["/apps/x/ui"]')
+
+    const second = load({ hash: `#ownerCode=${CODE}&tgVersion=8.0&ownerTrail=${encodeURIComponent('["/apps/x/ui"]')}`, replies: [keyReply, handoverReply] })
+    second.loc.pathname = "/apps/x/ui/game"
+    expect(second.replaced).toEqual(["/apps/x/ui"]) // nothing of ours stays in the address
+    expect(second.events).toContainEqual(["web_app_setup_back_button", { is_visible: true }])
+    const press = () => second.win.Telegram.WebView.receiveEvent("back_button_pressed", "")
+    press()
+    second.flushTimers()
+    press() // still leaving: once only
+    await tick()
+    await tick()
+    expect(second.backs).toHaveLength(0)
+    expect(second.assigned).toEqual([`replace ${ORIGIN}/apps/x/ui#ownerCode=${CODE2}&tgVersion=8.0`])
+  })
+
+  it("asks for a code for every path the server serves as a page, and for no other", async () => {
+    for (const sub of ["", "/", "/a", "/a/", "/a/b/c/d", "/a.b", "/a~_-1", "/assets", "/assets/x.js", "/tool-call", "/external-blob", "/ui", "/x/ui", "/manifest.webmanifest", "/icon.png", "/...", "/a/b/c/d/e", "/a//b", "/a%20b", `/${"a".repeat(65)}`]) {
+      const h = load({ hash: hashOf(), replies: [keyReply, handoverReply] })
+      const conn = await h.conn()
+      const went = await conn.navigate(`${ORIGIN}/apps/x/ui${sub}`).then(() => true, () => false)
+      expect(went, sub).toBe(parseAppUiPagePath(`/apps/x/ui${sub}`)?.rawAppId === "x")
+    }
+  })
+
+  it("follows the server for any spelling of the app id, there and back", async () => {
+    for (const id of ["x", "@s/x", "@s%2Fx", "ui", "@s/ui", "@s%2Fui"]) {
+      for (const sub of ["", "/", "/a/b", "/assets/x.js", "/%2e%2e/a", "/a%2Fb"]) {
+        const path = `/apps/${id}/ui${sub}`
+        const h = load({ hash: hashOf(), path: `/apps/${id}/ui`, replies: [keyReply, handoverReply] })
+        const went = await (await h.conn()).navigate(ORIGIN + path).then(() => true, () => false)
+        expect(went, path).toBe(parseAppUiPagePath(new URL(ORIGIN + path).pathname)?.rawAppId === id)
+      }
+    }
+    const back = load({ hash: `#ownerCode=${CODE}&tgVersion=8.0&ownerTrail=${encodeURIComponent('["/apps/@s%2Fx/ui"]')}`, path: "/apps/@s%2Fx/ui/game", toolTarget: "../tool-call" })
+    expect(back.events).toContainEqual(["web_app_setup_back_button", { is_visible: true }])
+  })
+
+  it("stays inside this app after the page changed its own address", async () => {
+    const h = load({ hash: hashOf(), nav: true, replies: [keyReply, handoverReply] })
+    const conn = await h.conn()
+    h.loc.pathname = "/apps/y/x"
+    h.loc.href = `${ORIGIN}/apps/y/x`
+    await expect(conn.navigate("/apps/y/ui/page")).rejects.toMatchObject({ code: "bad_target" })
+    const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "push", downloadRequest: null, destination: { url: `${ORIGIN}/apps/y/ui/page`, sameDocument: false }, preventDefault() { ev.defaultPrevented = true } }
+    h.navEvent(ev)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(h.seen.filter(s => s.url.endsWith("/handover"))).toEqual([])
+    expect(h.assigned).toEqual([])
+  })
+
+  it("tells the page whether it was opened by its owner from a chat", () => {
+    expect(load({ hash: hashOf() }).win.McpApp.ownerOpening).toBe(true)
+    expect(load().win.McpApp.ownerOpening).toBe(false)
+  })
+
+  it("a trail naming another app, another origin or something else is ignored", () => {
+    for (const t of ['["/apps/other/ui"]', '["//evil.example/apps/x/ui"]', '["https://evil.example/"]', '["/apps/x/ui/../../y/ui"]', '{"a":1}', "not json", "[1]", '["/apps/x/ui/game#a=1"]', '["/apps/x/ui/assets/help.html"]', JSON.stringify(["/apps/x/ui?q=" + "a".repeat(600)]), JSON.stringify(Array(600).fill("/apps/x/ui"))]) {
+      const h = load({ hash: hashOf(`&tgVersion=8.0&ownerTrail=${encodeURIComponent(t)}`) })
+      expect(h.types(), t).not.toContain("web_app_setup_back_button")
+    }
+  })
+
+  it("with window.navigation: leaves downloads, back/forward, non-cancelable, same-document and other pages untouched", async () => {
+    const h = load({ hash: hashOf(), nav: true })
+    await h.conn()
+    const make = (over: Record<string, unknown> = {}): any => {
+      const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "push", downloadRequest: null, destination: { url: `${ORIGIN}/apps/x/ui/page2`, sameDocument: false }, preventDefault() { ev.defaultPrevented = true }, ...over }
+      return ev
+    }
+    const cases: Array<[string, any]> = [
+      ["download", make({ downloadRequest: "file.bin" })],
+      ["destination download", make({ destination: { url: `${ORIGIN}/apps/x/ui/page2`, sameDocument: false, download: "file.bin" } })],
+      ["traverse", make({ navigationType: "traverse" })],
+      ["not cancelable", make({ cancelable: false })],
+      ["posted form", make({ formData: {} })],
+      ["same document", make({ destination: { url: `${ORIGIN}/apps/x/ui/page2`, sameDocument: true } })],
+      ["other origin", make({ destination: { url: "https://evil.example/apps/x/ui/page2", sameDocument: false } })],
+      ["other app", make({ destination: { url: `${ORIGIN}/apps/y/ui/page2`, sameDocument: false } })],
+      ["javascript", make({ destination: { url: "javascript:alert(1)", sameDocument: false } })],
+      ["escape", make({ destination: { url: `${ORIGIN}/apps/x/ui/%2e%2e/other`, sameDocument: false } })],
+      ["a file, not a page", make({ destination: { url: `${ORIGIN}/apps/x/ui/assets/help.html`, sameDocument: false } })],
+      ["already carries a code", make({ destination: { url: `${ORIGIN}/apps/x/ui/page2#ownerCode=aoc_x`, sameDocument: false } })],
+    ]
+    for (const [name, ev] of cases) {
+      h.navEvent(ev)
+      expect(ev.defaultPrevented, name).toBe(false)
+    }
+    expect(h.assigned).toEqual([])
+    expect(h.seen).toHaveLength(1)
+  })
+
+  it("with window.navigation and no owner key: never touches the browser's own navigation", async () => {
+    const h = load({ hash: "#view=2", nav: true })
+    await h.conn()
+    const ev: any = { cancelable: true, defaultPrevented: false, navigationType: "push", downloadRequest: null, destination: { url: `${ORIGIN}/apps/x/ui/page2`, sameDocument: false }, preventDefault() { ev.defaultPrevented = true } }
+    h.navEvent(ev)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(h.assigned).toEqual([])
   })
 })
 
