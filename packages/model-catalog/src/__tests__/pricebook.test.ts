@@ -2,9 +2,13 @@ import { loadBillingManifest } from "@agentproto/billing/manifest"
 import { createPricer, type PriceBook } from "@agentproto/billing/spend"
 import { describe, expect, it, vi } from "vitest"
 import { calculateCost } from "../cost/index.js"
-import { resolvePricing } from "../llm/index.js"
+import { llmProviderCost, resolvePricing } from "../llm/index.js"
+import { OPENCODE_ZEN_ROUTES } from "../llm/opencode-zen-routes.generated.js"
+import { REQUESTY_ROUTES } from "../llm/requesty-routes.generated.js"
+import { HUGGINGFACE_ROUTES } from "../llm/huggingface-routes.generated.js"
 import { createModelCatalogPriceBook } from "../pricebook/index.js"
 import { getModel, listModels } from "../registry/index.js"
+import { clearCustomRoutes, registerCustomRoute, resolveLlmModelRoute } from "../route-identity/index.js"
 
 const book = createModelCatalogPriceBook()
 const ev = (over: Record<string, unknown> = {}) => ({ kind: "image", key: "k", accountId: "a", ...over }) as Parameters<typeof book.cost>[0]
@@ -206,5 +210,114 @@ rails: []
     const usage = { kind: "llm", inputTokens: 2000, outputTokens: 1000 } as const
     const r = pricer.price({ kind: "llm", model: m.id, key: "k", accountId: "a", detail: usage })
     expect(r.minor).toBe(Math.ceil(calculateCost(m.id, usage).baseCostUsd * 100 * 2 * 100 - 1e-9))
+  })
+})
+
+describe("LLM lookup is exact by default", () => {
+  const usage = { kind: "llm", inputTokens: 1000, outputTokens: 500 } as const
+  const fuzzyIds = ["my-gpt-4o", "opencode/gpt-5.4"]
+  const quote = (pricing: Parameters<typeof llmProviderCost>[0]) =>
+    llmProviderCost(pricing, { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }).productionCost
+
+  it("the underlying pricing resolver still has a substring fallback", () => {
+    for (const id of fuzzyIds) {
+      expect(resolvePricing(id), id).toBeDefined()
+      expect(createModelCatalogPriceBook({ allowFuzzyLlm: true }).cost(ev({ kind: "llm", model: id, detail: usage })), id).not.toBeNull()
+    }
+  })
+
+  it("the book refuses an id that only matches another row by substring", () => {
+    expect(book.cost(ev({ kind: "llm", model: "my-gpt-4o", detail: usage }))).toBeNull()
+    expect(book.cost(ev({ kind: "llm", model: "openai/my-gpt-4o", detail: usage }))).toBeNull()
+  })
+
+  it("prices canonical route refs from their own route table instead of a substring fallback", () => {
+    const zen = OPENCODE_ZEN_ROUTES["opencode/gpt-5.4"]
+    expect(zen).toBeDefined()
+    const zenRoute = resolveLlmModelRoute("opencode/gpt-5.4")
+    expect(zenRoute?.pricing.provider).toBe("opencode")
+    expect(book.cost(ev({ kind: "llm", model: "opencode/gpt-5.4", detail: usage }))?.amount).toBeCloseTo(
+      quote(zen!),
+      12,
+    )
+
+    const requestyEntry = Object.entries(REQUESTY_ROUTES).find(([key]) => /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(key))
+    expect(requestyEntry).toBeDefined()
+    const requestyRef = `${requestyEntry![0]}@requesty`
+    const requesty = resolveLlmModelRoute(requestyRef)
+    expect(requesty).toBeDefined()
+    expect(book.cost(ev({ kind: "llm", model: requestyRef, detail: usage }))?.amount).toBeCloseTo(
+      quote(requesty!.pricing),
+      12,
+    )
+
+    const hfKey = Object.keys(HUGGINGFACE_ROUTES).find(key => resolveLlmModelRoute(`${key}@huggingface`) !== undefined)
+    expect(hfKey).toBeDefined()
+    const hfRef = `${hfKey}@huggingface`
+    const hf = resolveLlmModelRoute(hfRef)
+    expect(hf).toBeDefined()
+    expect(book.cost(ev({ kind: "llm", model: hfRef, detail: usage }))?.amount).toBeCloseTo(
+      quote(hf!.pricing),
+      12,
+    )
+  })
+
+  it("an exact row and an exact alias still price", () => {
+    const row = resolvePricing("gpt-4o")
+    expect(row).toBeDefined()
+    expect(book.cost(ev({ kind: "llm", model: "gpt-4o", detail: usage }))?.amount).toBeCloseTo(
+      (1000 / 1e6) * (row?.inputPer1M ?? 0) + (500 / 1e6) * (row?.outputPer1M ?? 0),
+      12,
+    )
+    expect(book.cost(ev({ kind: "llm", model: "openai/gpt-5.4", detail: usage }))).not.toBeNull()
+  })
+
+  it("does not accept a custom route's DEFAULT_PRICING fallback as a real price", () => {
+    registerCustomRoute("acme-proxy", { flavor: "openai" })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const ref = "acme/local-model@acme-proxy"
+      const route = resolveLlmModelRoute(ref)
+      expect(route?.pricingFallback).toBe(true)
+      expect(book.cost(ev({ kind: "llm", model: ref, detail: usage }))).toBeNull()
+      expect(
+        createModelCatalogPriceBook({ unpricedLlm: "default-rate" }).cost(
+          ev({ kind: "llm", model: ref, detail: usage }),
+        )?.amount,
+      ).toBeGreaterThan(0)
+
+      registerCustomRoute("acme-priced", { pricing: { inputPer1M: 2, outputPer1M: 3 } })
+      const pricedRef = "acme/local-model@acme-priced"
+      expect(resolveLlmModelRoute(pricedRef)?.pricingFallback).toBeUndefined()
+      expect(book.cost(ev({ kind: "llm", model: pricedRef, detail: usage }))?.amount).toBeCloseTo(
+        (1000 / 1e6) * 2 + (500 / 1e6) * 3,
+        12,
+      )
+    } finally {
+      warn.mockRestore()
+      clearCustomRoutes()
+    }
+  })
+
+  it("the explicit fuzzy option restores the old substring pricing", () => {
+    const fuzzy = createModelCatalogPriceBook({ allowFuzzyLlm: true })
+    for (const id of fuzzyIds) {
+      const row = resolvePricing(id)!
+      expect(fuzzy.cost(ev({ kind: "llm", model: id, detail: usage }))?.amount, id).toBeCloseTo(
+        (1000 / 1e6) * row.inputPer1M + (500 / 1e6) * row.outputPer1M,
+        12,
+      )
+    }
+  })
+
+  it("unpricedLlm: default-rate uses the catalog default, not another row's substring price", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const defaultRate = createModelCatalogPriceBook({ unpricedLlm: "default-rate" })
+      const expected = (1000 / 1e6) * 0.15 + (500 / 1e6) * 0.6
+      expect(defaultRate.cost(ev({ kind: "llm", model: "my-gpt-4o", detail: usage }))?.amount).toBeCloseTo(expected, 12)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

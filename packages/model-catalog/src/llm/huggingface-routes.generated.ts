@@ -8,7 +8,9 @@
 // providers with status === "live" are kept; models with zero live
 // providers are skipped. inputPer1M/outputPer1M are USD per 1M tokens
 // (HuggingFace router convention — already at that scale, unlike
-// OpenRouter's per-token strings).
+// OpenRouter's per-token strings). reasoning and supportsImageInput are
+// model-level capabilities from the source's reasoning metadata and
+// architecture.input_modalities; absent when the source carries neither.
 
 export interface HuggingFaceRouteProvider {
   provider: string
@@ -22,12 +24,16 @@ export interface HuggingFaceRouteProvider {
 
 export interface HuggingFaceRoute {
   wireId: string
+  reasoning?: boolean
+  supportsImageInput?: boolean
   providers: HuggingFaceRouteProvider[]
 }
 
 export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   "Amazon-FMR/Ergo": {
     wireId: "Amazon-FMR/Ergo",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -96,6 +102,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "ByteDance-Seed/UI-TARS-1.5-7B": {
     wireId: "ByteDance-Seed/UI-TARS-1.5-7B",
+    supportsImageInput: true,
     providers: [
       {
         provider: "parasail",
@@ -110,6 +117,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "CohereLabs/c4ai-command-a-03-2025": {
     wireId: "CohereLabs/c4ai-command-a-03-2025",
+    supportsImageInput: false,
     providers: [
       {
         provider: "cohere",
@@ -124,6 +132,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "CohereLabs/c4ai-command-r-plus-08-2024": {
     wireId: "CohereLabs/c4ai-command-r-plus-08-2024",
+    supportsImageInput: false,
     providers: [
       {
         provider: "cohere",
@@ -138,6 +147,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "CohereLabs/c4ai-command-r7b-12-2024": {
     wireId: "CohereLabs/c4ai-command-r7b-12-2024",
+    supportsImageInput: false,
     providers: [
       {
         provider: "cohere",
@@ -152,6 +162,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "CohereLabs/command-a-plus-05-2026-bf16": {
     wireId: "CohereLabs/command-a-plus-05-2026-bf16",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "cohere",
@@ -166,6 +178,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Gryphe/MythoMax-L2-13b": {
     wireId: "Gryphe/MythoMax-L2-13b",
+    supportsImageInput: false,
     providers: [
       {
         provider: "parasail",
@@ -180,6 +193,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "LiquidAI/LFM2.5-24B-A2B": {
     wireId: "LiquidAI/LFM2.5-24B-A2B",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "liquid",
@@ -194,6 +209,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "LiquidAI/LFM3-1.7B": {
     wireId: "LiquidAI/LFM3-1.7B",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "liquid",
@@ -208,6 +225,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "MiniMaxAI/MiniMax-M2.5": {
     wireId: "MiniMaxAI/MiniMax-M2.5",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "digitalocean",
@@ -222,6 +241,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "MiniMaxAI/MiniMax-M2.7": {
     wireId: "MiniMaxAI/MiniMax-M2.7",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "groq",
@@ -236,6 +257,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "MiniMaxAI/MiniMax-M3": {
     wireId: "MiniMaxAI/MiniMax-M3",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "coreweave",
@@ -268,6 +291,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "MiniMaxAI/MiniMax-M3.1-Flash": {
     wireId: "MiniMaxAI/MiniMax-M3.1-Flash",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "digitalocean",
@@ -354,6 +379,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Motif-Technologies/Motif-3": {
     wireId: "Motif-Technologies/Motif-3",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "kt",
@@ -368,6 +395,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "PrimeIntellect/INTELLECT-4": {
     wireId: "PrimeIntellect/INTELLECT-4",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "primeintellect",
@@ -382,6 +411,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen2.5-72B-Instruct": {
     wireId: "Qwen/Qwen2.5-72B-Instruct",
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -396,6 +426,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen2.5-Coder-32B-Instruct": {
     wireId: "Qwen/Qwen2.5-Coder-32B-Instruct",
+    supportsImageInput: false,
     providers: [
       {
         provider: "cloudflare",
@@ -410,6 +441,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen2.5-VL-72B-Instruct": {
     wireId: "Qwen/Qwen2.5-VL-72B-Instruct",
+    supportsImageInput: true,
     providers: [
       {
         provider: "parasail",
@@ -424,6 +456,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-14B": {
     wireId: "Qwen/Qwen3-14B",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -447,6 +481,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-235B-A22B-Instruct-2507": {
     wireId: "Qwen/Qwen3-235B-A22B-Instruct-2507",
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -470,6 +505,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-30B-A3B": {
     wireId: "Qwen/Qwen3-30B-A3B",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -484,6 +521,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-32B": {
     wireId: "Qwen/Qwen3-32B",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -507,6 +546,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-Coder-30B-A3B-Instruct": {
     wireId: "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -521,6 +561,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-Coder-480B-A35B-Instruct": {
     wireId: "Qwen/Qwen3-Coder-480B-A35B-Instruct",
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -535,6 +576,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-Coder-Next": {
     wireId: "Qwen/Qwen3-Coder-Next",
+    supportsImageInput: false,
     providers: [
       {
         provider: "parasail",
@@ -549,6 +591,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-Next-80B-A3B-Instruct": {
     wireId: "Qwen/Qwen3-Next-80B-A3B-Instruct",
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -572,6 +615,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-VL-235B-A22B-Instruct": {
     wireId: "Qwen/Qwen3-VL-235B-A22B-Instruct",
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -595,6 +639,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-VL-30B-A3B-Instruct": {
     wireId: "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -609,6 +654,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3-VL-8B-Instruct": {
     wireId: "Qwen/Qwen3-VL-8B-Instruct",
+    supportsImageInput: true,
     providers: [
       {
         provider: "parasail",
@@ -623,6 +669,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3.5-27B": {
     wireId: "Qwen/Qwen3.5-27B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -637,6 +685,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3.5-35B-A3B": {
     wireId: "Qwen/Qwen3.5-35B-A3B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -660,6 +710,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3.5-397B-A17B": {
     wireId: "Qwen/Qwen3.5-397B-A17B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -683,6 +735,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3.5-9B": {
     wireId: "Qwen/Qwen3.5-9B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -724,6 +778,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3.6-27B": {
     wireId: "Qwen/Qwen3.6-27B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -747,6 +803,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3.6-35B-A3B": {
     wireId: "Qwen/Qwen3.6-35B-A3B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "coreweave",
@@ -788,6 +846,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3.8-2.4T-A95B": {
     wireId: "Qwen/Qwen3.8-2.4T-A95B",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "fireworks-ai",
@@ -811,6 +871,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen3.8-27B": {
     wireId: "Qwen/Qwen3.8-27B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "cerebras",
@@ -960,6 +1022,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Qwen/Qwen4-35B-A3B": {
     wireId: "Qwen/Qwen4-35B-A3B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "coreweave",
@@ -1073,6 +1137,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "RadixArk/DaisyRose-27B": {
     wireId: "RadixArk/DaisyRose-27B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -1087,6 +1153,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "RekaAI/reka-edge-2603": {
     wireId: "RekaAI/reka-edge-2603",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "reka",
@@ -1101,6 +1169,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "Sao10K/L3-8B-Lunaris-v1": {
     wireId: "Sao10K/L3-8B-Lunaris-v1",
+    supportsImageInput: false,
     providers: [
       {
         provider: "parasail",
@@ -1115,6 +1184,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "XiaomiMiMo/MiMo-V2.6-Flash-MOPD": {
     wireId: "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "featherless-ai",
@@ -1129,6 +1200,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     wireId: "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "featherless-ai",
@@ -1152,6 +1225,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "XiaomiMiMo/MiMo-V2.6-Pro-RL": {
     wireId: "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -1184,6 +1259,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-R1-0528": {
     wireId: "deepseek-ai/DeepSeek-R1-0528",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -1207,6 +1284,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V3": {
     wireId: "deepseek-ai/DeepSeek-V3",
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -1221,6 +1299,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V3-0324": {
     wireId: "deepseek-ai/DeepSeek-V3-0324",
+    supportsImageInput: false,
     providers: [
       {
         provider: "featherless-ai",
@@ -1235,6 +1314,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V3.1": {
     wireId: "deepseek-ai/DeepSeek-V3.1",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -1249,6 +1330,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V3.2": {
     wireId: "deepseek-ai/DeepSeek-V3.2",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "featherless-ai",
@@ -1263,6 +1346,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V4-Flash": {
     wireId: "deepseek-ai/DeepSeek-V4-Flash",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "azure",
@@ -1304,6 +1389,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V4-Flash-0731": {
     wireId: "deepseek-ai/DeepSeek-V4-Flash-0731",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "baseten",
@@ -1390,6 +1477,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp": {
     wireId: "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -1404,6 +1493,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V4-Pro": {
     wireId: "deepseek-ai/DeepSeek-V4-Pro",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "azure",
@@ -1445,6 +1536,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V4-Pro-0813": {
     wireId: "deepseek-ai/DeepSeek-V4-Pro-0813",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "baseten",
@@ -1522,6 +1615,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V4.1-Flash": {
     wireId: "deepseek-ai/DeepSeek-V4.1-Flash",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "baseten",
@@ -1662,6 +1757,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
     wireId: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "anyscale",
@@ -1919,6 +2016,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
     wireId: "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "anyscale",
@@ -2275,6 +2374,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "dphn/Dolphin-Mistral-24B-Venice-Edition": {
     wireId: "dphn/Dolphin-Mistral-24B-Venice-Edition",
+    supportsImageInput: false,
     providers: [
       {
         provider: "venice",
@@ -2289,6 +2389,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "google/gemma-2-27b-it": {
     wireId: "google/gemma-2-27b-it",
+    supportsImageInput: false,
     providers: [
       {
         provider: "nextbit",
@@ -2303,6 +2404,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "google/gemma-3-12b-it": {
     wireId: "google/gemma-3-12b-it",
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -2326,6 +2428,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "google/gemma-3-27b-it": {
     wireId: "google/gemma-3-27b-it",
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -2349,6 +2452,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "google/gemma-3-4b-it": {
     wireId: "google/gemma-3-4b-it",
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -2372,6 +2476,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "google/gemma-4-26B-A4B-it": {
     wireId: "google/gemma-4-26B-A4B-it",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -2485,6 +2591,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "google/gemma-4-31B-it": {
     wireId: "google/gemma-4-31B-it",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -2625,6 +2733,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "ibm-granite/granite-4.2-8b": {
     wireId: "ibm-granite/granite-4.2-8b",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "coreweave",
@@ -2639,6 +2749,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "inclusionAI/LingSante-3.1-air-VL": {
     wireId: "inclusionAI/LingSante-3.1-air-VL",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -2653,6 +2765,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "meta-llama/Llama-3.1-70B-Instruct": {
     wireId: "meta-llama/Llama-3.1-70B-Instruct",
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -2667,6 +2780,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "meta-llama/Llama-3.1-8B-Instruct": {
     wireId: "meta-llama/Llama-3.1-8B-Instruct",
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -2708,6 +2822,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "meta-llama/Llama-3.2-3B-Instruct": {
     wireId: "meta-llama/Llama-3.2-3B-Instruct",
+    supportsImageInput: false,
     providers: [
       {
         provider: "parasail",
@@ -2722,6 +2837,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "meta-llama/Llama-3.3-70B-Instruct": {
     wireId: "meta-llama/Llama-3.3-70B-Instruct",
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -2781,6 +2897,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "meta-llama/Llama-4-Maverick-17B-128E-Instruct": {
     wireId: "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    supportsImageInput: true,
     providers: [
       {
         provider: "parasail",
@@ -2795,6 +2912,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "meta-llama/Llama-4-Scout-17B-16E-Instruct": {
     wireId: "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -2809,6 +2927,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "meta-llama/Llama-Guard-4-12B": {
     wireId: "meta-llama/Llama-Guard-4-12B",
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -2823,6 +2942,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "meta-models/Muse-Glimmer-1.5-30B": {
     wireId: "meta-models/Muse-Glimmer-1.5-30B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -2873,6 +2994,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "meta-models/Muse-Glimmer-30B": {
     wireId: "meta-models/Muse-Glimmer-30B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -2896,6 +3019,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "meta-models/Muse-Spark-Open-816B-A42B": {
     wireId: "meta-models/Muse-Spark-Open-816B-A42B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "baseten",
@@ -2937,6 +3062,7 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "microsoft/phi-4": {
     wireId: "microsoft/phi-4",
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -2951,6 +3077,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "mistralai/Mistral-Large-4-1T-A52B": {
     wireId: "mistralai/Mistral-Large-4-1T-A52B",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "mistral",
@@ -2965,6 +3093,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "mistralai/NemoChonk-Flash-422B-A24B-Preview": {
     wireId: "mistralai/NemoChonk-Flash-422B-A24B-Preview",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "mistral",
@@ -2979,6 +3109,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "mistralai/NemoChonk-Nano-95B-A7B-Preview": {
     wireId: "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "mistral",
@@ -2993,6 +3125,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "moonshotai/Kimi-K2.5": {
     wireId: "moonshotai/Kimi-K2.5",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -3016,6 +3150,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "moonshotai/Kimi-K2.6": {
     wireId: "moonshotai/Kimi-K2.6",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "azure",
@@ -3084,6 +3220,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "moonshotai/Kimi-K2.7-Code": {
     wireId: "moonshotai/Kimi-K2.7-Code",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "azure",
@@ -3116,6 +3254,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "moonshotai/Kimi-K3": {
     wireId: "moonshotai/Kimi-K3",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -3247,6 +3387,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "moonshotai/Kimi-K3.1-Pro": {
     wireId: "moonshotai/Kimi-K3.1-Pro",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -3477,6 +3619,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8": {
     wireId: "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -3491,6 +3635,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
     wireId: "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "baseten",
@@ -3532,6 +3678,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": {
     wireId: "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "coreweave",
@@ -3564,6 +3712,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": {
     wireId: "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "baseten",
@@ -3632,6 +3782,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "openai/gpt-oss-120b": {
     wireId: "openai/gpt-oss-120b",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -3754,6 +3906,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "openai/gpt-oss-20b": {
     wireId: "openai/gpt-oss-20b",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -3813,6 +3967,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "openai/gpt-oss-safeguard-20b": {
     wireId: "openai/gpt-oss-safeguard-20b",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -3836,6 +3992,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "reflection/Beam-1.0-501B-A23B": {
     wireId: "reflection/Beam-1.0-501B-A23B",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "baseten",
@@ -3877,6 +4035,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "tencent/Hy4": {
     wireId: "tencent/Hy4",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -3909,6 +4069,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "tencent/Hy4-flash": {
     wireId: "tencent/Hy4-flash",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -3950,6 +4112,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "tencent/Hy4.1-flash": {
     wireId: "tencent/Hy4.1-flash",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -3973,6 +4137,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "thinkingmachines/Inkling": {
     wireId: "thinkingmachines/Inkling",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "modal",
@@ -3987,6 +4153,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "thinkingmachines/Inkling-2-Mini": {
     wireId: "thinkingmachines/Inkling-2-Mini",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "deepinfra",
@@ -4028,6 +4196,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "thinkingmachines/Inkling-2-Small": {
     wireId: "thinkingmachines/Inkling-2-Small",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "cerebras",
@@ -4114,6 +4284,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "tngtech/DeepSeek-TNG-R1T2-Chimera": {
     wireId: "tngtech/DeepSeek-TNG-R1T2-Chimera",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "featherless-ai",
@@ -4128,6 +4300,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "zai-org/GLM-4.6": {
     wireId: "zai-org/GLM-4.6",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -4142,6 +4316,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "zai-org/GLM-4.7": {
     wireId: "zai-org/GLM-4.7",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "deepinfra",
@@ -4156,6 +4332,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "zai-org/GLM-4.7-Flash": {
     wireId: "zai-org/GLM-4.7-Flash",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "cloudflare",
@@ -4170,6 +4348,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "zai-org/GLM-5": {
     wireId: "zai-org/GLM-5",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -4184,6 +4364,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "zai-org/GLM-5.2": {
     wireId: "zai-org/GLM-5.2",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "baseten",
@@ -4261,6 +4443,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "zai-org/GLM-5.3": {
     wireId: "zai-org/GLM-5.3",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",
@@ -4491,6 +4675,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "zai-org/GLM-5.3-Flash": {
     wireId: "zai-org/GLM-5.3-Flash",
+    reasoning: true,
+    supportsImageInput: true,
     providers: [
       {
         provider: "baseten",
@@ -4775,6 +4961,8 @@ export const HUGGINGFACE_ROUTES: Record<string, HuggingFaceRoute> = {
   },
   "zai-org/GLM-5.4": {
     wireId: "zai-org/GLM-5.4",
+    reasoning: true,
+    supportsImageInput: false,
     providers: [
       {
         provider: "amazon-bedrock",

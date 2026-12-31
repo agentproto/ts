@@ -50,6 +50,16 @@ pricer.price({ kind: "llm", model, key, accountId, detail: { kind: "llm", inputT
 
 `units` is the number of outputs (image), clips (video) or characters/seconds (audio; `op: "characters" | "seconds"` picks, default the model's own billing unit). It fails closed: an unknown model, an LLM with no pricing row, a route with a variable (negative) price, or an event with no quantity answers `null`, which the pricer turns into an unpriced error and never a free action.
 
+LLM pricing lookup is exact by default — a verbatim catalog key or exact
+alias, or a canonical route ref (`opencode/gpt-5.4`, `vendor/product@requesty`,
+…) resolved through its route table. An unknown id like `my-gpt-4o` cannot
+silently fall through to another row via substring matching. A route that
+only synthesizes `DEFAULT_PRICING` because the product has no pricing row of
+its own (e.g. an unpriced custom route) is still unpriced; pass
+`createModelCatalogPriceBook({ allowFuzzyLlm: true })` to opt into the legacy
+substring fallback, or `unpricedLlm: "default-rate"` to explicitly accept the
+catalog default rate.
+
 Rows may carry prompt-length `tiers` (`[{ aboveInputTokens, inputPer1M,
 outputPer1M, cacheReadMultiplier?, cacheWriteMultiplier? }]`) for models that
 bill a higher rate once the prompt passes a threshold. `selectPricingTier(pricing,
@@ -62,6 +72,25 @@ providers (`providerName`, `tag?`, `inputPer1M`, `outputPer1M`,
 `cacheReadMultiplier?`, `cacheWriteMultiplier?`, `cacheWrite1hMultiplier?`,
 `quantization?`, `available`, `status?`). This is additive/descriptive: the
 route-level fields above remain the prices used by the cost helpers.
+
+`llmProviderCost(pricing, usage)` computes the provider cost (USD, split by
+input, cache-read, cache-write and output meter) of one LLM usage line from a
+pricing row. It applies prompt-length `tiers`, and the returned
+`LLMProviderCost` carries the flattened `pricing` row alongside the meter
+costs and `productionCost`.
+
+LLM pricing rows may carry the source-reported text capabilities
+`supportsTools`, `supportsImageInput` and `reasoning` (absent = the source did
+not publish that bit). `llmTextCapabilities(row)` projects one row to
+`{ tools?, imageInput?, reasoning? }`, and `resolveLlmTextCapabilities(modelId)`
+resolves a catalog id, alias or route reference to that projection
+(`undefined` for an unknown model, `{}` for a known row with no capability
+metadata). Resolution matches exact catalog keys/aliases and canonical route
+refs; an unknown bare or direct ref does not inherit another model's
+capabilities by substring, and a route priced only by the `DEFAULT_PRICING`
+fallback with no capability metadata is not reported as a known row. OpenRouter, Requesty and HuggingFace route rows
+carry these fields from their pinned snapshots; resolution never infers a
+capability from the model id.
 
 ### Native batch pricing
 

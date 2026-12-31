@@ -44,6 +44,13 @@ const HFProviderSchema = z
 const HFModelSchema = z
   .object({
     id: z.string(),
+    reasoning: z.unknown().optional(),
+    architecture: z
+      .object({
+        input_modalities: z.array(z.string()).optional(),
+      })
+      .passthrough()
+      .optional(),
     providers: z.array(HFProviderSchema).optional(),
   })
   .passthrough()
@@ -66,6 +73,8 @@ interface HuggingFaceRouteProviderEntry {
 
 interface HuggingFaceRouteEntry {
   wireId: string
+  reasoning?: boolean
+  supportsImageInput?: boolean
   providers: HuggingFaceRouteProviderEntry[]
 }
 
@@ -95,9 +104,15 @@ function serializeProvider(p: HuggingFaceRouteProviderEntry): string {
 
 function serializeEntry(id: string, e: HuggingFaceRouteEntry): string {
   const providerLines = e.providers.map(serializeProvider).join(",\n")
+  const capabilityLines: string[] = []
+  if (e.reasoning !== undefined) capabilityLines.push(`    reasoning: ${e.reasoning},`)
+  if (e.supportsImageInput !== undefined) {
+    capabilityLines.push(`    supportsImageInput: ${e.supportsImageInput},`)
+  }
   return [
     `  ${JSON.stringify(id)}: {`,
     `    wireId: ${JSON.stringify(e.wireId)},`,
+    ...capabilityLines,
     `    providers: [`,
     providerLines,
     `    ],`,
@@ -119,7 +134,9 @@ function serializeFile(entries: Record<string, HuggingFaceRouteEntry>): string {
     '// providers with status === "live" are kept; models with zero live',
     "// providers are skipped. inputPer1M/outputPer1M are USD per 1M tokens",
     "// (HuggingFace router convention — already at that scale, unlike",
-    "// OpenRouter's per-token strings).",
+    "// OpenRouter's per-token strings). reasoning and supportsImageInput are",
+    "// model-level capabilities from the source's reasoning metadata and",
+    "// architecture.input_modalities; absent when the source carries neither.",
     "",
     "export interface HuggingFaceRouteProvider {",
     "  provider: string",
@@ -133,6 +150,8 @@ function serializeFile(entries: Record<string, HuggingFaceRouteEntry>): string {
     "",
     "export interface HuggingFaceRoute {",
     "  wireId: string",
+    "  reasoning?: boolean",
+    "  supportsImageInput?: boolean",
     "  providers: HuggingFaceRouteProvider[]",
     "}",
     "",
@@ -175,7 +194,23 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
       })
       .sort((a, b) => a.provider.localeCompare(b.provider))
 
-    entries[model.id] = { wireId: model.id, providers }
+    const reasoning =
+      model.reasoning === true
+        ? true
+        : model.reasoning === false
+          ? false
+          : typeof model.reasoning === "object" && model.reasoning !== null
+            ? true
+            : undefined
+    const supportsImageInput = model.architecture?.input_modalities
+      ? model.architecture.input_modalities.includes("image")
+      : undefined
+    entries[model.id] = {
+      wireId: model.id,
+      ...(reasoning !== undefined ? { reasoning } : {}),
+      ...(supportsImageInput !== undefined ? { supportsImageInput } : {}),
+      providers,
+    }
   }
 
   return { [OUTPUT_PATH]: serializeFile(entries) }

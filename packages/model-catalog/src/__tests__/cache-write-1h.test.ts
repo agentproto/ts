@@ -92,7 +92,7 @@ describe("1-hour writes in the cost paths", () => {
   })
 
   it("is billed through calculateCost on a catalog model, apart from 5-minute writes", () => {
-    const id = "claude-sonnet-4-5"
+    const id = "claude-sonnet-4-6"
     const a = calculateCost(id, { kind: "llm", inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: M })
     const b = calculateCost(id, { kind: "llm", inputTokens: 0, outputTokens: 0, cacheCreation1hInputTokens: M })
     // A native row without a published 1-hour rate bills 1-hour writes at the 5-minute rate (never less).
@@ -101,7 +101,7 @@ describe("1-hour writes in the cost paths", () => {
 
   it("is accepted by the price book as part of an LLM detail, and rejected when invalid", () => {
     const book = createModelCatalogPriceBook()
-    const id = "claude-sonnet-4-5"
+    const id = "claude-sonnet-4-6"
     const ok = book.cost({ kind: "llm", model: id, detail: { kind: "llm", inputTokens: 0, outputTokens: 0, cacheCreation1hInputTokens: M } } as never)
     expect(ok?.amount).toBeGreaterThan(0)
     expect(book.cost({ kind: "llm", model: id, detail: { kind: "llm", inputTokens: 0, outputTokens: 0, cacheCreation1hInputTokens: -1 } } as never)).toBeNull()

@@ -344,7 +344,12 @@ export function getModelsByProvider(provider: string): ResolvedModel[] {
   const routed: ResolvedModel[] = []
   for (const route of routerRoutes) {
     const bareId = `${route.vendor}/${route.product}`
-    if (existingIds.has(bareId)) continue
+    const pin = route.ref.variant ?? route.ref.inferenceProvider
+    // OpenRouter's catalog keys keep the `:variant` suffix (e.g.
+    // `vendor/model:batch`), so dedupe against both the bare id and the
+    // pinned table key before adding the explicit `@openrouter` ref.
+    const pinnedKey = pin === undefined ? bareId : `${bareId}:${pin}`
+    if (existingIds.has(bareId) || existingIds.has(pinnedKey)) continue
     const id = formatModelRef(route.ref)
     routed.push({ kind: "llm", id, canonicalId: id, pricing: route.pricing, provider: route.pricing.provider })
   }

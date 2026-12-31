@@ -49,9 +49,12 @@ import type { LLMPricing } from "../llm/catalog.js"
 import type { LlmBatchFacet } from "../schema/llm.js"
 import {
   resolvePricing,
+  resolvePricingExact,
   resolveAlias,
   resolveBatchFacet,
+  llmTextCapabilities,
   DEFAULT_PRICING,
+  type LlmTextCapabilities,
 } from "../llm/catalog.js"
 import { OPENROUTER_ROUTES } from "../llm/openrouter-routes.generated.js"
 import { REQUESTY_ROUTES } from "../llm/requesty-routes.generated.js"
@@ -89,6 +92,15 @@ export const OPENROUTER_VARIANTS = [
 export type OpenRouterVariant = (typeof OPENROUTER_VARIANTS)[number]
 
 const OPENROUTER_VARIANT_SET: ReadonlySet<string> = new Set(OPENROUTER_VARIANTS)
+/** Routing/billing suffixes OpenRouter puts in its route-table keys besides the
+ *  closed parser list. They share the no-base-fallback rule: a missing row is
+ *  an unknown price, not the standard model's price. */
+const OPENROUTER_ROUTE_VARIANTS: ReadonlySet<string> = new Set([
+  ...OPENROUTER_VARIANTS,
+  "batch",
+  "tee",
+  "flex",
+])
 
 /**
  * Route names recognised as a LEGACY `route:` PREFIX (colon before the first
@@ -436,6 +448,14 @@ export interface ModelRouteMeta<TPricing = unknown> {
   availability: ModelRouteAvailability
   limits: ModelRouteLimits
   pricing: TPricing
+  /**
+   * True when `pricing` was synthesized from `DEFAULT_PRICING` because the
+   * route has no row of its own (a custom route for an unpriced product, or a
+   * HuggingFace route with no priced provider). It is a transport fallback,
+   * not a catalog price: strict consumers such as the price book refuse it
+   * unless the caller opted into a default rate.
+   */
+  pricingFallback?: boolean
   batch?: LlmBatchFacet
 }
 
@@ -523,7 +543,12 @@ export function resolveLlmModelRoute(
   if (!ref) return undefined
 
   const { ref: modelRef, legacy } = ref
-  const directPricing = resolvePricing(modelRef.product)
+  // Legacy bare ids keep the substring-aware catalog lookup they were
+  // introduced with. A canonical `vendor/product` ref resolves the product
+  // exactly: a typo such as `openai/my-gpt-4o` must not borrow `gpt-4o`'s row.
+  const directPricing = legacy
+    ? resolvePricing(modelRef.product)
+    : resolvePricingExact(modelRef.product)
   const canonicalProductId = resolveAlias(modelRef.product)
 
   // ── OpenCode Zen / OpenCode Go routes ───────────────────────────────────
@@ -568,21 +593,42 @@ export function resolveLlmModelRoute(
     })
   }
 
+  // ── OpenRouter route ────────────────────────────────────────────────────
+  if (modelRef.route === "openrouter") {
+    // A routing variant (`:free`, `:batch`, `:tee`, …) is part of the route
+    // table key when it has its own row. Never fall back to the base row: its
+    // price is not the variant's price.
+    //
+    // An inference-provider pin (`:azure`, …) selects a hosting provider
+    // within the same model route, not a separate price row. If the table
+    // carries an explicit `:pin` row (e.g. `:batch` / `:tee`, which the
+    // parser classifies as an inference-provider pin), use it; otherwise
+    // resolve the base row for a true provider tag.
+    const baseKey = `${modelRef.vendor}/${modelRef.product}`
+    const pin = modelRef.variant ?? modelRef.inferenceProvider
+    if (pin !== undefined) {
+      const pinned = OPENROUTER_ROUTES[`${baseKey}:${pin}`]
+      if (pinned) {
+        return buildLlmRoute(modelRef, canonicalProductId, pinned, {
+          flavor: "openrouter",
+        })
+      }
+      if (modelRef.variant !== undefined || OPENROUTER_ROUTE_VARIANTS.has(pin)) {
+        return undefined
+      }
+    }
+    const pricing = OPENROUTER_ROUTES[baseKey]
+    if (!pricing) return undefined
+    return buildLlmRoute(modelRef, canonicalProductId, pricing, {
+      flavor: "openrouter",
+    })
+  }
+
   // ── Direct vendor route ─────────────────────────────────────────────────
   if (modelRef.route === modelRef.vendor) {
     if (!directPricing) return undefined
     return buildLlmRoute(modelRef, canonicalProductId, directPricing, {
       flavor: modelRef.vendor,
-    })
-  }
-
-  // ── OpenRouter route ────────────────────────────────────────────────────
-  if (modelRef.route === "openrouter") {
-    const key = `${modelRef.vendor}/${modelRef.product}`
-    const pricing = OPENROUTER_ROUTES[key]
-    if (!pricing) return undefined
-    return buildLlmRoute(modelRef, canonicalProductId, pricing, {
-      flavor: "openrouter",
     })
   }
 
@@ -630,6 +676,11 @@ export function resolveLlmModelRoute(
       outputPer1M: selected?.outputPer1M ?? DEFAULT_PRICING.outputPer1M,
       vendor: modelRef.vendor,
       provider: "huggingface",
+      ...(hfRoute.reasoning !== undefined ? { reasoning: hfRoute.reasoning } : {}),
+      ...(hfRoute.supportsImageInput !== undefined
+        ? { supportsImageInput: hfRoute.supportsImageInput }
+        : {}),
+      ...(selected?.supportsTools !== undefined ? { supportsTools: selected.supportsTools } : {}),
     }
 
     const contextWindow = pinnedProvider
@@ -644,7 +695,10 @@ export function resolveLlmModelRoute(
       canonicalProductId,
       pricing,
       { flavor: "openai", baseUrl: "https://router.huggingface.co/v1" },
-      { limits: contextWindow !== undefined ? { contextWindow } : {} }
+      {
+        limits: contextWindow !== undefined ? { contextWindow } : {},
+        pricingFallback: selected?.inputPer1M === undefined || selected?.outputPer1M === undefined,
+      }
     )
   }
 
@@ -658,6 +712,12 @@ export function resolveLlmModelRoute(
     ...custom.pricing,
     vendor: custom.pricing?.vendor ?? basePricing.vendor,
   }
+  // A custom route serves an unpriced product using DEFAULT_PRICING as a
+  // transport convenience. That is not a real price row: mark it so strict
+  // consumers (price book, capability lookup) do not pretend the model is
+  // known/priced. A product with its own catalog row, or a route with an
+  // explicit pricing override, is a real quote.
+  const pricingFallback = directPricing === undefined && custom.pricing === undefined
 
   return buildLlmRoute(
     modelRef,
@@ -667,7 +727,11 @@ export function resolveLlmModelRoute(
       flavor: custom.flavor ?? "custom",
       baseUrl: custom.baseUrl,
     },
-    { availability: custom.availability, limits: custom.limits }
+    {
+      availability: custom.availability,
+      limits: custom.limits,
+      ...(pricingFallback ? { pricingFallback: true } : {}),
+    }
   )
 }
 
@@ -732,6 +796,36 @@ export function listRouterLlmRoutes(router: string): ResolvedLlmModelRoute[] {
   return routes
 }
 
+/**
+ * Resolve the source-reported text capabilities (tools, image input,
+ * reasoning) for a catalog id, alias, or route reference. Tries an exact
+ * catalog row first (so a bare OpenRouter `vendor/product` key and direct
+ * aliases work), then falls back to route resolution for `@route` refs.
+ * Returns `undefined` for an unknown model and `{}` for a known row whose
+ * source carries no capability metadata — never invents values from the id.
+ */
+export function resolveLlmTextCapabilities(
+  modelId: string
+): LlmTextCapabilities | undefined {
+  const exact = resolvePricingExact(modelId)
+  if (exact) return llmTextCapabilities(exact)
+  // Only canonical `vendor/product[@route]` refs may fall through to route
+  // resolution. A slash-free legacy id would go through the substring-aware
+  // legacy lookup, so a bare `my-gpt-4o` must not inherit `gpt-4o`'s caps.
+  if (!tryParseModelRef(modelId)) return undefined
+  try {
+    const route = resolveLlmModelRoute(modelId)
+    if (!route) return undefined
+    const caps = llmTextCapabilities(route.pricing)
+    // A fallback-priced route has no real catalog row, so an empty projection
+    // must not claim a known row with no metadata.
+    if (route.pricingFallback && Object.keys(caps ?? {}).length === 0) return undefined
+    return caps
+  } catch {
+    return undefined
+  }
+}
+
 /** Narrows a HuggingFace provider entry to one that carries both prices. */
 function isPricedHuggingFaceProvider(
   p: HuggingFaceRouteProvider
@@ -744,7 +838,11 @@ function buildLlmRoute(
   canonicalProductId: string,
   pricing: LLMPricing,
   transport: ModelRouteTransport,
-  opts?: { availability?: ModelRouteAvailability; limits?: ModelRouteLimits }
+  opts?: {
+    availability?: ModelRouteAvailability
+    limits?: ModelRouteLimits
+    pricingFallback?: boolean
+  }
 ): ResolvedLlmModelRoute {
   const batch = pricing.batch ?? (ref.route === pricing.provider && ref.route === ref.vendor
     ? resolveBatchFacet(ref.product)
@@ -759,6 +857,7 @@ function buildLlmRoute(
     availability: opts?.availability ?? "available",
     limits: opts?.limits ?? {},
     pricing,
+    ...(opts?.pricingFallback ? { pricingFallback: true } : {}),
     ...(batch === undefined ? {} : { batch }),
   }
 }
@@ -817,9 +916,20 @@ export function diagnoseModelRef(
   if (!parsed) return undefined
 
   const { ref, legacy } = parsed
-  const directPricing = resolvePricing(ref.product)
-  const openRouterKey = `${ref.vendor}/${ref.product}`
-  const openRouterPricing = OPENROUTER_ROUTES[openRouterKey]
+  const directPricing = legacy
+    ? resolvePricing(ref.product)
+    : resolvePricingExact(ref.product)
+  // Resolve the same pin rules as `resolveLlmModelRoute`: explicit pinned
+  // row first, then a true provider pin falls back to the base model row.
+  const openRouterBaseKey = `${ref.vendor}/${ref.product}`
+  const openRouterPin = ref.variant ?? ref.inferenceProvider
+  const openRouterPinned = openRouterPin !== undefined
+    ? OPENROUTER_ROUTES[`${openRouterBaseKey}:${openRouterPin}`]
+    : undefined
+  const openRouterPricing = openRouterPinned ??
+    (openRouterPin === undefined || !OPENROUTER_ROUTE_VARIANTS.has(openRouterPin)
+      ? OPENROUTER_ROUTES[openRouterBaseKey]
+      : undefined)
   const custom = resolveCustomRoute(ref.route)
 
   const directAvailable = !!directPricing
