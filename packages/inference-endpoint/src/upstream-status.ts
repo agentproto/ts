@@ -3,7 +3,7 @@ import { request as httpsRequest } from 'https';
 import { getAuthProfile } from '@agentproto/auth';
 import { getConfiguredEndpoints, parseUpstreamUrl, type ConfigurableUpstream } from './endpoints.js';
 import { ProviderKeys, resolveForgeBaseUrl } from './providers.js';
-import { FORGE_MODEL_PROBE_TIMEOUT_MS, probeOpenAiModels } from './model-probe.js';
+import { ENDPOINT_HEALTH_PROBE_TIMEOUT_MS, sanitizedUpstreamUrl, probeOpenAiModels } from './model-probe.js';
 import {
   UpstreamAuthMethod,
   buildUpstreamAuthHeaders,
@@ -271,15 +271,16 @@ interface EndpointHealth {
 }
 
 async function describeEndpointHealth(id: string, upstream: ConfigurableUpstream): Promise<EndpointHealth> {
-  const baseUrl = `${upstream.protocol}://${upstream.hostname}:${upstream.port}${upstream.pathPrefix}`;
+  const baseUrl = sanitizedUpstreamUrl(upstream);
   const cred = await resolveUpstreamCredential(id);
   const start = Date.now();
   // Deliberately uncached (a health endpoint reporting a stale "reachable"
   // defeats its purpose), so this is the one path that still pays a probe per
-  // entry — sequentially. The short forge timeout bounds it: a dead local box
-  // is the common case, and a 4s-per-entry fan-out made /v1/endpoints itself
-  // the multi-second call /v1/models stopped being.
-  const { ok, ids } = await probeOpenAiModels(upstream, cred, FORGE_MODEL_PROBE_TIMEOUT_MS);
+  // entry — sequentially, and so worst-case bounded by N × the timeout.
+  // ENDPOINT_HEALTH_PROBE_TIMEOUT_MS matches /v1/models' own budget, so the
+  // two surfaces agree on "reachable" instead of health calling a slow-but-up
+  // endpoint dead.
+  const { ok, ids } = await probeOpenAiModels(upstream, cred, ENDPOINT_HEALTH_PROBE_TIMEOUT_MS);
   return { id, baseUrl, reachable: ok, models: ids, latencyMs: Date.now() - start };
 }
 

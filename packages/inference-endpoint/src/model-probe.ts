@@ -23,9 +23,9 @@ export interface ModelProbeResult {
  * inactivity timeout: `req.setTimeout` only fires after `timeoutMs` with no
  * bytes moving, so a slow DNS lookup, a slow connect, or a server dribbling a
  * chunk every second would hold the request open indefinitely — exactly the
- * stall this probe exists to avoid. A single timer starts before the request
- * and is cleared on every terminal path; the first terminal event wins, so a
- * late `error`/`end` after the deadline cannot resolve twice.
+ * stall this probe exists to avoid. A single timer covers the request and is
+ * cleared on every terminal path; the first terminal event wins, so a late
+ * `error`/`end` after the deadline cannot resolve twice.
  */
 export function probeOpenAiModels(upstream: ConfigurableUpstream, cred: UpstreamCredential | undefined, timeoutMs: number): Promise<ModelProbeResult> {
   const headers: Record<string, string> = {};
@@ -48,6 +48,38 @@ export function probeOpenAiModels(upstream: ConfigurableUpstream, cred: Upstream
       headers,
     };
 
+    // Build the request FIRST: `http.request` can throw synchronously (e.g.
+    // ERR_INVALID_CHAR for a credential holding a newline or a non-Latin1
+    // character). Arming the timer before this point would leave an uncleared
+    // timer behind on that throw, whose callback dereferenced an `req` that
+    // never existed (TDZ error in a timer callback — an uncaught exception
+    // that kills the proxy ~timeoutMs later). Best-effort contract: resolve
+    // `{ok:false}` instead of rejecting.
+    let req: ReturnType<typeof sendUpstreamRequest>;
+    try {
+      req = sendUpstreamRequest(upstream.protocol, options, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => {
+          try {
+            const parsed: unknown = JSON.parse(body);
+            const data = isRecord(parsed) && Array.isArray(parsed.data) ? parsed.data : [];
+            const ids: string[] = data
+              .map((m: unknown) => (isRecord(m) && typeof m.id === 'string' ? m.id : null))
+              .filter((id: string | null): id is string => id !== null);
+            settle({ ok: true, ids });
+          } catch {
+            settle({ ok: false, ids: [] });
+          }
+        });
+        res.on('error', () => settle({ ok: false, ids: [] }));
+      });
+    } catch {
+      settle({ ok: false, ids: [] });
+      return;
+    }
+
     timer = setTimeout(() => {
       // Destroy first so the socket, and any in-flight read, is released;
       // the resulting 'error'/'close' finds `settled` already true.
@@ -55,24 +87,6 @@ export function probeOpenAiModels(upstream: ConfigurableUpstream, cred: Upstream
       settle({ ok: false, ids: [] });
     }, timeoutMs);
 
-    const req = sendUpstreamRequest(upstream.protocol, options, (res) => {
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk) => { body += chunk; });
-      res.on('end', () => {
-        try {
-          const parsed: unknown = JSON.parse(body);
-          const data = isRecord(parsed) && Array.isArray(parsed.data) ? parsed.data : [];
-          const ids: string[] = data
-            .map((m: unknown) => (isRecord(m) && typeof m.id === 'string' ? m.id : null))
-            .filter((id: string | null): id is string => id !== null);
-          settle({ ok: true, ids });
-        } catch {
-          settle({ ok: false, ids: [] });
-        }
-      });
-      res.on('error', () => settle({ ok: false, ids: [] }));
-    });
     req.on('error', () => settle({ ok: false, ids: [] }));
     req.end();
   });
@@ -85,12 +99,21 @@ export function probeOpenAiModels(upstream: ConfigurableUpstream, cred: Upstream
 export const FORGE_MODEL_PROBE_TIMEOUT_MS = 1500;
 
 export const ENDPOINT_MODEL_PROBE_TIMEOUT_MS = 4000;
+
+/** Budget for one GET /v1/endpoints health probe. Deliberately its own
+ *  constant, and deliberately equal to the /v1/models named-endpoint budget:
+ *  a server that answers /models within ENDPOINT_MODEL_PROBE_TIMEOUT_MS must
+ *  never be listed by /v1/models and reported `reachable:false` by
+ *  /v1/endpoints because health used a tighter timeout. Forge uses the same
+ *  short budget on both surfaces — a dead local box must not stall either. */
+export const ENDPOINT_HEALTH_PROBE_TIMEOUT_MS = ENDPOINT_MODEL_PROBE_TIMEOUT_MS;
 const ENDPOINT_MODEL_CACHE_TTL_MS = 30_000;
 const _endpointProbeCache = new Map<string, { expiresAt: number; result: ModelProbeResult }>();
 
-/** One cache entry per resolved forge base URL (`protocol://host:port/prefix`),
- *  so pointing FORGE_BASE_URL somewhere else in-process misses the old entry
- *  instead of serving the previous box's ids. Negative results are cached too:
+/** One cache entry per (sanitized forge base URL, credential fingerprint) —
+ *  so pointing FORGE_BASE_URL somewhere else, or rotating its credential, in
+ *  process misses the old entry instead of serving the previous box's ids.
+ *  Negative results are cached too:
  *  an offline forge must not cost a timeout on every /v1/models call.
  *  `expiresAt` is set when the probe RESOLVES, so a window is a full 30s of
  *  cache, not 30s minus the probe's own duration. */
@@ -194,7 +217,8 @@ export interface EndpointModelProbe {
  * to an empty list rather than failing the whole /v1/models response.
  * nebius is not merged this way — its catalog is a well-known, static id
  * list a client already knows, unlike forge's dynamically-registered LoRAs.
- * Cached for 30s per base URL (negative results included) with a short
+ * Cached for 30s per (sanitized base URL, credential fingerprint) — negative
+ * results included — with a short
  * FORGE_MODEL_PROBE_TIMEOUT_MS, so an offline forge costs at most one short
  * timeout per window instead of one per request — on every /v1/models call,
  * this runs in parallel with the named-endpoint probes.
@@ -223,7 +247,9 @@ export async function probeForgeModels(): Promise<ModelProbeResult> {
 /**
  * Live GET `<baseUrl>/models` for one file-configured endpoint, for merging
  * into GET /v1/models as `<id>/<model>` (same idea as fetchForgeModelIds,
- * generalized to N endpoints). Cached for 30s per endpoint id — a client may
+ * generalized to N endpoints). Cached for 30s per (endpoint id, sanitized
+ * baseUrl, credential fingerprint) — so an edited baseUrl or a rotated
+ * credential is re-probed instead of answered from the old entry. A client may
  * probe several named endpoints in quick succession (each model listed under
  * its own endpoint), so an uncached fan-out would multiply upstream
  * round-trips on every /v1/models call.

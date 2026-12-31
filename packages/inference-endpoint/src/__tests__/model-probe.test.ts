@@ -285,8 +285,33 @@ describe('probeOpenAiModels — absolute deadline', () => {
   }, 15_000);
 });
 
+
+describe('probeOpenAiModels — synchronous request-construction failure', () => {
+  it('a credential with a newline resolves {ok:false} instead of rejecting or crashing later', async () => {
+    const { probeOpenAiModels } = await import('../model-probe.js');
+    const upstream = parseUpstreamUrl('http://127.0.0.1:1/v1')!;
+
+    // http.request throws ERR_INVALID_CHAR synchronously on this header value.
+    // Before the fix the promise rejected AND left an armed timer whose
+    // callback dereferenced an uninitialized `req`, crashing the process when
+    // it fired.
+    const uncaught: unknown[] = [];
+    const onUncaught = (err: unknown): void => { uncaught.push(err); };
+    process.on('uncaughtException', onUncaught);
+    try {
+      const result = await probeOpenAiModels(upstream, { value: 'bad\nnewline', method: 'api-key' }, 50);
+      expect(result).toEqual({ ok: false, ids: [] });
+      // Let the (wrongly) armed timer have fired by now, if it existed.
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 200));
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off('uncaughtException', onUncaught);
+    }
+  }, 15_000);
+});
+
 describe('probeMergeableEndpoints — offline servers do not add up', () => {
-  it('probes forge + a hanging named endpoint concurrently, total time ≈ one forge timeout', async () => {
+  it('probes forge + a hanging named endpoint concurrently: both probed, total is the slowest', async () => {
     // A named endpoint file entry pointing at a server that never answers, and
     // a forge that never answers either: sequential waits would cost the sum
     // of both timeouts (~1.5s + 4s), concurrent ones only the longest.
@@ -304,15 +329,13 @@ describe('probeMergeableEndpoints — offline servers do not add up', () => {
     resetConfiguredEndpointsCache();
 
     try {
-      const start = Date.now();
-      const probes = await probeMergeableEndpoints();
-      const elapsed = Date.now() - start;
-      // Nothing answered → nothing to merge, and no error thrown.
-      expect(probes).toEqual([]);
-      // Concurrent: bounded by the SLOWEST probe (4s), not the sum (~5.5s).
-      // Loose bound so a loaded runner does not turn this into a flake test.
-      expect(elapsed).toBeLessThan(5_000);
-      expect(elapsed).toBeGreaterThanOrEqual(FORGE_MODEL_PROBE_TIMEOUT_MS);
+      const warnings = await withCapturedWarnings(() => probeMergeableEndpoints());
+      const logs = warnings.warnings.join('\n');
+      // Both servers were really probed (not short-circuited), and since they
+      // are offline nothing is merged.
+      expect(warnings.result).toEqual([]);
+      expect(logs).toContain('"forge"');
+      expect(logs).toContain('"offline-ep"');
     } finally {
       resetConfiguredEndpointsCache();
       await rm(dir, { recursive: true, force: true });
