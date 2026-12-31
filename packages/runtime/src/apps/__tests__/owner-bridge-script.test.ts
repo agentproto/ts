@@ -27,7 +27,7 @@ function el(): any {
   return e
 }
 
-function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string; nav?: boolean; toolTarget?: string; ancestor?: string } = {}) {
+function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string; nav?: boolean; toolTarget?: string; ancestor?: string; path?: string } = {}) {
   const seen: Seen[] = []
   const replies = [...(opts.replies ?? [])]
   let releaseExchange: (() => void) | undefined
@@ -42,7 +42,7 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   const assigned: string[] = []
   const backs: number[] = []
   const loc: any = {
-    hash: opts.hash ?? "", pathname: "/apps/x/ui", search: "", href: `${ORIGIN}/apps/x/ui`, origin: ORIGIN,
+    hash: opts.hash ?? "", pathname: opts.path ?? "/apps/x/ui", search: "", href: ORIGIN + (opts.path ?? "/apps/x/ui"), origin: ORIGIN,
     hostname: opts.hostname ?? "h.example", protocol: "https:", ancestorOrigins: opts.ancestor === undefined ? undefined : [opts.ancestor], assign: (u: string) => assigned.push(u), reload: () => assigned.push("reload"), replace: (u: string) => assigned.push(`replace ${u}`),
   }
   const history: any = {
@@ -778,6 +778,19 @@ describe("moving to another page of the same app", () => {
       const went = await conn.navigate(`${ORIGIN}/apps/x/ui${sub}`).then(() => true, () => false)
       expect(went, sub).toBe(parseAppUiPagePath(`/apps/x/ui${sub}`)?.rawAppId === "x")
     }
+  })
+
+  it("follows the server for any spelling of the app id, there and back", async () => {
+    for (const id of ["x", "@s/x", "@s%2Fx", "ui", "@s/ui", "@s%2Fui"]) {
+      for (const sub of ["", "/", "/a/b", "/assets/x.js", "/%2e%2e/a", "/a%2Fb"]) {
+        const path = `/apps/${id}/ui${sub}`
+        const h = load({ hash: hashOf(), path: `/apps/${id}/ui`, replies: [keyReply, handoverReply] })
+        const went = await (await h.conn()).navigate(ORIGIN + path).then(() => true, () => false)
+        expect(went, path).toBe(parseAppUiPagePath(new URL(ORIGIN + path).pathname)?.rawAppId === id)
+      }
+    }
+    const back = load({ hash: `#ownerCode=${CODE}&tgVersion=8.0&ownerTrail=${encodeURIComponent('["/apps/@s%2Fx/ui"]')}`, path: "/apps/@s%2Fx/ui/game", toolTarget: "../tool-call" })
+    expect(back.events).toContainEqual(["web_app_setup_back_button", { is_visible: true }])
   })
 
   it("stays inside this app after the page changed its own address", async () => {

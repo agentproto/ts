@@ -130,6 +130,8 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
   var UI_SEGMENT = new RegExp(${JSON.stringify(UI_SUBPATH_RULES.segment)}), UI_RESERVED = ${JSON.stringify(UI_SUBPATH_RULES.reserved)};
   function ownerPagePath(sub) {
     if (sub === "" || sub === "/") return true;
+    // An app whose own name is "ui" is served at its root only.
+    if (ownerUiBase.split("/").slice(-3, -1).indexOf("ui") >= 0) return false;
     var parts = sub.replace(/^\//, "").replace(/\/$/, "").split("/");
     return parts.length <= ${UI_SUBPATH_RULES.max} && parts.every(function (s) {
       var low = s.toLowerCase();
@@ -151,6 +153,8 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     var rawPath = text.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:[^/]*/, "").replace(/^\/\/[^/]*/, "");
     var cut = rawPath.search(/[?#]/);
     if (cut >= 0) rawPath = rawPath.slice(0, cut);
+    // The app id may be spelled "@scope%2Fname": only what follows this app's own base is judged.
+    if (rawPath.indexOf(base) === 0) rawPath = rawPath.slice(base.length);
     if (/(?:^|\/)\.\.(?:\/|$)/.test(rawPath) || /%(?:2e|2f|5c)/i.test(rawPath) || rawPath.indexOf("\\") >= 0) return null;
     return u;
   }
