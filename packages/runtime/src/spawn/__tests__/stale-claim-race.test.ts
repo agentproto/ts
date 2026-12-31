@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest"
 import type { SessionDescriptor, SessionsRegistry } from "../../sessions/contract.js"
 import type { SpawnClaim } from "../session-spawn/spawn-helpers.js"
-import { claimSlot, takeoverDeadClaim } from "../session-spawn/spawn-steps-launch.js"
+import { claimSlot, takeoverDeadClaim } from "../session-spawn/claim-slot.js"
 
 const okResult = (id: string) => ({ ok: true as const, descriptor: { id, status: "running" } as SessionDescriptor })
 

@@ -125,7 +125,8 @@ import { linkSpawnedTask, taskBoardPin } from "./orchestration/task-links.js"
 import { redactSessionMounts } from "./sessions/descriptor-public.js"
 import { currentTurnTaskReservation } from "./lifecycle/turn-task-context.js"
 import { registerDesktopConversationAskTool } from "./conversations/desktop-conversations.js"
-import { exclusiveStartingError, labelInUseError } from "./tools/agent-start/handover.js"; import { moveLabel } from "./spawn/session-spawn/label-supersession.js"
+import { exclusiveStartingError, labelInUseError } from "./tools/agent-start/handover.js"
+import { moveLabel } from "./spawn/session-spawn/label-supersession.js"
 // The response projection lives in its own module (runtime file-size cap);
 // re-exported here so every existing importer keeps its single entry point.
 export { buildAgentStartResponseBody, compactAgentStartDescriptor, SESSION_COMMANDS_TOOL, type AgentStartCompactDescriptor } from "./tools/agent-start/response.js"
@@ -726,7 +727,7 @@ export function registerAgentTools(
       if (exclusiveRoot) {
         const holder = findLiveLabelHolder(registry, exclusiveLabelValue!, succeedsFrom?.id)
         if (holder) {
-          return labelInUseError(holder.id, exclusiveLabelValue)
+          return labelInUseError(holder.id, exclusiveLabelValue!)
         }
       }
       // MCP task projection: the host reserved the session id and the first turn's ticket before this call ran.
@@ -951,9 +952,7 @@ export function registerAgentTools(
             )
           }
         }
-        // Declared succession: the label moves to the successor as a
-        // PROGRAMMATIC move, both halves (a holder that kept its `label`
-        // stays the first live match for every later spawn, #3648).
+        // Declared succession: the label moves to the successor, both halves (#3648).
         if (exclusiveRoot && !result.deduped && succeedsFrom && spawnLabel &&
           (succeedsFrom.operatorLabel === spawnLabel || succeedsFrom.label === spawnLabel)) {
           moveLabel(registry, { warning: "", label: spawnLabel, handsOverLabelFrom: succeedsFrom.id })

@@ -59,7 +59,8 @@ import { WebSocketServer } from "ws"
 import { ZodError } from "zod"
 
 import { isValidAppEmbedToken } from "../embed-tokens.js"
-import { checkSuccessorDeclaration, findLiveLabelHolder, findPermanentPredecessor, reserveOperatorLabel, handoverLineage } from "../orchestration/lineage-handover.js"; import { moveLabel } from "../spawn/session-spawn/label-supersession.js"
+import { checkSuccessorDeclaration, findLiveLabelHolder, findPermanentPredecessor, reserveOperatorLabel, handoverLineage } from "../orchestration/lineage-handover.js"
+import { moveLabel } from "../spawn/session-spawn/label-supersession.js"
 import { promptCallerLabel } from "../sessions/owner.js"
 import { renameFailure } from "../sessions/slug-rename.js"
 
@@ -6187,9 +6188,7 @@ async function handleSessions(
       } catch (err) {
         lineageHandoverWarning = `lineage handover failed: ${err instanceof Error ? err.message : String(err)}`
       }
-      // Same programmatic label move as the MCP twin (agent-tools.ts): the
-      // handed-over label must leave this row, or it stays a live same-label
-      // match for every later spawn (#3648).
+      // Same programmatic label move as the MCP twin (#3648).
       if (exclusiveRoot && exclusiveLabelValue &&
         (succeedsFrom.operatorLabel === exclusiveLabelValue || succeedsFrom.label === exclusiveLabelValue)) {
         moveLabel(registry, { warning: "", label: exclusiveLabelValue, handsOverLabelFrom: succeedsFrom.id })

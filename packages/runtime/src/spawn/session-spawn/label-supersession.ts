@@ -125,40 +125,55 @@ export function reportSupersession(input: {
 }
 
 /**
- * Move the label off the superseded holder — the deferred half of
- * `reportSupersession`, for a caller that only knows provisioning worked
- * later.
+ * Move the label off the superseded holder, unconditionally — the IMMEDIATE
+ * half, used by the declared-succession paths who know at call time that the
+ * predecessor is handing over (`succeeds: <id>`). Each half is decided on its
+ * own: the spawn `label` goes when the row still carries that label, the
+ * `operatorLabel` goes when IT is the label being handed over.
  *
- * Separate try/catch per write: a failed label move must not also strand the
- * `operatorLabel`. Both are best-effort — the warning already told the caller.
+ * Unconditional on purpose: an `operatorLabel`-only predecessor (one set via
+ * `agent_set_operator_label`) and an already stopped one are both normal
+ * `succeeds` targets, and leaving either half behind makes the row a live
+ * same-label match for every later spawn — the #3648 failure.
+ *
+ * Best-effort, one try per write: a failed move must not strand the other
+ * half, and the caller has already reported what happened.
  */
 export function moveLabel(registry: LabelHandoverRegistry, decision: SupersessionDecision | undefined): void {
   const holderId = decision?.handsOverLabelFrom
+  const label = decision?.label
+  if (holderId === undefined || label === undefined) return
+  const now = registry.list().find(d => d.id === holderId)
+  if (now === undefined) return
+  if (now.label === label) {
+    try {
+      registry.clearSpawnLabel(holderId)
+    } catch {
+      // best-effort
+    }
+  }
+  if (now.operatorLabel === label) {
+    try {
+      registry.setOperatorLabel(holderId, undefined)
+    } catch {
+      // best-effort
+    }
+  }
+}
+
+/**
+ * `moveLabel`, re-validated against the LIVE row — the DEFERRED half, for the
+ * async worktree branch, where the decision is a snapshot taken before a
+ * provisioning that can run for seconds. A holder that started a turn, was
+ * renamed, or already handed the label on in the meantime keeps it.
+ */
+export function moveLabelIfStillEligible(registry: LabelHandoverRegistry, decision: SupersessionDecision | undefined): void {
+  const holderId = decision?.handsOverLabelFrom
   if (holderId === undefined) return
-  // Re-validate at MOVE time. A deferred move (the async worktree branch can
-  // provision for seconds) must not strip the label from a holder that has
-  // since started a turn, been renamed, or already handed the label on: the
-  // decision was a snapshot, this is the live row.
   const now = registry.list().find(d => d.id === holderId)
   if (now === undefined || now.label !== decision?.label) return
+  // `starting`, or `running` and between turns — a mid-turn holder is never
+  // taken over (see the rule table above).
   if (now.status !== "starting" && (now.status !== "running" || now.busy === true)) return
-  // Clearing only `operatorLabel` would leave the demoted row matching as a
-  // live same-label holder forever, and later spawns would keep reporting it;
-  // `clearSpawnLabel` (not `renameSession`) because this is a programmatic
-  // move, not a human rename — see `registry.inheritDisplayName` for the same
-  // distinction.
-  try {
-    registry.clearSpawnLabel(holderId)
-  } catch {
-    // best-effort
-  }
-  // Only an `operatorLabel` that IS the hand-over label goes with it: one set
-  // later by `agent_set_operator_label` for grant addressing is not ours.
-  try {
-    if (registry.list().find(d => d.id === holderId)?.operatorLabel === decision?.label) {
-      registry.setOperatorLabel(holderId, undefined)
-    }
-  } catch {
-    // best-effort
-  }
+  moveLabel(registry, decision)
 }

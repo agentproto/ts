@@ -84,4 +84,54 @@ describe("agent_start — exclusiveLabel reaches the spawn core (#3648)", () => 
     expect(registry.get(second.id)?.label).toBe("recycled")
     expect((second.warnings ?? []).some((w: string) => w.includes("superseded") && w.includes(first.id))).toBe(true)
   })
+
+  it("a predecessor carrying ONLY operatorLabel is cleared by the declared succession (#3648 review)", async () => {
+    // `agent_set_operator_label` can put an operator label on a row whose
+    // spawn `label` is absent or different. `findLiveLabelHolder` matches on
+    // operatorLabel, so leaving it behind keeps the old row as a live
+    // same-label holder for every later spawn.
+    const { client, registry } = await setup()
+    const first = parseToolJson(await client.callTool({
+      name: "agent_start",
+      arguments: { adapter: "mock", cwd: "/tmp", label: "spawn-label", prompt: "build it" },
+    }))
+    registry.setOperatorLabel(first.id, "recycled")
+    expect(registry.get(first.id)?.operatorLabel).toBe("recycled")
+    expect(registry.get(first.id)?.label).toBe("spawn-label")
+
+    const second = parseToolJson(await client.callTool({
+      name: "agent_start",
+      arguments: {
+        adapter: "mock", cwd: "/tmp", label: "recycled", prompt: "rebuild it",
+        exclusiveLabel: true, succeeds: first.id, dedupe: false,
+      },
+    }))
+    expect(second.id).not.toBe(first.id)
+    // The half that made the old row a live same-label holder is gone.
+    expect(registry.get(first.id)?.operatorLabel).toBeUndefined()
+    expect(registry.get(second.id)?.label).toBe("recycled")
+  })
+
+  it("a STOPPED predecessor is still cleared by the declared succession (#3648 review)", async () => {
+    // A stopped row is a normal `succeeds` target; the old HTTP path cleared
+    // its operatorLabel unconditionally, and it must keep doing so.
+    const { client, registry } = await setup()
+    const first = parseToolJson(await client.callTool({
+      name: "agent_start",
+      arguments: { adapter: "mock", cwd: "/tmp", label: "recycled", prompt: "build it" },
+    }))
+    expect(registry.kill(first.id, "SIGKILL", "operator-stopped")).toBe(true)
+    expect(registry.get(first.id)?.status).toBe("killed")
+
+    const second = parseToolJson(await client.callTool({
+      name: "agent_start",
+      arguments: {
+        adapter: "mock", cwd: "/tmp", label: "recycled", prompt: "later run",
+        exclusiveLabel: true, succeeds: first.id, dedupe: false,
+      },
+    }))
+    expect(second.id).not.toBe(first.id)
+    expect(registry.get(first.id)?.label).toBeUndefined()
+    expect(registry.get(first.id)?.operatorLabel).toBeUndefined()
+  })
 })

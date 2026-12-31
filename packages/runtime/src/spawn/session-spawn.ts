@@ -94,7 +94,7 @@ import type { MemoryStore } from "@agentproto/memory"
 import type { Grant } from "@agentproto/policy"
 import { shouldDisableNativeMemory } from "../memory/stores.js"
 import { stageSpawningCaller } from "./caller-context.js"
-import { moveLabel, reportSupersession } from "./session-spawn/label-supersession.js"
+import { moveLabelIfStillEligible, reportSupersession } from "./session-spawn/label-supersession.js"
 
 /** `agent_start.sandbox`'s inline-spec form, plus the PR3 reuse field. See
  *  `SpawnAgentSessionInput.sandbox`. */
@@ -1611,7 +1611,7 @@ async function spawnAgentSessionOnce(
             ...(asyncPrompt ? { initialPrompt: asyncPrompt } : {}),
             ...(asyncPrompt ? { initialPromptSystem: composedPreamble(asyncPrompt, ctx.input.prompt) } : {}),
           })
-          moveLabel(registry, pendingSupersession) // provisioned: now the label may move
+          moveLabelIfStillEligible(registry, pendingSupersession) // provisioned: re-validated move
         } catch (err) {
           preparationLink.abort()
           // The row never went live: drop the credential minted for it.
