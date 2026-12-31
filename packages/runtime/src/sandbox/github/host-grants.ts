@@ -6,6 +6,7 @@ import { makeSandboxCredsStore, makeSandboxResolver, type SandboxProviderResolve
 import { readSandboxLedger } from "../ledger.js"
 import { createGithubGrantStore } from "./grant-store.js"
 import { createGithubGrantKernel, GithubGrantError, type GithubRepository } from "./grants.js"
+import { inspectLegacyGithubAccess } from "./legacy.js"
 import { createHostGithubProfiles, createHostGithubTokenVault } from "./host-profiles.js"
 
 const approvalDurationMs = 7 * 24 * 60 * 60_000
@@ -29,7 +30,22 @@ export function createHostGithubGrants(
       return requireSandboxEgressCredentials(handle?.provider ?? {})
     },
     async legacyAccess(sandboxId) {
-      return row(sandboxId)?.gitTokenWorkspace !== undefined
+      const entry = row(sandboxId)
+      if (entry?.gitTokenWorkspace !== undefined) return true
+      // An existing grant was scanned at approval. Renewal does not wake a paused sandbox.
+      const grant = await store.read(sandboxId)
+      if (grant && grant.phase !== "revoked") return false
+      if (!entry) throw new GithubGrantError("github_sandbox_not_found", "The sandbox is not in the host ledger.")
+      try {
+        const handle = await resolveProvider(entry.provider)
+        const box = await handle?.provider.connectForExec?.(
+          sandboxId, { provider: entry.provider, config: {} }, { env: {} },
+        )
+        if (!box?.exec || box.sandboxId !== sandboxId) throw new Error("The sandbox cannot be inspected.")
+        return await inspectLegacyGithubAccess(input => box.exec!(input), entry.cwd)
+      } catch {
+        throw new GithubGrantError("github_legacy_check_failed", "The sandbox could not be checked for legacy GitHub credentials.")
+      }
     },
   })
 

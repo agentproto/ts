@@ -898,6 +898,7 @@ export type SpawnAgentSessionResult =
         | "device_offline"
         | "sandbox_reuse_ambiguous"
         | "sandbox_reuse_workspace_mismatch"
+        | "github_legacy_access_conflict"
         | "sandbox_app_serve_failed"
         | "sandbox_cwd_invalid"
         | "sandbox_workspace_setup_failed"

@@ -22,6 +22,7 @@
  * truncate the streams for display before returning.
  */
 
+import { hasLegacyGithubEnv } from "./github/legacy.js"
 import { hostGithubGrantStore } from "./github/host-grants.js"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -122,6 +123,7 @@ export type SandboxExecResult =
         | "sandbox_no_connect"
         | "sandbox_exec_invalid_input"
         | "sandbox_exec_env_profile"
+        | "github_legacy_access_conflict"
         | "sandbox_exec_too_large"
         | "sandbox_no_write_file"
       message: string
@@ -313,7 +315,14 @@ export async function execSandboxCommand(
   // Ephemeral ownership: a box booted here is stopped before every return.
   // Only then does a cancel apply. It is never handed to connect(), whose
   // failure path may destroy the box on some providers.
-  const githubGrant = opts.sandboxId === undefined ? undefined : await hostGithubGrantStore().read(opts.sandboxId)
+  const githubStore = hostGithubGrantStore()
+  const githubGrant = opts.sandboxId === undefined ? undefined : await githubStore.read(opts.sandboxId)
+  const legacyGithubEnv = hasLegacyGithubEnv(env)
+  const legacyConflict = {
+    ok: false, code: "github_legacy_access_conflict",
+    message: "Revoke the sandbox GitHub grant before passing legacy GitHub credentials.",
+  } as const
+  if (legacyGithubEnv && githubGrant && githubGrant.phase !== "revoked") return legacyConflict
   const githubEgress = githubGrant?.phase === "active" && githubGrant.installed &&
     githubGrant.expiresAt > Date.now() && githubGrant.providerSlug === opts.provider
   const ephemeral = opts.sandboxId === undefined
@@ -424,8 +433,8 @@ export async function execSandboxCommand(
         }
       }
     }
-    const result = await orAborted(
-      booted.exec({
+    const run = () => orAborted(
+      booted.exec!({
         command: opts.command,
         ...(githubEgress ? { githubEgress: true } : {}),
         ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
@@ -434,6 +443,14 @@ export async function execSandboxCommand(
       }),
       signal,
     )
+    const sandboxId = opts.sandboxId
+    const result = legacyGithubEnv && sandboxId !== undefined
+      ? await githubStore.lock!(sandboxId, async () => {
+          const latest = await githubStore.read(sandboxId)
+          return latest && latest.phase !== "revoked" ? undefined : run()
+        })
+      : await run()
+    if (!result) return legacyConflict
     // Redact BEFORE truncating, so a secret straddling the cut isn't half-shown.
     const stdout = truncateStream(redact(result.stdout))
     const stderr = truncateStream(redact(result.stderr))
