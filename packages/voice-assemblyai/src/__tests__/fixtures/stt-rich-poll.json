@@ -1,0 +1,251 @@
+{
+  "kind": "http",
+  "provider": "assemblyai",
+  "recordedAt": "2026-11-21",
+  "request": {
+    "method": "GET",
+    "url": "https://api.assemblyai.com/v2/transcript/<redacted>"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "<redacted>",
+      "language_model": "assemblyai_default",
+      "acoustic_model": "assemblyai_default",
+      "language_code": "en",
+      "speech_understanding": null,
+      "translated_texts": null,
+      "status": "completed",
+      "audio_url": "<upload-url>",
+      "text": "Good morning. Bonjour, comment allez-vous ? Très bien.",
+      "words": [
+        {
+          "text": "Good",
+          "start": 120,
+          "end": 300,
+          "confidence": 0.98,
+          "speaker": "A"
+        },
+        {
+          "text": "morning.",
+          "start": 320,
+          "end": 620,
+          "confidence": 0.96,
+          "speaker": "A"
+        },
+        {
+          "text": "Bonjour,",
+          "start": 2400,
+          "end": 2810,
+          "confidence": 0.94,
+          "speaker": "B"
+        },
+        {
+          "text": "comment",
+          "start": 2820,
+          "end": 3100,
+          "confidence": 0.91,
+          "speaker": "B"
+        },
+        {
+          "text": "allez-vous",
+          "start": 3110,
+          "end": 3520,
+          "confidence": 0.89,
+          "speaker": "B"
+        },
+        {
+          "text": "?",
+          "start": 3530,
+          "end": 3560,
+          "confidence": 0.85,
+          "speaker": "B"
+        },
+        {
+          "text": "Très",
+          "start": 5200,
+          "end": 5420,
+          "confidence": 0.93,
+          "speaker": "A"
+        },
+        {
+          "text": "bien.",
+          "start": 5440,
+          "end": 5760,
+          "confidence": 0.97,
+          "speaker": "A"
+        }
+      ],
+      "utterances": [
+        {
+          "speaker": "A",
+          "text": "Good morning.",
+          "start": 120,
+          "end": 620,
+          "confidence": 0.97,
+          "words": [
+            {
+              "text": "Good",
+              "start": 120,
+              "end": 300,
+              "confidence": 0.98,
+              "speaker": "A"
+            },
+            {
+              "text": "morning.",
+              "start": 320,
+              "end": 620,
+              "confidence": 0.96,
+              "speaker": "A"
+            }
+          ],
+          "language_code": "en"
+        },
+        {
+          "speaker": "B",
+          "text": "Bonjour, comment allez-vous ?",
+          "start": 2400,
+          "end": 3560,
+          "confidence": 0.92,
+          "words": [
+            {
+              "text": "Bonjour,",
+              "start": 2400,
+              "end": 2810,
+              "confidence": 0.94,
+              "speaker": "B"
+            },
+            {
+              "text": "comment",
+              "start": 2820,
+              "end": 3100,
+              "confidence": 0.91,
+              "speaker": "B"
+            },
+            {
+              "text": "allez-vous",
+              "start": 3110,
+              "end": 3520,
+              "confidence": 0.89,
+              "speaker": "B"
+            },
+            {
+              "text": "?",
+              "start": 3530,
+              "end": 3560,
+              "confidence": 0.85,
+              "speaker": "B"
+            }
+          ],
+          "language_code": "fr"
+        },
+        {
+          "speaker": "A",
+          "text": "Très bien.",
+          "start": 5200,
+          "end": 5760,
+          "confidence": 0.95,
+          "words": [
+            {
+              "text": "Très",
+              "start": 5200,
+              "end": 5420,
+              "confidence": 0.93,
+              "speaker": "A"
+            },
+            {
+              "text": "bien.",
+              "start": 5440,
+              "end": 5760,
+              "confidence": 0.97,
+              "speaker": "A"
+            }
+          ],
+          "language_code": "fr"
+        }
+      ],
+      "confidence": 0.760104,
+      "audio_duration": 5.76,
+      "punctuate": true,
+      "format_text": true,
+      "webhook_url": null,
+      "webhook_status_code": null,
+      "webhook_auth": false,
+      "webhook_auth_header_name": null,
+      "speed_boost": false,
+      "auto_highlights_result": null,
+      "auto_highlights": false,
+      "audio_start_from": null,
+      "audio_end_at": null,
+      "word_boost": [],
+      "boost_param": null,
+      "prompt": null,
+      "keyterms_prompt": [],
+      "filter_profanity": false,
+      "redact_pii": false,
+      "redact_pii_audio": false,
+      "redact_pii_audio_quality": null,
+      "redact_pii_audio_options": null,
+      "redact_pii_policies": null,
+      "redact_pii_sub": null,
+      "redact_static_entities": null,
+      "speaker_labels": true,
+      "speaker_options": null,
+      "content_safety": false,
+      "iab_categories": false,
+      "content_safety_labels": {
+        "status": "unavailable",
+        "results": [],
+        "summary": {}
+      },
+      "iab_categories_result": {
+        "status": "unavailable",
+        "results": [],
+        "summary": {}
+      },
+      "language_detection": true,
+      "language_detection_options": null,
+      "language_detection_results": null,
+      "language_confidence_threshold": null,
+      "language_confidence": null,
+      "custom_spelling": null,
+      "throttled": false,
+      "auto_chapters": false,
+      "summarization": false,
+      "summary_type": null,
+      "summary_model": null,
+      "custom_topics": false,
+      "topics": [],
+      "speech_threshold": null,
+      "speech_model": null,
+      "speech_models": [
+        "assemblyai-stt-3-7"
+      ],
+      "speech_model_used": "assemblyai-stt-3-7",
+      "metadata": {
+        "warnings": [
+          {
+            "message": "For highest accuracy and broadest language coverage: set \"speech_models\" to [\"assemblyai-stt-3-7\", \"universal-2\"]."
+          }
+        ]
+      },
+      "temperature": null,
+      "remove_audio_tags": "all",
+      "chapters": null,
+      "disfluencies": false,
+      "entity_detection": false,
+      "sentiment_analysis": false,
+      "sentiment_analysis_results": null,
+      "entities": null,
+      "speakers_expected": null,
+      "summary": null,
+      "custom_topics_results": null,
+      "is_deleted": null,
+      "multichannel": null,
+      "project_id": 1433249,
+      "token_id": 1445304
+    },
+    "contentType": "application/json; charset=UTF-8"
+  },
+  "note": "Constructed from the documented transcript response schema; no live API call."
+}

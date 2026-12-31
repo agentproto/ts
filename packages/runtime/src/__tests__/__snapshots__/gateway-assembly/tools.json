@@ -15784,7 +15784,7 @@
   },
   {
     "name": "voice_transcribe",
-    "description": "Transcribe one audio clip to text with a configured voice provider (file STT). Pass the clip base64-encoded with its MIME type. Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai is used. Credentials come from the host environment.",
+    "description": "Transcribe one audio clip to text with a configured voice provider (file STT). Pass the clip base64-encoded with its MIME type. Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. Credentials come from the host environment.",
     "inputSchema": {
       "type": "object",
       "properties": {

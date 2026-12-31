@@ -566,6 +566,9 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
   ctx.resolveSharedCheckoutPolicy = resolveSharedCheckoutPolicy
   ctx.resolveSpawnAttach = resolveSpawnAttach
   ctx.resolveSpawnDedupe = resolveSpawnDedupe
+  // `SpawnContext` is built with `as`, so a field the caller sets on the input
+  // and nobody copies here is silently `undefined` at every read site.
+  ctx.exclusiveLabelOwner = ctx.input.exclusiveLabelOwner === true
   ctx.resolveProvenanceWrapGh = resolveProvenanceWrapGh
   ctx.resolveFooterSkipRepos = resolveFooterSkipRepos
   ctx.resolveFooterOwnerOrgs = resolveFooterOwnerOrgs

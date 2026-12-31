@@ -81,7 +81,7 @@ export async function registerVoiceBillingTools(
 }
 
 /** Providers tried, in order, when the caller names none: file STT only. */
-export const TRANSCRIBE_PROVIDER_ORDER = ["groq", "openai", "elevenlabs", "assemblyai"] as const
+export const TRANSCRIBE_PROVIDER_ORDER = ["groq", "openai", "elevenlabs", "assemblyai", "mistral"] as const
 /** ~25 MB of audio once decoded; the common vendor upload ceiling. */
 /** Ceiling on one vendor transcription request. */
 export const TRANSCRIBE_TIMEOUT_MS = 120_000
@@ -100,7 +100,7 @@ export function registerVoiceTranscribeTool(server: McpServer, voice: VoiceRegis
     "Transcribe one audio clip to text with a configured voice provider " +
       "(file STT). Pass the clip base64-encoded with its MIME type. Without " +
       "`provider`, the first ready one of groq, openai, elevenlabs, " +
-      "assemblyai is used. Credentials come from the host environment.",
+      "assemblyai, mistral is used. Credentials come from the host environment.",
     {
       audioBase64: z.string().min(1).describe("The audio clip, base64-encoded (no data: prefix)."),
       mimeType: z.string().min(1).describe("Container type, e.g. audio/webm, audio/mp4, audio/wav."),
@@ -130,7 +130,7 @@ export function registerVoiceTranscribeTool(server: McpServer, voice: VoiceRegis
           return fail(
             args.provider
               ? `voice provider "${args.provider}" has no ready file STT (check its API key on the host)`
-              : "no voice provider with file STT is ready; set GROQ_API_KEY (or OPENAI_API_KEY) on the daemon host",
+              : "no voice provider with file STT is ready; set GROQ_API_KEY (or OPENAI_API_KEY, MISTRAL_API_KEY) on the daemon host",
           )
         }
         const bytes = Buffer.from(args.audioBase64, "base64")

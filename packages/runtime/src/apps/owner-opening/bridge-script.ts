@@ -12,6 +12,7 @@
  */
 import { OWNER_KEY_HEADER } from "./header.js"
 import type { OwnerRefusalWhere } from "./closed-set.js"
+import type { OwnerRefusalSurface } from "./failure-reason.js"
 import { UI_SUBPATH_RULES } from "../ui-page-path.js"
 
 const CALL_MESSAGES = {
@@ -28,6 +29,10 @@ const CALL_MESSAGES = {
     result_too_large: "The answer is too large.",
     too_many_calls: "Too many requests. Try again in a moment.",
     call_failed: "The call could not be completed.",
+    sign_in: "The engine has no account signed in on this machine: sign in to it, then try again.",
+    daemon_package: "The engine's package is not installed or outdated on this machine: install or update it, then try again.",
+    choose_account: "This account cannot run the call as asked: pick another account, then try again.",
+    choose_model: "This model is not available on this account: pick another model, then try again.",
   },
   fr: {
     approval_required: "Confirme dans la discussion, puis recommence si besoin.",
@@ -42,12 +47,18 @@ const CALL_MESSAGES = {
     result_too_large: "La réponse est trop volumineuse.",
     too_many_calls: "Trop de requêtes. Réessaie dans un instant.",
     call_failed: "L’appel n’a pas pu aboutir.",
+    sign_in: "Le moteur n’a aucun compte connecté sur cet ordinateur : connecte-le, puis réessaie.",
+    daemon_package: "Le paquet du moteur n’est pas installé ou n’est pas à jour sur cet ordinateur : installe-le ou mets-le à jour, puis réessaie.",
+    choose_account: "Ce compte ne peut pas faire cet appel ainsi : choisis un autre compte, puis réessaie.",
+    choose_model: "Ce modèle n’est pas disponible sur ce compte : choisis un autre modèle, puis réessaie.",
   },
 }
 
-export function ownerCallMessage(code: string, where: OwnerRefusalWhere | undefined, french = false): string {
+export function ownerCallMessage(code: string, where: OwnerRefusalWhere | undefined, french = false, action?: OwnerRefusalSurface): string {
   const messages = CALL_MESSAGES[french ? "fr" : "en"]
   if (code === "approval_required" && where === "paired-browser") return messages.paired_browser
+  // A failed call whose answer told the surface: that sentence, instead of the one every failure shares.
+  if (code === "call_failed" && action !== undefined) return messages[action]
   if (Object.hasOwn(messages, code)) return messages[code as keyof typeof messages]
   if (where === "approval-card") return messages.approval_card
   if (where === "paired-browser") return messages.paired_browser
@@ -231,12 +242,17 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     ownerCode = null;
     ["pointerdown", "keydown", "touchstart"].forEach(function (n) { addEventListener(n, function () { tapAt = Date.now(); shownSinceTap = false; }, { capture: true, passive: true }); });
     var fail = function (slug, message, status, where) { var e = new Error(message || slug); e.code = slug; if (status) e.status = status; if (where) e.where = where; return e; };
+    // A refusal surface the host could name on a failed call (see failure-reason.ts): its sentence is in the same table, above.
     var kindOf = function (slug, status) {
+      // An unknown string never reaches the notice table: only a ground the host sent, when it read one (see REFUSAL_SURFACES).
+      if (slug === "sign_in" || slug === "daemon_package" || slug === "choose_account" || slug === "choose_model") return slug;
       if (slug === "host_only" || slug === "approval_required") return "host_only";
       if (slug === "owner_button_required") return "reopen_menu";
       if (slug === "bad_target") return "target";
-      // Deliberate silences: the app gets the code and handles it (a result too large, a body too large, a call that failed).
-      if (slug === "result_too_large" || slug === "payload_too_large" || slug === "call_failed") return "";
+      // A result too large or a body too large is the app's own to report; a call that failed is not: the page's only sign of it is the
+      // app's own sentence, which is the same for every failure.
+      if (slug === "result_too_large" || slug === "payload_too_large") return "";
+      if (slug === "call_failed") return "call_failed";
       if (slug === "owner_access_withdrawn" || slug === "access_withdrawn") return "withdrawn";
       if (slug === "owner_key_expired" || slug === "owner_key_wrong_app" || slug === "code_invalid") return "reopen";
       if (status === 429) return "busy";
@@ -298,6 +314,8 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
               var inner = null;
               try { inner = b && b.isError && b.content && JSON.parse(b.content[0].text); } catch (e) {}
               if (inner && inner.error === "approval_required") ownerNotice(inner.timedOut ? "approval_timed_out" : inner.where === "approval-card" ? "approval_required" : inner.where === "paired-browser" ? "paired_browser" : "host_only", madeAt);
+              else if (inner && inner.error === "call_failed" && typeof inner.action === "string") { var surface = kindOf(inner.action, res.status); if (surface) ownerNotice(surface, madeAt); }
+              else if (inner && typeof inner.error === "string") { var kind = kindOf(inner.error, res.status); if (kind) ownerNotice(kind, madeAt); }
               return b;
             }
             var slug = b && typeof b.error === "string" ? b.error : "http_" + res.status;

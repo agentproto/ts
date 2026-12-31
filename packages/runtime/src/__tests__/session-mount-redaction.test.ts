@@ -14,7 +14,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
-import { buildAgentStartResponseBody } from "../agent-tools.js"
+import { buildAgentStartResponseBody } from "../tools/agent-start/response.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"

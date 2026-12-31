@@ -39,6 +39,7 @@
  */
 
 import { spawn } from "node:child_process"
+import { readFile } from "node:fs/promises"
 import { createInterface } from "node:readline"
 import { KeychainStore } from "@agentproto/auth"
 import { createBundle, getBundle, updateBundle, type Bundle } from "@agentproto/runtime/bundles"
@@ -48,6 +49,7 @@ import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
 import {
   loginMcpOAuth,
   mcpOAuthRef,
+  removeMcpOAuthItems,
   revokeMcpOAuthTokens,
   type McpOAuthSecretIO,
   type McpRevocationReport,
@@ -55,6 +57,7 @@ import {
 import {
   isLiteralSecretValue,
   loadImportedMcps,
+  withImportsLock,
   moveEntrySecrets,
   saveImportedMcps,
   type ImportedMcpEntry,
@@ -74,6 +77,8 @@ Usage:
   agentproto mcp login <alias|importId> [--url <url>] [--scope "a b"] [--no-open]
                        [--timeout <duration>] [--manual|--paste]
                        [--client-metadata-url <https://…>] [--client-id <id>]
+                       [--client-file <path>] [--auth-param key=value]...
+                       [--allow-tool <name>]...
   agentproto mcp logout <alias|importId>
 
 add shows the exact command, starts the server and lists its tools, then saves
@@ -105,6 +110,16 @@ checked and neither code nor state is ever printed.
 Metadata Document when the server advertises SEP-991 support (default is the
 document hosted on the agentproto site). --client-id <id> uses a client_id
 already registered at the server instead (mutually exclusive with the URL).
+--client-file <path> reads your own OAuth client (client_id + client_secret)
+from the JSON file the provider lets you download ("installed", "web", or the
+top level); it needs --scope, and is exclusive with --client-id and
+--client-metadata-url. The secret is never accepted as an argument (it would
+stay in your shell history) and is kept only in the OS keychain, beside the
+login: a later login reuses it, logout keeps it, remove deletes it.
+--auth-param key=value adds a parameter to the authorization URL (repeatable;
+the ones the flow owns, such as scope or state, are refused). --allow-tool
+<name> (repeatable) sets the import's tool allow-list in the same write;
+without it the existing list is kept.
 `
 
 export interface MigrateSecretsDeps {
@@ -268,9 +283,13 @@ export async function mountDefault(
 }
 
 export interface McpLoginDeps {
+  /** Revokes tokens at the server (default: `revokeMcpOAuthTokens`). */
+  revoke?: typeof revokeMcpOAuthTokens
   load: () => Promise<ImportedMcpsConfig>
   save: (c: ImportedMcpsConfig) => Promise<void>
   io: McpOAuthSecretIO
+  /** Runs a read-modify-write of the imports file exclusively (default: no lock). */
+  lock?: <T>(fn: () => Promise<T>) => Promise<T>
   /** Print/open the consent URL. */
   onAuthorizationUrl: (url: URL) => void | Promise<void>
   /** Prove the stored credentials work; returns tool names. */
@@ -312,7 +331,15 @@ function findEntry(config: ImportedMcpsConfig, key: string): ImportedMcpEntry | 
 /** Core of `mcp login` — injected stores/network so tests use a fake server. */
 export async function mcpLogin(
   key: string,
-  opts: { url?: string; scope?: string; clientMetadataUrl?: string; clientId?: string },
+  opts: {
+    url?: string
+    scope?: string
+    clientMetadataUrl?: string
+    clientId?: string
+    clientSecret?: string
+    authorizationParams?: Record<string, string>
+    allowTools?: string[]
+  },
   deps: McpLoginDeps
 ): Promise<McpLoginReport> {
   const config = await deps.load()
@@ -348,6 +375,7 @@ export async function mcpLogin(
     throw new Error(`import '${key}' is not a remote (http/sse) MCP — OAuth does not apply`)
   }
   const scope = opts.scope ?? entry.auth?.scope
+  const authorizationParams = opts.authorizationParams ?? entry.auth?.authorizationParams
   const result = await (deps.login ?? loginMcpOAuth)({
     importId: entry.id,
     alias: entry.alias,
@@ -355,20 +383,56 @@ export async function mcpLogin(
     ...(scope ? { scope } : {}),
     ...(opts.clientMetadataUrl ? { clientMetadataUrl: opts.clientMetadataUrl } : {}),
     ...(opts.clientId ? { clientId: opts.clientId } : {}),
+    ...(opts.clientSecret ? { clientSecret: opts.clientSecret } : {}),
+    ...(authorizationParams ? { authorizationParams } : {}),
     io: deps.io,
     onAuthorizationUrl: deps.onAuthorizationUrl,
     ...(deps.timeoutMs ? { timeoutMs: deps.timeoutMs } : {}),
     ...(deps.manualCallback ? { manualCallback: deps.manualCallback } : {}),
   })
-  const next: ImportedMcpEntry = {
-    ...entry,
-    auth: { type: "oauth", ...(scope ? { scope } : {}) },
+  const build = (base: ImportedMcpEntry): ImportedMcpEntry => ({
+    ...base,
+    auth: {
+      type: "oauth",
+      ...(scope ? { scope } : {}),
+      ...(authorizationParams ? { authorizationParams } : {}),
+    },
+    ...(opts.allowTools && opts.allowTools.length > 0 ? { allowTools: opts.allowTools } : {}),
+  })
+  // A login that ends without a saved import must not leave its login state or
+  // client secret behind: revoke what was granted, then erase both items.
+  const discardLogin = async (): Promise<void> => {
+    try {
+      await (deps.revoke ?? revokeMcpOAuthTokens)({ importId: entry.id, serverUrl: url, io: deps.io })
+    } catch {
+      // erasing the local copy is what matters
+    }
+    await removeMcpOAuthItems(entry.id, deps.io).catch(() => {})
   }
   // Verify before persisting the entry, so a broken login leaves no half-import.
-  const tools = await deps.verify(next)
-  await deps.save({
-    ...config,
-    imports: [...config.imports.filter(e => e.id !== next.id), next],
+  let tools: string[]
+  try {
+    tools = await deps.verify(build(entry))
+  } catch (error) {
+    if (created) await discardLogin()
+    throw error
+  }
+  // Re-read under the lock: the file may have changed while the person was approving.
+  const next = await (deps.lock ?? (<T,>(fn: () => Promise<T>) => fn()))(async () => {
+    const fresh = await deps.load()
+    const current = findEntry(fresh, entry.id)
+    if ((!created && !current) || (current && current.snapshot.url !== url)) {
+      await discardLogin()
+      throw new Error(
+        `import '${key}' was removed or changed while you were approving; nothing was saved and the new login was discarded — run the command again`
+      )
+    }
+    const saved = build(current ?? entry)
+    await deps.save({
+      ...fresh,
+      imports: [...fresh.imports.filter(e => e.id !== saved.id), saved],
+    })
+    return saved
   })
   return {
     entry: next,
@@ -422,6 +486,9 @@ export function parseLoginArgs(rest: readonly string[]): {
   manual: boolean
   clientMetadataUrl?: string
   clientId?: string
+  clientFile?: string
+  authParams?: Record<string, string>
+  allowTools?: string[]
   error?: string
 } {
   let key: string | undefined
@@ -432,11 +499,24 @@ export function parseLoginArgs(rest: readonly string[]): {
   let timeoutMs: number | undefined
   let clientMetadataUrl: string | undefined
   let clientId: string | undefined
+  let clientFile: string | undefined
+  const authParams: Record<string, string> = {}
+  const allowTools: string[] = []
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!
     if (a === "--no-open") noOpen = true
     else if (a === "--manual" || a === "--paste") manual = true
-    else if (
+    else if (a === "--client-secret" || a.startsWith("--client-secret=")) {
+      return {
+        noOpen,
+        manual,
+        error:
+          "--client-secret is not accepted: an argument stays in your shell history. Put the client in a JSON file and pass --client-file <path>",
+      }
+    } else if (
+      a === "--client-file" ||
+      a === "--allow-tool" ||
+      a === "--auth-param" ||
       a === "--url" ||
       a === "--scope" ||
       a === "--timeout" ||
@@ -446,6 +526,13 @@ export function parseLoginArgs(rest: readonly string[]): {
       const v = rest[++i]
       if (!v) return { noOpen, manual, error: `${a} needs a value` }
       if (a === "--url") url = v
+      else if (a === "--client-file") clientFile = v
+      else if (a === "--allow-tool") allowTools.push(v)
+      else if (a === "--auth-param") {
+        const eq = v.indexOf("=")
+        if (eq <= 0) return { noOpen, manual, error: `--auth-param needs key=value (got '${v.slice(0, eq < 0 ? 40 : eq)}')` }
+        authParams[v.slice(0, eq)] = v.slice(eq + 1)
+      }
       else if (a === "--scope") scope = v
       else if (a === "--client-metadata-url") clientMetadataUrl = v
       else if (a === "--client-id") clientId = v
@@ -467,7 +554,17 @@ export function parseLoginArgs(rest: readonly string[]): {
       error: "--client-id and --client-metadata-url are mutually exclusive",
     }
   }
+  if (clientFile && (clientId || clientMetadataUrl)) {
+    return {
+      noOpen,
+      manual,
+      error: "--client-file cannot be combined with --client-id or --client-metadata-url",
+    }
+  }
   return {
+    ...(clientFile ? { clientFile } : {}),
+    ...(Object.keys(authParams).length > 0 ? { authParams } : {}),
+    ...(allowTools.length > 0 ? { allowTools } : {}),
     ...(key ? { key } : {}),
     ...(url ? { url } : {}),
     ...(scope ? { scope } : {}),
@@ -508,6 +605,37 @@ export function readPastedCallback(
   })
 }
 
+/**
+ * Read an OAuth client JSON as providers hand it out: `{ installed: {...} }`,
+ * `{ web: {...} }` or the bare object. Errors never quote the file's content.
+ */
+export async function readClientFile(
+  path: string,
+  read: (p: string) => Promise<string> = p => readFile(p, "utf8")
+): Promise<{ clientId: string; clientSecret: string }> {
+  let raw: string
+  try {
+    raw = await read(path)
+  } catch {
+    throw new Error(`--client-file: cannot read '${path}'`)
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error(`--client-file: '${path}' is not valid JSON`)
+  }
+  const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
+  const root = isObj(parsed) ? parsed : {}
+  const section = isObj(root.installed) ? root.installed : isObj(root.web) ? root.web : root
+  const id = section.client_id
+  const secret = section.client_secret
+  if (typeof id !== "string" || id.trim() === "" || typeof secret !== "string" || secret === "") {
+    throw new Error(`--client-file: '${path}' has no client_id and client_secret (looked in "installed", "web" and the top level)`)
+  }
+  return { clientId: id, clientSecret: secret }
+}
+
 async function runLoginLogout(verb: "login" | "logout", rest: readonly string[]): Promise<number> {
   const args = parseLoginArgs(rest)
   if (args.error || !args.key) {
@@ -529,6 +657,7 @@ async function runLoginLogout(verb: "login" | "logout", rest: readonly string[])
     },
   }
   try {
+    const own = args.clientFile ? await readClientFile(args.clientFile) : undefined
     if (verb === "logout") {
       const r = await mcpLogout(args.key, { load: () => loadImportedMcps(), io })
       process.stdout.write(`OAuth state for '${r.alias}' removed from the keychain.\n`)
@@ -550,10 +679,14 @@ async function runLoginLogout(verb: "login" | "logout", rest: readonly string[])
         ...(args.scope ? { scope: args.scope } : {}),
         ...(args.clientMetadataUrl ? { clientMetadataUrl: args.clientMetadataUrl } : {}),
         ...(args.clientId ? { clientId: args.clientId } : {}),
+        ...(own ? { clientId: own.clientId, clientSecret: own.clientSecret } : {}),
+        ...(args.authParams ? { authorizationParams: args.authParams } : {}),
+        ...(args.allowTools ? { allowTools: args.allowTools } : {}),
       },
       {
         load: () => loadImportedMcps(),
         save: c => saveImportedMcps(c),
+        lock: fn => withImportsLock(fn),
         io,
         ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}),
         ...(args.manual

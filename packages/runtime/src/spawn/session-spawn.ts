@@ -94,6 +94,7 @@ import type { MemoryStore } from "@agentproto/memory"
 import type { Grant } from "@agentproto/policy"
 import { shouldDisableNativeMemory } from "../memory/stores.js"
 import { stageSpawningCaller } from "./caller-context.js"
+import { moveLabelIfStillEligible, reportSupersession } from "./session-spawn/label-supersession.js"
 
 /** `agent_start.sandbox`'s inline-spec form, plus the PR3 reuse field. See
  *  `SpawnAgentSessionInput.sandbox`. */
@@ -783,6 +784,8 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho, CostCapField
    *  — unchanged reap-eligible behaviour. Toggleable later via the
    *  `session_set_keepalive` MCP verb. */
   keepAlive?: boolean
+  /** The caller OWNS `label` exclusively (`exclusiveLabel`) — see `label-supersession.ts`. */
+  exclusiveLabelOwner?: boolean
   /** Caller-declared "this is the same logical spawn" token — a PROMISE, not
    *  a guess. A second `agent_start` with the same `(adapter, cwd,
    *  idempotencyKey)` within `SPAWN_CLAIM_WINDOW_MS` of a SUCCESSFUL spawn
@@ -1057,7 +1060,7 @@ async function spawnAgentSessionOnce(
   if (composeSpawnPromptEarly !== undefined) return composeSpawnPromptEarly
   const claimSpawnIdempotencyEarly = await claimSpawnIdempotency(ctx)
   if (claimSpawnIdempotencyEarly !== undefined) return claimSpawnIdempotencyEarly
-  const { accessProfileEcho, accessSlotByProfile, additionalReadPaths, agentsMdResolution, appBoundary, appendSystemPromptChannel, attachDecision, authEcho, bindOrchestratorLifecycle, boundaryFsZones, boundaryIsolateContext, boundaryWarnings, boxCwdRequest, bundleIds, callerAgentId, callerAgentManifestPath, callerAgentRoleHash, callerAgentToolsHash, callerExposedToolOptIn, callerToolDenyGrants, clerkHook, cloudRepoEnv, cloudResolved, configDefaults, daemonMcpUrl, descriptorRoute, explicitCwd, explicitWorkspaceSlug, finish, initialTitle, launchConfig, memoryMeta, memoryProjection, mintedSessionId, notifyParent, notifyParentOnCrash, notifySpawnAdmission, parentSessionId, preparationLink, provisionWorktree, reactionStamp, recordedDepth, recordedOperator, recordedOperatorDigest, registry, resolveFooterOwnerOrgs, resolveFooterSkipRepos, resolveProvenanceWrapGh, resolveSandboxProvider, resolved, resolvedContextContinuity, resolvedSlug, resumeBranch, resumeCheckpoint, resumeLabel, resumeSource, resumeTarget, resumeTaskId, sandboxOrchestratorForward, sandboxTarWorkspace, sandboxWorkspace, secretSessionProvider, sessionSkills, spawnDefaults, spawnWarnings, turnRetryInput, webhookNotifier, workspaceRulesResolution, worktreeAutoProvisioned, worktreeRequest } = ctx
+  const { accessProfileEcho, accessSlotByProfile, additionalReadPaths, agentsMdResolution, appBoundary, appendSystemPromptChannel, attachDecision, authEcho, bindOrchestratorLifecycle, boundaryFsZones, boundaryIsolateContext, boundaryWarnings, boxCwdRequest, bundleIds, callerAgentId, callerAgentManifestPath, callerAgentRoleHash, callerAgentToolsHash, callerExposedToolOptIn, callerToolDenyGrants, clerkHook, cloudRepoEnv, cloudResolved, configDefaults, daemonMcpUrl, descriptorRoute, exclusiveLabelOwner, explicitCwd, explicitWorkspaceSlug, finish, initialTitle, launchConfig, memoryMeta, memoryProjection, mintedSessionId, notifyParent, notifyParentOnCrash, notifySpawnAdmission, parentSessionId, preparationLink, provisionWorktree, reactionStamp, recordedDepth, recordedOperator, recordedOperatorDigest, registry, resolveFooterOwnerOrgs, resolveFooterSkipRepos, resolveProvenanceWrapGh, resolveSandboxProvider, resolved, resolvedContextContinuity, resolvedSlug, resumeBranch, resumeCheckpoint, resumeLabel, resumeSource, resumeTarget, resumeTaskId, sandboxOrchestratorForward, sandboxTarWorkspace, sandboxWorkspace, secretSessionProvider, sessionSkills, spawnDefaults, spawnWarnings, turnRetryInput, webhookNotifier, workspaceRulesResolution, worktreeAutoProvisioned, worktreeRequest } = ctx
 
   try {
     // Independent of cwd/the worktree — safe to resolve before either the
@@ -1472,6 +1475,8 @@ async function spawnAgentSessionOnce(
         })
         throw err
       }
+      // Warn now, move the label only once provisioning succeeds (#3648).
+      const pendingSupersession = reportSupersession({ registry, desc: pendingDesc, warnings: spawnWarnings, exclusiveLabelOwner, handOver: false })
       const earlyResult = finish({
         ok: true,
         descriptor: pendingDesc,
@@ -1606,6 +1611,7 @@ async function spawnAgentSessionOnce(
             ...(asyncPrompt ? { initialPrompt: asyncPrompt } : {}),
             ...(asyncPrompt ? { initialPromptSystem: composedPreamble(asyncPrompt, ctx.input.prompt) } : {}),
           })
+          moveLabelIfStillEligible(registry, pendingSupersession) // provisioned: re-validated move
         } catch (err) {
           preparationLink.abort()
           // The row never went live: drop the credential minted for it.
@@ -2235,21 +2241,14 @@ async function spawnAgentSessionOnce(
     // (parallel workflow agents sharing one worktree, no label set) is
     // routine here and would make a cwd-only warning fire on essentially
     // every multi-agent worktree run, training operators to ignore it. A
-    // shared label is the actual signal — it means the SAME declared intent
-    // landed twice in the SAME place, which is what happened in the
-    // incident and what deliberate fan-out (distinct labels, or no label at
-    // all) doesn't look like.
+    // shared label is the actual signal: the SAME declared intent landed
+    // twice in the SAME place, which deliberate fan-out doesn't look like.
     //
-    // WP-E note: under the default `spawn.dedupe: "always"` policy this
-    // branch mostly goes quiet for its own original incident shape — a
-    // same-label/cwd/prompt repeat with no explicit `idempotencyKey` is now
-    // usually caught (and DEDUPED, not merely warned about) by the implicit-
-    // key claim above, which returns before a second `registry.spawnAgent`
-    // is ever reached. This check still fires for the cases dedup doesn't
-    // cover: a different `prompt` under the same label (implicit key
-    // legitimately differs, so both spawn — and a human may still want to
-    // know), `spawn.dedupe: "on-request"` with no per-call opt-in, or a
-    // caller that set `dedupe: false`.
+    // WP-E note: under the default `spawn.dedupe: "always"` policy the
+    // original incident shape is usually DEDUPED by the implicit-key claim
+    // above. This still fires for what dedup does not cover: a different
+    // `prompt` (the implicit key legitimately differs), an `"on-request"`
+    // policy, or `dedupe: false`.
     if (desc.label && desc.cwd) {
       const dupe = registry
         .list()
@@ -2270,6 +2269,7 @@ async function spawnAgentSessionOnce(
         console.warn(`[agent_start] ${warn}`)
       }
     }
+    reportSupersession({ registry, desc, warnings: spawnWarnings, exclusiveLabelOwner })
     // Bind the scope-token's lifetime to the child session — once
     // it exits, the token is revoked so it can't outlive its child.
     bindOrchestratorLifecycle?.(desc.id)

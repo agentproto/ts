@@ -227,6 +227,7 @@ export class McpLoginSessions {
       alias: entry.alias,
       serverUrl: url,
       ...(scope ? { scope } : {}),
+      ...(entry.auth?.authorizationParams ? { authorizationParams: entry.auth.authorizationParams } : {}),
       io,
       // The session's own timer ends it; this one only keeps the listener from outliving it.
       timeoutMs: ttl + 5_000,
@@ -414,7 +415,11 @@ async function defaultMarkOAuth(importId: string, scope: string | undefined): Pr
     const entry = config.imports.find(e => e.id === importId)
     if (!entry) return
     if (entry.auth?.type === "oauth" && entry.auth.scope === scope) return
-    const next: ImportedMcpEntry = { ...entry, auth: { type: "oauth", ...(scope ? { scope } : {}) } }
+    const params = entry.auth?.authorizationParams
+    const next: ImportedMcpEntry = {
+      ...entry,
+      auth: { type: "oauth", ...(scope ? { scope } : {}), ...(params ? { authorizationParams: params } : {}) },
+    }
     await saveImportedMcps({ ...config, imports: config.imports.map(e => (e.id === importId ? next : e)) })
   })
 }

@@ -60,6 +60,7 @@ import { ZodError } from "zod"
 
 import { isValidAppEmbedToken } from "../embed-tokens.js"
 import { checkSuccessorDeclaration, findLiveLabelHolder, findPermanentPredecessor, reserveOperatorLabel, handoverLineage } from "../orchestration/lineage-handover.js"
+import { moveLabel } from "../spawn/session-spawn/label-supersession.js"
 import { promptCallerLabel } from "../sessions/owner.js"
 import { renameFailure } from "../sessions/slug-rename.js"
 
@@ -184,7 +185,7 @@ import {
   parseCallTimeoutInput,
   MIN_CALL_TIMEOUT_MS,
   MAX_CALL_TIMEOUT_MS,
-  removeImport,
+  removeImportedMcp,
   sessionsUsingMcpImport,
 } from "../mcp/imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
@@ -4220,7 +4221,7 @@ export async function startHttpServer(
             res.end(JSON.stringify({ error: "import_in_use", sessionIds }))
             return
           }
-          await withImportsLock(async () => saveImportedMcps(removeImport(await loadImportedMcps(), id)))
+          await removeImportedMcp(id)
           res.writeHead(200, { "content-type": "application/json" })
           res.end(JSON.stringify({ ok: true, id }))
           return
@@ -6187,12 +6188,10 @@ async function handleSessions(
       } catch (err) {
         lineageHandoverWarning = `lineage handover failed: ${err instanceof Error ? err.message : String(err)}`
       }
-      if (exclusiveRoot && exclusiveLabelValue && succeedsFrom.operatorLabel === exclusiveLabelValue) {
-        try {
-          registry.setOperatorLabel(succeedsFrom.id, undefined)
-        } catch {
-          // best-effort
-        }
+      // Same programmatic label move as the MCP twin (#3648).
+      if (exclusiveRoot && exclusiveLabelValue &&
+        (succeedsFrom.operatorLabel === exclusiveLabelValue || succeedsFrom.label === exclusiveLabelValue)) {
+        moveLabel(registry, { warning: "", label: exclusiveLabelValue, handsOverLabelFrom: succeedsFrom.id })
       }
     }
     json(201, {

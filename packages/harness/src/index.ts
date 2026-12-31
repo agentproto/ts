@@ -293,3 +293,14 @@ export type {
 export { GUARDED_SESSION_ENV } from "./codex-shell-path.js"
 export { NATIVE_TOOLS_UNENFORCEABLE, NativeToolsUnenforceableError, nativeToolsOffProblem } from "./native-tools-off.js"
 export { opencodePermissionFamily } from "./opencode-permission.js"
+
+export {
+  AGENT_ENV_FILTER_ENV,
+  countUnneededKeys,
+  filterAgentEnv,
+  looksLikeSecretName,
+  resolveAgentEnvFilterMode,
+  routeKeyNames,
+  type AgentEnvFilterMode,
+  type AgentEnvFilterResult,
+} from "./agent-env-filter.js"
