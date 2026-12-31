@@ -139,6 +139,26 @@ describe("host pairing grants", () => {
     expect(launch).not.toHaveBeenCalled()
   })
 
+  it("allows event polling only for owned session IDs and keeps the cursor-only call", async () => {
+    sessions.set("sess_child", { id: "sess_child", cwd: root, hostGrantFingerprint: controller } as SessionDescriptor)
+    expect(await policy.routeHttp(controller, call("session_events_poll", {}))).toEqual({ path: "/mcp" })
+    expect(await policy.routeHttp(controller, call("session_events_poll", {
+      since: 0, sessionIds: ["sess_child"], limit: 10,
+    }))).toEqual({ path: "/mcp" })
+    await refused(await policy.routeHttp(controller, call("session_events_poll", { since: 0 })), "host_grant_action")
+    await refused(await policy.routeHttp(controller, call("session_events_poll", {
+      since: 0, sessionIds: ["sess_child", "sess_missing"],
+    })), "host_grant_session")
+  })
+
+  it.skipIf(process.platform === "win32")("reports a noncanonical grant root as unavailable", async () => {
+    const link = join(scratch, "selected")
+    await symlink(root, link, "dir")
+    grant.folders = [link]
+    expect(await policy.status(controller)).toEqual({ startAllowed: false, actions: [], confinement: null })
+    await refused(await policy.routeHttp(controller, request("/device-spawn/status")), "host_grant_invalid")
+  })
+
   it("uses the same refusal for local, foreign and missing sessions", async () => {
     sessions.set("sess_local", { id: "sess_local", cwd: root } as SessionDescriptor)
     sessions.set("sess_other", { id: "sess_other", cwd: root, hostGrantFingerprint: "another-controller" } as SessionDescriptor)

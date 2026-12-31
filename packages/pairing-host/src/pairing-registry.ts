@@ -196,6 +196,8 @@ export interface PairingRecord {
   scope?: "host"
   /** Stored host policy. Validate persisted values at the decision point. */
   hostGrant?: import("./host-grant.js").HostGrant
+  /** Keeps managed policy closed when a grant is cleared. */
+  hostGrantManaged?: true
   /** Recovery registration (see "Recovery"). Absent for a pairing made by a
    *  client that predates it; never returned by `list()`. */
   recovery?: PairingRecoveryState
@@ -811,11 +813,26 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     loadPromise ??= doLoad()
     return loadPromise
   }
-  async function readHostGrant(fingerprint: string): Promise<unknown> {
+  async function storedHostPairing(fingerprint: string): Promise<PairingRecord> {
     const stored = await readStoredPairings()
     const matches = stored.pairings.filter(record => record.fingerprint === fingerprint)
     if (matches.length !== 1 || matches[0]?.scope !== "host") throw new Error("Invalid host pairing")
-    return matches[0].hostGrant
+    return matches[0]
+  }
+  async function readHostGrant(fingerprint: string): Promise<unknown> {
+    const record = await storedHostPairing(fingerprint)
+    if (Object.hasOwn(record, "hostGrantManaged")) return record.hostGrant ?? null
+    if (!Object.hasOwn(record, "hostGrant")) {
+      return pairings.get(fingerprint)?.hostGrantManaged ? null : undefined
+    }
+    await ensureLoaded()
+    const held = pairings.get(fingerprint)
+    if (held?.scope !== "host") throw new Error("Invalid host pairing")
+    held.hostGrantManaged = true
+    await persist()
+    const saved = await storedHostPairing(fingerprint)
+    if (saved.hostGrantManaged !== true) throw new Error("Invalid host pairing")
+    return saved.hostGrant ?? null
   }
   async function readStoredPairings(): Promise<PairingsFile> {
     const stored: unknown = JSON.parse(await readFile(pairingsPath, "utf8"))
@@ -831,12 +848,18 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         if (sig !== null) fileSig = sig
         replaceLocalDevices(parsed.localDevices)
         const fromV1 = parsed.v === LEGACY_PAIRINGS_VERSION
+        let managedGrantAdded = false
         for (const rec of parsed.pairings) {
+          if (rec.scope === "host" && !Object.hasOwn(rec, "hostGrantManaged") && Object.hasOwn(rec, "hostGrant")) {
+            rec.hostGrantManaged = true
+            managedGrantAdded = true
+          }
           pairings.set(rec.fingerprint, fromV1 ? { ...rec, legacy: true } : rec)
         }
         for (const rec of parsed.revoked ?? []) {
           if (isRevokedRecord(rec) && tombstoneLive(rec)) revoked.set(rec.fingerprint, rec)
         }
+        if (managedGrantAdded) await persist()
         const legacy = Array.from(pairings.values()).filter(r => r.legacy)
         if (legacy.length > 0) {
           log(
@@ -891,6 +914,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       for (const record of stored.pairings) {
         const held = pairings.get(record.fingerprint)
         if (held?.scope !== "host" || record.scope !== "host") continue
+        if (Object.hasOwn(record, "hostGrantManaged") || Object.hasOwn(record, "hostGrant")) held.hostGrantManaged = true
         if (Object.hasOwn(record, "hostGrant")) {
           Object.assign(held, { hostGrant: record.hostGrant })
         } else {
@@ -1782,7 +1806,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     sweepExpiredPending()
     await refreshLocalDevices()
     return [
-      ...Array.from(pairings.values()).map(({ recovery: _recovery, hostGrant: _hostGrant, ...r }) => ({ ...r })),
+      ...Array.from(pairings.values()).map(({ recovery: _recovery, hostGrant: _hostGrant, hostGrantManaged: _hostGrantManaged, ...r }) => ({ ...r })),
       ...Array.from(localDevices.values()).map(localDeviceView),
     ]
   }

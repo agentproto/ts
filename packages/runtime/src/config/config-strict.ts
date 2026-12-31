@@ -24,16 +24,21 @@ export async function loadConfigStrict(path?: string, opts?: { rejectDuplicateKe
   return (await loadConfigStrictWithRaw(path, opts)).config
 }
 
+function deviceSpawnFlag(features: unknown): boolean | undefined {
+  if (features === undefined) return undefined
+  if (features === null || typeof features !== "object" || Array.isArray(features)) return false
+  if (!Object.hasOwn(features, "deviceSpawnAllow")) return undefined
+  return (features as { deviceSpawnAllow?: unknown }).deviceSpawnAllow === true
+}
+
 export async function readDeviceSpawnAllow(profileName?: string, configPath?: string): Promise<boolean> {
   try {
     const config = await loadConfigStrict(configPath, { rejectDuplicateKeys: true })
-    const { features } = config
-    if (features !== undefined) {
-      if (features === null || typeof features !== "object" || Array.isArray(features)) return false
-      if (Object.hasOwn(features, "deviceSpawnAllow")) return features.deviceSpawnAllow === true
-    }
-    const profileValue = profileName ? config.profiles?.[profileName]?.features?.deviceSpawnAllow : undefined
-    return profileValue === true
+    const global = deviceSpawnFlag(config.features)
+    const profile = profileName ? config.profiles?.[profileName] : undefined
+    if (profile !== undefined && (profile === null || typeof profile !== "object" || Array.isArray(profile))) return false
+    const selected = deviceSpawnFlag(profile?.features)
+    return global !== false && selected !== false && (global === true || selected === true)
   } catch {
     return false
   }

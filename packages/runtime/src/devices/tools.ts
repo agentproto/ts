@@ -84,7 +84,7 @@ export function registerDeviceTools(
         .describe("Also list ended (gone) joined hosts, marked ended: true."),
     },
     async ({ includeEnded }) => {
-      const devices = await registry.list({ includeEnded: includeEnded === true, includeHostGrantStatus: true })
+      const devices = await registry.list({ includeEnded: includeEnded === true })
       return text({ devices })
     },
   )

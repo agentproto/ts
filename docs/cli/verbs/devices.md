@@ -173,7 +173,8 @@ remote-control pairing never gets these routes.
 
 Default **off**. The host writes `features.deviceSpawnAllow` to `config.json`
 when the local operator provides proof. The setting takes effect on the next
-request.
+request. With a daemon profile, an explicit off value at either the global or
+profile level disables device launches.
 
 ## `sessions`
 

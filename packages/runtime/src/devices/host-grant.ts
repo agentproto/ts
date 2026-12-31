@@ -56,17 +56,22 @@ async function realFolder(value: string): Promise<string | undefined> {
   }
 }
 
+/** A stored root names its real directory, including after a filesystem change. */
+async function canonicalGrantRoot(folder: string): Promise<string | undefined> {
+  const recordedRoot = absoluteFolder(folder)
+  if (!recordedRoot) return undefined
+  const root = await realFolder(recordedRoot)
+  const path = process.platform === "win32" ? win32 : posix
+  return root && path.relative(recordedRoot, root) === "" ? root : undefined
+}
+
 async function permittedFolder(grant: HostGrant, cwd: string): Promise<string | undefined> {
   const target = await realFolder(cwd)
   if (!target) return undefined
   const path = process.platform === "win32" ? win32 : posix
   for (const folder of grant.folders) {
-    const recordedRoot = absoluteFolder(folder)
-    if (!recordedRoot) continue
-    const root = await realFolder(recordedRoot)
-    // A grant records the real folder, so replacing that folder with a link
-    // cannot move the grant to the link's new target.
-    if (!root || path.relative(recordedRoot, root) !== "") continue
+    const root = await canonicalGrantRoot(folder)
+    if (!root) continue
     const relative = path.relative(root, target)
     if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) continue
     if (process.platform === "win32") {
@@ -131,7 +136,15 @@ const sessionTools = {
     event: z.enum(["any", "turn-end", "awaiting-input", "exited"]).optional(),
     since: z.number().int().nonnegative().optional(),
   }).strict() },
-  session_events_poll: { action: "read", args: empty },
+  session_events_poll: { action: "read", args: z.union([
+    // The device bridge uses an empty call to get a cursor with no replay.
+    empty,
+    z.object({
+      sessionIds: z.array(sessionId).min(1).max(100),
+      since: z.number().int().nonnegative().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    }).strict(),
+  ]) },
 } as const
 
 const rpcEnvelope = z.object({
@@ -213,6 +226,9 @@ export function createHostGrantPolicy(options: HostGrantPolicyOptions) {
       if (!parsed.success || parsed.data.folders.some(folder => !absoluteFolder(folder))) return { code: "host_grant_invalid" }
       const grant = parsed.data as HostGrant
       if (grant.expiresAt && Date.parse(grant.expiresAt) <= Date.now()) return { grant, code: "host_grant_expired" }
+      for (const folder of grant.folders) {
+        if (!await canonicalGrantRoot(folder)) return { code: "host_grant_invalid" }
+      }
       if (!options.enabled || !await options.spawnAllowed()) return { grant, code: "host_grant_action" }
       return { grant }
     } catch {

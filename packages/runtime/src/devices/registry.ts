@@ -68,8 +68,6 @@ export interface Device {
 }
 
 export interface ListDevicesOptions {
-  /** Ask online hosts for their current session permissions. */
-  includeHostGrantStatus?: boolean
   /** Include ended (gone) join-added hosts, which `list()` hides by default. */
   includeEnded?: boolean
 }
@@ -188,7 +186,7 @@ export function createDeviceRegistry(
     async list(opts) {
       const records = await pairing.list()
       const devices = records.map(r => toDevice(r, pairing.isOnline(r.fingerprint)))
-      if (opts?.includeHostGrantStatus && readLocalHostGrantStatus) {
+      if (readLocalHostGrantStatus) {
         await Promise.all(devices.filter(device => device.scope === "host").map(async device => {
           device.hostGrant = await readLocalHostGrantStatus(device.fingerprint).catch(() => null)
         }))
@@ -199,7 +197,7 @@ export function createDeviceRegistry(
         const remote = hostRecords
             .filter(r => opts?.includeEnded || !r.ended)
             .map(r => toHostDevice(r, hosts.isOnline(r.fingerprint)))
-        if (opts?.includeHostGrantStatus && readLocalHostGrantStatus) {
+        if (readLocalHostGrantStatus) {
           for (const device of remote) device.hostGrant = null
           const online = remote.filter(device => device.online)
           for (let offset = 0; offset < online.length; offset += 4) {

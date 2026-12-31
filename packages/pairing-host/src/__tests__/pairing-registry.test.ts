@@ -146,6 +146,31 @@ describe("pairing registry over an in-memory rendezvous", () => {
     await expect(restarted.readHostGrant(fingerprint)).rejects.toThrow()
   })
 
+  it("retains the grant boundary after the stored grant is cleared and the registry restarts", async () => {
+    const rv = new FakeRendezvous()
+    const registry = make(rv)
+    const offer = await registry.createOffer({ scope: "host" })
+    const { client } = await pairViaOffer(rv, offer.url, "controller")
+    await client.ready()
+    const [pending] = await registry.listPending()
+    await registry.confirmPending(pending!.id)
+    const path = join(tmp, "pairings.json")
+    const fingerprint = pending!.fingerprint
+    const file = JSON.parse(await readFile(path, "utf8"))
+    const grant = { v: 1, actions: ["start"], folders: [tmp], confinement: "start-only" }
+    file.pairings[0].hostGrant = grant
+    await writeFile(path, JSON.stringify(file))
+    expect(await registry.readHostGrant(fingerprint)).toEqual(grant)
+    await client.close()
+    await registry.shutdown()
+
+    const cleared = JSON.parse(await readFile(path, "utf8"))
+    delete cleared.pairings[0].hostGrant
+    await writeFile(path, JSON.stringify(cleared))
+    const restarted = make(new FakeRendezvous())
+    expect(await restarted.readHostGrant(fingerprint)).toBeNull()
+  })
+
   it("a paired device reconnects after a host restart", async () => {
     const rv = new FakeRendezvous()
     const first = make(rv)
