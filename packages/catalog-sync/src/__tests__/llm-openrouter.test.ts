@@ -40,6 +40,8 @@ interface SnapshotRoute {
     input_cache_read?: string
     input_cache_write?: string
     input_cache_write_1h?: string
+    /** Non-token charges the source also carries (e.g. per-search, per-image). */
+    [key: string]: unknown
   }
 }
 
@@ -462,6 +464,191 @@ describe("llm:openrouter generator", () => {
     expect(entryBlock(src, "vendor/plain")).not.toContain("reasoning:")
 
     expect(src).not.toMatch(/(?:inputPer1M|outputPer1M|cache\w*Multiplier):\s*-/)
+  })
+
+  describe("non-token charges", () => {
+    /** A minimal generator context over the given /v1/models payload (no endpoints). */
+    function chargeCtx(data: unknown[]): GeneratorContext {
+      return {
+        refresh: false,
+        async fetchSource(src) {
+          return src.id === "llm-openrouter" ? { data } : { endpoints: {} }
+        },
+      }
+    }
+
+    it("keeps every non-token charge a route bills, with a comparable dollar amount", async () => {
+      const files = await llmOpenRouterGenerator.generate(
+        chargeCtx([
+          {
+            id: "vendor/billed-extra",
+            pricing: {
+              prompt: "0.000003",
+              completion: "0.000015",
+              // Per-search: a flat $0.01 per call, NOT a per-token rate.
+              web_search: "0.01",
+              // Per-image and per-audio-token: USD per token of that modality.
+              image: "0.0000004",
+              audio: "0.00001",
+              // Per internal reasoning token.
+              internal_reasoning: "0.000002",
+              // Flat $0.0001 per request on top of the tokens.
+              request: "0.0001",
+            },
+          },
+        ])
+      )
+      const block = entryBlock(files[OUTPUT_PATH]!, "vendor/billed-extra")
+
+      // One row per non-token key, each carrying the dollar amount.
+      expect(block).toContain('surcharges: [')
+      expect(block).toContain('{ kind: "web_search_per_request", usd: 0.01 }')
+      // A per-token charge keeps its full source precision (below the 6-decimal
+      // rate grid), never a rounded `usd: 0`.
+      expect(block).toContain('{ kind: "image", usd: 0.0000004 }')
+      expect(block).toContain('{ kind: "audio", usd: 0.00001 }')
+      expect(block).toContain('{ kind: "internal_reasoning", usd: 0.000002 }')
+      expect(block).toContain('{ kind: "per_request", usd: 0.0001 }')
+      // Token rates are not charges of their own.
+      expect(block).not.toContain('kind: "prompt"')
+      expect(block).not.toContain('kind: "completion"')
+      expect(block).not.toContain('kind: "input_cache_read"')
+    })
+
+    it("records an unknown charge key instead of dropping it", async () => {
+      const files = await llmOpenRouterGenerator.generate(
+        chargeCtx([
+          {
+            id: "vendor/new-charge",
+            pricing: {
+              prompt: "0.000001",
+              completion: "0.000002",
+              // A key this generator does not model yet: it still bills it.
+              some_future_charge: "0.002",
+              // A charge with no parseable amount is kept, as unquantified.
+              unreadable_charge: "n/a",
+            },
+          },
+        ])
+      )
+      const block = entryBlock(files[OUTPUT_PATH]!, "vendor/new-charge")
+
+      expect(block).toContain('{ kind: "unknown", key: "some_future_charge", usd: 0.002 }')
+      expect(block).toContain('{ kind: "unknown", key: "unreadable_charge" }')
+    })
+
+    it("emits no charges field for a route that bills only tokens", async () => {
+      const files = await llmOpenRouterGenerator.generate(
+        chargeCtx([
+          {
+            id: "vendor/tokens-only",
+            pricing: {
+              prompt: "0.000001",
+              completion: "0.000002",
+              input_cache_read: "0.0000001",
+              // Prompt-length tiers are token rates, not extra charges.
+              overrides: [{ min_prompt_tokens: 100000, prompt: "0.000004", completion: "0.000008" }],
+              // A zero charge is not a charge.
+              web_search: "0",
+            },
+          },
+        ])
+      )
+      const block = entryBlock(files[OUTPUT_PATH]!, "vendor/tokens-only")
+
+      expect(block).not.toContain("surcharges:")
+      expect(entryBlock(files[OUTPUT_PATH]!, "vendor/billed-extra")).toBe("")
+    })
+
+    it("keeps a route with zero token rates that bills a per-request charge", async () => {
+      const files = await llmOpenRouterGenerator.generate(
+        chargeCtx([
+          {
+            id: "vendor/flat-only",
+            // No token rate at all, but every call costs $0.1: not a free route.
+            pricing: { prompt: "0", completion: "0", request: "0.1" },
+          },
+          {
+            id: "vendor/really-free",
+            pricing: { prompt: "0", completion: "0" },
+          },
+        ])
+      )
+      const src = files[OUTPUT_PATH]!
+
+      expect(entryBlock(src, "vendor/flat-only")).toContain(
+        '{ kind: "per_request", usd: 0.1 }'
+      )
+      // A route with nothing to bill is still skipped.
+      expect(entryBlock(src, "vendor/really-free")).toBe("")
+    })
+
+    it("keeps a positive per-token charge below 1e-6 instead of rounding it to zero", async () => {
+      const files = await llmOpenRouterGenerator.generate(
+        chargeCtx([
+          {
+            id: "vendor/sub-micro",
+            pricing: {
+              prompt: "0.000003",
+              completion: "0.000015",
+              // Per-token charges, well under the file's 6-decimal rate grid.
+              image: "0.0000004",
+              audio: "0.0000003",
+              internal_reasoning: "0.00000005",
+            },
+          },
+        ])
+      )
+      const block = entryBlock(files[OUTPUT_PATH]!, "vendor/sub-micro")
+
+      expect(block).toContain('{ kind: "audio", usd: 0.0000003 }')
+      expect(block).toContain('{ kind: "image", usd: 0.0000004 }')
+      expect(block).toContain('{ kind: "internal_reasoning", usd: 0.00000005 }')
+      // A billed charge never reads as free, whatever the client's precision.
+      expect(block).not.toMatch(/kind: "\w+", usd: 0[,}]/)
+    })
+
+    it("treats an inherited object property as an unknown key, not a known kind", async () => {
+      const files = await llmOpenRouterGenerator.generate(
+        chargeCtx([
+          {
+            id: "vendor/inherited",
+            // A JSON-parsed source key can name an Object.prototype member.
+            pricing: JSON.parse(
+              '{"prompt":"0.000001","completion":"0.000002","constructor":"0.003","toString":"0.004"}'
+            ),
+          },
+        ])
+      )
+      const block = entryBlock(files[OUTPUT_PATH]!, "vendor/inherited")
+
+      expect(block).toContain('{ kind: "unknown", key: "constructor", usd: 0.003 }')
+      expect(block).toContain('{ kind: "unknown", key: "toString", usd: 0.004 }')
+    })
+
+    it("carries charges found in the committed snapshot", async () => {
+      const files = await llmOpenRouterGenerator.generate(offlineCtx())
+      const src = files[OUTPUT_PATH]!
+      const withCharges = (await snapshotRoutes()).filter(route =>
+        Object.keys(route.pricing ?? {}).some(key => key === "web_search")
+      )
+      expect(withCharges.length).toBeGreaterThan(0)
+      for (const route of withCharges) {
+        expect(entryBlock(src, route.id), route.id).toContain('kind: "web_search_per_request"')
+      }
+    })
+
+    it("emits nothing the committed catalog file does not already carry", async () => {
+      // The committed drop-in is generated from this same offline snapshot, so
+      // it must match byte for byte: a missing regenerate is a red test, not a
+      // drift found later by the next sync.
+      const files = await llmOpenRouterGenerator.generate(offlineCtx())
+      const committed = await readFile(
+        join(SNAPSHOTS_DIR, "..", "..", "model-catalog", "src", "llm", "openrouter-routes.generated.ts"),
+        "utf8"
+      )
+      expect(files[OUTPUT_PATH]).toBe(committed)
+    })
   })
 
   it("never emits a negative price from the committed snapshot and flags every -1 route", async () => {

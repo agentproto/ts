@@ -42,6 +42,43 @@ export interface LLMPricingEndpoint {
   status?: number
 }
 
+/**
+ * One charge a source bills on top of its token rates, so that a caller's
+ * maximum cost per call is more than its input/output tokens predict.
+ *
+ * `usd` is the amount in USD **per unit of the charge**, not a normalized
+ * total: for `web_search_per_request` and `per_request` that unit is one
+ * request, for `image` / `audio` / `internal_reasoning` one token of that
+ * modality (the same unit the source prices it in). Scale it by the count the
+ * call actually incurs — the source does not state that count. An `unknown`
+ * row's `usd` is NOT comparable with a per-request row's: the source prices an
+ * unmodelled key in whatever unit that key means (often one token, e.g.
+ * `image_output` or `input_audio_cache`), so an `unknown` amount is a per-unit
+ * rate of its own kind. The amount keeps the source's precision (a per-token
+ * charge can be below 1e-6) and is never rounded to a rate grid. Absent `usd`
+ * means the charge exists but its amount could not be read: treat the call as
+ * unbounded, never as free.
+ *
+ * - `web_search_per_request`: one billed web search.
+ * - `per_request`: a flat charge once per call, whatever the tokens.
+ * - `image` / `audio`: one image / audio token.
+ * - `internal_reasoning`: one reasoning token.
+ * - `unknown`: a key the generator does not model yet; it is still billed.
+ */
+export type LLMPricingSurcharge = {
+  kind:
+    | "web_search_per_request"
+    | "per_request"
+    | "image"
+    | "audio"
+    | "internal_reasoning"
+    | "unknown"
+  /** USD per unit of `kind`; absent when the source's amount is unreadable. */
+  usd?: number
+  /** The source's own price key, carried only by `kind: "unknown"` rows. */
+  key?: string
+}
+
 export interface LLMPricing {
   /** Optional batch capability override for this route. */
   batch?: LlmBatchFacet
@@ -49,6 +86,13 @@ export interface LLMPricing {
   inputPer1M: number
   /** Provider cost: $ per 1M output tokens */
   outputPer1M: number
+  /**
+   * Charges the source bills besides its token rates, so the token rates
+   * above do not bound what one call costs. Generator-owned
+   * (`llm:openrouter`): one row per non-token price key the source carries.
+   * Absent when the source bills tokens only, and never inferred from an id.
+   */
+  surcharges?: readonly LLMPricingSurcharge[]
   /**
    * True when the source reports a variable price (OpenRouter's `"-1"`
    * sentinel) instead of a fixed per-token rate. The numeric prices are 0

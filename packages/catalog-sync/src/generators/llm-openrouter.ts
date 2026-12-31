@@ -187,6 +187,23 @@ interface LLMPricingEndpointEntry {
   status?: number
 }
 
+interface LLMPricingSurchargeEntry {
+  kind:
+    | "web_search_per_request"
+    | "per_request"
+    | "image"
+    | "audio"
+    | "internal_reasoning"
+    | "unknown"
+  /**
+   * USD per unit of `kind`, at full source precision (a per-token charge can
+   * be below 1e-6); absent when the amount is unreadable or zero.
+   */
+  usd?: number
+  /** The source's own price key, on `unknown` rows only. */
+  key?: string
+}
+
 interface LLMPricingEntry {
   inputPer1M: number
   outputPer1M: number
@@ -203,6 +220,8 @@ interface LLMPricingEntry {
   cacheWrite1hMultiplier?: number
   /** Per-hosting-provider rates from `/api/v1/models/{id}/endpoints`. */
   endpoints?: LLMPricingEndpointEntry[]
+  /** Non-token charges the source bills besides its token rates. */
+  surcharges?: LLMPricingSurchargeEntry[]
   /** Prompt-length tiers from `pricing.overrides`. See `../sources/openrouter-prompt-tiers.mjs`. */
   tiers?: PromptLengthTier[]
   /** ISO date this id was first seen by a sync run. See `../added-at.ts`. */
@@ -216,6 +235,20 @@ interface LLMPricingEntry {
 /** Round to 6 decimal places, killing binary-float noise from the per-token × 1e6 product. */
 function round6(n: number): number {
   return Math.round(n * 1_000_000) / 1_000_000
+}
+
+/**
+ * A charge amount at full source precision: per-token charges are routinely
+ * below the 1e-6 per-token rate grid (1e-7, 7.5e-8), and rounding them would
+ * turn a billed charge into a free one in the generated file. Plain decimal
+ * notation (`0.0000004`), never an exponent, so the generated file stays
+ * readable and stable.
+ */
+function fmtCharge(n: number): string {
+  if (!Number.isFinite(n)) return "0"
+  const plain = `${n}`
+  if (!plain.includes("e")) return plain
+  return n.toFixed(20).replace(/\.?0+$/, "")
 }
 
 /** Convert a per-token USD string to USD-per-1M-tokens, or undefined if unpriced. */
@@ -296,6 +329,64 @@ function cacheMultipliers(
     out.cacheWrite1hMultiplier = round6(cacheWrite1hPer1M / inputPer1M)
   }
   return out
+}
+
+const SURCHARGE_KINDS: Readonly<Record<string, LLMPricingSurchargeEntry["kind"]>> = {
+  web_search: "web_search_per_request",
+  request: "per_request",
+  image: "image",
+  audio: "audio",
+  internal_reasoning: "internal_reasoning",
+}
+
+/** Source price keys that are token rates or routing metadata, never a charge of their own. */
+const TOKEN_PRICING_KEYS: ReadonlySet<string> = new Set([
+  "prompt",
+  "completion",
+  "input_cache_read",
+  "input_cache_write",
+  "input_cache_write_1h",
+  "overrides",
+])
+
+/**
+ * Every charge the source bills besides its token rates. A known key maps to
+ * its own kind; any other key is kept as `unknown` rather than dropped, so a
+ * consumer bounding a call's cost never under-estimates on a key this
+ * generator does not model yet. A `"-1"` (variable), non-numeric or zero
+ * amount means the charge bills nothing readable, and is emitted without
+ * `usd`: the charge exists, its amount is unknown, never free.
+ *
+ * Amounts are NOT rounded to the generated file's per-token grid: a per-token
+ * charge can be far below 1e-6 (5e-7, 1e-7), and rounding it would turn a
+ * billed charge into `usd: 0`.
+ */
+function surchargesFor(
+  pricing: Record<string, unknown> | undefined
+): LLMPricingSurchargeEntry[] | undefined {
+  if (!pricing) return undefined
+  const out: LLMPricingSurchargeEntry[] = []
+  for (const key of Object.keys(pricing).sort()) {
+    if (TOKEN_PRICING_KEYS.has(key)) continue
+    const raw = pricing[key]
+    const n = typeof raw === "string" ? Number(raw) : typeof raw === "number" ? raw : NaN
+    // A source that prices the key at zero bills nothing: not a charge at all.
+    if (Number.isFinite(n) && n === 0) continue
+    const amount = Number.isFinite(n) && n > 0 ? n : undefined
+    // Own-property lookup: a source key such as `constructor` or `toString`
+    // must not resolve to an inherited function and pass for a known kind.
+    const known = Object.hasOwn(SURCHARGE_KINDS, key) ? SURCHARGE_KINDS[key] : undefined
+    if (known) {
+      out.push(amount === undefined ? { kind: known } : { kind: known, usd: amount })
+      continue
+    }
+    out.push(
+      amount === undefined
+        ? { kind: "unknown", key }
+        : { kind: "unknown", key, usd: amount }
+    )
+  }
+  return out.length > 0 ? out : undefined
 }
 
 const COMPACT_PRICING_KEYS = [
@@ -542,6 +633,13 @@ function serializeEndpoint(e: LLMPricingEndpointEntry): string {
   return `{ ${fields.join(", ")} }`
 }
 
+function serializeSurcharge(s: LLMPricingSurchargeEntry): string {
+  const fields: string[] = [`kind: ${JSON.stringify(s.kind)}`]
+  if (s.key !== undefined) fields.push(`key: ${JSON.stringify(s.key)}`)
+  if (s.usd !== undefined) fields.push(`usd: ${fmtCharge(s.usd)}`)
+  return `{ ${fields.join(", ")} }`
+}
+
 function serializeEntry(e: LLMPricingEntry): string {
   const fields: string[] = [
     `inputPer1M: ${fmt(e.inputPer1M)}`,
@@ -575,6 +673,10 @@ function serializeEntry(e: LLMPricingEntry): string {
   if (e.tiers !== undefined) {
     fields.push(serializeTiers(e.tiers))
   }
+  if (e.surcharges !== undefined && e.surcharges.length > 0) {
+    const items = e.surcharges.map(surcharge => serializeSurcharge(surcharge))
+    fields.push(`surcharges: [${items.join(", ")}]`)
+  }
   if (e.addedAt !== undefined) {
     fields.push(`addedAt: ${JSON.stringify(e.addedAt)}`)
   }
@@ -605,6 +707,9 @@ function serializeFile(entries: Record<string, LLMPricingEntry>): string {
     "// /endpoints route: inputPer1M / outputPer1M, the same cache multipliers,",
     "// quantization, and availability (status 0 = available).",
     "// tiers are the source's prompt-length price overrides (min_prompt_tokens).",
+    "// surcharges are the charges the source bills besides its token rates",
+    "// (per-search, per-request, per image/audio token, internal reasoning);",
+    "// a price key this sync does not model yet is kept as kind \"unknown\".",
     "// addedAt is the ISO date this id was first seen by a sync run — backfilled",
     "// from the source's own `created` timestamp, then NEVER mutated; see",
     "// packages/catalog-sync/src/added-at.ts and the package README.",
@@ -657,9 +762,14 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
     const inputPer1M = isVariablePrice(pricing.prompt) ? 0 : per1m(pricing.prompt)
     const outputPer1M = isVariablePrice(pricing.completion) ? 0 : per1m(pricing.completion)
     if (inputPer1M === undefined || outputPer1M === undefined) continue
+    // Charges billed besides the tokens (a flat per-request price, a billed
+    // search). Read before the free-route skip: a route with zero token rates
+    // is NOT free when it bills one of these.
+    const surcharges = surchargesFor(pricing)
     // Skip unpriced routes (zero pricing, e.g. free routes) unless the source
-    // explicitly marks the price as variable.
-    if (!variablePricing && inputPer1M === 0 && outputPer1M === 0) continue
+    // explicitly marks the price as variable, or the route bills a charge
+    // that a zero token rate does not cover.
+    if (!variablePricing && inputPer1M === 0 && outputPer1M === 0 && !surcharges) continue
 
     const tools = supportsTools(model)
     const imageInput = supportsImageInput(model)
@@ -679,6 +789,7 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
     if (endpoints) entry.endpoints = endpoints
     const tiers = promptLengthTiers(pricing)
     if (tiers) entry.tiers = tiers
+    if (surcharges) entry.surcharges = surcharges
 
     entries[model.id] = entry
     if (model.created !== undefined) createdAt[model.id] = isoDateFromUnixSeconds(model.created)
