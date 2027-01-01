@@ -82,7 +82,7 @@ export const providersToolDoc = defineToolFamilyDoc({
         "Needs a ready speech provider (`agentproto voice setup <slug>`); without one it answers an error naming the setup command, and nothing is synthesized or billed.",
         "Without `provider`, the owner's `synthesis` preference wins, else the first ready one of openai, elevenlabs, assemblyai, mistral, local — the on-device voice is last, the no-key fallback.",
         "`outputPath` must be inside the caller's session directory or the workspace: an outside path is refused before any provider call, and a protected path is refused before writing.",
-        "`spokenText` rewrites numbers and dates only for a known content language (fr, en), other languages keep their digits. `cost.status` is `unknown` when the vendor reports no price, `0` only for a genuinely free run, and a failed synthesis is reported once with no retry.",
+        "`spokenText` rewrites numbers, dates, times, money, percentages and ordinals only for a known content language (fr, en); other languages keep their digits. `cost.status` is `unknown` when the vendor reports no price, `0` only for a genuinely free run, and a failed synthesis is reported once with no retry.",
       ],
     },
     setup_voice_provider: {
