@@ -66,6 +66,10 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 
+/** The ask both spawns send; long enough to be identified by containment
+ *  under the spawn's composed prompt (system preamble + ask). */
+const SPAWN_ASK = "Describe the workspace, then stop and report what you found"
+
 /** Minimal SSE `Response` for `GET /sessions/:id/events/stream`. */
 function emptyTurnSse(): Response {
   const body = new ReadableStream<Uint8Array>({
@@ -79,7 +83,7 @@ function emptyTurnSse(): Response {
             ts: "t",
             kind: "user-prompt",
             sessionId: "remote_sess_1",
-            text: "go",
+            text: SPAWN_ASK,
           })}\n\n`,
         ),
       )
@@ -153,7 +157,7 @@ describe("device spawn — first-turn failure surfacing", () => {
       cwd: workspace,
       sandbox: "device:win-host",
       model: "lmstudio/ternary-bonsai-2-27b",
-      prompt: "go",
+      prompt: SPAWN_ASK,
       wait: true,
     })
     expect(result.ok).toBe(true)
@@ -178,7 +182,7 @@ describe("device spawn — first-turn failure surfacing", () => {
       adapter: "pi",
       cwd: workspace,
       sandbox: "fake",
-      prompt: "go",
+      prompt: SPAWN_ASK,
       wait: true,
     })
     expect(result.ok).toBe(true)
