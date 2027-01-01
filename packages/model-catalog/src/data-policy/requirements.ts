@@ -129,6 +129,13 @@ export interface HostEvaluation {
   /** The entry that described the access, when one matched. */
   entryId?: string
   /**
+   * The ACCESS-level retention rule (the relay's or the direct provider's own
+   * terms). Kept apart from a host's rule on purpose: a router's terms say
+   * nothing about the endpoint it picks, but they are still a fact a surface
+   * shows beside the host list — the same way {@link accessTraining} is.
+   */
+  accessRetention?: DataPolicyEntry["retention"]
+  /**
    * The ACCESS-level training rule (the relay's or the direct provider's own
    * setting). Kept apart from a host's rule on purpose: a router's setting says
    * nothing about the host it picks.
@@ -387,6 +394,7 @@ export function evaluateHosts(input: {
   return {
     model: input.model,
     ...(input.entry !== undefined ? { entryId: input.entry.id } : {}),
+    ...(input.entry !== undefined ? { accessRetention: input.entry.retention } : {}),
     ...(input.entry !== undefined ? { accessTraining: input.entry.training.kind } : {}),
     hosts,
     admitted: hosts.filter((host) => host.allowed).map((host) => host.tag ?? host.operator),

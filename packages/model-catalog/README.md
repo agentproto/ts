@@ -127,6 +127,7 @@ const preview = launchDataPolicyPreview(
   dataPolicyQuery({ model: "anthropic/claude-sonnet-5", route: "anthropic", authMode: "api-key" }),
 )
 // → { status: "resolved", entryId: "anthropic-direct", destinations: ["Anthropic"],
+//     regions: [{ operator: "Anthropic", inference: ["global", "us"] }],
 //     retention: { kind: "days", days: 30 }, training: { kind: "no", byDefault: "no" },
 //     evidence: [{ url, section, readAt, status }], version, expiresAt, reviewDue: false }
 ```

@@ -21,6 +21,7 @@ import {
   assertDataRequirement,
   evaluateHosts,
   isZdrLayerFresh,
+  launchDataPolicyPreview,
   operatorSlugOf,
   satisfiesRequirement,
   validateDataRequirement,
@@ -425,6 +426,39 @@ describe("per-host evaluation", () => {
 
     const yes = satisfiesRequirement(facts({ training: { kind: "yes", source: SOURCE } }), { training: "deny" })
     expect(yes.unmet).toContain("training_not_denied")
+  })
+})
+
+describe("the three facts travel together", () => {
+  it("shows the normalized geography in the access preview beside retention and training", () => {
+    // A preview that answers "who" and "how long" but not "which countries"
+    // leaves the region requirement unevaluable at the point a person chooses.
+    const preview = launchDataPolicyPreview(
+      { model: "mistral/mistral-large-4", route: "mistral", accessKind: "api-key", tier: "paid" },
+      { now: new Date("2027-01-15T00:00:00Z") },
+    )
+    expect(preview.entryId).toBe("mistral-api")
+    expect(preview.retention?.kind).toBe("days")
+    expect(preview.training?.kind).toBe("configurable")
+    expect(preview.regions).toEqual([
+      { operator: "Mistral AI", inference: ["eu"], storage: ["eu"] },
+    ])
+
+    // A hop whose source published no geography stays code-less, not guessed.
+    const noCodes = launchDataPolicyPreview({ route: "xai", accessKind: "api-key" })
+    expect(noCodes.regions).toEqual([{ operator: "xAI" }])
+  })
+
+  it("keeps the access-level retention beside the access-level training", () => {
+    const entry = DATA_POLICY_REGISTRY.entries.find((candidate) => candidate.id === "openrouter-paid")!
+    const evaluation = evaluateHosts({
+      model: "acme/not-a-model",
+      hosts: [{ operator: "modelrun" }],
+      entry,
+      today: "2027-01-02",
+    })
+    expect(evaluation.accessRetention?.kind).toBe("per-setting")
+    expect(evaluation.accessTraining).toBe("configurable")
   })
 })
 

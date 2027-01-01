@@ -123,4 +123,5 @@ export type {
   DataPolicyEvidenceView,
   DataPolicyNote,
   LaunchDataPolicyPreview,
+  LaunchDataPolicyRegionFacts,
 } from "./preview.js"
