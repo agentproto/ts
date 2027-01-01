@@ -278,6 +278,27 @@ describe("/sessions/:id/artifacts*", () => {
     }
   })
 
+  it.each(["image/svg+xml", "text/xml", "application/xml"])("wraps a %s document load like an HTML one", async (mimeType) => {
+    const { port, sessionId, stop } = await startServer()
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg"><title>artifact</title></svg>`
+    try {
+      await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ key: "drawing", mimeType, bytes: Buffer.from(markup).toString("base64") }),
+      })
+      const url = `http://127.0.0.1:${port}/sessions/${sessionId}/artifacts/drawing/raw?token=${TOKEN}`
+      const wrapped = await load(url, { "sec-fetch-dest": "document" })
+      expect(wrapped.headers["content-type"]).toBe("text/html; charset=utf-8")
+      expect(wrapped.text).not.toContain(markup)
+      const read = await load(url, { accept: "image/*" })
+      expect(read.headers["content-type"]).toBe(mimeType)
+      expect(read.text).toBe(markup)
+    } finally {
+      await stop()
+    }
+  })
+
   it("takes the credential out of the address before it creates the frame", () => {
     const document = `<p></p><script>x("</scr" + "ipt>")</script>`
     const page = buildArtifactWrapper(document)
@@ -296,6 +317,13 @@ describe("/sessions/:id/artifacts*", () => {
     expect(done.slice(0, 2)).toEqual(["address /sessions/s/artifacts/k/raw?version=2", "frame"])
     expect(done[2]).not.toContain("allow-same-origin")
     expect(frame.srcdoc).toBe(document)
+    // The fragment stays in the address, unless it is itself a credential.
+    for (const [fragment, kept] of [["#section-2", "#section-2"], ["#token=secret", ""], ["#a=1&et=secret", ""], ["#link=secret", ""]]) {
+      done.length = 0
+      context.location.href = `http://daemon/k/raw?token=secret${fragment}`
+      runInNewContext(script, context)
+      expect(done[0]).toBe(`address /k/raw${kept}`)
+    }
     // When the address cannot be rewritten, nothing of the artifact is shown.
     done.length = 0
     context.history.replaceState = () => {

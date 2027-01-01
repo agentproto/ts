@@ -35,7 +35,8 @@ export function buildArtifactWrapper(document: string): string {
 (function () {
   var address = new URL(location.href)
   ${CREDENTIAL_PARAMS.map((name) => `address.searchParams.delete("${name}")`).join("\n  ")}
-  history.replaceState(null, "", address.pathname + address.search)
+  var fragment = /[#&](${[...CREDENTIAL_PARAMS, "link"].join("|")})=/.test(address.hash) ? "" : address.hash
+  history.replaceState(null, "", address.pathname + address.search + fragment)
   var frame = document.createElement("iframe")
   frame.setAttribute("sandbox", "${ARTIFACT_FRAME_SANDBOX}")
   frame.srcdoc = JSON.parse(document.getElementById("doc").textContent)
