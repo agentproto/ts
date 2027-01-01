@@ -1,5 +1,5 @@
 ---
-"@agentproto/sandbox": patch
+"@agentproto/sandbox": minor
 "@agentproto/sandbox-instabox": patch
 "@agentproto/sandbox-box": patch
 "@agentproto/sandbox-daytona": patch

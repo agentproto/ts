@@ -1,23 +1,11 @@
 import { vi } from "vitest"
-import { createHash } from "node:crypto"
-import { spawnSync } from "node:child_process"
 import type { SandboxSpec, SandboxBootOpts, BootedSandbox } from "@agentproto/sandbox"
 import {
-  SandboxBoxGoneError,
-  isSandboxBoxGoneError,
-  isSandboxQuotaError,
-} from "@agentproto/sandbox"
-import {
-  BACKGROUND_REDIRECT,
   AGENTPROTO_METADATA_KEY,
-  AUTH_TOKEN_ENV_VAR,
   ENV_FILE_PATH,
   SYSTEMD_UNIT_PATH,
-  createInstaboxSandboxProvider,
   instaboxSandboxProvider,
-  normalizeQuotaError,
 } from "../provider.js"
-import { InstaboxApiError, isInstaboxQuotaFailure } from "../api.js"
 
 /** Sentinel values proving keys/secrets never leak into errors or argv. */
 export const SENTINEL_API_KEY = "ibk_sentinel_DO_NOT_ECHO"
