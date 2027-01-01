@@ -3,6 +3,8 @@
  * one place a session key is read, `POST /apps/:appId/tool-call`.
  *
  *   GET  /apps/<appId>/open/telegram[/<page>]   the entry page. Public: it carries no secret and does not expire.
+ *   GET  /apps/<appId>/open/telegram/window.js  the shared chat-window brick (fullscreen, safe areas, back button). Public, the same bytes for
+ *                                               every app, and no credential is read for it.
  *   POST /apps/<appId>/open/telegram/exchange   { initData, button? } -> { code }
  *   POST /apps/<appId>/open/telegram/key        { code }     -> { key }
  *   POST /apps/<appId>/open/telegram/handover   {}           -> { code }   (header: the session key; same app, never past its end)
@@ -40,6 +42,7 @@ import { linkCapabilities, type CapabilityList } from "../../apps/owner-opening/
 import { verifyAppLinkSessionToken } from "../../apps/link-token.js"
 import { namesNoSession } from "../../apps/page-only/index.js"
 import { ownerCallMessage } from "../../apps/owner-opening/bridge-script.js"
+import { WINDOW_SCRIPT_ANSWER } from "./owner-window-script.js"
 import type { OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
 import { ownerInnerName } from "../../apps/owner-opening/page-decision.js"
 
@@ -154,6 +157,7 @@ export async function handleOwnerOpening(host: OwnerOpeningHost, req: IncomingMe
   const route = svc ? matchOwnerOpenRoute(req.method ?? "GET", path) : undefined
   if (!svc || !route) return false
   if (route.kind === "page") return pageRoute(svc, req, res, route.appId, route.rest, req.method === "HEAD", host.appRegistry)
+  if (route.kind === "window") return windowScriptRoute(svc, req, res, route.appId, req.method === "HEAD")
   if (route.kind === "session-link") return sessionLinkRoute(host, svc, req, res, route.appId)
   if (route.kind === "capabilities") return capabilitiesRoute(host, svc, req, res, route.appId)
   if (route.kind === "handover") return handoverRoute(svc, req, res, route.appId)
@@ -202,6 +206,22 @@ function pageRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse,
       `frame-ancestors ${TELEGRAM_FRAME_ANCESTORS}`,
   })
   res.end(head ? undefined : entryPage(nonce, config))
+  return true
+}
+
+/**
+ * `GET /apps/<appId>/open/telegram/window.js`: the shared chat-window brick (`apps/owner-opening/window-brick.ts`) as one file. Public, like
+ * the entry page: it reads no credential of any kind (a request that carries one is answered the same), it names no app, account, key, token
+ * or address of the host, and including it grants nothing — it asks the client for fullscreen and the safe areas, which the page could ask
+ * for itself, and holds a back button whose presses the page's own handler only receives when there is no step back left.
+ */
+function windowScriptRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string, head: boolean): true {
+  if (!svc.pageLimiter.take(clientOf(req), svc.now())) {
+    svc.audit({ ok: false, route: "window", appId, reason: "rate_limited", ip: ipOf(req) })
+    return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
+  }
+  res.writeHead(WINDOW_SCRIPT_ANSWER.status, WINDOW_SCRIPT_ANSWER.headers)
+  res.end(head ? undefined : WINDOW_SCRIPT_ANSWER.body)
   return true
 }
 

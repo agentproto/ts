@@ -1,5 +1,6 @@
 import { APP_OPERATOR_HEADER, appOperatorUrl } from "./app-operator.js"
 import { OWNER_BRIDGE_SOURCE } from "./owner-opening/bridge-script.js"
+import { WINDOW_BRICK_SOURCE } from "./owner-opening/window-brick.js"
 /**
  * Dynamic MCP-app panels for installed `@agentproto/app` apps that ship
  * a `ui` block (`defineApp({ ui: { html, title?, tools?, csp? } })`,
@@ -326,6 +327,7 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
   if (window.McpApp) return;
   var toolTarget = "./tool-call";
   var operatorEnabled = /* app operator */ false;
+  ${WINDOW_BRICK_SOURCE}
   ${OWNER_BRIDGE_SOURCE}
   var operatorToken = null, operatorTarget = null;
   function operatorHeaders() {

@@ -389,25 +389,38 @@ describe("plain messages", () => {
 })
 
 describe("the chat window", () => {
-  it("announces itself and expands, disables the swipe where supported, and does nothing immersive", () => {
+  it("announces itself, expands, disables the swipe, then asks for fullscreen and the two safe areas on a client that has them", () => {
     const h = load({ hash: hashOf("&tgPlatform=ios&tgVersion=8.0&tgBg=%2317212b&tgHeader=%23ffffff") })
-    expect(h.types()).toEqual(["web_app_ready", "web_app_expand", "web_app_setup_swipe_behavior", "web_app_set_background_color", "web_app_set_header_color"])
+    expect(h.types()).toEqual([
+      "web_app_ready",
+      "web_app_expand",
+      "web_app_setup_swipe_behavior",
+      "web_app_request_fullscreen",
+      "web_app_request_safe_area",
+      "web_app_request_content_safe_area",
+      "web_app_set_background_color",
+      "web_app_set_header_color",
+    ])
     expect(h.events.find(e => e[0] === "web_app_setup_swipe_behavior")![1]).toEqual({ allow_vertical_swipe: false })
     expect(h.events.find(e => e[0] === "web_app_set_header_color")![1]).toEqual({ color: "#ffffff" })
     expect(h.root.attrs["data-color-scheme"]).toBe("dark")
-    // No full screen, no safe-area request, no variable, no padding, no color-scheme: the page is not repainted or moved.
-    expect(h.types().filter(t => /fullscreen|safe_area/.test(t))).toEqual([])
+    // Asked, then followed on the element: the page is never repainted or moved here (no color-scheme, no padding, no variable).
+    expect(h.root.attrs["data-tg-fullscreen"]).toBe("pending")
     expect(h.root.style.colorScheme).toBeUndefined()
     expect(h.root.style.paddingTop).toBeUndefined()
     expect(h.root.style.props).toEqual({})
   })
 
-  it("sends no event an old client does not know", () => {
+  it("sends no event an old client does not know, and asks for neither fullscreen nor a safe area before 8.0", () => {
     const old = load({ hash: hashOf("&tgPlatform=ios&tgVersion=6.0&tgBg=%2317212b") })
     expect(old.types()).toEqual(["web_app_ready", "web_app_expand"])
     const mid = load({ hash: hashOf("&tgPlatform=android&tgVersion=7.7") })
     expect(mid.types()).toEqual(["web_app_ready", "web_app_expand", "web_app_setup_swipe_behavior"])
     expect(load({ hash: hashOf() }).types()).toEqual(["web_app_ready", "web_app_expand"])
+    for (const h of [old, mid, load({ hash: hashOf("&tgVersion=7.10") })]) {
+      expect(h.types().filter(t => /fullscreen|safe_area/.test(t))).toEqual([])
+      expect(h.root.attrs["data-tg-fullscreen"]).toBeUndefined()
+    }
   })
 
   it("ignores hostile launch parameters, and the text colour is not a fact the bridge knows", () => {
@@ -575,6 +588,74 @@ describe("back button", () => {
     expect(h.backs).toHaveLength(1)
     h.navTo(4) // never below the first page
     expect(h.events).toHaveLength(2)
+  })
+})
+
+describe("the window brick", () => {
+  const press = (h: ReturnType<typeof load>) => h.win.Telegram.WebView.receiveEvent("back_button_pressed", "")
+  const brick = (h: ReturnType<typeof load>) => h.win.AgentprotoWindow as any
+
+  it("gives the app the press once no step back is left, on the button it asked for", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    const seen: string[] = []
+    h.events.length = 0
+    brick(h).backButton.onPress(() => seen.push("press"))
+    brick(h).backButton.show()
+    expect(h.events).toEqual([["web_app_setup_back_button", { is_visible: true }]])
+    press(h)
+    expect(seen).toEqual(["press"])
+    expect(h.backs).toEqual([])
+    brick(h).backButton.hide()
+    expect(h.events.at(-1)).toEqual(["web_app_setup_back_button", { is_visible: false }])
+    // The bridge counts one event once per task: a second press arrives in a second task.
+    h.flushTimers()
+    press(h)
+    expect(seen).toEqual(["press", "press"])
+    expect(h.backs).toEqual([])
+  })
+
+  it("keeps the press while a step back exists, and never hands it to the app", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    const seen: string[] = []
+    brick(h).backButton.onPress(() => seen.push("press"))
+    brick(h).backButton.show()
+    h.win.history.pushState({}, "", "/next")
+    press(h)
+    expect(h.backs).toHaveLength(1)
+    expect(seen).toEqual([])
+  })
+
+  it("shows no button at all to a client older than 6.1", () => {
+    const h = load({ hash: hashOf("&tgVersion=6.0") })
+    const seen: string[] = []
+    h.events.length = 0
+    brick(h).backButton.onPress(() => seen.push("press"))
+    brick(h).backButton.show()
+    expect(h.types()).toEqual([])
+    press(h)
+    expect(seen).toEqual(["press"]) // the handler is the page's own: no button was ever asked for
+  })
+
+  it("turns the two safe areas into the variables a page reads in CSS, and follows fullscreen", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    h.win.Telegram.WebView.receiveEvent("safe_area_changed", { safeAreaInset: { top: 12, bottom: 34, left: 0, right: 0 } })
+    h.win.Telegram.WebView.receiveEvent("content_safe_area_changed", { contentSafeAreaInset: { top: 5, bottom: 6, left: 7, right: 8 } })
+    expect(h.root.style.props).toEqual({
+      "--tg-safe-area-inset-top": "12px",
+      "--tg-safe-area-inset-bottom": "34px",
+      "--tg-safe-area-inset-left": "0px",
+      "--tg-safe-area-inset-right": "0px",
+      "--tg-content-safe-area-inset-top": "5px",
+      "--tg-content-safe-area-inset-bottom": "6px",
+      "--tg-content-safe-area-inset-left": "7px",
+      "--tg-content-safe-area-inset-right": "8px",
+    })
+    h.win.Telegram.WebView.receiveEvent("fullscreen_changed", { is_fullscreen: true, blur_enabled: false })
+    expect(h.root.attrs["data-tg-fullscreen"]).toBe("on")
+    expect(brick(h).fullscreen).toBe("on")
+    h.win.Telegram.WebView.receiveEvent("fullscreen_failed", { error: "UNSUPPORTED" })
+    expect(brick(h).fullscreen).toBe("failed")
+    expect(h.root.attrs["data-tg-fullscreen"]).toBe("failed")
   })
 })
 
