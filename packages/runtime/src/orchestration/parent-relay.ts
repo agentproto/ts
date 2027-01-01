@@ -185,6 +185,16 @@ function outcomeOf(result: { queued: boolean; delivered?: { via: string } | null
 /** Host-side grants, keyed by the token HASH (never by the raw token). */
 const grants = new Map<string, ParentRelayGrant>()
 
+/** Grants loaded from disk that predate the `publicOrigin` binding (no
+ *  `publicOrigin` field). We cannot tell a legacy explicit
+ *  `AGENTPROTO_PARENT_RELAY_URL` opt-in from a legacy proven-public-origin
+ *  fallback grant from the stored data alone, so these are kept only until
+ *  the first DEFINITIVE ingress verdict after upgrade: at that point they
+ *  are revoked (fail closed) rather than left unbound forever. "Unready"
+ *  (proof not yet computed) is NOT a definitive verdict and never revokes
+ *  them. Runtime-only; never persisted. */
+const legacyUnboundGrantHashes = new Set<string>()
+
 /** SHA-256 (hex) of a relay token: the only form the host keeps. */
 export function hashParentRelayToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex")
@@ -239,7 +249,14 @@ function persistGrants(): void {
 }
 
 /** Load the grants persisted at `path` into the in-memory map (expired and
- *  malformed entries are dropped). Merges: a grant already in memory wins. */
+ *  malformed entries are dropped). Merges: a grant already in memory wins.
+ *
+ *  A grant persisted before the `publicOrigin` binding existed has no
+ *  `publicOrigin`; it may be a legacy explicit-env opt-in OR a legacy
+ *  public-origin fallback grant and the stored data cannot tell them apart.
+ *  We mark it as legacy-unbound so the first DEFINITIVE ingress verdict
+ *  after upgrade can revoke it (fail closed) instead of leaving it unbound.
+ *  "Unready" is not definitive and keeps it. */
 function loadGrants(path: string, nowMs: number): void {
   let raw: string
   try {
@@ -262,6 +279,10 @@ function loadGrants(path: string, nowMs: number): void {
           expiresAt: g.expiresAt,
           ttlMs: g.ttlMs,
         })
+        // Legacy grant (persisted before publicOrigin binding): no field at
+        // all. A freshly minted explicit opt-in grant also has no
+        // publicOrigin, but it is never loaded from disk through here.
+        if (g.publicOrigin === undefined) legacyUnboundGrantHashes.add(g.tokenHash)
       }
     }
   } catch {
@@ -399,14 +420,38 @@ export function parentRelayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): str
   return explicitParentRelayUrlFromEnv(env) ?? normalizeRelayUrl(publicUrlFromEnv(env)?.url)
 }
 
-/** A fallback origin may carry a replayable relay token only after the
- *  ingress guard has PROVEN it reaches this daemon and nobody else. With no
- *  ingress view wired (tests/embedders) the fallback is treated as unproven. */
-function publicOriginProven(origin: string): boolean {
+/**
+ * Ingress proof verdict for a public origin.
+ * - `proven`: the ingress guard definitively proved this exact origin reaches
+ *   this daemon alone.
+ * - `unproven`: a definitive negative (unproven/conflict, or proven for a
+ *   different origin), or no ingress view is wired at all (tests/embedders
+ *   fail closed).
+ * - `unready`: the ingress guard exists but has not computed a proof yet
+ *   (e.g. daemon restart before the first refresh). NOT a definitive verdict:
+ *   callers must fail closed on delivery/renewal but MUST NOT revoke the grant.
+ */
+type AddressProof = "proven" | "unproven" | "unready"
+
+function publicOriginProof(origin: string): AddressProof {
   const view = getSentinelIngress()
-  if (!view) return false
+  if (!view) return "unproven" // no view wired (tests/embedders) => definitive negative
   const status = view.status()
-  return status.state === "proven" && status.origin === origin
+  if (status.state === "unready") return "unready"
+  if (status.state === "proven" && status.origin === origin) return "proven"
+  return "unproven" // conflict, unproven, or proven for a different origin
+}
+
+/** The current ingress proof verdict, independent of any origin. Used to
+ *  decide how to treat legacy unbound grants (which carry no origin). */
+function currentIngressProof(): AddressProof {
+  const view = getSentinelIngress()
+  if (!view) return "unproven"
+  const status = view.status()
+  if (status.state === "unready") return "unready"
+  // "proven" or a definitive negative ("unproven"/"conflict") both count as
+  // a definitive verdict for the legacy-unbound migration decision.
+  return status.state === "proven" ? "proven" : "unproven"
 }
 
 /** Resolve the relay base URL AND whether its authority depends on the
@@ -426,7 +471,9 @@ function resolveParentRelayTarget(
   const pub = resolveSentinelPublicUrl()
   if (!pub || !pub.stable) return undefined
   const url = normalizeRelayUrl(pub.url)
-  if (!url || !publicOriginProven(url)) return undefined
+  // Only a definitively PROVEN origin may mint a fallback grant. "Unready"
+  // (proof not computed yet) is not enough to authorize a new grant.
+  if (!url || publicOriginProof(url) !== "proven") return undefined
   return { url, publicOrigin: url }
 }
 
@@ -434,13 +481,29 @@ function resolveParentRelayUrl(env: NodeJS.ProcessEnv = process.env): string | u
   return resolveParentRelayTarget(env)?.url
 }
 
-/** A grant minted from the proven public-origin fallback stays valid ONLY
- *  while the ingress guard still proves that exact origin reaches this
- *  daemon alone. A changed, lost, expired or disappeared proof invalidates
- *  it; explicit-env grants carry no `publicOrigin` and are unaffected. */
-function grantAddressStillProven(grant: ParentRelayGrant): boolean {
-  if (grant.publicOrigin === undefined) return true
-  return publicOriginProven(grant.publicOrigin)
+/**
+ * Proof state of a grant's address binding.
+ * - `proven`: may be delivered and renewed.
+ * - `unproven`: definitive negative; the grant must be revoked.
+ * - `unready`: proof not computed yet; fail closed for delivery/renewal but
+ *   KEEP the grant (do not revoke). Normal expiry pruning still applies.
+ */
+function grantAddressProofState(grant: ParentRelayGrant): AddressProof {
+  if (grant.publicOrigin !== undefined) return publicOriginProof(grant.publicOrigin)
+  // No publicOrigin: either a fresh explicit-env opt-in grant (keep), or a
+  // legacy grant loaded from disk before binding existed (treat per the
+  // current ingress verdict - revoke only on a definitive verdict).
+  if (legacyUnboundGrantHashes.has(grant.tokenHash)) {
+    const verdict = currentIngressProof()
+    // A definitive verdict (proven or unproven) means we can no longer defer
+    // the migration: we cannot attribute this legacy grant to an explicit
+    // opt-in, so fail closed by revoking it. "proven" is definitive but does
+    // NOT bind the grant (we don't know its original origin) - revoking is
+    // safer than guessing.
+    if (verdict === "unready") return "unready"
+    return "unproven"
+  }
+  return "proven"
 }
 
 /** Drop every grant whose expiry has passed. Called on each mint and on a
@@ -451,6 +514,7 @@ export function pruneExpiredParentRelayGrants(nowMs: number = Date.now()): numbe
   for (const [hash, grant] of grants) {
     if (grant.expiresAt <= nowMs) {
       grants.delete(hash)
+      legacyUnboundGrantHashes.delete(hash)
       dropped++
     }
   }
@@ -463,7 +527,12 @@ export function pruneExpiredParentRelayGrants(nowMs: number = Date.now()): numbe
  *  registry), and RENEWS a grant while BOTH sessions are live - so a box
  *  session that runs (silently) longer than one TTL keeps its relay, while a
  *  grant whose sessions are gone still dies. Renewal happens once less than
- *  half the TTL is left, so a live grant is rewritten at most twice per TTL. */
+ *  half the TTL is left, so a live grant is rewritten at most twice per TTL.
+ *
+ *  Address proof: a DEFINITIVE negative revokes the grant (and it is never
+ *  renewed). An "unready" proof (not computed yet) fails closed: the grant is
+ *  NOT revoked and NOT renewed, but normal expiry pruning still applies - so a
+ *  grant that stays unready past its expiry is pruned like any other. */
 export function sweepParentRelayGrants(nowMs: number = Date.now()): {
   pruned: number
   revoked: number
@@ -476,15 +545,21 @@ export function sweepParentRelayGrants(nowMs: number = Date.now()): {
   for (const [hash, grant] of grants) {
     if (grant.expiresAt <= nowMs) {
       grants.delete(hash)
+      legacyUnboundGrantHashes.delete(hash)
       pruned++
       continue
     }
-    // The address proof is checked even with no liveness probe wired: a
-    // grant authorized by a public origin that is no longer proven must be
-    // revoked (and never renewed below).
-    if (!grantAddressStillProven(grant)) {
+    // The address proof is checked even with no liveness probe wired.
+    const proof = grantAddressProofState(grant)
+    if (proof === "unproven") {
       grants.delete(hash)
+      legacyUnboundGrantHashes.delete(hash)
       revoked++
+      continue
+    }
+    if (proof === "unready") {
+      // Fail closed (no renewal, and deliveries are refused by resolve) but
+      // keep the grant. Normal expiry pruning above still applies.
       continue
     }
     if (!liveness) continue
@@ -494,6 +569,7 @@ export function sweepParentRelayGrants(nowMs: number = Date.now()): {
     const box = liveness(grant.boxSessionId)
     if (parent === "dead" || box === "dead") {
       grants.delete(hash)
+      legacyUnboundGrantHashes.delete(hash)
       revoked++
       continue
     }
@@ -567,7 +643,13 @@ export function mintParentRelayGrant(input: {
 }
 
 /** Resolve a relay token to its grant, or `undefined` when the token is
- *  unknown or expired. Never throws - a bad token is a refusal, not a crash. */
+ *  unknown, expired, or its address proof is not currently usable. Never
+ *  throws - a bad token is a refusal, not a crash.
+ *
+ *  A definitive negative proof revokes the grant. An "unready" proof (ingress
+ *  guard not computed yet, e.g. right after a daemon restart) fails closed for
+ *  delivery but KEEPS the grant so it works again once the address is
+ *  re-proven. */
 export function resolveParentRelayGrant(
   token: string | undefined,
   nowMs: number = Date.now(),
@@ -578,26 +660,42 @@ export function resolveParentRelayGrant(
   if (!grant) return undefined
   if (grant.expiresAt <= nowMs) {
     grants.delete(hash)
+    legacyUnboundGrantHashes.delete(hash)
     persistGrants()
     return undefined
   }
-  if (!grantAddressStillProven(grant)) {
+  const proof = grantAddressProofState(grant)
+  if (proof === "unproven") {
     grants.delete(hash)
+    legacyUnboundGrantHashes.delete(hash)
     persistGrants()
+    return undefined
+  }
+  if (proof === "unready") {
+    // Fail closed (refuse delivery) but keep the grant: the proof is not
+    // computed yet, so we must not destroy a relay that may become valid
+    // again once the ingress guard settles.
     return undefined
   }
   return grant
 }
 
-/** Revoke every grant bound to a public origin that is no longer proven by
- *  the ingress guard (address changed, proof expired/lost or no address at
- *  all). Called when the ingress verdict changes and by the periodic sweep;
- *  resolve/deliver also enforce it on every use. Returns the count revoked. */
+/** Revoke every grant whose address binding is DEFINITIVELY no longer proven
+ *  by the ingress guard (address changed, proof expired/lost, no address at
+ *  all, or a legacy unbound grant meeting its first definitive verdict).
+ *  Called when the ingress verdict changes and by the periodic sweep;
+ *  resolve/deliver also enforce it on every use.
+ *
+ *  "Unready" (proof not yet computed, e.g. daemon restart before the first
+ *  refresh) is NOT a definitive verdict: grants are kept so a live relay
+ *  survives the restart window. Deliveries/renewals still fail closed while
+ *  unready. Returns the count revoked. */
 export function revokeParentRelayGrantsForUnprovenAddress(): number {
   let revoked = 0
   for (const [hash, grant] of grants) {
-    if (!grantAddressStillProven(grant)) {
+    if (grantAddressProofState(grant) === "unproven") {
       grants.delete(hash)
+      legacyUnboundGrantHashes.delete(hash)
       revoked++
     }
   }
@@ -607,7 +705,11 @@ export function revokeParentRelayGrantsForUnprovenAddress(): number {
 
 /** Forget a grant by its raw token (e.g. when the box boot fails). */
 export function revokeParentRelayGrant(token: string): void {
-  if (grants.delete(hashParentRelayToken(token))) persistGrants()
+  const hash = hashParentRelayToken(token)
+  if (grants.delete(hash)) {
+    legacyUnboundGrantHashes.delete(hash)
+    persistGrants()
+  }
 }
 
 /** Forget every grant one session takes part in - as the BOX session or as
@@ -619,6 +721,7 @@ export function revokeParentRelayGrantsForSession(sessionId: string): number {
   for (const [hash, grant] of grants) {
     if (grant.boxSessionId === sessionId || grant.parentSessionId === sessionId) {
       grants.delete(hash)
+      legacyUnboundGrantHashes.delete(hash)
       revoked++
     }
   }
@@ -707,6 +810,7 @@ export function slideParentRelayGrant(
 /** Test seam: drop every minted grant (and detach any store). */
 export function clearParentRelayGrants(): void {
   grants.clear()
+  legacyUnboundGrantHashes.clear()
   store = undefined
   if (pruneTimer) {
     clearInterval(pruneTimer)
