@@ -157,7 +157,8 @@ export function parseCredentialLadder(spec) {
  *     skipped (one secret copied under two names would only be rotated onto
  *     itself); the same key may appear again with a different model;
  *   · the rung model is the lane model when it is on the rung's route, else
- *     the rung's own MODEL, else the rung is skipped;
+ *     the rung's own MODEL, else the rung is skipped. With `pinned`, a rung
+ *     that names a MODEL runs that one (an ordered list of model and key);
  *   · a rung model other than the lane model must be zero-priced or listed in
  *     `allowedMetered` (the owner-only AGENT_ALLOWED_METERED_MODELS), the same
  *     fail-closed rule as the metered guard: the lane model already passed it;
@@ -167,7 +168,7 @@ export function parseCredentialLadder(spec) {
  * Returns `{ rungs, skipped }`; `skipped` holds one log line per dropped rung
  * (env names and models only, never a value).
  */
-export function resolveCredentialRungs({ ladder, env, laneModel, allowedMetered = [], exhausted = [] }) {
+export function resolveCredentialRungs({ ladder, env, laneModel, allowedMetered = [], exhausted = [], pinned = false }) {
   const rungs = []
   const skipped = []
   const seen = new Map()
@@ -179,7 +180,7 @@ export function resolveCredentialRungs({ ladder, env, laneModel, allowedMetered 
       continue
     }
     let model
-    if (lane && routeOf(lane) === entry.route) model = lane
+    if (lane && routeOf(lane) === entry.route && !(pinned && entry.model)) model = lane
     else if (entry.model) model = entry.model
     else {
       skipped.push(`${entry.keyEnv} funds the ${entry.route} route, the lane model ${lane || "(none)"} is not on it`)

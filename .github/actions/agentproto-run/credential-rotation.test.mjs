@@ -2,6 +2,7 @@
 // run-with-rotation.mjs loop (driven against a fake driver), and the wiring
 // that makes the reviewer lanes use it.
 
+import { resolveLanes } from "../../../scripts/review-lanes.mjs"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
@@ -405,13 +406,6 @@ const stepBlock = (yaml, id) => {
   return yaml.slice(start, next === -1 ? undefined : next)
 }
 
-/** The ladder lines of a step: `credential-ladder: |` and its indented body. */
-const ladderOf = block => {
-  const m = /credential-ladder: \|\n((?:\s{12}.*\n)+)/.exec(block)
-  assert.ok(m, "step has no credential-ladder")
-  return parseCredentialLadder(m[1])
-}
-
 test("action.yml runs the driver through run-with-rotation.mjs with the ladder", () => {
   const action = read(".github/actions/agentproto-run/action.yml")
   assert.match(action, /run: node "\$\{\{ github\.action_path \}\}\/run-with-rotation\.mjs"/)
@@ -419,57 +413,17 @@ test("action.yml runs the driver through run-with-rotation.mjs with the ladder",
   assert.match(action, /LANE_MODEL: \$\{\{ inputs\.model \}\}/)
 })
 
-test("ci.yml and the manual review try the Go keys first (HODL, WS01, then the exhausted default), then the Zen keys", () => {
-  const GO_FREE = "opencode-go/iceman-contributor-free"
-  const lanes = [
-    [read(".github/workflows/ci.yml"), "reviewer-agentproto"],
-    [read(".github/workflows/ci.yml"), "reviewer-agentproto-opencode"],
-    [read(".github/workflows/agentic-review-manual.yml"), "manual-review"],
-  ]
-  for (const [yaml, id] of lanes) {
+test("the review, auto-fix and manual steps run the free lane list, pinned, with its keys from secrets", () => {
+  const ci = read(".github/workflows/ci.yml")
+  const manual = read(".github/workflows/agentic-review-manual.yml")
+  const { lanes } = resolveLanes({ config: JSON.parse(read(".github/agentic-review.json")) })
+  for (const [yaml, id, from] of [[ci, "reviewer-agentproto", "mode"], [ci, "fixer-lane", "fixcfg"], [manual, "manual-review", "lanes"]]) {
     const block = stepBlock(yaml, id)
-    const ladder = ladderOf(block)
-    const zen = ladder.filter(e => e.route === "opencode")
-    const go = ladder.filter(e => e.route === "opencode-go")
-    assert.ok(zen.length >= 2, `${id}: at least two Zen keys`)
-    assert.ok(go.length >= 1, `${id}: a Go key`)
-    // The free Zen ids hit FreeUsageLimitError on every Zen key (2026-11-26), so the
-    // Go keys lead. The default Go key (workspace DeveloperWs003) ran out of
-    // allowance on 2026-12-11: it is the last Go rung, behind the HODL and WS01 keys.
-    assert.equal(ladder[0].keyEnv, "OPENCODE_GO_API_KEY_HODL", `${id}: the HODL Go key comes first`)
-    assert.ok(ladder.indexOf(go.at(-1)) < ladder.indexOf(zen[0]), `${id}: Go keys before the Zen keys`)
-    // Each Go key is tried with the metered flash model first, then with a free Go model
-    // (separate quota pool) before falling back to Zen keys.
-    assert.deepEqual(
-      go.map(g => g.keyEnv),
-      [
-        "OPENCODE_GO_API_KEY_HODL",
-        "OPENCODE_GO_API_KEY_WS01",
-        "OPENCODE_GO_API_KEY_DEFAULT",
-        "OPENCODE_GO_API_KEY_HODL",
-        "OPENCODE_GO_API_KEY_WS01",
-        "OPENCODE_GO_API_KEY_DEFAULT",
-      ],
-      `${id}: Go key order (metered then free)`,
-    )
-    assert.deepEqual(
-      go.map(g => g.model),
-      [GO_FLASH, GO_FLASH, GO_FLASH, GO_FREE, GO_FREE, GO_FREE],
-      `${id}: Go rungs use metered flash then free Go`,
-    )
-    for (const g of go) {
-      assert.deepEqual(g.exportAs, ["OPENCODE_GO_API_KEY"], `${id}: the Go provider variable follows the rung`)
-    }
-    assert.ok(zen.some(e => e.keyEnv === "OPENCODE_API_KEY_WS03"), `${id}: the WS03 Zen key is present`)
-    assert.ok(!zen.some(e => e.keyEnv === "OPENCODE_API_KEY_WS02"), `${id}: the removed WS02 key is not in the ladder`)
-    for (const e of ladder) {
-      assert.match(block, new RegExp(`\\n\\s+${e.keyEnv}: \\$\\{\\{ secrets\\.`), `${id}: ${e.keyEnv} comes from a secret`)
+    assert.ok(block.includes(`credential-ladder: \${{ steps.${from}.outputs.ladder }}`), `${id}: ladder from the list`)
+    assert.match(block, /CREDENTIAL_LADDER_PINNED: "true"/, `${id}: each rung runs its own model`)
+    assert.doesNotMatch(block, /AGENT_ALLOWED_METERED_MODELS/, `${id}: no billed allow-list`)
+    for (const { keyName } of lanes) {
+      assert.ok(block.includes(`${keyName}: \${{ secrets.${keyName} }}`), `${id}: ${keyName} comes from a secret`)
     }
   }
-})
-
-test("the auto-fix lane rotates Zen keys only (the fixer never uses a Go key)", () => {
-  const ladder = ladderOf(stepBlock(read(".github/workflows/ci.yml"), "fixer-lane"))
-  assert.ok(ladder.length >= 2)
-  assert.deepEqual([...new Set(ladder.map(e => e.route))], ["opencode"])
 })

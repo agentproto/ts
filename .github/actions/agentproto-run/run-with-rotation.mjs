@@ -90,7 +90,8 @@ async function main() {
     }
   }
 
-  const { rungs, skipped } = resolveCredentialRungs({ ladder, env: process.env, laneModel, allowedMetered, exhausted })
+  const pinned = process.env.CREDENTIAL_LADDER_PINNED === "true"
+  const { rungs, skipped } = resolveCredentialRungs({ ladder, env: process.env, laneModel, allowedMetered, exhausted, pinned })
   for (const line of skipped) log(`skipping ${line}`)
   if (rungs.length === 0) {
     const detail = skipped.length > 0 ? skipped.map(s => `- ${s}`).join("\n") : "- (no ladder rung was parsed)"
@@ -130,6 +131,7 @@ async function main() {
 
     log(`attempt ${i + 1}/${rungs.length}: ${rung.keyEnv} with ${rung.model}`)
     writeOutput("credential", rung.keyEnv)
+    writeOutput("model", rung.model)
     code = await runDriver(env)
     if (code === 0) return 0
 

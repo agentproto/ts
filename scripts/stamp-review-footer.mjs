@@ -26,8 +26,14 @@
  * `::warning::` annotation so a silently-unstamped review is visible.
  */
 
-import { MARKER, buildFooter } from "./lib/provenance-footer.mjs"
 import { parseArtifacts, pickArtifact } from "./lib/artifact-ledger.mjs"
+
+// The footer renderer: the small core package the gate job builds (its build of
+// the whole runtime would take minutes), else the runtime's dist for the lanes
+// that built the CLI. Without this the gate job found no dist and stamped nothing.
+const { MARKER, buildFooter } = await import("../packages/pr-provenance-core/dist/pr-provenance.mjs").catch(
+  () => import("./lib/provenance-footer.mjs"),
+)
 
 const env = (k) => (process.env[k] ?? "").trim()
 const warn = (msg) => console.log(`::warning::stamp-review-footer: ${msg}`)
@@ -80,14 +86,20 @@ const stampReview = async (repo, pr, review, sha) => {
     console.log(`stamp-review-footer: review ${review.id} already carries the marker — idempotent skip.`)
     return true
   }
-  const footer = buildFooter({
-    prov: resolveProv(),
+  // The entry of the lane list that ran. Its model beats the session record's,
+  // which can name a model from the config; the key is the secret's NAME.
+  const prov = resolveProv()
+  const laneModel = env("LANE_MODEL")
+  let footer = buildFooter({
+    prov: laneModel ? { ...prov, model: laneModel } : prov,
     authMode: env("AUTH_MODE"),
     runId: env("RUN_ID"),
     runUrl: `${env("SERVER_URL") || "https://github.com"}/${repo}/actions/runs/${env("RUN_ID")}`,
     sha: sha || review?.commit_id,
     kind: "review",
   })
+  // These lanes only run free models (scripts/review-lanes.mjs refuses the rest).
+  if (laneModel) footer = footer.replace(/<\/sub>$/, ` · key \`${env("LANE_KEY")}\` · free</sub>`)
   const { ok, status, json } = await api(
     "PUT",
     `repos/${repo}/pulls/${pr}/reviews/${review.id}`,
