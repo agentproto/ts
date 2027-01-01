@@ -944,7 +944,7 @@ describe("site_status and site_stop", () => {
 
 describe("site vocabulary", () => {
   it("accepts the documented slug shape and refuses the names a host keeps", () => {
-    expect(isValidSlug("association-jeremy")).toBe(true)
+    expect(isValidSlug("association-du-club")).toBe(true)
     expect(isValidSlug("demo2")).toBe(true)
     expect(isValidSlug("www")).toBe(false)
     expect(isValidSlug("admin")).toBe(false)
