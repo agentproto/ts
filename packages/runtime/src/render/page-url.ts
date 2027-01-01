@@ -42,6 +42,16 @@ type FetchLike = (url: string, init: { redirect: "manual"; signal?: AbortSignal 
   body?: { cancel(): Promise<void> } | null
 }>
 
+/** The daemon's own fetch, narrowed to what a redirect walk reads. */
+const defaultFetch: FetchLike = async (url, init) => {
+  const response = await fetch(url, init)
+  return {
+    status: response.status,
+    headers: response.headers,
+    body: response.body === null ? null : { cancel: () => response.body?.cancel() ?? Promise.resolve() },
+  }
+}
+
 export interface ResolvedRenderUrl {
   /** The URL the browser is pointed at: the end of the checked redirect chain. */
   url: string
@@ -149,7 +159,7 @@ async function checkHop(
  */
 export async function resolveRenderUrl(opts: ResolveRenderUrlOptions): Promise<ResolvedRenderUrl> {
   const lookup = opts.lookup ?? defaultLookup
-  const doFetch = opts.fetch ?? (globalThis.fetch as unknown as FetchLike)
+  const doFetch = opts.fetch ?? defaultFetch
   const maxRedirects = opts.maxRedirects ?? MAX_REDIRECTS
   let current: URL
   try {
