@@ -1642,6 +1642,13 @@ export function tolerantOutcome(fan, skippedReason) {
   return { failed: true, error: String(raw ?? "unknown error").slice(0, 800) }
 }
 
+/** The step's own call ceiling for a gc call that can outlast the daemon tool
+ *  contract's 30 s bound (worktree_gc, branch_gc, sandbox_checkpoint_gc: a
+ *  plan or apply over the largest repos). It stays under the workflow's own
+ *  `timeout_ms` (600 s), so the step answers with its own timeout rather than
+ *  the run being cut. */
+const GC_CALL_TIMEOUT_MS = 570_000
+
 /** One tolerant call: the tool as the only item of a collecting map over `over`. */
 function tolerantToolStep(id, tool, inputs, over) {
   return {
@@ -1650,7 +1657,7 @@ function tolerantToolStep(id, tool, inputs, over) {
     over,
     parallelism: 1,
     onError: "collect",
-    steps: [{ id: `${id}Call`, kind: "tool", tool, inputs }],
+    steps: [{ id: `${id}Call`, kind: "tool", tool, inputs, timeout_ms: GC_CALL_TIMEOUT_MS }],
   }
 }
 
@@ -2142,6 +2149,11 @@ export default {
       // "running" }` after its 25 s default `waitMs`, and on a repo with
       // dozens of worktrees the report would count 0 classified. branch_gc
       // already blocks by default.
+      // That call is bounded by the daemon tool contract (30 s) unless the
+      // step says otherwise, and a plan over the largest repos outlasts it
+      // ("tool 'worktree_gc' timed out after 30000 ms"): GC_CALL_TIMEOUT_MS
+      // is this step's own call ceiling.
+      timeout_ms: GC_CALL_TIMEOUT_MS,
       inputs: { repoRoot: "$input.repoRoot", workspaceSlug: "$input.workspaceSlug", apply: false, wait: true },
     },
     {
@@ -2497,6 +2509,7 @@ export default {
         // would run unreported in the background after the workflow ends.
         wait: true,
       },
+      timeout_ms: GC_CALL_TIMEOUT_MS,
     },
     // Skipped when the branch plan failed. branch_gc re-plans on apply and
     // re-classifies every entry right before deleting it, so a plan replayed

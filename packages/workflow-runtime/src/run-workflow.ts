@@ -1487,6 +1487,12 @@ async function execStepBody(
             resolverContext: step.resolverContext,
             secrets: step.secrets,
             ...(step.hostEnv !== undefined ? { hostEnv: step.hostEnv } : {}),
+            // The step's own ceiling is the host's ceiling for this dispatch, so it
+            // wins over the contract's (a passthrough tool contract may bound a call
+            // well below what the step knows it needs, e.g. a gc plan over a large
+            // repo). Only a declared one is passed: an undeclared step leaves it to
+            // the contract, as before.
+            ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
             signal: sig,
           })
         })
