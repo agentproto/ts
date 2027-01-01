@@ -7,7 +7,7 @@
 import { createReadStream, existsSync } from "node:fs"
 import { readFile, realpath, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { dirname, extname, isAbsolute, join, sep } from "node:path"
+import { basename, dirname, extname, isAbsolute, join, sep } from "node:path"
 import {
   assertExternalPathRealInside,
   isExternalRootGranted,
@@ -601,6 +601,24 @@ function outboundKindForExt(ext: string): "photo" | "document" | "video" | "audi
   return "document"
 }
 
+/** Types a browser may show in place. Anything else is sent as a download. */
+const INLINE_BLOB_TYPE_RE = /^(image\/(png|jpeg|gif|webp)|video\/|audio\/|application\/(pdf|json)$|text\/(plain|csv)$)/
+
+/** Headers of an `external-blob` file. The type is never sniffed, and the response is sandboxed with no script. PDF is the exception:
+ *  browsers do not run their PDF viewer in a sandboxed response. */
+function externalBlobHeaders(contentType: string, fileName: string): Record<string, string> {
+  const encodedName = encodeURIComponent(fileName).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  return {
+    "content-type": contentType,
+    "content-disposition": INLINE_BLOB_TYPE_RE.test(contentType) ? "inline" : `attachment; filename*=UTF-8''${encodedName}`,
+    "x-content-type-options": "nosniff",
+    "cache-control": "no-store",
+    ...(contentType === "application/pdf"
+      ? {}
+      : { "content-security-policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox" }),
+  }
+}
+
 /** `GET /apps/:appId/external-blob?root=<exact-granted-root>&path=<relative>`
  *  — streams a file's raw bytes from one of an installed app's granted
  *  `InstalledApp.externalReadRoots`, the binary-content sibling of the
@@ -611,7 +629,8 @@ function outboundKindForExt(ext: string): "photo" | "document" | "video" | "audi
  *  `resolveExternalPath` + a symlink-escape recheck, the exact same guard
  *  `app_external_list`/`app_external_read` use, not a re-derived one. GET
  *  only, read-only: this route never writes/deletes, and there is no size
- *  cap — PDFs/images are meant to flow through here unlike the text tool. */
+ *  cap — PDFs/images are meant to flow through here unlike the text tool.
+ *  The bytes are data, never a page of the daemon: see `externalBlobHeaders`. */
 export async function handleAppExternalBlob(
   req: IncomingMessage,
   res: ServerResponse,
@@ -664,11 +683,7 @@ export async function handleAppExternalBlob(
     return
   }
   const ext = extname(target)
-  res.writeHead(200, {
-    "content-type": mimeTypeFor(ext, outboundKindForExt(ext)),
-    "content-disposition": "inline",
-    "cache-control": "no-store",
-  })
+  res.writeHead(200, externalBlobHeaders(mimeTypeFor(ext, outboundKindForExt(ext)), basename(target)))
   const stream = createReadStream(target)
   stream.on("error", () => res.destroy())
   stream.pipe(res)
