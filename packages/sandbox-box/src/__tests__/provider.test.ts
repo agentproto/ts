@@ -6,7 +6,14 @@ const { boxApiMock, boxApiCtorMock, configCtorMock } = vi.hoisted(() => {
     create: vi.fn(),
     get: vi.fn(),
     resume: vi.fn(),
-    command: vi.fn(async (_req: { boxId: string; commandRequest: { command: string } }) => ({})),
+    command: vi.fn(
+      async (_req: { boxId: string; commandRequest: { command: string } }): Promise<{
+        exitCode?: number | null
+        success?: boolean
+        stdout?: string
+        stderr?: string
+      }> => ({ exitCode: 0 }),
+    ),
     writeFile: vi.fn(async (_req: { boxId: string; fileWriteRequest: { path: string; content: string } }) => ({})),
     remove: vi.fn(async () => ({})),
     stop: vi.fn(async () => ({})),
@@ -39,7 +46,7 @@ function resetBoxApiMock() {
   boxApiMock.create.mockReset()
   boxApiMock.get.mockReset()
   boxApiMock.resume.mockReset()
-  boxApiMock.command.mockReset().mockResolvedValue({})
+  boxApiMock.command.mockReset().mockResolvedValue({ exitCode: 0 })
   boxApiMock.writeFile.mockReset().mockResolvedValue({})
   boxApiMock.remove.mockReset().mockResolvedValue({})
   boxApiMock.stop.mockReset().mockResolvedValue({})
@@ -161,9 +168,9 @@ describe("boxSandboxProvider.boot", () => {
     const commands = boxApiMock.command.mock.calls.map(
       ([{ commandRequest }]) => commandRequest.command as string,
     )
-    expect(commands.some(c => c.includes("mkdir -p .agentproto-bootstrap"))).toBe(true)
-    expect(commands.some(c => c.includes("install -m 600 .agentproto-bootstrap/agentproto.env /etc/agentproto/agentproto.env"))).toBe(true)
-    expect(commands.some(c => c.includes("install -m 644 .agentproto-bootstrap/agentproto.service /etc/systemd/system/agentproto.service"))).toBe(true)
+    expect(commands.some(c => c.includes("mkdir -p '.agentproto-bootstrap'"))).toBe(true)
+    expect(commands.some(c => c.includes("install -m 600 '.agentproto-bootstrap/agentproto.env' '/etc/agentproto/agentproto.env'"))).toBe(true)
+    expect(commands.some(c => c.includes("install -m 644 '.agentproto-bootstrap/agentproto.service' '/etc/systemd/system/agentproto.service'"))).toBe(true)
     expect(commands.some(c => c.includes("AGENTPROTO_ENV") || c.includes("AGENTPROTO_UNIT"))).toBe(false)
   })
 
@@ -210,7 +217,7 @@ describe("boxSandboxProvider.boot", () => {
     const calls: string[] = []
     boxApiMock.command.mockImplementation(async ({ commandRequest }: { commandRequest: { command: string } }) => {
       calls.push(commandRequest.command)
-      return {}
+      return { exitCode: 0 }
     })
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
     fetchMock.mockResolvedValue({ ok: true })
@@ -351,6 +358,42 @@ describe("boxSandboxProvider.boot", () => {
     }
     await expect(boxSandboxProvider.boot(flakySpec, { env: {} })).rejects.toThrow(/did not become healthy/)
     expect(boxApiMock.remove).toHaveBeenCalledWith({ boxId: "bx_abc" })
+  })
+
+  it("treats a null exitCode (timed out/killed command) as a bootstrap failure", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+    fetchMock.mockResolvedValue({ ok: true })
+    boxApiMock.command.mockImplementation(async ({ commandRequest }: { commandRequest: { command: string } }) => {
+      if (commandRequest.command.includes("npm i -g")) return { exitCode: null, success: false }
+      return { exitCode: 0 }
+    })
+
+    const { boxSandboxProvider } = await import("../provider.js")
+    const bootSpec: SandboxSpec = { provider: "box", config: { healthProbeTimeoutMs: 0 } }
+    await expect(boxSandboxProvider.boot(bootSpec, { env: {} })).rejects.toThrow(/bootstrap command failed/)
+    expect(boxApiMock.writeFile).not.toHaveBeenCalled()
+  })
+
+  it("removes the staged secret file when the sudo install fails", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+    fetchMock.mockResolvedValue({ ok: true })
+    boxApiMock.command.mockImplementation(async ({ commandRequest }: { commandRequest: { command: string } }) => {
+      if (commandRequest.command.includes("install -m 600")) {
+        return { exitCode: 1, stderr: "install exploded" }
+      }
+      return { exitCode: 0 }
+    })
+
+    const { boxSandboxProvider } = await import("../provider.js")
+    const bootSpec: SandboxSpec = { provider: "box", config: { healthProbeTimeoutMs: 0 } }
+    await expect(boxSandboxProvider.boot(bootSpec, { env: { OPENROUTER_API_KEY: "sekret" } })).rejects.toThrow(
+      /daemon bootstrap file \/etc\/agentproto\/agentproto\.env failed.*install exploded/,
+    )
+    const install = boxApiMock.command.mock.calls
+      .map(([{ commandRequest }]) => commandRequest.command as string)
+      .find(c => c.includes("install -m 600"))
+    expect(install).toContain("rm -f '.agentproto-bootstrap/agentproto.env'")
+    expect(install).not.toContain("sekret")
   })
 
   it("stop() stops THEN removes the box — remove alone leaks an idle box that still counts against the cap", async () => {

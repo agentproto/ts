@@ -416,7 +416,7 @@ function resolveOptions(options: DaemonBootstrapOptions): ResolvedOptions {
 
 function envFileContents(opts: ResolvedOptions, token: string): string {
   const lines = Object.entries(opts.env)
-    .filter(([key]) => !opts.requireAuth || key !== opts.authTokenEnvVar)
+    .filter(([key]) => key !== opts.authTokenEnvVar)
     .map(([key, value]) => `${key}=${serializeEnvValue(opts.supervisor, value)}`)
   if (opts.requireAuth) {
     lines.push(`${opts.authTokenEnvVar}=${serializeEnvValue(opts.supervisor, token)}`)

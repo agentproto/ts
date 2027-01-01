@@ -239,6 +239,10 @@ async function waitUntilBoxReady(api: BoxApi, boxId: string, config: BoxSandboxC
   }
 }
 
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
 async function boxExec(
   api: BoxApi,
   boxId: string,
@@ -246,18 +250,21 @@ async function boxExec(
   timeoutSeconds: number,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const res = await api.command({ boxId, commandRequest: { command, timeoutSeconds } })
+  const exitCode = typeof res?.exitCode === "number" ? res.exitCode : 1
   return {
-    exitCode: res?.exitCode ?? 0,
+    // A null/missing exitCode means the command timed out or was killed; treat
+    // it as a failure instead of normalizing it to success.
+    exitCode: res?.success === false && exitCode === 0 ? 1 : exitCode,
     stdout: res?.stdout ?? "",
     stderr: res?.stderr ?? "",
   }
 }
 
-async function boxExecOk(api: BoxApi, boxId: string, command: string): Promise<void> {
+async function boxExecOk(api: BoxApi, boxId: string, command: string, what: string): Promise<void> {
   const { exitCode, stderr } = await boxExec(api, boxId, command, 30)
   if (exitCode !== 0) {
     throw new Error(
-      `@agentproto/sandbox-box: command failed (exit ${exitCode})${stderr.trim() ? `: ${stderr.trim()}` : ""}`,
+      `@agentproto/sandbox-box: ${what} failed (exit ${exitCode})${stderr.trim() ? `: ${stderr.trim()}` : ""}`,
     )
   }
 }
@@ -280,7 +287,8 @@ function boxBootstrapPrimitives(
         await boxExecOk(
           api,
           boxId,
-          `umask 077 && mkdir -p ${BOOTSTRAP_STAGING_DIR} && chmod 700 ${BOOTSTRAP_STAGING_DIR}`,
+          `umask 077 && mkdir -p ${shellQuote(BOOTSTRAP_STAGING_DIR)} && chmod 700 ${shellQuote(BOOTSTRAP_STAGING_DIR)}`,
+          "daemon bootstrap staging directory",
         )
         stagingReady = true
       }
@@ -291,7 +299,9 @@ function boxBootstrapPrimitives(
       await boxExecOk(
         api,
         boxId,
-        `sudo mkdir -p ${parent} && sudo install -m ${mode} ${staged} ${path} && rm -f ${staged}`,
+        `sudo mkdir -p ${shellQuote(parent)} && sudo install -m ${mode} ${shellQuote(staged)} ${shellQuote(path)}; ` +
+          `rc=$?; rm -f ${shellQuote(staged)}; exit $rc`,
+        `daemon bootstrap file ${path}`,
       )
     },
     resolveUrl: () => `https://${host}`,

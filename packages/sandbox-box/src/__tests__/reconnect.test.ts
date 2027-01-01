@@ -6,7 +6,14 @@ const { boxApiMock, boxApiCtorMock, configCtorMock } = vi.hoisted(() => {
     create: vi.fn(),
     get: vi.fn(),
     resume: vi.fn(),
-    command: vi.fn(async () => ({})),
+    command: vi.fn(
+      async (): Promise<{
+        exitCode?: number | null
+        success?: boolean
+        stdout?: string
+        stderr?: string
+      }> => ({ exitCode: 0 }),
+    ),
     writeFile: vi.fn(async (_req: { boxId: string; fileWriteRequest: { path: string; content: string } }) => ({})),
     remove: vi.fn(async () => ({})),
     stop: vi.fn(async () => ({})),
@@ -43,7 +50,7 @@ describe("boxSandboxProvider.connect", () => {
     boxApiMock.create.mockReset()
     boxApiMock.get.mockReset().mockResolvedValue({ ok: true, type: "box", box: fakeBox() })
     boxApiMock.resume.mockReset().mockResolvedValue({ ok: true, type: "box.resumed", id: "bx_abc" })
-    boxApiMock.command.mockReset().mockResolvedValue({})
+    boxApiMock.command.mockReset().mockResolvedValue({ exitCode: 0 })
     boxApiMock.writeFile.mockReset().mockResolvedValue({})
     boxApiMock.remove.mockReset().mockResolvedValue({})
     boxApiMock.stop.mockReset().mockResolvedValue({})
@@ -148,7 +155,7 @@ describe("boxSandboxProvider.connect", () => {
 
     it("runs `box host --private`, parses the `_token`, and returns the Cookie auth header even when the daemon is already healthy", async () => {
       fetchMock.mockResolvedValue({ ok: true })
-      boxApiMock.command.mockResolvedValue({ stdout: privateHostStdout("tok_secret_abc"), stderr: "" })
+      boxApiMock.command.mockResolvedValue({ exitCode: 0, stdout: privateHostStdout("tok_secret_abc"), stderr: "" })
 
       const { boxSandboxProvider } = await import("../provider.js")
       const booted = await boxSandboxProvider.connect!("bx_abc", spec, { env: {}, expose: "private" })
@@ -164,7 +171,7 @@ describe("boxSandboxProvider.connect", () => {
     it("uses --private instead of --public during first-time provisioning when expose is private", async () => {
       fetchMock.mockRejectedValueOnce(new Error("connect refused"))
       fetchMock.mockResolvedValue({ ok: true })
-      boxApiMock.command.mockResolvedValue({ stdout: privateHostStdout("tok_fresh"), stderr: "" })
+      boxApiMock.command.mockResolvedValue({ exitCode: 0, stdout: privateHostStdout("tok_fresh"), stderr: "" })
 
       const { boxSandboxProvider } = await import("../provider.js")
       const reconnectSpec: SandboxSpec = { provider: "box", config: { healthProbeTimeoutMs: 0 } }
@@ -187,7 +194,7 @@ describe("boxSandboxProvider.connect", () => {
 
     it("throws when `box host --private` produces no `_token` in its output", async () => {
       fetchMock.mockResolvedValue({ ok: true })
-      boxApiMock.command.mockResolvedValue({ stdout: "", stderr: "" })
+      boxApiMock.command.mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" })
 
       const { boxSandboxProvider } = await import("../provider.js")
       await expect(

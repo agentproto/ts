@@ -209,7 +209,7 @@ describe("bootstrapDaemon — unauthenticated daemon", () => {
       baseOptions({
         requireAuth: false,
         authToken: undefined,
-        env: { FOO: "bar" },
+        env: { FOO: "bar", AGENTPROTO_AUTH_TOKEN: "must-not-be-written" },
       }),
     )
 
