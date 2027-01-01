@@ -396,12 +396,13 @@ describe("active mode", () => {
     expect(existsSync(stale)).toBe(false)
   })
 
-  it("proves ancestry from /proc when no absolute ps answers", () => {
-    // A `ps` shadowed on PATH must never be the proof (the forged-ps test above),
-    // so the shim uses an absolute path; where none answers it reads the kernel's
-    // parent links, and where /proc does not exist the ancestry stays unknown.
+  it("proves ancestry from /proc on a host that has no ps", () => {
+    // `ps-path: none` is the documented opt-out for such a host (NixOS, minimal
+    // containers): the kernel's parent links answer. Where /proc does not exist
+    // the ancestry stays unknown. A configured ps that is BROKEN is a different
+    // case and stays fail-closed — see the two tests further down.
     plantSlot(0, process.pid)
-    writeGuardFile("ps-path", "/nonexistent/ps")
+    writeGuardFile("ps-path", "none")
     const r = run("pnpm", ["build"], { ...ACTIVE, ...BUSY })
     if (process.platform === "linux") {
       expect(r.status).toBe(0)

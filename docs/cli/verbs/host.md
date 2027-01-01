@@ -498,6 +498,7 @@ variables are read only as a shorter ceiling:
 | broad commands (`deny` refuses at once, `queue` holds them like any heavy one) | `broad` | `deny` |
 | packages whose type check is heavy even under a `--filter` (names, `none` for no package) | `heavy-packages` | `@agentproto/runtime` |
 | load and memory facts, replacing the measured ones (tests, pinning a threshold) | `load` (`<load1>,<cores>`), `memory` (`<swap%>,<available%>`) | measured from the OS |
+| which `ps` the guard runs, as an absolute path (`none`: this host has none, so process ancestry comes from `/proc` where it exists) | `ps-path` | `/bin/ps`, else `/usr/bin/ps` |
 
 ```sh
 echo active > ~/.agentproto/command-guard/mode     # switch every session to active

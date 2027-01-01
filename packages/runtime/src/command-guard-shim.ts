@@ -350,23 +350,25 @@ const BAKED_HOME = ${JSON.stringify(opts.home)}
 // counts as LIVE: a slot is only taken over once its group is provably empty.
 function groupHasLiveMembers(group, excludePid) {
   const ps = resolvePsPath()
-  if (ps) {
-    try {
-      const result = spawnSync(ps, ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8", timeout: 2000 })
-      if (result.status === 0) {
-        return String(result.stdout || "").trim().split("\n").some(line => {
-          const [pid, pgid, status] = line.trim().split(/\s+/)
-          return Number(pgid) === group && Number(pid) !== excludePid && Number(pid) !== result.pid && !String(status || "").startsWith("Z")
-        })
-      }
-    } catch { /* fall through to /proc */ }
-  }
-  return procGroupHasLiveMembers(group, excludePid)
+  // No ps on this host at all: /proc answers (Linux). A ps that is there but
+  // did not answer is a failure, and a failure counts as LIVE: only a proven
+  // empty group is reclaimed, and an operator's broken ps-path must not be
+  // silently replaced by another source.
+  if (!ps) return procGroupHasLiveMembers(group, excludePid)
+  try {
+    const result = spawnSync(ps, ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8", timeout: 2000 })
+    if (result.status !== 0) return true
+    return String(result.stdout || "").trim().split("\n").some(line => {
+      const [pid, pgid, status] = line.trim().split(/\s+/)
+      return Number(pgid) === group && Number(pid) !== excludePid && Number(pid) !== result.pid && !String(status || "").startsWith("Z")
+    })
+  } catch { return true }
 }
 
-// The same question from the kernel: each /proc/<pid>/stat carries the process
-// group (field 5) and its state (field 3). true (fail closed) where /proc is
-// absent (macOS) or unreadable, so an unprovable group is never reclaimed.
+// The same question from the kernel, on a host with no ps at all: each
+// /proc/<pid>/stat carries the process group (field 5) and its state (field 3).
+// true (fail closed) where /proc is absent (macOS) or unreadable, so an
+// unprovable group is never reclaimed.
 function procGroupHasLiveMembers(group, excludePid) {
   try {
     if (!fs.existsSync("/proc/self/stat")) return true
@@ -735,40 +737,47 @@ function health(now) {
 
 function resolvePsPath() {
   const configured = readSetting("ps-path")
+  // none says this host has no usable ps: the kernel's own tables are then the
+  // source (Linux), and a host without /proc fails closed. Any other value is the
+  // absolute path to run, and a path that does not answer is a FAILURE — it is
+  // never replaced by another source behind the operator's back.
+  if (configured === "none") return null
   if (configured) return configured
   return ["/bin/ps", "/usr/bin/ps"].find(function (p) { return fs.existsSync(p) }) || null
 }
 
 // Pids above this process (parent, grandparent...), for nested detection.
-// The ps binary is always an ABSOLUTE path ({@link resolvePsPath}): a ps binary the
-// session put first on PATH could claim any live holder as this command's
-// ancestor. When no such ps answers, the kernel's own parent links do the job
-// (/proc, Linux), and where neither exists the ancestry is unknown — null,
-// which every caller treats as "no nested proof".
+// The ps binary is always an ABSOLUTE path ({@link resolvePsPath}): a ps binary
+// the session put first on PATH could claim any live holder as this command's
+// ancestor. On a host with no ps at all the kernel's own parent links answer
+// (/proc, Linux); a ps that exists but does not answer, and a host with neither,
+// leave the ancestry unknown — null, which every caller treats as "no nested
+// proof".
 function ancestorPids(psPath) {
-  if (psPath) {
-    try {
-      const r = spawnSync(psPath, ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 })
-      if (r.status === 0) {
-        const parent = new Map()
-        for (const line of String(r.stdout || "").split("\n")) {
-          const m = /^\s*(\d+)\s+(\d+)/.exec(line)
-          if (m) parent.set(Number(m[1]), Number(m[2]))
-        }
-        if (parent.size > 0) {
-          const out = new Set()
-          let pid = process.ppid
-          for (let i = 0; i < 128 && pid > 1 && !out.has(pid); i++) { out.add(pid); pid = parent.get(pid) || 0 }
-          return out
-        }
-      }
-    } catch { /* fall through to /proc */ }
-  }
-  return procAncestorPids()
+  // No ps on this host at all: /proc answers (Linux). A ps that is there but
+  // did not answer is a failure, and a failure means the ancestry is unknown
+  // (fail closed) — never a quiet substitute for an operator's ps-path.
+  if (!psPath) return procAncestorPids()
+  try {
+    const r = spawnSync(psPath, ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 })
+    if (r.status !== 0) return null
+    const parent = new Map()
+    for (const line of String(r.stdout || "").split("\n")) {
+      const m = /^\s*(\d+)\s+(\d+)/.exec(line)
+      if (m) parent.set(Number(m[1]), Number(m[2]))
+    }
+    if (parent.size === 0) return null
+    const out = new Set()
+    let pid = process.ppid
+    for (let i = 0; i < 128 && pid > 1 && !out.has(pid); i++) { out.add(pid); pid = parent.get(pid) || 0 }
+    return out
+  } catch { return null }
 }
 
-// Ancestors without any ps (NixOS, minimal containers): /proc/<pid>/status
-// carries PPid. null where /proc is absent (macOS) or unreadable.
+// Ancestors on a host with no ps at all (NixOS, minimal containers):
+// /proc/<pid>/status carries PPid. null where /proc is absent (macOS).
+// Reached only when resolvePsPath() found nothing — not as a substitute for a
+// ps that is configured but broken.
 function procAncestorPids() {
   try {
     if (!fs.existsSync("/proc/self/status")) return null
