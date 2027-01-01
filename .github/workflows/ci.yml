@@ -2922,7 +2922,7 @@ jobs:
           CAS_ACTUAL=""
           if [ "$FIXES_CAS_OUTCOME" = "rejected_other" ] || [ "$CHANGESET_CAS_OUTCOME" = "rejected_other" ]; then
             state=failure
-            if [ -z "$note" ]; then note="GitHub rejected the reviewer's commit push"; fi
+            note="GitHub rejected the commit push${note:+. $note}"
           elif [ "$FIXES_CAS_OUTCOME" = "head_moved" ] || [ "$CHANGESET_CAS_OUTCOME" = "head_moved" ]; then
             CAS_ACTUAL="${FIXES_CAS_ACTUAL:-$CHANGESET_CAS_ACTUAL}"
             if [ "$state" = "success" ]; then

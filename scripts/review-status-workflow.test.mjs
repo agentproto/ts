@@ -103,7 +103,7 @@ const RUN = 1000
  * when none is), the commit it was posted on, and whether the job goes red.
  * `prior` is the "Agentic review" status already on the commit, if any.
  */
-function gateAndPost(t, { build = GREEN, reviewerOutcome = 'success', verifyPosted = 'true', verifyApiError = '', verifyMoved = 'false', decision = 'APPROVED', bypass = 'false', built = BUILT, reviewed = BUILT, finalHead = reviewed, prior, attempt = 1 }) {
+function gateAndPost(t, { build = GREEN, reviewerOutcome = 'success', verifyPosted = 'true', verifyApiError = '', verifyMoved = 'false', changesetCasOutcome = '', decision = 'APPROVED', bypass = 'false', built = BUILT, reviewed = BUILT, finalHead = reviewed, prior, attempt = 1 }) {
   const ctx = {
     'secrets.GITHUB_TOKEN': 'x',
     'github.event.pull_request.number': '42',
@@ -125,6 +125,7 @@ function gateAndPost(t, { build = GREEN, reviewerOutcome = 'success', verifyPost
     'steps.verify.outputs.posted': bypass === 'true' ? '' : verifyPosted,
     'steps.verify.outputs.api_error': verifyApiError,
     'steps.verify.outputs.external_move': bypass === 'true' ? '' : verifyMoved,
+    'steps.changeset.outputs.cas_outcome': changesetCasOutcome,
     'steps.finalhead.outputs.sha': finalHead,
   }
   const runStep = (name, id, fakeGh) => {
@@ -206,6 +207,19 @@ test('the gate reports reviewer failures, missing reviews and API failures accur
     assert.match(r.description, reason)
     assert.match(r.failureLog, reason)
   }
+})
+
+test('a rejected push is reported alongside a review verification failure', (t) => {
+  const r = gateAndPost(t, {
+    changesetCasOutcome: 'rejected_other',
+    verifyPosted: 'false',
+    decision: 'REVIEW_REQUIRED',
+  })
+  assert.equal(r.state, 'failure')
+  const reasons = /GitHub rejected the commit push\. No GitHub review verified for the reviewed commit/
+  assert.match(r.description, reasons)
+  assert.match(r.failureLog, reasons)
+  assert.ok(r.description.length <= 140, r.description)
 })
 
 // PR #3704, run 51193316560: built a7c362544, overtaken by a push while the
