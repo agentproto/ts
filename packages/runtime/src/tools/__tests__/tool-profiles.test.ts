@@ -68,6 +68,8 @@ describe("MCP surface profile budgets", () => {
   })
 
   it("keeps admin at 105 tools or fewer", () => {
+    // 101, not 100: cron_get is the read-one-job companion of cron_list, it is
+    // small, and the profile grows by exactly one tool for it.
     // 105, not 101: setup_site_provider and the three site verbs
     // (site_publish, site_status, site_stop) join their tunnel twins. They
     // belong to a curated profile rather than to full only, because publishing
