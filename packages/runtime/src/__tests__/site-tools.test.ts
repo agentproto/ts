@@ -679,6 +679,23 @@ describe("site_publish: what it sends, and what it never invents", () => {
     }
   })
 
+  it("publishes to the account's own address when the slug is empty", async () => {
+    const h = await harness({ callerSessionId: "parent" })
+    try {
+      const result = await h.client.callTool({
+        name: "site_publish",
+        arguments: { ...PUBLISH_ARGS, slug: "", sourceDir: root },
+      })
+      expect(isError(result)).toBe(false)
+      const body = JSON.parse(h.calls[0]!.body!) as Record<string, unknown>
+      // Empty is a value the service must receive, not a field to leave out.
+      expect(body.slug).toBe("")
+      expect(h.consumed[0]!.payload).toMatchObject({ slug: "", action: "create", expectedVersion: 0 })
+    } finally {
+      await h.close()
+    }
+  })
+
   it("reports the site the service returned, not one of its own", async () => {
     const h = await harness({ callerSessionId: "parent" })
     try {
@@ -982,6 +999,11 @@ describe("site vocabulary", () => {
     expect(() => assertSlug("café-du-club")).toThrow(/refused as written, never corrected/)
   })
 
+  it("accepts an empty slug: an account's first site may take its own address", () => {
+    expect(isValidSlug("")).toBe(true)
+    expect(assertSlug("")).toBe("")
+  })
+
   it("refuses a slug that the card schema would also refuse", () => {
     const base = { action: "create" as const, expectedVersion: 0, digest: FIXED_DIGEST, entry: "server.mjs", port: 8080 }
     expect(() => describeRequestableTarget(SITE_PUBLISH_TARGET, { ...base, slug: "a".repeat(41) })).toThrow()
@@ -1021,6 +1043,28 @@ describe("action:site:publish refuses a card whose action and version disagree",
     expect(() =>
       describeRequestableTarget(SITE_PUBLISH_TARGET, { ...base, action: "replace", expectedVersion: 0 }),
     ).toThrow(/replace expects 1 or more/)
+  })
+
+  it("refuses a name a host keeps for itself, whoever describes the card", () => {
+    for (const slug of ["www", "admin", "api", "mail"]) {
+      expect(() =>
+        describeRequestableTarget(SITE_PUBLISH_TARGET, { ...base, slug, expectedVersion: 0 }),
+      ).toThrow(/names a host keeps for itself/)
+    }
+  })
+
+  it("says the address, not empty quotes, when the slug is empty", () => {
+    const card = describeRequestableTarget(SITE_PUBLISH_TARGET, { ...base, slug: "", expectedVersion: 0 })
+    expect(card.title).toContain("the account's own address")
+    expect(card.title).not.toContain('""')
+    expect(JSON.stringify(card.preview)).toContain("the account's own address")
+    const replaced = describeRequestableTarget(SITE_PUBLISH_TARGET, {
+      ...base,
+      slug: "",
+      action: "replace",
+      expectedVersion: 3,
+    })
+    expect(replaced.title).toContain("the site at the account's own address")
   })
 })
 

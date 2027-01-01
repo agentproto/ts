@@ -34,7 +34,11 @@ export interface Site {
   /** Integer, +1 on every publish ATTEMPT, starts at 1. */
   version: number
   state: SiteState
-  /** `<account-label>-<slug>.<zone>`: readable, unique and reserved by the service. */
+  /**
+   * `<account-label>-<slug>.<zone>`, or `<account-label>.<zone>` when the
+   * account's first site takes the address itself: readable, unique, and
+   * reserved by the service. The daemon relays it and never composes it.
+   */
   hostname: string
   /** `https://<hostname>`. */
   url: string
@@ -166,8 +170,13 @@ export const MAX_SITE_PORT = 65535
  * because the service only sees the package once the approval is spent, and a
  * person must never approve a name that cannot be served. A slug is never
  * silently corrected: what is refused is refused.
+ *
+ * An EMPTY slug is allowed, and is the one case that is not a name: an
+ * account's first site may take the account's own address, with no name in
+ * front of it. A second such site is not a rule to enforce here — the service
+ * refuses the address it has already reserved.
  */
-const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/
+const SLUG_PATTERN = /^(?:[a-z0-9][a-z0-9-]{0,38}[a-z0-9])?$/
 
 /** The longest slug either side accepts. */
 export const MAX_SLUG_LENGTH = 40
@@ -209,7 +218,7 @@ export function assertSlug(value: string): string {
   if (!isValidSlug(value)) {
     throw new SiteError(
       "invalid_site",
-      `slug ${JSON.stringify(value)} is not usable: 2 to ${MAX_SLUG_LENGTH} characters, lower-case ASCII letters, digits and inner hyphens, no accent, no space and no leading or trailing hyphen, and not one of the names a host keeps for itself (${RESERVED_SLUGS.join(", ")}). It is refused as written, never corrected.`,
+      `slug ${JSON.stringify(value)} is not usable: leave it empty for a first site that takes the account's own address, or give 2 to ${MAX_SLUG_LENGTH} characters of lower-case ASCII letters, digits and inner hyphens, with no accent, no space and no leading or trailing hyphen, and none of the names a host keeps for itself (${RESERVED_SLUGS.join(", ")}). It is refused as written, never corrected.`,
     )
   }
   return value

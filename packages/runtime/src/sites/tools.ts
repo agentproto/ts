@@ -237,10 +237,9 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
         .describe("`create` for a new site, `replace` for a new version of an existing one."),
       slug: z
         .string()
-        .min(2)
         .max(40)
         .describe(
-          "Readable site name, unique per account: 2 to 40 lower-case ASCII letters, digits or inner hyphens. Required, and pinned by the approval; refused as written, never corrected.",
+          "Readable site name, unique per account: 2 to 40 lower-case ASCII letters, digits or inner hyphens. Leave it EMPTY for an account's first site, which then takes the account's own address with no name in front of it. Pinned by the approval, and refused as written, never corrected.",
         ),
       expectedVersion: z
         .number()

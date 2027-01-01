@@ -34,7 +34,11 @@ agent is refused: only a person approves a site or its stop.
 A slug is checked before the card is opened — 2 to 40 characters, lower-case
 ASCII letters, digits and inner hyphens, no accent, no space, no leading or
 trailing hyphen — and never silently corrected, so nobody approves a name the
-service would refuse.
+service would refuse. An empty slug is a value, not a missing one: an account's
+first site may take the account's own address, and the card says that in words.
+The card schema repeats the same rule on its own, reserved host names included,
+so no surface can describe a publish that the service would refuse once the
+approval was spent.
 
 `site_publish` confines the source to the real path of the working directory of
 the session it acts for, refusing a directory outside it, a working directory

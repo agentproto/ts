@@ -100,6 +100,14 @@ characters, lower-case ASCII letters, digits and inner hyphens, no accent, no
 space, no leading or trailing hyphen. A slug is never silently corrected; what
 the daemon refuses, it says why.
 
+An **empty slug is allowed**, and means something: an account's first site may
+take the account's own address, with no name in front of it. The card says so
+in words rather than showing empty quotes. A second such site needs no rule
+here — the service refuses the address it has already reserved
+(`hostname_taken`). The card schema also refuses the names a host keeps for
+itself (`www`, `admin`, `api`, `mail`), so no surface can put one in front of a
+person.
+
 A decision made by a **delegated agent is refused** (`approval_delegated`):
 only a person approves a site. The approval is consumed on that payload,
 before any network call — so a refusal publishes nothing, and a package that

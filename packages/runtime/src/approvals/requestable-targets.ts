@@ -10,6 +10,8 @@
 
 import { z } from "zod"
 
+import { RESERVED_SLUGS } from "../sites/types.js"
+
 /** Merge a pull request at an exact head commit. */
 export const PULL_REQUEST_MERGE_TARGET = "action:pull-request:merge"
 
@@ -34,7 +36,13 @@ const PACKAGE_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\u0000-\u001f\\]+$/
 /**
  * The package a publish is approved for. `slug` and `expectedVersion` are
  * REQUIRED: without them, an approval given for a new site could replace an
- * existing one, and an old approval could bring an old version back.
+ * existing one, and an old approval could bring an old version back. An empty
+ * `slug` is a value, not a missing one: it means the account's own address,
+ * which only a first site may take, and the service refuses a second.
+ *
+ * The schema repeats the daemon's own name rule rather than trusting the
+ * caller: a card may be described by any surface, and a person must never be
+ * shown a name the service will refuse once the card is spent.
  */
 const sitePublishPayload = z
   .object({
@@ -42,8 +50,8 @@ const sitePublishPayload = z
     slug: z
       .string()
       .regex(
-        /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/,
-        "slug must be 2 to 40 lower-case ASCII letters, digits or inner hyphens, with no accent, no space and no leading or trailing hyphen",
+        /^(?:[a-z0-9][a-z0-9-]{0,38}[a-z0-9])?$/,
+        "slug must be empty (the account's own address) or 2 to 40 lower-case ASCII letters, digits or inner hyphens, with no accent, no space and no leading or trailing hyphen",
       ),
     expectedVersion: z
       .number()
@@ -65,6 +73,12 @@ const sitePublishPayload = z
       path: ["expectedVersion"],
     },
   )
+  // The names a host keeps for itself are refused here too: `assertSlug` stops
+  // them upstream, but a card described by another surface must not show one.
+  .refine(value => !RESERVED_SLUGS.includes(value.slug), {
+    message: `slug may not be one of the names a host keeps for itself (${RESERVED_SLUGS.join(", ")})`,
+    path: ["slug"],
+  })
 
 /**
  * A stop names the site AND the version it is stopping: without the version,
@@ -134,17 +148,21 @@ const TARGETS: Record<string, RequestableTarget> = {
       }
       const { action, slug, expectedVersion, digest, entry, port } = parsed.data
       const short = digest.slice("sha256:".length, "sha256:".length + 12)
+      // An empty slug is not a missing name: it is the account's own address,
+      // and the card has to say so rather than show empty quotes.
+      const named = slug === "" ? "the account's own address" : `"${slug}"`
+      const site = slug === "" ? "the site at the account's own address" : `the site "${slug}"`
       return {
         kind: SITE_PUBLISH_TARGET,
         title:
           action === "create"
-            ? `Publish a new site "${slug}" (version 1)`
-            : `Replace site "${slug}" version ${expectedVersion}`,
+            ? `Publish a new site at ${named} (version 1)`
+            : `Replace ${site} version ${expectedVersion}`,
         preview: {
           summary:
             action === "create"
-              ? `Publish a new site named "${slug}": ${entry} listening on port ${port}.`
-              : `Publish a new version of the site "${slug}", replacing version ${expectedVersion}: ${entry} listening on port ${port}.`,
+              ? `Publish a new site at ${named}: ${entry} listening on port ${port}.`
+              : `Publish a new version of ${site}, replacing version ${expectedVersion}: ${entry} listening on port ${port}.`,
           sections: [
             {
               title: "Package",
@@ -155,7 +173,7 @@ const TARGETS: Record<string, RequestableTarget> = {
               text:
                 action === "create"
                   ? "A new site is created; its address is chosen by the hosting service."
-                  : `Version ${expectedVersion} of "${slug}" is replaced; the site, its files and its data stay.`,
+                  : `Version ${expectedVersion} of ${site} is replaced; the site, its files and its data stay.`,
             },
             {
               title: "What it does not do",
