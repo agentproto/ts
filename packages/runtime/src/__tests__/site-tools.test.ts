@@ -1004,6 +1004,26 @@ describe("site vocabulary", () => {
     expect(() => assertSlug("a".repeat(41))).toThrow(/40/)
   })
 
+  it("accepts a one-character slug, which the description promises", () => {
+    expect(isValidSlug("a")).toBe(true)
+    expect(isValidSlug("7")).toBe(true)
+    expect(assertSlug("a")).toBe("a")
+    // One character is a name; the hyphens on either side of a name are not.
+    expect(isValidSlug("a-")).toBe(false)
+    expect(isValidSlug("-a")).toBe(false)
+    // A one-character slug reaches the card too, not just the validator.
+    expect(() =>
+      describeRequestableTarget(SITE_PUBLISH_TARGET, {
+        action: "create",
+        slug: "a",
+        expectedVersion: 0,
+        digest: FIXED_DIGEST,
+        entry: "server.mjs",
+        port: 8080,
+      }),
+    ).not.toThrow()
+  })
+
   it("refuses an accent, a space, and a name that starts in a dot or a dash", () => {
     const refused = ["café-du-club", "club du port", "a".repeat(41), ".hidden", "_internal", "-lead", "trailing-"]
     for (const slug of refused) expect(isValidSlug(slug)).toBe(false)

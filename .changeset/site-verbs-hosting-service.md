@@ -31,7 +31,7 @@ binding before any network call — and after the client is resolved, so a
 forgotten setting never burns someone's approval. A decision made by a delegated
 agent is refused: only a person approves a site or its stop.
 
-A slug is checked before the card is opened — 2 to 40 characters, lower-case
+A slug is checked before the card is opened — 1 to 40 characters, lower-case
 ASCII letters, digits and inner hyphens, no accent, no space, no leading or
 trailing hyphen — and never silently corrected, so nobody approves a name the
 service would refuse. An empty slug is a value, not a missing one: an account's

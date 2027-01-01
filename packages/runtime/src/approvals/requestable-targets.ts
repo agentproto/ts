@@ -50,8 +50,8 @@ const sitePublishPayload = z
     slug: z
       .string()
       .regex(
-        /^(?:[a-z0-9][a-z0-9-]{0,38}[a-z0-9])?$/,
-        "slug must be empty (the account's own address) or 2 to 40 lower-case ASCII letters, digits or inner hyphens, with no accent, no space and no leading or trailing hyphen",
+        /^(?:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)?$/,
+        "slug must be empty (the account's own address) or 1 to 40 lower-case ASCII letters, digits or inner hyphens, with no accent, no space and no leading or trailing hyphen",
       ),
     expectedVersion: z
       .number()

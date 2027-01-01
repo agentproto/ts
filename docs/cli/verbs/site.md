@@ -95,7 +95,7 @@ and an old approval could bring an old version back. A `create` card is version
 be approved as if it were a creation.
 
 The readable half of an address — the slug — is checked before the card is
-opened, so a person never approves a name that cannot be served: 2 to 40
+opened, so a person never approves a name that cannot be served: 1 to 40
 characters, lower-case ASCII letters, digits and inner hyphens, no accent, no
 space, no leading or trailing hyphen. A slug is never silently corrected; what
 the daemon refuses, it says why.

@@ -239,7 +239,7 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
         .string()
         .max(40)
         .describe(
-          "Readable site name, unique per account: 2 to 40 lower-case ASCII letters, digits or inner hyphens. Leave it EMPTY for an account's first site, which then takes the account's own address with no name in front of it. Pinned by the approval, and refused as written, never corrected.",
+          "Readable site name, unique per account: 1 to 40 lower-case ASCII letters, digits or inner hyphens, or empty for the account's own address (a first site only). Pinned by the approval, and refused as written, never corrected.",
         ),
       expectedVersion: z
         .number()
