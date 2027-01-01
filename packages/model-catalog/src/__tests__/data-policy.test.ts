@@ -390,6 +390,44 @@ describe("a loopback endpoint is not a local model", () => {
     expect(resolution.status).toBe("unknown")
     expect(resolution.reason).toBe("local-inference-not-attested")
   })
+
+  it("reaches a relay-route access through the lookup, free and paid", () => {
+    // Command Code is a relay route: `inferAccessKind` answers `relay` for it,
+    // so its entries must not claim `api-key` or they would be unreachable
+    // through the documented path.
+    const free = dataPolicyQuery({ route: "command-code", authMode: "free" })
+    expect(free.accessKind).toBe("relay")
+    expect(resolveDataPolicy(free).entry?.id).toBe("command-code-free")
+
+    const paid = dataPolicyQuery({ route: "command-code", authMode: "api-key", tier: "paid" })
+    expect(resolveDataPolicy(paid).entry?.id).toBe("command-code-paid")
+  })
+
+  it("keeps every published entry reachable through the convenience lookup", () => {
+    // The invariant that would have caught the relay/`api-key` mismatch: an
+    // entry whose access kind the helper can never produce for its own route
+    // is dead data, so it must fail here rather than in a launch preview.
+    const unreachable: string[] = []
+    for (const entry of DATA_POLICY_REGISTRY.entries) {
+      const query = dataPolicyQuery({
+        ...(entry.match.modelRef !== undefined ? { model: entry.match.modelRef } : {}),
+        route: entry.match.route,
+        ...(entry.match.tier !== undefined ? { tier: entry.match.tier } : {}),
+        ...(entry.match.region !== undefined ? { region: entry.match.region } : {}),
+        ...(entry.match.endpointId !== undefined ? { endpointId: entry.match.endpointId } : {}),
+        ...(entry.match.inferenceProvider !== undefined
+          ? { inferenceProvider: entry.match.inferenceProvider }
+          : {}),
+        ...(entry.match.accessKind === "local" ? { localInferenceAttested: true } : {}),
+        ...(entry.match.accessKind === "subscription" ? { authMode: "subscription" as const } : {}),
+        ...(entry.match.accessKind === "api-key" ? { authMode: "api-key" as const } : {}),
+        ...(entry.match.accessKind === "relay" ? { authMode: "api-key" as const } : {}),
+      })
+      const resolved = resolveDataPolicy(query).entry?.id
+      if (resolved !== entry.id) unreachable.push(`${entry.id} (resolved ${resolved ?? "nothing"})`)
+    }
+    expect(unreachable).toEqual([])
+  })
 })
 
 describe("the schema's own guardrails", () => {

@@ -218,7 +218,7 @@ export const ROUTER_ENTRIES: readonly DataPolicyEntry[] = [
   },
   {
     id: "opencode-direct",
-    match: { route: "opencode", accessKind: "api-key" },
+    match: { route: "opencode", accessKind: "relay" },
     hops: [
       {
         operator: "Configured provider",

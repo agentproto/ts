@@ -388,7 +388,7 @@ export const API_KEY_ENTRIES: readonly DataPolicyEntry[] = [
   },
   {
     id: "command-code-paid",
-    match: { route: "command-code", accessKind: "api-key", tier: "paid" },
+    match: { route: "command-code", accessKind: "relay", tier: "paid" },
     hops: [
       {
         operator: "Command Code",
@@ -419,7 +419,7 @@ export const API_KEY_ENTRIES: readonly DataPolicyEntry[] = [
   },
   {
     id: "command-code-free",
-    match: { route: "command-code", accessKind: "api-key", tier: "free" },
+    match: { route: "command-code", accessKind: "relay", tier: "free" },
     hops: [
       {
         operator: "Command Code",
