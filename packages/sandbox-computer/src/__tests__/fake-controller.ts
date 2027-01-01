@@ -217,6 +217,8 @@ export class FakeController {
   /** Holders currently occupying a session slot, per computer. */
   readonly sessionHolders = new Map<string, Set<string>>()
   readonly fileSystem = new Map<string, string>()
+  /** Paths whose content is not UTF-8, held one char per byte. */
+  private readonly binaryPaths = new Set<string>()
   /** Every `egressIp` a create named, refused or served, in order. */
   readonly createEgressAttempts: string[] = []
   /** Per-computer egress overrides; absent means `options.egressIp`. */
@@ -662,7 +664,8 @@ export class FakeController {
         return { exitCode: 0, stdout: String(Math.max(0, content.length - offset)), stderr: "" }
       }
       const piece = content.slice(offset, offset + 700_000)
-      return { exitCode: 0, stdout: Buffer.from(piece, "utf8").toString("base64") + "\n", stderr: "" }
+      const encoding = this.binaryPaths.has(match?.[1] ?? "") ? "latin1" : "utf8"
+      return { exitCode: 0, stdout: Buffer.from(piece, encoding).toString("base64") + "\n", stderr: "" }
     }
     if (script.includes("base64 -d >> ")) {
       const match = />> '([^']*)'/.exec(script)
@@ -670,10 +673,17 @@ export class FakeController {
       const b64 = chunkMatch?.[1] ?? ""
       if (script.includes(": > ")) {
         const zeroMatch = /: > '([^']*)'/.exec(script)
-        if (zeroMatch) this.fileSystem.set(zeroMatch[1] as string, "")
+        if (zeroMatch) {
+          this.fileSystem.set(zeroMatch[1] as string, "")
+          this.binaryPaths.delete(zeroMatch[1] as string)
+        }
       }
       if (match) {
-        this.fileSystem.set(match[1] as string, (this.fileSystem.get(match[1] as string) ?? "") + Buffer.from(b64, "base64").toString("utf8"))
+        const path = match[1] as string
+        const bytes = Buffer.from(b64, "base64")
+        if (!Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes)) this.binaryPaths.add(path)
+        const encoding = this.binaryPaths.has(path) ? "latin1" : "utf8"
+        this.fileSystem.set(path, (this.fileSystem.get(path) ?? "") + bytes.toString(encoding))
       }
       return { exitCode: 0, stdout: "", stderr: "" }
     }
