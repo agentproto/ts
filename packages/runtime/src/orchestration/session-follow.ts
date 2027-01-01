@@ -19,6 +19,7 @@
  * id), else park in `~/.agentproto/follows-parked.jsonl`; the follow record is always kept.
  */
 
+import { plainText } from "../messaging/plain-text.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { fireOnceFollow } from "./session-follow-once.js"
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs"
@@ -544,7 +545,8 @@ export function formatFollowDigest(
   if (hidden > 0) {
     lines.push(`[session-follow] … and ${hidden} more event(s)`)
   }
-  return [header, ...(omittedLine ? [omittedLine] : []), ...lines].join("\n")
+  // Labels, excerpts and details come from the followed sessions.
+  return [header, ...(omittedLine ? [omittedLine] : []), ...lines.map(plainText)].join("\n")
 }
 
 /** Union two queued digest payloads, keeping the newest

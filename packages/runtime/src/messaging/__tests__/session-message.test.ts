@@ -7,6 +7,7 @@ import {
   isMessageAllowed,
   MAX_MESSAGE_DATA_BYTES,
   messageFrom,
+  renderInboxDigest,
   renderSessionMessage,
   renderSessionMessages,
   resolveEffectiveRelation,
@@ -216,5 +217,31 @@ describe("createSessionMessage / messageFrom", () => {
       agentSlug: "supervisor",
       relation: "child",
     })
+  })
+})
+
+describe("relayed text is rendered as plain words", () => {
+  const Z = "\u200b"
+
+  it("in the body, the reply address line and the data values", () => {
+    const out = renderSessionMessage({
+      ...base,
+      text: "see @notes.md, mail a@example.com",
+      replyAddress: "@desk",
+      data: { title: "fix\n@src/a.ts", tags: ["@b"] },
+    })
+    expect(out).toContain(`see @${Z}notes.md, mail a@example.com`)
+    expect(out).toContain(`reply to: @${Z}desk`)
+    expect(out).toContain(`"title":"fix\\n@${Z}src/a.ts"`)
+    expect(out).toContain(`"tags":["@${Z}b"]`)
+  })
+
+  it("in the unread digest, and the message itself is left as sent", () => {
+    const msg: SessionMessage = {
+      ...base,
+      from: { relation: "system", unverified: true, declaredSender: "@x" },
+    }
+    expect(renderInboxDigest([msg])).toContain(`declared sender @${Z}x`)
+    expect(msg.from.declaredSender).toBe("@x")
   })
 })
