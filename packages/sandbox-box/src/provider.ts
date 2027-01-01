@@ -29,7 +29,18 @@
  */
 
 import { BoxApi, Configuration, type Box } from "@asciidev/box-sdk"
-import type { BootedSandbox, SandboxBootOpts, SandboxProvider, SandboxSpec } from "@agentproto/sandbox"
+import {
+  bootstrapDaemon,
+  DaemonBootstrapExecError,
+  DaemonBootstrapHealthTimeoutError,
+  DaemonBootstrapWriteError,
+  type BootedSandbox,
+  type DaemonBootstrapOptions,
+  type DaemonBootstrapPrimitives,
+  type SandboxBootOpts,
+  type SandboxProvider,
+  type SandboxSpec,
+} from "@agentproto/sandbox"
 
 /** `serve.ts`'s default port (`DEFAULT_MCP_URL` in `@agentproto/session-presets`). */
 const DEFAULT_PORT = 18790
@@ -66,9 +77,11 @@ const TERMINAL_BAD_STATES = new Set(["archived", "archiving", "error"])
 const BOX_RETRY_ATTEMPTS = 5
 const BOX_RETRY_BASE_DELAY_MS = 1_000
 
-const ENV_FILE_DIR = "/etc/agentproto"
-const ENV_FILE_PATH = `${ENV_FILE_DIR}/agentproto.env`
+const ENV_FILE_PATH = "/etc/agentproto/agentproto.env"
 const SYSTEMD_UNIT_PATH = "/etc/systemd/system/agentproto.service"
+/** Private directory inside the box work directory where the Box file API
+ *  stages a bootstrap file before `sudo install` moves it into /etc. */
+const BOOTSTRAP_STAGING_DIR = ".agentproto-bootstrap"
 
 interface BoxSandboxConfig {
   /** Port the agentproto daemon listens on inside the box. Default 18790. */
@@ -226,66 +239,82 @@ async function waitUntilBoxReady(api: BoxApi, boxId: string, config: BoxSandboxC
   }
 }
 
-/** One shell command that writes the daemon's env file (0600, secrets from
- *  `opts.env`) and its systemd unit (`Restart=always`, `ExecStart` bound to
- *  this box's port/workspace/host) — prep only, does not start anything. */
-function writeSystemdUnitCommand(
-  host: string,
-  port: number,
-  workspace: string,
-  env: Record<string, string>,
-): string {
-  const envLines = Object.entries(env)
-    .map(([key, value]) => `${key}=${value}`)
-    .join("\n")
-  const unit = [
-    "[Unit]",
-    "Description=agentproto daemon",
-    "After=network.target",
-    "",
-    "[Service]",
-    `EnvironmentFile=-${ENV_FILE_PATH}`,
-    `ExecStart=agentproto serve --port ${port} --bind 0.0.0.0 --workspace "${workspace}" --allow-origin https://${host}`,
-    "Restart=always",
-    "User=user",
-    "",
-    "[Install]",
-    "WantedBy=multi-user.target",
-  ].join("\n")
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
 
-  // Heredoc terminators must be alone on their own line — joining these with
-  // " && " (as every other multi-step command in this provider does) would
-  // land the next command on the SAME line as the previous heredoc's closing
-  // delimiter. bash then never recognizes that delimiter and swallows
-  // everything after it (including the next heredoc) into the first
-  // heredoc's body until EOF — silently no-op'ing the systemd unit write
-  // while still reporting exitCode 0. Verified live: the daemon never
-  // started because `/etc/systemd/system/agentproto.service` was never
-  // written. Newlines keep each heredoc's terminator on its own line;
-  // `set -e` preserves fail-fast semantics across the sequence.
-  return [
-    "set -e",
-    `sudo mkdir -p ${ENV_FILE_DIR}`,
-    `sudo tee ${ENV_FILE_PATH} > /dev/null <<'AGENTPROTO_ENV'\n${envLines}\nAGENTPROTO_ENV`,
-    `sudo chmod 600 ${ENV_FILE_PATH}`,
-    `sudo tee ${SYSTEMD_UNIT_PATH} > /dev/null <<'AGENTPROTO_UNIT'\n${unit}\nAGENTPROTO_UNIT`,
-  ].join("\n")
+async function boxExec(
+  api: BoxApi,
+  boxId: string,
+  command: string,
+  timeoutSeconds: number,
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const res = await api.command({ boxId, commandRequest: { command, timeoutSeconds } })
+  const exitCode = typeof res?.exitCode === "number" ? res.exitCode : 1
+  return {
+    // A null/missing exitCode means the command timed out or was killed; treat
+    // it as a failure instead of normalizing it to success.
+    exitCode: res?.success === false && exitCode === 0 ? 1 : exitCode,
+    stdout: res?.stdout ?? "",
+    stderr: res?.stderr ?? "",
+  }
+}
+
+async function boxExecOk(api: BoxApi, boxId: string, command: string, what: string): Promise<void> {
+  const { exitCode, stderr } = await boxExec(api, boxId, command, 30)
+  if (exitCode !== 0) {
+    throw new Error(
+      `@agentproto/sandbox-box: ${what} failed (exit ${exitCode})${stderr.trim() ? `: ${stderr.trim()}` : ""}`,
+    )
+  }
+}
+
+/** Bootstrap primitives over Box's command/file APIs. Files are staged via
+ *  `api.writeFile` (JSON body, so env secrets never reach an exec command)
+ *  inside a 0700 directory, then `sudo install`ed at their root-owned target
+ *  and requested mode. */
+function boxBootstrapPrimitives(
+  api: BoxApi,
+  boxId: string,
+  host: string,
+): DaemonBootstrapPrimitives {
+  let stagingReady = false
+  return {
+    exec: (command, opts) =>
+      boxExec(api, boxId, command, Math.max(1, Math.ceil((opts?.timeoutMs ?? 30_000) / 1000))),
+    async writeFile(path, content, opts) {
+      if (!stagingReady) {
+        await boxExecOk(
+          api,
+          boxId,
+          `umask 077 && mkdir -p ${shellQuote(BOOTSTRAP_STAGING_DIR)} && chmod 700 ${shellQuote(BOOTSTRAP_STAGING_DIR)}`,
+          "daemon bootstrap staging directory",
+        )
+        stagingReady = true
+      }
+      const staged = `${BOOTSTRAP_STAGING_DIR}/${path.slice(path.lastIndexOf("/") + 1)}`
+      await api.writeFile({ boxId, fileWriteRequest: { path: staged, content, encoding: "utf8" } })
+      const mode = (opts?.mode ?? 0o600).toString(8)
+      const parent = path.slice(0, path.lastIndexOf("/")) || "/"
+      await boxExecOk(
+        api,
+        boxId,
+        `sudo mkdir -p ${shellQuote(parent)} && sudo install -m ${mode} ${shellQuote(staged)} ${shellQuote(path)}; ` +
+          `rc=$?; rm -f ${shellQuote(staged)}; exit $rc`,
+        `daemon bootstrap file ${path}`,
+      )
+    },
+    resolveUrl: () => `https://${host}`,
+  }
 }
 
 /**
- * Probe health, and — if the daemon isn't already up — update the CLI,
- * expose the port, install the systemd unit, and start it, then re-probe.
- * Shared by `boot` (a fresh box's daemon has never been installed) and
- * `connect` (a resumed box's systemd-managed daemon SHOULD already be up,
- * but is re-verified rather than assumed). Throws (after deleting the box)
- * if the daemon never comes up.
- *
- * `expose` defaults to `"public"` — `boot`'s and the reuse path's existing
- * behaviour, completely unchanged. `"private"` (only ever passed by
- * `attachSandbox`, see `@agentproto/runtime`) additionally re-runs `box
- * host ... --private` even when the daemon is ALREADY up — a prior
- * boot/connect may have exposed the port publicly, and attach's whole
- * point is a fresh, token-gated URL — and returns the captured token.
+ * Bootstrap the daemon through the shared helper (CLI install, env/unit files,
+ * setup commands, systemd start, health probe), preserving Box's ordering:
+ * `box host` runs after the CLI install and before the env/unit write (or
+ * before setup commands on an already-healthy box), and only re-runs
+ * `--private` when gating an already-up daemon. Throws (after deleting the
+ * box) if the daemon never comes up.
  */
 async function ensureDaemonHealthy(
   api: BoxApi,
@@ -298,81 +327,63 @@ async function ensureDaemonHealthy(
   expose: "public" | "private" = "public",
 ): Promise<string | undefined> {
   const healthUrl = `https://${host}/health`
-  const healthProbeTimeoutMs = config.healthProbeTimeoutMs ?? HEALTH_PROBE_TIMEOUT_MS
   const daemonReadyTimeoutMs = config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS
-  const pollIntervalMs = config.pollIntervalMs ?? POLL_INTERVAL_MS
-
-  const alreadyUp = await probeHealth(healthUrl, healthProbeTimeoutMs, pollIntervalMs)
   let token: string | undefined
 
-  if (!alreadyUp) {
-    if (config.updateCliOnBoot ?? true) {
-      const extras = (config.installPackages ?? [])
-        .map(spec => ` '${spec.replace(/'/g, "")}'`)
-        .join("")
-      const cli = `"@agentproto/cli@${config.cliVersion ?? "latest"}"`
-      await api.command({
+  const options: DaemonBootstrapOptions = {
+    port,
+    installCli: config.updateCliOnBoot ?? true,
+    cliVersion: config.cliVersion,
+    cliExtras: config.installPackages,
+    // Box's public/private port edge is the auth boundary; the daemon itself
+    // has never required its own bearer token.
+    requireAuth: false,
+    envFilePath: ENV_FILE_PATH,
+    unitPath: SYSTEMD_UNIT_PATH,
+    unitName: "agentproto",
+    sudo: true,
+    workspace,
+    bind: "0.0.0.0",
+    allowOrigin: `https://${host}`,
+    systemdUser: "user",
+    env,
+    setupCommands: config.setupCommands,
+    beforeConfigure: async ({ alreadyUp }) => {
+      if (alreadyUp && expose === "public") return
+      // Exposes the port at https://<subdomain>-<port>.on.ascii.dev; re-running
+      // for the same box+port is safe. `box host` requires its own <ID>
+      // argument even when run inside the box. `--private` returns the
+      // `_token` in stdout (see `parseBoxHostToken`).
+      const hostCommand = await boxExec(
+        api,
         boxId,
-        commandRequest: {
-          command: `sudo npm i -g ${cli}${extras}`,
-          timeoutSeconds: config.updateCliTimeoutSeconds ?? UPDATE_CLI_TIMEOUT_SECONDS,
-        },
-      })
-    }
-
-    // Exposes the port at https://<subdomain>-<port>.on.ascii.dev. Re-running
-    // for the same box+port returns the same URL — safe on every (re-)boot.
-    // `box host` requires its own <ID> argument even when run from inside
-    // that same box — verified live (`box host <port> --public` alone fails
-    // with "the following required arguments were not provided: <PORT>",
-    // since `<port>` alone is parsed as `<ID>`). `--private` is the same
-    // shape, token-gated: ascii.dev returns the bearer token in the
-    // command's stdout (see `parseBoxHostToken`).
-    const hostCommand = await api.command({
-      boxId,
-      commandRequest: {
-        command: `box host ${boxId} ${port} ${expose === "private" ? "--private" : "--public"}`,
-        timeoutSeconds: 30,
-      },
-    })
-    if (expose === "private") token = parseBoxHostToken(hostCommand.stdout)
-
-    await api.command({
-      boxId,
-      commandRequest: { command: writeSystemdUnitCommand(host, port, workspace, env), timeoutSeconds: 30 },
-    })
-  } else if (expose === "private") {
-    const hostCommand = await api.command({
-      boxId,
-      commandRequest: { command: `box host ${boxId} ${port} --private`, timeoutSeconds: 30 },
-    })
-    token = parseBoxHostToken(hostCommand.stdout)
-  }
-
-  // Caller-declared provision hooks. Runs regardless of `alreadyUp` — a
-  // caller-declared hook install must still land even when the daemon (and
-  // therefore the systemd unit) was already running from a prior boot.
-  for (const command of config.setupCommands ?? []) {
-    await api.command({ boxId, commandRequest: { command, timeoutSeconds: 60 } })
-  }
-
-  if (alreadyUp) return token
-
-  await api.command({
-    boxId,
-    commandRequest: {
-      command: "sudo systemctl daemon-reload && sudo systemctl enable --now agentproto",
-      timeoutSeconds: 30,
+        `box host ${boxId} ${port} ${expose === "private" ? "--private" : "--public"}`,
+        30,
+      )
+      if (expose === "private") token = parseBoxHostToken(hostCommand.stdout)
     },
-  })
+    alreadyUpProbeTimeoutMs: config.healthProbeTimeoutMs ?? HEALTH_PROBE_TIMEOUT_MS,
+    healthTimeoutMs: daemonReadyTimeoutMs,
+    healthPollIntervalMs: config.pollIntervalMs ?? POLL_INTERVAL_MS,
+    healthFetchTimeoutMs: HEALTH_FETCH_TIMEOUT_MS,
+    installTimeoutMs: (config.updateCliTimeoutSeconds ?? UPDATE_CLI_TIMEOUT_SECONDS) * 1000,
+    setupTimeoutMs: 60_000,
+  }
 
-  const ready = await probeHealth(healthUrl, daemonReadyTimeoutMs, pollIntervalMs)
-  if (!ready) {
-    await withBoxRetry(() => api.remove({ boxId }))
-    throw new Error(
-      `@agentproto/sandbox-box: agentproto daemon did not become healthy at ${healthUrl} ` +
-        `within ${daemonReadyTimeoutMs}ms (box ${boxId}).`,
-    )
+  try {
+    await bootstrapDaemon(boxBootstrapPrimitives(api, boxId, host), options)
+  } catch (err) {
+    if (err instanceof DaemonBootstrapHealthTimeoutError) {
+      await withBoxRetry(() => api.remove({ boxId }))
+      throw new Error(
+        `@agentproto/sandbox-box: agentproto daemon did not become healthy at ${healthUrl} ` +
+          `within ${daemonReadyTimeoutMs}ms (box ${boxId}).`,
+      )
+    }
+    if (err instanceof DaemonBootstrapExecError || err instanceof DaemonBootstrapWriteError) {
+      if (err.cause instanceof Error) throw err.cause
+    }
+    throw err
   }
   return token
 }
@@ -517,19 +528,4 @@ export const boxSandboxProvider: SandboxProvider = {
       }
     }
   },
-}
-
-/** Poll `url` until it responds OK, or return false once `timeoutMs` elapses. */
-async function probeHealth(url: string, timeoutMs: number, pollIntervalMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(HEALTH_FETCH_TIMEOUT_MS) })
-      if (res.ok) return true
-    } catch {
-      // not up yet — fall through to the deadline check
-    }
-    if (Date.now() >= deadline) return false
-    await new Promise(resolve => setTimeout(resolve, pollIntervalMs))
-  }
 }

@@ -201,6 +201,110 @@ describe("bootstrapDaemon — systemd", () => {
   })
 })
 
+describe("bootstrapDaemon — unauthenticated daemon", () => {
+  it("omits the token from the env file, unit and start command when requireAuth is false", async () => {
+    const fake = fakeSandbox({ healthyAfterStart: true })
+    const result = await bootstrapDaemon(
+      fake.primitives,
+      baseOptions({
+        requireAuth: false,
+        authToken: undefined,
+        env: { FOO: "bar", AGENTPROTO_AUTH_TOKEN: "must-not-be-written" },
+      }),
+    )
+
+    expect(result.token).toBe("")
+    const envWrite = fake.writes.find(w => w.path === "/etc/agentproto/agentproto.env")
+    expect(envWrite?.mode).toBe(0o600)
+    expect(envWrite?.content).toBe(`FOO=${systemdDoubleQuote("bar")}\n`)
+    expect(envWrite?.content).not.toContain("AGENTPROTO_AUTH_TOKEN")
+
+    const unitWrite = fake.writes.find(w => w.path === "/etc/systemd/system/agentproto.service")
+    expect(unitWrite?.content).not.toContain("--auth-token")
+    expect(unitWrite?.content).not.toContain("AGENTPROTO_AUTH_TOKEN")
+    expect(fake.writes.some(w => w.content.includes("AGENTPROTO_AUTH_TOKEN"))).toBe(false)
+  })
+
+  it("does not recover a token on an already-healthy re-run and still runs setup hooks", async () => {
+    const fake = fakeSandbox({ healthy: true, withReadEnvValue: false, withReadFile: false })
+    const result = await bootstrapDaemon(
+      fake.primitives,
+      baseOptions({
+        requireAuth: false,
+        authToken: undefined,
+        setupCommands: ["echo hook"],
+      }),
+    )
+
+    expect(result.token).toBe("")
+    expect(fake.commands).toEqual(["echo hook"])
+    expect(fake.writes).toHaveLength(0)
+    expect(fake.readEnvValueCalls).toBe(0)
+    expect(fake.readFileCalls).toBe(0)
+  })
+
+  it("rejects an explicit authToken combined with requireAuth false", async () => {
+    const fake = fakeSandbox({ healthyAfterStart: true })
+    await expect(
+      bootstrapDaemon(fake.primitives, baseOptions({ requireAuth: false, authToken: SECRET })),
+    ).rejects.toMatchObject({ code: "invalid_options" })
+  })
+})
+
+describe("bootstrapDaemon — beforeConfigure hook", () => {
+  it("runs after the CLI install and before file writes on the provisioning path", async () => {
+    const events: string[] = []
+    const fake = fakeSandbox({ healthyAfterStart: true })
+    const primitives: DaemonBootstrapPrimitives = {
+      ...fake.primitives,
+      async exec(command, opts) {
+        if (command.includes("npm i -g")) events.push("install")
+        return fake.primitives.exec(command, opts)
+      },
+      async writeFile(path, content, opts) {
+        if (path === "/etc/agentproto/agentproto.env") events.push("env-file")
+        return fake.primitives.writeFile(path, content, opts)
+      },
+    }
+
+    await bootstrapDaemon(
+      primitives,
+      baseOptions({
+        beforeConfigure: () => {
+          events.push("hook")
+        },
+      }),
+    )
+
+    expect(events).toEqual(["install", "hook", "env-file"])
+  })
+
+  it("runs with alreadyUp true before setup commands and writes nothing when the daemon is healthy", async () => {
+    const events: string[] = []
+    const fake = fakeSandbox({ healthy: true })
+    const primitives: DaemonBootstrapPrimitives = {
+      ...fake.primitives,
+      async exec(command, opts) {
+        events.push(`exec:${command}`)
+        return fake.primitives.exec(command, opts)
+      },
+    }
+
+    await bootstrapDaemon(
+      primitives,
+      baseOptions({
+        setupCommands: ["echo hook"],
+        beforeConfigure: ({ alreadyUp }) => {
+          events.push(`before:${alreadyUp}`)
+        },
+      }),
+    )
+
+    expect(events).toEqual(["before:true", "exec:echo hook"])
+    expect(fake.writes).toHaveLength(0)
+  })
+})
+
 describe("bootstrapDaemon — detached-loop", () => {
   it("writes a shell-safe detached restart loop script and launches it idempotently", async () => {
     const tricky = `a b 'c' "d" $(id) \`id\``
