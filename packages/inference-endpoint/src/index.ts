@@ -22,7 +22,7 @@ import {
   parseDeviceProvider,
   sendUpstreamRequest,
 } from './providers.js';
-import { fetchForgeModelIds, probeFileEndpointModels } from './model-probe.js';
+import { probeMergeableEndpoints } from './model-probe.js';
 import {
   getLocalPacks,
   getMergedPackIds,
@@ -331,14 +331,11 @@ const server = createServer((req, res) => {
     // unreachable endpoint is skipped with a warning already logged by its
     // probe — never a 500 for the whole listing.
     if (activePack.id === DEFAULT_PACK_ID) {
-      const forgeIds = await fetchForgeModelIds();
-      for (const id of forgeIds) {
-        mapping[`forge/${id}`] = { provider: 'forge', model: id };
-      }
-      for (const endpoint of getConfiguredEndpoints()) {
-        const { ids } = await probeFileEndpointModels(endpoint);
-        for (const id of ids) {
-          mapping[`${endpoint.id}/${id}`] = { provider: endpoint.id, model: id };
+      // Probed concurrently (one Promise.all) — sequential awaits made an
+      // offline forge + offline named endpoint add up to ~5s here.
+      for (const { id: sourceId, result } of await probeMergeableEndpoints()) {
+        for (const id of result.ids) {
+          mapping[`${sourceId}/${id}`] = { provider: sourceId, model: id };
         }
       }
     }

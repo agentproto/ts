@@ -3,7 +3,7 @@ import { request as httpsRequest } from 'https';
 import { getAuthProfile } from '@agentproto/auth';
 import { getConfiguredEndpoints, parseUpstreamUrl, type ConfigurableUpstream } from './endpoints.js';
 import { ProviderKeys, resolveForgeBaseUrl } from './providers.js';
-import { ENDPOINT_MODEL_PROBE_TIMEOUT_MS, probeOpenAiModels } from './model-probe.js';
+import { healthProbeTimeoutMs, sanitizedUpstreamUrl, probeOpenAiModels } from './model-probe.js';
 import {
   UpstreamAuthMethod,
   buildUpstreamAuthHeaders,
@@ -271,10 +271,16 @@ interface EndpointHealth {
 }
 
 async function describeEndpointHealth(id: string, upstream: ConfigurableUpstream): Promise<EndpointHealth> {
-  const baseUrl = `${upstream.protocol}://${upstream.hostname}:${upstream.port}${upstream.pathPrefix}`;
+  const baseUrl = sanitizedUpstreamUrl(upstream);
   const cred = await resolveUpstreamCredential(id);
   const start = Date.now();
-  const { ok, ids } = await probeOpenAiModels(upstream, cred, ENDPOINT_MODEL_PROBE_TIMEOUT_MS);
+  // Deliberately uncached (a health endpoint reporting a stale "reachable"
+  // defeats its purpose), so this is the one path that still pays a probe per
+  // entry — sequentially, and so worst-case bounded by the sum of the budgets.
+  // healthProbeTimeoutMs keeps each target on the SAME budget /v1/models gives
+  // it: forge short (a dead local box must not stall health either), a named
+  // endpoint at the listing budget so the two surfaces agree on "reachable".
+  const { ok, ids } = await probeOpenAiModels(upstream, cred, healthProbeTimeoutMs(id));
   return { id, baseUrl, reachable: ok, models: ids, latencyMs: Date.now() - start };
 }
 
