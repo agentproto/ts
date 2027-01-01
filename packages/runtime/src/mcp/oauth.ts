@@ -656,7 +656,7 @@ export async function getFreshMcpOAuthAccessToken(opts: {
   )
   const result = await auth(provider, {
     serverUrl: opts.serverUrl,
-    fetchFn: wrapOAuthFetch(fetch as unknown as FetchLike, opts.alias, failure),
+    fetchFn: wrapOAuthFetch(fetch, opts.alias, failure),
     ...(opts.scope ? { scope: opts.scope } : {}),
   }).catch((err: unknown) => {
     if (failure.current) throw failure.current
