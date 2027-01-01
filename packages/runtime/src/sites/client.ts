@@ -61,6 +61,8 @@ export interface SiteClientOptions {
   newId?: () => string
   /** Per-call ceiling. The service answers 504 `provider_timeout` on its own. */
   timeoutMs?: number
+  /** One line naming the configured auth mode, used in a 401 message only. */
+  authHint?: string
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000
@@ -108,10 +110,12 @@ function codeFromStatus(status: number): SiteErrorCode {
 }
 
 /** Fallback text per code: no URL, no host path, no secret. */
-function defaultMessage(code: SiteErrorCode, status: number): string {
+function defaultMessage(code: SiteErrorCode, status: number, authHint?: string): string {
   switch (code) {
     case "unauthenticated":
-      return "the hosting service did not accept the configured credential; check the site provider setup"
+      // Say WHICH configuration is in play: "not authenticated" is not
+      // actionable when three auth modes exist.
+      return `the hosting service rejected the bearer; the site provider is configured with ${authHint ?? "a credential"}. Check that it is valid for that service, and issued by the issuer and for the client that service expects`
     case "forbidden":
       return "the hosting service refused this account access to that site"
     case "site_not_found":
@@ -177,6 +181,7 @@ export class SiteClient {
   private readonly fetchImpl: FetchLike
   private readonly newId: () => string
   private readonly timeoutMs: number
+  private readonly authHint: string | undefined
 
   constructor(opts: SiteClientOptions) {
     this.baseUrl = opts.baseUrl
@@ -184,6 +189,7 @@ export class SiteClient {
     this.fetchImpl = opts.fetch ?? platformFetch
     this.newId = opts.newId ?? (() => randomUUID())
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    this.authHint = opts.authHint
   }
 
   /** `POST /v1/sites` — 201 first publish, 200 republish, 202 not settled yet. */
@@ -253,6 +259,9 @@ export class SiteClient {
           ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
         },
         ...(opts.body !== undefined ? { body: opts.body } : {}),
+        // A redirect would send the package to a second server; refuse it
+        // instead of following it.
+        redirect: "error",
         signal: AbortSignal.timeout(this.timeoutMs),
       })
     } catch {
@@ -265,9 +274,11 @@ export class SiteClient {
       const error = readErrorBody(text)
       const code: SiteErrorCode =
         error.code && isKnownSiteErrorCode(error.code) ? error.code : codeFromStatus(response.status)
+      // A blank message is no message: fall back to what the status means.
+      const said = error.message !== undefined && error.message.trim() !== "" ? error.message : undefined
       throw new SiteError(
         code,
-        cut(error.message ?? defaultMessage(code, response.status)),
+        cut(said ?? defaultMessage(code, response.status, this.authHint)),
         {
           status: response.status,
           ...(error.details !== undefined ? { details: error.details } : {}),

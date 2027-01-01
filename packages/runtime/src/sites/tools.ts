@@ -16,10 +16,12 @@
  *   3. the package is built and its digest checked against what the caller
  *      expects — locally, with no side effect, so a package that cannot
  *      match never burns an approval;
- *   4. the approval is CONSUMED on the target's strict payload, before any
+ *   4. the client is resolved — configuration and credential — before anything
+ *      is spent, so a forgotten setting never burns a person's approval;
+ *   5. the approval is CONSUMED on the target's strict payload, before any
  *      network call, bound to `action:site:publish`; a decision made by a
  *      delegated agent is refused, because only a person decides here;
- *   5. only then the publish request, with an `Idempotency-Key` for this
+ *   6. only then the publish request, with an `Idempotency-Key` for this
  *      attempt.
  *
  * `site_stop` follows the same shape with `action:site:stop` on `{ siteId }`:
@@ -33,6 +35,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { homedir } from "node:os"
 import { z } from "zod"
+
+import { agentprotoHome } from "../agentproto-home.js"
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import {
@@ -192,9 +196,15 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
         "no site provider is configured on this machine; run setup_site_provider with `baseUrl` and a credential",
       )
     }
+    // The bearer is resolved HERE, and not at the first request: the provider
+    // reads the token's own `iss`, `aud` and `exp` and refuses, naming which
+    // one is wrong. A wrong sign-in must not cost a person their approval, so
+    // this happens before the card is spent, never after.
+    const token = await provider.token()
     return new SiteClient({
       baseUrl: provider.config.baseUrl,
-      token: () => provider.token(),
+      token: () => token,
+      authHint: provider.authHint(),
       ...(fetchImpl ? { fetch: fetchImpl } : {}),
       ...(newId ? { newId } : {}),
     })
@@ -226,8 +236,10 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
       slug: z
         .string()
         .min(2)
-        .max(63)
-        .describe("Readable site name, unique per account. Required: the approval pins it."),
+        .max(40)
+        .describe(
+          "Readable site name, unique per account: 2 to 40 lower-case ASCII letters, digits or inner hyphens. Required, and pinned by the approval; refused as written, never corrected.",
+        ),
       expectedVersion: z
         .number()
         .int()
@@ -286,6 +298,7 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
             ...(session.sandboxId ? { sandboxId: session.sandboxId } : {}),
           },
           home(),
+          agentprotoHome(),
         )
 
         // Step 3 — the package, and its identity. No network, no approval yet.
@@ -304,7 +317,11 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
           )
         }
 
-        // Step 4 — the approval, bound to the target whose card a person read.
+        // Step 4 — the client, ready before anything is spent: a forgotten
+        // setting must not burn a person's approval.
+        const client = await clientFor()
+
+        // Step 5 — the approval, bound to the target whose card a person read.
         const described = describeRequestableTarget(SITE_PUBLISH_TARGET, {
           action,
           slug,
@@ -315,8 +332,7 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
         })
         consumeApproval(input.approvalId, SITE_PUBLISH_TARGET, described.payload)
 
-        // Step 5 — the service.
-        const client = await clientFor()
+        // Step 6 — the service.
         const request: PublishSiteRequest = {
           action,
           slug,
@@ -403,12 +419,13 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
       try {
         gateSession("site_stop", input.sessionId)
         const siteId = assertSiteId(input.siteId)
+        // The client first: a forgotten setting must not burn the card.
+        const client = await clientFor()
         const described = describeRequestableTarget(SITE_STOP_TARGET, {
           siteId,
           expectedVersion: input.expectedVersion,
         })
         consumeApproval(input.approvalId, SITE_STOP_TARGET, described.payload)
-        const client = await clientFor()
         return text(compactSite(await client.stop(siteId, input.approvalId, input.expectedVersion)))
       } catch (err) {
         return errText("site_stop", err)

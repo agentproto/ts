@@ -41,7 +41,10 @@ const sitePublishPayload = z
     action: z.enum(["create", "replace"]),
     slug: z
       .string()
-      .regex(/^[a-z0-9][a-z0-9-]{1,62}$/, "slug must be 2 to 63 lower-case letters, digits or inner hyphens"),
+      .regex(
+        /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/,
+        "slug must be 2 to 40 lower-case ASCII letters, digits or inner hyphens, with no accent, no space and no leading or trailing hyphen",
+      ),
     expectedVersion: z
       .number()
       .int()
@@ -52,6 +55,16 @@ const sitePublishPayload = z
     port: z.number().int().min(1024).max(65535),
   })
   .strict()
+  // A card must describe the act it authorizes: a creation is version 0, a
+  // replacement is a version that exists, so "create version 5" cannot be
+  // approved as if it were "version 1".
+  .refine(
+    value => (value.action === "create" ? value.expectedVersion === 0 : value.expectedVersion >= 1),
+    {
+      message: "a create expects version 0, a replace expects 1 or more",
+      path: ["expectedVersion"],
+    },
+  )
 
 /**
  * A stop names the site AND the version it is stopping: without the version,

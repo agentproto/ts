@@ -159,12 +159,18 @@ export const MIN_SITE_PORT = 1024
 export const MAX_SITE_PORT = 65535
 
 /**
- * A slug names one site under one account, and it becomes a directory name
- * on the hosting machine (`/srv/sites/<siteId>`), so it is the shape that
- * machine validates: lower case, digits and inner hyphens, 2 to 63
- * characters, no leading underscore or hyphen.
+ * A slug is the readable half of a site's address, and a person approves it:
+ * lower-case ASCII letters, digits and inner hyphens, 2 to 40 characters, and
+ * it may neither start nor end with a hyphen. No accent, no space, no leading
+ * dot or underscore — the daemon refuses all of them BEFORE a card is opened,
+ * because the service only sees the package once the approval is spent, and a
+ * person must never approve a name that cannot be served. A slug is never
+ * silently corrected: what is refused is refused.
  */
-const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}$/
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/
+
+/** The longest slug either side accepts. */
+export const MAX_SLUG_LENGTH = 40
 
 /** Names a hosting service keeps for itself. */
 export const RESERVED_SLUGS: readonly string[] = ["www", "admin", "api", "mail"]
@@ -203,7 +209,7 @@ export function assertSlug(value: string): string {
   if (!isValidSlug(value)) {
     throw new SiteError(
       "invalid_site",
-      `slug ${JSON.stringify(value)} is not usable: 2 to 63 characters, lower-case letters, digits and inner hyphens, and not one of the names a host keeps for itself (${RESERVED_SLUGS.join(", ")}).`,
+      `slug ${JSON.stringify(value)} is not usable: 2 to ${MAX_SLUG_LENGTH} characters, lower-case ASCII letters, digits and inner hyphens, no accent, no space and no leading or trailing hyphen, and not one of the names a host keeps for itself (${RESERVED_SLUGS.join(", ")}). It is refused as written, never corrected.`,
     )
   }
   return value

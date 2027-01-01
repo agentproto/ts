@@ -21,14 +21,18 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
-import { SITE_PUBLISH_TARGET, SITE_STOP_TARGET } from "../approvals/requestable-targets.js"
+import {
+  SITE_PUBLISH_TARGET,
+  SITE_STOP_TARGET,
+  describeRequestableTarget,
+} from "../approvals/requestable-targets.js"
 import { ApprovalError, type ApprovalRequester } from "../approvals/types.js"
 import type { FetchLike } from "../remote-providers/cloudflare-api.js"
 import type { SessionsRegistry } from "../sessions/types.js"
-import { archiveSourceTree, buildArchive, digestOf } from "../sites/archive.js"
-import type { SiteProviderHandle } from "../sites/adapters.js"
+import { archiveSourceTree, buildArchive, digestOf, resolveConfinedSource } from "../sites/archive.js"
+import { resolveSiteProvider, type SiteProviderHandle } from "../sites/adapters.js"
 import { registerSiteTools } from "../sites/tools.js"
-import { SiteError, isValidSlug } from "../sites/types.js"
+import { SiteError, assertSlug, isValidSlug } from "../sites/types.js"
 
 // ── fixtures ──────────────────────────────────────────────────────────
 
@@ -86,6 +90,7 @@ interface Call {
   method: string
   headers: Record<string, string>
   body?: string
+  redirect?: string
 }
 
 type Responder = (call: Call) => { status: number; body: unknown }
@@ -116,9 +121,11 @@ interface HarnessOptions {
   apiKey?: string
   /** The home directory the source confinement must stay out of. */
   homeDir?: string
+  /** Makes the provider's bearer resolution fail, to prove what runs first. */
+  tokenFailure?: string
 }
 
-function provider(baseUrl: string, apiKey: string): SiteProviderHandle {
+function provider(baseUrl: string, apiKey: string, tokenFailure?: string): SiteProviderHandle {
   return {
     slug: "sites-http",
     name: "HTTP hosting service",
@@ -127,9 +134,14 @@ function provider(baseUrl: string, apiKey: string): SiteProviderHandle {
     requiresSetup: true,
     authRequired: true,
     config: { baseUrl, apiKey },
+    authMode: "apiKey",
     setupFields: [],
+    authHint: () => "a stored apiKey",
     check: async () => true,
-    token: async () => apiKey,
+    token: async () => {
+      if (tokenFailure !== undefined) throw new SiteError("unauthenticated", tokenFailure)
+      return apiKey
+    },
   }
 }
 
@@ -149,6 +161,7 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
       method: init?.method ?? "GET",
       headers: init?.headers ?? {},
       ...(init?.body !== undefined ? { body: init.body } : {}),
+      ...(init?.redirect !== undefined ? { redirect: init.redirect } : {}),
     }
     events.push(`fetch ${call.method} ${new URL(url).pathname}`)
     calls.push(call)
@@ -205,7 +218,7 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
     registry,
     approvals,
     ...(options.callerSessionId !== undefined ? { callerSessionId: options.callerSessionId } : {}),
-    resolveProvider: async () => provider(baseUrl, apiKey),
+    resolveProvider: async () => provider(baseUrl, apiKey, options.tokenFailure),
     homeDir: options.homeDir ?? join(tmpdir(), "site-tools-not-a-home"),
     fetch: fetchImpl,
     newId: (() => {
@@ -419,7 +432,7 @@ describe("site_publish: the source stays inside the session's working directory"
   })
 
   it("refuses a session running in a sandbox, with a clear source_not_local", async () => {
-    table.parent = { ...table.parent, remote: true, sandboxId: "sbx_1" }
+    table.parent = { ...table.parent!, remote: true, sandboxId: "sbx_1" }
     const h = await harness({ callerSessionId: "parent" })
     try {
       const result = await h.client.callTool({
@@ -441,7 +454,7 @@ describe("site_publish: the source stays inside the session's working directory"
     const fakeHome = await mkdtemp(join(tmpdir(), "site-home-"))
     try {
       await writeFile(join(fakeHome, "server.mjs"), "console.log('x')\n")
-      table.parent = { ...table.parent, cwd: fakeHome }
+      table.parent = { ...table.parent!, cwd: fakeHome }
       const h = await harness({ callerSessionId: "parent", homeDir: fakeHome })
       try {
         const result = await h.client.callTool({
@@ -462,7 +475,7 @@ describe("site_publish: the source stays inside the session's working directory"
   it("refuses a working directory that contains the home directory", async () => {
     const fakeHome = await mkdtemp(join(tmpdir(), "site-home-"))
     try {
-      table.parent = { ...table.parent, cwd: tmpdir() }
+      table.parent = { ...table.parent!, cwd: tmpdir() }
       const h = await harness({ callerSessionId: "parent", homeDir: fakeHome })
       try {
         const result = await h.client.callTool({
@@ -955,8 +968,327 @@ describe("site vocabulary", () => {
     expect(isValidSlug("has/slash")).toBe(false)
   })
 
+  it("caps a slug at 40 characters, both sides of the limit", () => {
+    expect(isValidSlug("a".repeat(40))).toBe(true)
+    expect(isValidSlug("a".repeat(41))).toBe(false)
+    expect(() => assertSlug("a".repeat(41))).toThrow(/40/)
+  })
+
+  it("refuses an accent, a space, and a name that starts in a dot or a dash", () => {
+    const refused = ["café-du-club", "club du port", "a".repeat(41), ".hidden", "_internal", "-lead", "trailing-"]
+    for (const slug of refused) expect(isValidSlug(slug)).toBe(false)
+    // The one that must pass: ASCII, hyphen in the middle, nothing else.
+    expect(isValidSlug("club-du-port")).toBe(true)
+    expect(() => assertSlug("café-du-club")).toThrow(/refused as written, never corrected/)
+  })
+
+  it("refuses a slug that the card schema would also refuse", () => {
+    const base = { action: "create" as const, expectedVersion: 0, digest: FIXED_DIGEST, entry: "server.mjs", port: 8080 }
+    expect(() => describeRequestableTarget(SITE_PUBLISH_TARGET, { ...base, slug: "a".repeat(41) })).toThrow()
+    expect(() =>
+      describeRequestableTarget(SITE_PUBLISH_TARGET, { ...base, slug: "café-du-club" }),
+    ).toThrow()
+  })
+
   it("keeps the second site id distinct from the first", () => {
     expect(OTHER_SITE_ID).not.toBe(SITE_ID)
     expect(OTHER_SITE_ID).toMatch(/^s_[0-9a-f]{20}$/)
+  })
+})
+
+// ── the card must describe the act (review A3) ────────────────────────
+
+describe("action:site:publish refuses a card whose action and version disagree", () => {
+  const base = { action: "create" as const, slug: "demo", digest: FIXED_DIGEST, entry: "server.mjs", port: 8080 }
+
+  it("accepts a creation at version 0", () => {
+    expect(() => describeRequestableTarget(SITE_PUBLISH_TARGET, { ...base, expectedVersion: 0 })).not.toThrow()
+  })
+
+  it("accepts a replacement at version 1 or more", () => {
+    expect(() =>
+      describeRequestableTarget(SITE_PUBLISH_TARGET, { ...base, action: "replace", expectedVersion: 1 }),
+    ).not.toThrow()
+  })
+
+  it("refuses a creation at a version that is not 0", () => {
+    expect(() => describeRequestableTarget(SITE_PUBLISH_TARGET, { ...base, expectedVersion: 5 })).toThrow(
+      /create expects version 0/,
+    )
+  })
+
+  it("refuses a replacement at version 0", () => {
+    expect(() =>
+      describeRequestableTarget(SITE_PUBLISH_TARGET, { ...base, action: "replace", expectedVersion: 0 }),
+    ).toThrow(/replace expects 1 or more/)
+  })
+})
+
+// ── what a package may not carry, in the review's own cases ───────────
+
+describe("the package refuses the credential files a brain could reach", () => {
+  it.each([
+    ["ID_RSA", "file"],
+    [".Netrc", "file"],
+    [".ENV", "file"],
+    ["prod.PEM", "file"],
+  ] as const)("refuses %s (matched case-insensitively)", async (name, kind) => {
+    if (kind === "file") await writeFile(join(root, name), "secret\n")
+    const h = await harness({ callerSessionId: "parent" })
+    try {
+      const result = await h.client.callTool({
+        name: "site_publish",
+        arguments: { ...PUBLISH_ARGS, sourceDir: root },
+      })
+      expect(isError(result)).toBe(true)
+      expect(textOf(result)).toContain("archive_unsafe")
+      expect(h.calls).toHaveLength(0)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it("refuses a source inside the daemon's own home, or one that contains it", async () => {
+    const daemonHome = await mkdtemp(join(tmpdir(), "site-daemon-home-"))
+    const userHome = await mkdtemp(join(tmpdir(), "site-user-home-"))
+    const project = await mkdtemp(join(tmpdir(), "site-project-"))
+    try {
+      await mkdir(join(daemonHome, "site-creds"), { recursive: true })
+      await writeFile(join(daemonHome, "site-creds", "sites-http.json"), "{}\n")
+      // A source inside the daemon home.
+      await expect(
+        resolveConfinedSource(join(daemonHome, "site-creds"), { cwd: daemonHome }, userHome, daemonHome),
+      ).rejects.toThrow(/daemon's own home/)
+      // A source that contains it.
+      await expect(
+        resolveConfinedSource(join(daemonHome, ".."), { cwd: join(daemonHome, "..") }, userHome, daemonHome),
+      ).rejects.toThrow(/daemon's own home/)
+      // A plain project directory is accepted.
+      await expect(
+        resolveConfinedSource(project, { cwd: project }, userHome, daemonHome),
+      ).resolves.toBeTruthy()
+    } finally {
+      await rm(daemonHome, { recursive: true, force: true })
+      await rm(userHome, { recursive: true, force: true })
+      await rm(project, { recursive: true, force: true })
+    }
+  })
+})
+
+// ── a redirect is never followed (review A5) ──────────────────────────
+
+describe("the client never follows a redirect", () => {
+  it("asks the transport to turn a redirect into an error", async () => {
+    const h = await harness({ callerSessionId: "parent" })
+    try {
+      await h.client.callTool({ name: "site_status", arguments: { siteId: SITE_ID } })
+      expect(h.calls[0]!.redirect).toBe("error")
+    } finally {
+      await h.close()
+    }
+  })
+})
+
+// ── the bearer reused from a tunnel session (review A6) ───────────────
+
+describe("the bearer can be reused from a tunnel session, and is checked first", () => {
+  const b64 = (value: object): string => Buffer.from(JSON.stringify(value)).toString("base64url")
+  const jwt = (claims: object): string => `header.${b64(claims)}.signature`
+
+  function memoryCreds(creds: Record<string, string> | null) {
+    return {
+      read: async () => creds,
+      write: async () => {},
+      exists: async () => creds !== null,
+    }
+  }
+
+  async function withSession(
+    session: object | null,
+    creds: Record<string, string>,
+  ): Promise<{ home: string; token: () => Promise<string> }> {
+    const home = await mkdtemp(join(tmpdir(), "site-session-home-"))
+    if (session !== null) {
+      await mkdir(join(home, "tunnel-sessions"), { recursive: true })
+      await writeFile(join(home, "tunnel-sessions", "cloudflare-provisioned.json"), JSON.stringify(session))
+    }
+    const handle = await resolveSiteProvider({ home, credsStore: memoryCreds(creds) })
+    return { home, token: () => handle.token() }
+  }
+
+  const creds = {
+    baseUrl: "https://host.example.com",
+    sessionFrom: "tunnel:cloudflare-provisioned",
+    oidcIssuer: "https://auth.example.com",
+    oidcClientId: "client-1",
+  }
+
+  it("uses the session's access token when issuer and client match", async () => {
+    const token = jwt({ iss: "https://auth.example.com", aud: "client-1" })
+    const { home, token: read } = await withSession(
+      { accessToken: token, expiresAt: Date.now() + 3_600_000 },
+      creds,
+    )
+    try {
+      expect(await read()).toBe(token)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses a session issued by another issuer", async () => {
+    const token = jwt({ iss: "https://other.example.com", aud: "client-1" })
+    const { home, token: read } = await withSession(
+      { accessToken: token, expiresAt: Date.now() + 3_600_000 },
+      creds,
+    )
+    try {
+      await expect(read()).rejects.toThrow(
+        /was issued by iss https:\/\/other\.example\.com, but this provider expects iss https:\/\/auth\.example\.com/,
+      )
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses an audience that does not contain the expected one, and names both", async () => {
+    const token = jwt({ iss: "https://auth.example.com", aud: "someone-else" })
+    const { home, token: read } = await withSession(
+      { accessToken: token, expiresAt: Date.now() + 3_600_000 },
+      creds,
+    )
+    try {
+      await expect(read()).rejects.toThrow(/carries aud someone-else/)
+      await expect(read()).rejects.toThrow(/this provider expects \(client-1\)/)
+      // The two ways out are settings, not code, and the refusal says so.
+      await expect(read()).rejects.toThrow(/service must accept one of them as an audience/)
+      await expect(read()).rejects.toThrow(/neither is a code change/)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("accepts an audience the configuration names instead of the client id", async () => {
+    const token = jwt({ iss: "https://auth.example.com", aud: ["client-1", "aud-configured"] })
+    const { home, token: read } = await withSession(
+      { accessToken: token, expiresAt: Date.now() + 3_600_000 },
+      { ...creds, oidcAudience: "client-2 aud-configured" },
+    )
+    try {
+      expect(await read()).toBe(token)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses an expired token, naming when it expired", async () => {
+    const token = jwt({ iss: "https://auth.example.com", aud: "client-1", exp: 1_700_000_000 })
+    const { home, token: read } = await withSession(
+      { accessToken: token, expiresAt: Date.now() + 3_600_000 },
+      creds,
+    )
+    try {
+      await expect(read()).rejects.toThrow(/expired at 2023-11-14T22:13:20\.000Z/)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses an opaque value it cannot check, rather than spending it blind", async () => {
+    const { home, token: read } = await withSession(
+      { accessToken: "not-a-signed-token", expiresAt: Date.now() + 3_600_000 },
+      creds,
+    )
+    try {
+      await expect(read()).rejects.toThrow(/not a readable signed token/)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("says which path it looked at when there is no session to reuse", async () => {
+    const { home, token: read } = await withSession(null, creds)
+    try {
+      await expect(read()).rejects.toThrow(/nothing is stored at .*tunnel-sessions.*\.json/)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses a sessionFrom that is not tunnel:<slug>", async () => {
+    const home = await mkdtemp(join(tmpdir(), "site-session-home-"))
+    try {
+      const handle = await resolveSiteProvider({
+        home,
+        credsStore: memoryCreds({ ...creds, sessionFrom: "somewhere" }),
+      })
+      await expect(handle.token()).rejects.toThrow(/tunnel:<slug>/)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+})
+
+// ── the bearer is resolved before the card is spent ───────────────────
+
+describe("a bearer that cannot be resolved costs nobody their approval", () => {
+  it("refuses a publish before consuming, and stays off the network", async () => {
+    const h = await harness({
+      callerSessionId: "parent",
+      tokenFailure: "the token was issued by iss https://other.example.com, but this provider expects iss https://auth.example.com",
+    })
+    try {
+      const result = await h.client.callTool({
+        name: "site_publish",
+        arguments: { ...PUBLISH_ARGS, sourceDir: root },
+      })
+      expect(isError(result)).toBe(true)
+      expect(textOf(result)).toContain("https://auth.example.com")
+      // Neither the approvals engine nor the service was touched.
+      expect(h.events).not.toContain("consume")
+      expect(h.consumed).toHaveLength(0)
+      expect(h.calls).toHaveLength(0)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it("refuses a stop before consuming, and stays off the network", async () => {
+    const h = await harness({ callerSessionId: "parent", tokenFailure: "no token at all" })
+    try {
+      const result = await h.client.callTool({
+        name: "site_stop",
+        arguments: { approvalId: "apr_stop", siteId: SITE_ID, expectedVersion: 3, sessionId: "parent" },
+      })
+      expect(isError(result)).toBe(true)
+      expect(h.consumed).toHaveLength(0)
+      expect(h.calls).toHaveLength(0)
+    } finally {
+      await h.close()
+    }
+  })
+})
+
+// ── what a 401 says (review A6) ───────────────────────────────────────
+
+describe("a 401 names the configuration in play", () => {
+  it("says which auth mode the provider uses, without a value", async () => {
+    const h = await harness({
+      callerSessionId: "parent",
+      respond: () => ({ status: 401, body: { error: { code: "unauthenticated", message: "" } } }),
+    })
+    try {
+      const result = await h.client.callTool({
+        name: "site_publish",
+        arguments: { ...PUBLISH_ARGS, sourceDir: root },
+      })
+      expect(isError(result)).toBe(true)
+      const text = textOf(result)
+      expect(text).toContain("unauthenticated")
+      expect(text).toContain("stored apiKey")
+      expect(text).not.toContain("key-1")
+    } finally {
+      await h.close()
+    }
   })
 })

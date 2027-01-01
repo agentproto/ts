@@ -26,16 +26,45 @@ relays what the service answers and never invents an id or an address.
 
 ## Setup
 
-Once per machine:
+Once per machine. The bearer is one of three, in this order:
+
+| Configuration | What it means |
+|---|---|
+| `--sessionFrom tunnel:<slug>` + `--oidcIssuer` + `--oidcClientId` | **Reuse a sign-in that already exists**: the OIDC session a tunnel provider's device login wrote (`tunnel-sessions/<slug>.json`, 0600), refreshed here when it expires. The issuer and client id say what that session must be, and a session minted for anything else is refused before it is spent. |
+| `--apiKey` | A service that accepts a plain key. |
+| `--oidcIssuer` + `--oidcClientId` alone | This provider's own device login, for a service whose login writes a session for it. |
+
+`--oidcAudience` says which audience a token must carry when that differs from
+the client id: one or more values, space- or comma-separated. Leave it out and
+the client id is the expected audience. None of these values is written into
+the daemon.
 
 ```bash
 agentproto call setup_site_provider --slug sites-http \
-  --baseUrl https://host.example.com --apiKey sk-example
+  --baseUrl https://host.example.com \
+  --sessionFrom tunnel:cloudflare-provisioned \
+  --oidcIssuer https://auth.example.com --oidcClientId public-client-id
 ```
 
-The bearer is either `--apiKey`, or an OIDC device login (`--oidcIssuer` plus
-`--oidcClientId`, optional `--oidcScopes`). The fields are stored owner-only
-(0600), never echoed back, and the endpoint is re-checked on every call.
+The fields are stored owner-only (0600), never echoed back, and the endpoint is
+re-checked on every call. A `401` from the service names the mode in play —
+`sessionFrom tunnel:<slug>`, `a stored apiKey`, or the provider's own session —
+so the fix is visible without guessing.
+
+### What a wrong sign-in says
+
+The daemon reads the token's own `iss`, `aud` and `exp` before spending
+anything (no signature check: the service alone decides whether a token is
+genuine). It refuses **before** an approval is consumed, so nobody loses a card
+to a configuration mistake, and it names exactly which part is wrong:
+
+| Refusal says | What to change |
+|---|---|
+| nothing is stored at `…/tunnel-sessions/<slug>.json` | run that provider's device login, or point `sessionFrom` elsewhere |
+| the token expired at `<time>` and was not renewed | run that device login again |
+| issued by `iss <X>`, this provider expects `iss <Y>` | align `oidcIssuer` with the session |
+| carries `aud <X>`, which contains none of the expected audiences | the service must accept that audience for this client — a deployment setting on the service side — or this provider needs an `apiKey`; neither is a code change |
+| not a readable signed token | store a signed token there, or use `apiKey` |
 
 ```bash
 agentproto call list_site_adapters
@@ -61,7 +90,15 @@ approval given on Monday from cutting the site on Friday, after it moved on.
 
 `action` and `expectedVersion` are required, on the card and on the call:
 without them an approval given for a new site could replace an existing one,
-and an old approval could bring an old version back.
+and an old approval could bring an old version back. A `create` card is version
+`0`; a `replace` card is a version that exists, so "create version 5" can never
+be approved as if it were a creation.
+
+The readable half of an address — the slug — is checked before the card is
+opened, so a person never approves a name that cannot be served: 2 to 40
+characters, lower-case ASCII letters, digits and inner hyphens, no accent, no
+space, no leading or trailing hyphen. A slug is never silently corrected; what
+the daemon refuses, it says why.
 
 A decision made by a **delegated agent is refused** (`approval_delegated`):
 only a person approves a site. The approval is consumed on that payload,
@@ -104,9 +141,13 @@ The order is the whole point of the tool:
    leaves the tree;
 3. the package is built locally and hashed. Whatever the approval pinned is
    the package's identity: same files in, same bytes out;
-4. the approval is **consumed** on the payload, bound to
+4. the client is resolved — configuration and credential — **before** anything
+   is spent, so a forgotten setting never burns someone's approval;
+5. the approval is **consumed** on the payload, bound to
    `action:site:publish`, before any network call;
-5. only then the publish request, with an `Idempotency-Key` for this attempt.
+6. only then the publish request, with an `Idempotency-Key` for this attempt.
+   A redirect is never followed: the package will not be replayed at a second
+   address.
 
 ### What a package is
 
@@ -121,7 +162,10 @@ link, a hard link, a device, a pipe, an absolute path, a `..`, a backslash, a
 control character, a duplicate path, or anything a portable tar header would
 have to describe with a PAX extension. The same goes for the entries a hosting
 machine must never receive: `.git`, `.ssh`, `.aws`, `.config`, `.npmrc`,
-`.env*`, and any `*.pem` or `*.key`. Bounds are 20 MiB and 2000 entries, and
+`.netrc`, `.env*`, `id_*`, and any `*.pem` or `*.key` — matched on the
+lower-cased name, so `.ENV` and `ID_RSA` are caught too. A source inside the
+daemon's own home, or one that contains it, is refused: that tree holds
+provider credentials. Bounds are 20 MiB and 2000 entries, and
 they are checked while reading, so an oversized tree fails before anything is
 built.
 

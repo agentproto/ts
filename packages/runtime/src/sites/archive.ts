@@ -74,12 +74,21 @@ const REFUSED_NAMES: Readonly<Record<string, string>> = {
   ".npmrc": "a registry configuration, which may carry a token",
 }
 
-/** Why a name is refused outright, or `undefined` when it is allowed. */
+/**
+ * Why a name is refused outright, or `undefined` when it is allowed. Matched
+ * on the lower-cased name: `.ENV`, `.Netrc` and `ID_RSA` are the same file to
+ * a hosting machine as their lower-case spelling.
+ */
 function refusedName(name: string): string | undefined {
-  const known = REFUSED_NAMES[name]
+  const lower = name.toLowerCase()
+  const known = REFUSED_NAMES[lower]
   if (known) return known
-  if (name.startsWith(".env")) return "an environment file"
-  if (name.endsWith(".pem") || name.endsWith(".key")) return `a ${name.endsWith(".pem") ? ".pem" : ".key"} file`
+  if (lower.startsWith(".env")) return "an environment file"
+  if (lower.endsWith(".pem") || lower.endsWith(".key")) {
+    return `a ${lower.endsWith(".pem") ? ".pem" : ".key"} file`
+  }
+  if (lower === ".netrc" || lower === "_netrc") return "a credential file"
+  if (lower.startsWith("id_")) return "an SSH private key"
   return undefined
 }
 
@@ -270,6 +279,7 @@ export async function resolveConfinedSource(
   sourceDir: string,
   session: ConfiningSession,
   homeDir: string,
+  daemonHomeDir?: string,
 ): Promise<string> {
   if (session.remote === true || session.sandboxId !== undefined) {
     throw new SiteError(
@@ -297,6 +307,18 @@ export async function resolveConfinedSource(
       "source_unreadable",
       "the source directory or the session's working directory does not resolve",
     )
+  }
+  // The daemon's own home holds credentials of every provider (site-creds,
+  // tunnel sessions, agent profiles): a source there, or one that contains it,
+  // would package them into a site.
+  if (daemonHomeDir !== undefined) {
+    const daemonHome = await realpath(resolve(daemonHomeDir)).catch(() => resolve(daemonHomeDir))
+    if (isInside(root, daemonHome) || isInside(daemonHome, root)) {
+      throw new SiteError(
+        "source_outside_session",
+        "the source is (or contains) the daemon's own home directory, which holds provider credentials; package a project directory instead",
+      )
+    }
   }
   if (cwd === home || isInside(home, cwd)) {
     throw new SiteError(

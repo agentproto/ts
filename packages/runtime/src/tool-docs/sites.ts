@@ -57,20 +57,23 @@ export const sitesToolDoc = defineToolFamilyDoc({
           outcome: "Stores the fields owner-only (0600) and marks the provider ready; the result never echoes a value.",
         },
         {
-          label: "A service with a device login",
+          label: "Reuse an existing sign-in",
           args: {
             slug: "sites-http",
             baseUrl: "https://host.example.com",
+            sessionFrom: "tunnel:cloudflare-provisioned",
             oidcIssuer: "https://auth.example.com",
             oidcClientId: "public-client-id",
           },
-          outcome: "Stores the OIDC settings instead of a key: the bearer becomes the access token of the device login.",
+          outcome:
+            "Reuses the OIDC session a tunnel provider's device login already wrote, refreshing it here; `oidcIssuer` and `oidcClientId` are what that session must be, and a session minted for anything else is refused before it is spent.",
         },
       ],
       returns: "`{ ok, hint }`; the hint never contains a field value.",
       pitfalls: [
         "`baseUrl` and `oidcIssuer` must be https (or a loopback address): a bearer travels on them, and the endpoint is re-checked on every call.",
-        "Either `apiKey` or both `oidcIssuer` and `oidcClientId` must be present.",
+        "Set one credential: `sessionFrom` (with `oidcIssuer` and `oidcClientId`), `apiKey`, or both `oidcIssuer` and `oidcClientId`.",
+        "A `401` from the service names the mode in play, so the fix is visible without guessing.",
       ],
     },
     site_publish: {
@@ -110,9 +113,10 @@ export const sitesToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "The approval is consumed before any network call: a refusal means nothing was published, and the approval is spent either way.",
         "A `pending` answer is not a success — read `site_status` before handing the address out.",
-        "The package refuses rather than skips: a symlink, a hard link, `.git`, `.ssh`, `.env*`, `.npmrc`, `.aws`, `.config`, `*.pem` or `*.key` anywhere in the tree stops the publish at 20 MiB or 2000 entries.",
+        "The package refuses rather than skips: a symlink, a hard link, `.git`, `.ssh`, `.env*`, `.npmrc`, `.netrc`, `id_*`, `.aws`, `.config`, `*.pem` or `*.key` anywhere in the tree stops the publish, matched case-insensitively, as do 20 MiB or 2000 entries.",
         "The source directory must sit under the working directory of the session the publish acts for, and its real path is what counts — a working directory that is the home directory, or contains it, is refused.",
         "A session running in a sandbox is refused (`source_not_local`): its files live in the box, and publishing from a box is not part of this lot.",
+        "A source inside the daemon's own home, or one that contains it, is refused: that tree holds provider credentials.",
       ],
       humanGate: {
         when: "always",
