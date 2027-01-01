@@ -1163,6 +1163,7 @@ describe("session browser routes", () => {
       expect(full.headers.get("accept-ranges")).toBe("bytes")
       expect(full.headers.get("cache-control")).toBe("private, max-age=60")
       expect(full.headers.get("x-content-type-options")).toBe("nosniff")
+      expect(full.headers.get("content-security-policy")).toBe("sandbox allow-same-origin")
       expect(full.headers.get("referrer-policy")).toBe("no-referrer")
       const fullBody = Buffer.from(await full.arrayBuffer())
       expect(fullBody.equals(VIDEO)).toBe(true)
