@@ -12,6 +12,15 @@ export {
   type VoiceSelection,
   type VoiceEnvSource,
 } from "./selection.js"
+
+export {
+  readVoicePreferences,
+  writeVoicePreferences,
+  voicePreferencesPath,
+  type VoicePreferences,
+  type VoiceUse,
+  type VoiceUsePreference,
+} from "./preferences.js"
 export { startRealtime } from "./realtime.js"
 export {
   createLogicalTurnEnd,

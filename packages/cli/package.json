@@ -1,7 +1,7 @@
 {
   "name": "@agentproto/cli",
   "version": "2.3.0",
-  "description": "@agentproto/cli — the `agentproto` binary. Install AIP-45 agent CLI adapters, run them locally, or expose them over a tunnel as a long-running daemon. Drives Claude Code, Codex and opencode, plus other adapters of varying maturity, all through @agentproto/harness.",
+  "description": "@agentproto/cli \u2014 the `agentproto` binary. Install AIP-45 agent CLI adapters, run them locally, or expose them over a tunnel as a long-running daemon. Drives Claude Code, Codex and opencode, plus other adapters of varying maturity, all through @agentproto/harness.",
   "keywords": [
     "agentproto",
     "aip-45",
@@ -124,6 +124,7 @@
     "@agentproto/secrets": "workspace:*",
     "@agentproto/sentinel": "workspace:*",
     "@agentproto/usage-presets": "workspace:*",
+    "@agentproto/voice": "workspace:*",
     "@agentproto/workflow-loader": "workspace:*",
     "@agentproto/workspace": "workspace:*",
     "@agentproto/worktree": "workspace:*",

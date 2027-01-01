@@ -7,10 +7,12 @@
  * No provider lives in this package: the catalog only names the packages.
  */
 import {
+  makeCredsStore,
   makeEnvCredsStore,
   makeMemorySetupLedger,
   makeProviderFamily,
   type AdapterCatalog,
+  type CredsStore,
   type FamilyHandle,
   type FamilyCreds,
   type ProviderFamily,
@@ -78,6 +80,72 @@ export interface VoiceRegistryOptions {
   env?: Record<string, string | undefined>
   /** Import seam, for tests. Default: native dynamic `import()`. */
   importPackage?: (packageName: string) => Promise<Record<string, unknown>>
+  /**
+   * Persistent creds store (the configured profile). When omitted, a
+   * file-backed store under `<home>/voice-creds/` is used. Env variables are
+   * always read as a transition fallback; a configured profile wins.
+   */
+  credsStore?: CredsStore<FamilyCreds>
+  /** Home directory for the default file-backed creds store. */
+  home?: string
+}
+
+function makeCompositeCredsStore(
+  primary: CredsStore<FamilyCreds>,
+  fallback: CredsStore<FamilyCreds>,
+): CredsStore<FamilyCreds> {
+  return {
+    async read(slug) {
+      const [a, b] = await Promise.all([primary.read(slug), fallback.read(slug)])
+      if (!a && !b) return null
+      // Configured profile (primary) wins over the env transition fallback.
+      return { ...(b ?? {}), ...(a ?? {}) }
+    },
+    async write(slug, creds) {
+      await primary.write(slug, creds)
+    },
+    async exists(slug) {
+      return (await primary.exists(slug)) || (await fallback.exists(slug))
+    },
+  }
+}
+
+function pickProvider(mod: Record<string, unknown>, slug: string): VoiceProvider | null {
+  const named = [mod.default, mod.provider, ...Object.values(mod)].find(
+    c => isVoiceProvider(c) && c.slug === slug,
+  )
+  const candidate = named ?? mod.default ?? mod.provider ?? Object.values(mod).find(isVoiceProvider)
+  return isVoiceProvider(candidate) ? candidate : null
+}
+
+function pickFactory(mod: Record<string, unknown>, slug: string): ((cfg: { apiKey: string }) => VoiceProvider) | null {
+  const factories = Object.entries(mod).filter(
+    ([name, v]) => typeof v === "function" && /^create[A-Za-z0-9]*Provider$/.test(name),
+  )
+  for (const [, fn] of factories) {
+    try {
+      const p = (fn as (cfg: { apiKey: string }) => VoiceProvider)({ apiKey: "__probe__" })
+      if (isVoiceProvider(p) && p.slug === slug) return fn as (cfg: { apiKey: string }) => VoiceProvider
+    } catch {
+      // not this factory
+    }
+  }
+  return null
+}
+
+function keyForSlug(slug: string, local: ReadonlyMap<string, VoiceProvider>): { key: string; aliases: string[] } {
+  const p = local.get(slug)
+  return { key: p?.env.apiKey ?? apiKeyName(slug), aliases: [...(p?.env.aliases ?? [])] }
+}
+
+function readKey(creds: FamilyCreds | null, slug: string, local: ReadonlyMap<string, VoiceProvider>): string | undefined {
+  if (!creds) return undefined
+  const { key, aliases } = keyForSlug(slug, local)
+  for (const name of [key, ...aliases]) {
+    const v = creds[name]
+    if (typeof v === "string" && v.length > 0) return v
+  }
+  return undefined
 }
 
 export interface VoiceRegistry {
@@ -102,10 +170,21 @@ export function makeVoiceRegistry(opts: VoiceRegistryOptions = {}): VoiceRegistr
   ]
   const vars: Record<string, Record<string, string>> = {}
   for (const slug of knownSlugs) {
-    const key = local.get(slug)?.env.apiKey ?? apiKeyName(slug)
-    vars[slug] = { [key]: key }
+    const { key, aliases } = keyForSlug(slug, local)
+    const mapping: Record<string, string> = { [key]: key }
+    for (const a of aliases) mapping[a] = a
+    vars[slug] = mapping
   }
-  const credsStore = makeEnvCredsStore({ env, vars })
+  const envStore = makeEnvCredsStore({ env, vars })
+  // Default to the persistent file-backed store (survives restart). When a
+  // caller explicitly injects an env map (tests, sandboxed hosts) and no home/
+  // store is given, keep the env-only behavior to avoid touching the real home.
+  const primary =
+    opts.credsStore ??
+    (opts.home || opts.env === undefined
+      ? makeCredsStore<FamilyCreds>({ family: "voice", ...(opts.home ? { home: opts.home } : {}) })
+      : null)
+  const credsStore = primary ? makeCompositeCredsStore(primary, envStore) : envStore
   const family = makeProviderFamily<VoiceHandle, VoiceProviderInfo>({
     family: "voice",
     catalog: [
@@ -134,10 +213,9 @@ export function makeVoiceRegistry(opts: VoiceRegistryOptions = {}): VoiceRegistr
       // `load` with no entry, and no package name to import — it does not resolve.
       if (!ctx.entry) return null
       const mod = await ctx.importPackage(ctx.entry.packageName)
-      // A package can ship several providers: prefer the one that carries the requested slug.
-      const named = [mod.default, mod.provider, ...Object.values(mod)].find(c => isVoiceProvider(c) && c.slug === slug)
-      const candidate = named ?? mod.default ?? mod.provider ?? Object.values(mod).find(isVoiceProvider)
-      return isVoiceProvider(candidate) ? toVoiceHandle(candidate) : null
+      const apiKey = readKey(ctx.creds, slug, local)
+      const provider = apiKey ? (pickFactory(mod, slug)?.({ apiKey }) ?? pickProvider(mod, slug)) : pickProvider(mod, slug)
+      return provider ? toVoiceHandle(provider) : null
     },
     ...(opts.importPackage ? { importPackage: opts.importPackage } : {}),
   })

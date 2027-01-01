@@ -42,6 +42,7 @@ import { runAccounts } from "./commands/accounts.js"
 import { runHost } from "./commands/host.js"
 import { runBrain } from "./commands/brain.js"
 import { runTunnel } from "./commands/tunnel.js"
+import { runVoice } from "./commands/voice.js"
 import { runSentinel } from "./commands/sentinel.js"
 import { runHook } from "./commands/hook.js"
 import { runRemote } from "./commands/remote.js"
@@ -163,6 +164,7 @@ Usage:
   agentproto browser   list  [--alive] [--json]
   agentproto browser   stop  <session-id>
   agentproto browser   status <session-id>
+  agentproto voice     list|status|setup <provider> [--json]
   agentproto tunnel    create --port <n> [--provider quick] [--name <slug>]
                               [--label <text>] [--host <host>] [--json]
   agentproto tunnel    list   [--active] [--json]
@@ -345,6 +347,7 @@ const VERBS = new Set([
   "host",
   "brain",
   "tunnel",
+  "voice",
   "sentinel",
   "hook",
   "remote",
@@ -481,6 +484,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return runBrain(rest)
     case "tunnel":
       return runTunnel(rest)
+    case "voice":
+      return runVoice(rest)
     case "sentinel":
       return runSentinel(rest)
     case "hook":
