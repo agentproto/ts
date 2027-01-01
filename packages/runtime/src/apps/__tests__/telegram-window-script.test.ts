@@ -104,7 +104,7 @@ describe("the window brick as a route", () => {
 
   it("is readable with no credential at all: the answer is built from no request, so the same bytes answer every caller and every app", () => {
     expect(status).toBe(200)
-    expect(headers["content-type"]).toContain("text/javascript")
+    expect(String(headers["content-type"])).toContain("text/javascript")
     expect(headers["x-content-type-options"]).toBe("nosniff")
     // Nothing of a caller can reach these bytes: the answer is a constant, and the route adds only the rate limit.
     expect(body).toBe(WINDOW_SCRIPT_SOURCE)
