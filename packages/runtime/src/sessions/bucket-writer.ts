@@ -35,14 +35,19 @@ export interface BucketWriteStats {
 const rowText = (row: unknown, home: string): string =>
   "    " + JSON.stringify(sealRow(row, home), null, 2).replaceAll("\n", "\n    ")
 
+/** What a change to a row is judged on: the row's own text, before sealing.
+ *  Sealing uses a fresh random IV on every write, so the sealed text differs
+ *  even when the row did not — it cannot answer "unchanged". */
+const changeText = (row: unknown): string => JSON.stringify(row, null, 2)
+
 /**
  * Writes the per-workspace registry files, byte for byte what
  * `writeBucketSnapshot` writes, without redoing work that did not change.
  *
- * - A bucket is skipped only when its hot rows serialize to the same digest, its
- *   cold rows are the same objects in the same order, AND the file on disk still
- *   has the size, mtime and inode of our last write. A missing or touched file
- *   takes the full write.
+ * - A bucket is skipped only when its hot rows are unchanged (a digest of their
+ *   text, which is stable across sealings), its cold rows are the same objects in
+ *   the same order, AND the file on disk still has the size, mtime and inode of
+ *   our last write. A missing or touched file takes the full write.
  * - The cold rows of a bucket are serialized once into a Buffer (off the heap),
  *   reused while they are unchanged, evicted oldest first past a byte ceiling and
  *   released after an idle delay. Only the digest and the row references stay.
@@ -102,8 +107,7 @@ export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: numbe
       const hotRows = contiguous ? rows.slice(0, firstCold) : rows
       const cold = (contiguous ? rows.slice(firstCold) : []) as object[]
       const home = dirname(root)
-      const hot = hotRows.map(row => rowText(row, home))
-      const hotDigest = createHash("sha1").update(hot.join(",\n")).digest("hex")
+      const hotDigest = createHash("sha1").update(hotRows.map(changeText).join(",\n")).digest("hex")
 
       const target = bucketSessionsFile(root, slug)
       const last = written.get(slug)
@@ -114,6 +118,8 @@ export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: numbe
           return "skipped"
         }
       }
+
+      const hot = hotRows.map(row => rowText(row, home))
 
       let coldPart: Buffer | undefined
       if (cold.length > 0) {

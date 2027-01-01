@@ -1,9 +1,21 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { randomBytes } from "node:crypto"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { dirname, join } from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { bucketSessionsFile, migrateLegacySessionsFile, readBucketRows, writeBucketSnapshot } from "../../workspace-buckets.js"
+import { bucketDir, bucketSessionsFile, migrateLegacySessionsFile, readBucketRows, writeBucketSnapshot } from "../../workspace-buckets.js"
 import { createBucketWriter } from "../bucket-writer.js"
 import { readHistorySnapshot } from "../history-snapshot.js"
 import { createSessionsRegistry } from "../sessions.js"
@@ -49,9 +61,58 @@ describe.skipIf(process.platform === "win32")("sessions.json at rest", () => {
     for (const secret of SECRETS) expect(JSON.stringify(sealed)).not.toContain(secret)
     expect(input).toEqual(row("a"))
     expect(unsealRow(sealed, home)).toEqual(row("a"))
+    // Re-sealing a value this key already opens does not seal it twice.
     expect(sealRow(sealed, home)).toEqual(sealed)
-    expect(sealRow(row("a"), home)).toEqual(sealed)
     expect(mode(sealKeyPath(home))).toBe(0o600)
+  })
+
+  it("gives equal secrets different ciphertext, and still opens both", () => {
+    const first = sealRow(row("a"), home)
+    const second = sealRow(row("a"), home)
+    expect(JSON.stringify(second)).not.toBe(JSON.stringify(first))
+    // Same secret in two rows of one snapshot is not visibly the same secret.
+    const carried = JSON.stringify({ rows: [first, second] })
+    expect(carried.match(/"Authorization":"[^"]+"/g)?.length).toBe(2)
+    expect(new Set(carried.match(/agentproto-sealed:v1:[A-Za-z0-9_-]+/g)).size).toBe(
+      carried.match(/agentproto-sealed:v1:[A-Za-z0-9_-]+/g)?.length,
+    )
+    expect(unsealRow(first, home)).toEqual(row("a"))
+    expect(unsealRow(second, home)).toEqual(row("a"))
+  })
+
+  it("seals a plaintext value that only looks sealed", () => {
+    const impostor = `agentproto-sealed:v1:${"A".repeat(40)}`
+    const sealed = sealRow({ id: "a", ptyResumeEnv: { TOKEN: impostor } }, home)
+    const written = JSON.stringify(sealed)
+    expect(written).not.toContain(impostor)
+    expect(unsealRow(sealed, home)).toEqual({ id: "a", ptyResumeEnv: { TOKEN: impostor } })
+  })
+
+  it("narrows a wide key file, and refuses a symlinked one", () => {
+    const keyPath = sealKeyPath(home)
+    mkdirSync(dirname(keyPath), { recursive: true })
+    writeFileSync(keyPath, randomBytes(32))
+    chmodSync(keyPath, 0o644)
+    const sealed = sealRow(row("a"), home)
+    expect(mode(keyPath)).toBe(0o600)
+    expect(unsealRow(sealed, home)).toEqual(row("a"))
+
+    const linkedHome = join(home, "linked-home")
+    mkdirSync(join(linkedHome, "keys"), { recursive: true })
+    symlinkSync(keyPath, sealKeyPath(linkedHome))
+    expect(() => sealRow(row("a"), linkedHome)).toThrow(/symlink/)
+  })
+
+  it("re-reads a rotated key instead of trusting its cache", () => {
+    const sealed = sealRow(row("a"), home)
+    expect(unsealRow(sealed, home)).toEqual(row("a"))
+    const keyPath = sealKeyPath(home)
+    const replacement = `${keyPath}.next`
+    writeFileSync(replacement, randomBytes(32), { mode: 0o600 })
+    renameSync(replacement, keyPath)
+    // The old secret is unreadable under the new key, and it is not rewritten
+    // in clear: it stays sealed for whoever restores the old key.
+    expect(unsealRow(sealed, home)).toEqual(sealed)
   })
 
   it("creates no key for rows that carry nothing secret", () => {
@@ -69,9 +130,14 @@ describe.skipIf(process.platform === "win32")("sessions.json at rest", () => {
     await writeBucketSnapshot(root, "demo", { savedAt: "now", sessions: [row("a")] })
     const file = bucketSessionsFile(root, "demo")
     expectSealed(file)
-    const bytes = readFileSync(file, "utf8")
-    await createBucketWriter().write(root, "demo", "now", [row("a")], () => false)
-    expect(readFileSync(file, "utf8")).toBe(bytes)
+    // Unchanged rows are not rewritten, even though a rewrite would seal them
+    // under fresh IVs: the change test is on the row text, not the ciphertext.
+    const writer = createBucketWriter()
+    expect(await writer.write(root, "demo", "now", [row("a")], () => false)).toBe("written")
+    const once = readFileSync(file, "utf8")
+    expect(await writer.write(root, "demo", "later", [row("a")], () => false)).toBe("skipped")
+    expect(readFileSync(file, "utf8")).toBe(once)
+    expect(writer.stats).toEqual({ skipped: 1, written: 1 })
     expect(readHistorySnapshot(file, home)).toEqual([row("a")])
     // A merge re-reads sealed rows and writes them back without sealing twice.
     await writeBucketSnapshot(root, "demo", { savedAt: "now", sessions: readBucketRows(root, "demo") })
@@ -117,6 +183,39 @@ describe.skipIf(process.platform === "win32")("sessions.json at rest", () => {
       await registry.settlePendingWrites()
       expectSealed(persistPath)
     }
+  })
+
+  it("seals an existing plaintext bucket on its next write", async () => {
+    const root = join(home, "workspaces")
+    mkdirSync(bucketDir(root, "demo"), { recursive: true })
+    const file = bucketSessionsFile(root, "demo")
+    writeFileSync(file, JSON.stringify({ savedAt: "old", sessions: [row("a")] }, null, 2))
+    chmodSync(file, 0o644)
+    // On disk in clear, and it reads back as the row it is — the permission
+    // narrowing alone does not seal it.
+    expect(readFileSync(file, "utf8")).toContain(SECRETS[0]!)
+    expect(readHistorySnapshot(file, home)).toEqual([row("a")])
+    await createBucketWriter().write(root, "demo", "now", [row("a")], () => false)
+    expectSealed(file)
+    expect(readHistorySnapshot(file, home)).toEqual([row("a")])
+  })
+
+  it("replaces a stale tmp file instead of promoting its old mode", async () => {
+    // A fresh module instance restarts the tmp counter, so the stale file below
+    // is the exact path the next write computes (same process, so same pid).
+    vi.resetModules()
+    const buckets = await import("../../workspace-buckets.js")
+    const root = join(home, "workspaces")
+    const target = buckets.bucketSessionsFile(root, "demo")
+    const stale = `${target}.tmp.${process.pid}.1`
+    mkdirSync(bucketDir(root, "demo"), { recursive: true })
+    writeFileSync(stale, "stale")
+    chmodSync(stale, 0o644)
+    await buckets.writeBucketSnapshot(root, "demo", { savedAt: "now", sessions: [row("a")] })
+    const text = readFileSync(target, "utf8")
+    expect(text).not.toContain("stale")
+    expect(mode(target)).toBe(0o600)
+    expect(existsSync(stale)).toBe(false)
   })
 
   it("restores sealed rows from a partitioned registry", async () => {
