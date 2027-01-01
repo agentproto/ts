@@ -37,10 +37,27 @@ export type DaemonBootstrapFetch = (
 /** The primitive surface the daemon bootstrap needs from a sandbox provider. */
 export interface DaemonBootstrapPrimitives {
   exec(command: string, opts?: { timeoutMs?: number }): Promise<DaemonBootstrapExecResult>
+  /**
+   * Write a file inside the box. Implementations MUST create missing parent
+   * directories and MUST enforce `opts.mode` on the resulting file, including
+   * `chmod` when the file already existed (a rewrite must never leave the
+   * 0600 env file world-readable). Writes of the env file and supervisor files
+   * are expected to be symlink-safe / executed as the box owner or root.
+   */
   writeFile(path: string, content: string, opts?: { mode?: number }): Promise<void>
   resolveUrl(port: number): Promise<string> | string
-  /** Optional: lets an already-healthy re-run recover the generated token
-   *  from the 0600 env file instead of minting an unusable new one. */
+  /**
+   * Optional: read ONE key's serialized value from the daemon env file
+   * (the part after `KEY=`, unparsed) without bringing the file's other
+   * secrets back to the host. Preferred over `readFile` for token recovery.
+   */
+  readEnvValue?(path: string, key: string): Promise<string | undefined>
+  /**
+   * Optional fallback for recovering the generated token from the env file on
+   * an already-healthy re-run. Providers that keep additional secrets in that
+   * file should implement `readEnvValue` instead, or make this return only the
+   * token line so unrelated box secrets never reach the host process.
+   */
   readFile?(path: string): Promise<string | Uint8Array>
   /** Optional overrides, primarily for deterministic tests. */
   fetch?: DaemonBootstrapFetch
@@ -51,7 +68,9 @@ export interface DaemonBootstrapPrimitives {
 export interface DaemonBootstrapOptions {
   /** Port the agentproto daemon listens on inside the box. Default 18790. */
   port?: number
-  /** How to keep the daemon alive. Default `"systemd"`. */
+  /** How to keep the daemon alive. Default `"systemd"`. Must match the
+   *  supervisor already installed when calling against an already-healthy box;
+   *  the result reports this requested strategy as-is. */
   supervisor?: DaemonSupervisorStrategy
   /** Run `npm i -g @agentproto/cli@<cliVersion>` before installing. Default true. */
   installCli?: boolean
@@ -60,9 +79,11 @@ export interface DaemonBootstrapOptions {
   /** Extra npm package specs installed alongside the CLI in one `npm i -g`. */
   cliExtras?: string[]
   /** Bearer token gating the daemon. Generated (32 random bytes, hex) on a
-   *  fresh start when absent. On an already-healthy re-run with no explicit
-   *  token, the helper recovers it from the env file through `readFile` (or
-   *  fails fast if `readFile` is unavailable). */
+   *  fresh start when absent. Explicit tokens must be at least 8 characters
+   *  from `[A-Za-z0-9._~+/=-]` so substring redaction/secret guards stay
+   *  meaningful. On an already-healthy re-run with no explicit token, the
+   *  helper recovers it from the env file through `readEnvValue` (or
+   *  `readFile`), or fails fast if neither is available. */
   authToken?: string
   /** Env var name the supervisor reads the token from. Default `AGENTPROTO_AUTH_TOKEN`. */
   authTokenEnvVar?: string
@@ -86,7 +107,9 @@ export interface DaemonBootstrapOptions {
   allowOrigin?: string
   /** Idempotent shell commands run after install/files and before start. */
   setupCommands?: string[]
-  /** Directory for detached-loop files. Default `/tmp/agentproto-supervisor`. */
+  /** Directory for detached-loop files. Default `/var/lib/agentproto/supervisor`.
+   *  Must live under a non-world-writable parent; the helper checks it is not a
+   *  symlink/non-directory and creates it with mode 0700 before writing. */
   detachedLoopDir?: string
   /** Health endpoint path. Default `"/health"`. */
   healthPath?: string
@@ -111,7 +134,8 @@ export interface DaemonBootstrapOptions {
 export interface DaemonBootstrapResult {
   /** Reachable `<base>/mcp` URL for the daemon. */
   mcpUrl: string
-  /** Supervisor strategy that was used (or found already healthy). */
+  /** Supervisor strategy that was requested (the installed one when the
+   *  daemon was already healthy — callers must pass a matching option). */
   supervisor: DaemonSupervisorStrategy
   /** The bearer token (never logged by this module). */
   token: string
@@ -191,8 +215,9 @@ const DEFAULT_UNIT_NAME = "agentproto"
 const DEFAULT_WORKSPACE = "/home/user"
 const DEFAULT_BIND = "0.0.0.0"
 const DEFAULT_AUTH_TOKEN_ENV_VAR = "AGENTPROTO_AUTH_TOKEN"
-const DEFAULT_DETACHED_LOOP_DIR = "/tmp/agentproto-supervisor"
+const DEFAULT_DETACHED_LOOP_DIR = "/var/lib/agentproto/supervisor"
 const DEFAULT_HEALTH_PATH = "/health"
+const AUTH_TOKEN_PATTERN = /^[A-Za-z0-9._~+/=-]{8,}$/
 const DEFAULT_ALREADY_UP_PROBE_TIMEOUT_MS = 2_000
 const DEFAULT_HEALTH_TIMEOUT_MS = 60_000
 const DEFAULT_HEALTH_POLL_INTERVAL_MS = 500
@@ -319,11 +344,11 @@ function resolveOptions(options: DaemonBootstrapOptions): ResolvedOptions {
   if (supervisor !== "systemd" && supervisor !== "detached-loop") {
     throw new DaemonBootstrapError("invalid_options", `invalid supervisor strategy: ${String(supervisor)}`)
   }
-  if (
-    options.authToken !== undefined &&
-    (options.authToken.length === 0 || /[\r\n\0]/.test(options.authToken))
-  ) {
-    throw new DaemonBootstrapError("invalid_options", "daemon authToken must be a non-empty single-line string")
+  if (options.authToken !== undefined && !AUTH_TOKEN_PATTERN.test(options.authToken)) {
+    throw new DaemonBootstrapError(
+      "invalid_options",
+      "daemon authToken must be at least 8 characters from [A-Za-z0-9._~+/=-]",
+    )
   }
   const authTokenEnvVar = options.authTokenEnvVar ?? DEFAULT_AUTH_TOKEN_ENV_VAR
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(authTokenEnvVar)) {
@@ -380,38 +405,58 @@ async function recoverTokenFromEnvFile(
   primitives: DaemonBootstrapPrimitives,
   opts: ResolvedOptions,
 ): Promise<string> {
-  if (!primitives.readFile) {
+  let rawValue: string | undefined
+  if (primitives.readEnvValue) {
+    try {
+      rawValue = await primitives.readEnvValue(opts.envFilePath, opts.authTokenEnvVar)
+    } catch (err) {
+      throw new DaemonBootstrapError(
+        "token_recovery_failed",
+        `daemon is already healthy and no authToken was supplied; could not read ` +
+          `${opts.authTokenEnvVar} from ${opts.envFilePath}: ${errorMessage(err)}`,
+        { cause: err },
+      )
+    }
+    if (rawValue === undefined) {
+      throw new DaemonBootstrapError(
+        "token_recovery_failed",
+        `daemon is already healthy but ${opts.envFilePath} has no ${opts.authTokenEnvVar} entry`,
+      )
+    }
+  } else if (primitives.readFile) {
+    let raw: string
+    try {
+      const data = await primitives.readFile(opts.envFilePath)
+      raw = typeof data === "string" ? data : new TextDecoder().decode(data)
+    } catch (err) {
+      throw new DaemonBootstrapError(
+        "token_recovery_failed",
+        `daemon is already healthy and no authToken was supplied; could not read ${opts.envFilePath}: ` +
+          errorMessage(err),
+        { cause: err },
+      )
+    }
+    const prefix = `${opts.authTokenEnvVar}=`
+    const line = raw.split(/\r?\n/).find(entry => entry.startsWith(prefix))
+    if (!line) {
+      throw new DaemonBootstrapError(
+        "token_recovery_failed",
+        `daemon is already healthy but ${opts.envFilePath} has no ${opts.authTokenEnvVar} entry`,
+      )
+    }
+    rawValue = line.slice(prefix.length)
+  } else {
     throw new DaemonBootstrapError(
       "token_recovery_failed",
-      "daemon is already healthy and no authToken was supplied; pass authToken or provide readFile " +
-        `so the token can be read from ${opts.envFilePath}`,
+      "daemon is already healthy and no authToken was supplied; pass authToken, or provide " +
+        `readEnvValue/readFile so the token can be read from ${opts.envFilePath}`,
     )
   }
-  let raw: string
-  try {
-    const data = await primitives.readFile(opts.envFilePath)
-    raw = typeof data === "string" ? data : new TextDecoder().decode(data)
-  } catch (err) {
+  const token = parseSerializedEnvValue(opts.supervisor, rawValue)
+  if (!AUTH_TOKEN_PATTERN.test(token)) {
     throw new DaemonBootstrapError(
       "token_recovery_failed",
-      `daemon is already healthy and no authToken was supplied; could not read ${opts.envFilePath}: ` +
-        errorMessage(err),
-      { cause: err },
-    )
-  }
-  const prefix = `${opts.authTokenEnvVar}=`
-  const line = raw.split(/\r?\n/).find(entry => entry.startsWith(prefix))
-  if (!line) {
-    throw new DaemonBootstrapError(
-      "token_recovery_failed",
-      `daemon is already healthy but ${opts.envFilePath} has no ${opts.authTokenEnvVar} entry`,
-    )
-  }
-  const token = parseSerializedEnvValue(opts.supervisor, line.slice(prefix.length))
-  if (token.length === 0 || /[\r\n\0]/.test(token)) {
-    throw new DaemonBootstrapError(
-      "token_recovery_failed",
-      `daemon token recovered from ${opts.envFilePath} is empty or malformed`,
+      `daemon token recovered from ${opts.envFilePath} is malformed`,
     )
   }
   return token
@@ -476,6 +521,19 @@ function buildDetachedLoopScript(opts: ResolvedOptions): string {
     "  sleep 1",
     "done",
     "",
+  ].join("\n")
+}
+
+function buildDetachedDirCommand(dir: string): string {
+  const quoted = shQuote(dir)
+  return [
+    "umask 077",
+    `if [ -L ${quoted} ] || { [ -e ${quoted} ] && [ ! -d ${quoted} ]; }; then`,
+    '  echo "refusing unsafe detached loop directory" >&2',
+    "  exit 1",
+    "fi",
+    `mkdir -p ${quoted}`,
+    `chmod 700 ${quoted}`,
   ].join("\n")
 }
 
@@ -552,8 +610,14 @@ async function pollUntilHealthy(
   const maxAttempts = Math.max(1, Math.ceil(Math.max(0, timeoutMs) / pollIntervalMs) + 2)
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const remaining = Math.max(0, deadline - now())
-    const perRequestMs = Math.max(1, Math.min(opts.fetchTimeoutMs, remaining > 0 ? remaining : opts.fetchTimeoutMs))
+    const current = now()
+    // Attempt 0 is allowed even with a zero budget (one quick probe); every
+    // later attempt must still have time left before the deadline.
+    if (attempt > 0 && current >= deadline) return false
+    const remaining = Math.max(0, deadline - current)
+    // Clamp the request timeout to the remaining budget; a zero budget still
+    // gets a 1ms bound so a single timed-out call cannot overshoot by seconds.
+    const perRequestMs = remaining > 0 ? Math.max(1, Math.min(opts.fetchTimeoutMs, remaining)) : 1
     const signal =
       typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
         ? AbortSignal.timeout(perRequestMs)
@@ -647,6 +711,13 @@ export async function bootstrapDaemon(
   if (opts.supervisor === "systemd") {
     await writeFileChecked(primitives, resolvedToken, opts.unitPath, buildSystemdUnit(opts), 0o644)
   } else {
+    await runExec(
+      primitives,
+      resolvedToken,
+      buildDetachedDirCommand(opts.detachedLoopDir),
+      opts.execTimeoutMs,
+      "detached supervisor directory",
+    )
     const scriptPath = `${opts.detachedLoopDir}/supervise.sh`
     await writeFileChecked(
       primitives,

@@ -14,6 +14,7 @@ const SECRET = "daemon-secret-token-should-never-leak-123456"
 interface FakeOptions {
   healthy?: boolean
   healthyAfterStart?: boolean
+  withReadEnvValue?: boolean
   withReadFile?: boolean
   onExec?: (command: string) => { exitCode: number; stdout?: string; stderr?: string } | undefined
   throwOnExec?: (command: string) => Error | undefined
@@ -30,6 +31,9 @@ function systemdDoubleQuote(value: string): string {
 function fakeSandbox(init: FakeOptions = {}) {
   let healthy = init.healthy ?? false
   let nowMs = 0
+  let fetchCalls = 0
+  let readFileCalls = 0
+  let readEnvValueCalls = 0
   const resolvedPorts: number[] = []
   const commands: string[] = []
   const writes: { path: string; content: string; mode?: number }[] = []
@@ -56,16 +60,30 @@ function fakeSandbox(init: FakeOptions = {}) {
       resolvedPorts.push(port)
       return "https://box.example.test/"
     },
+    ...(init.withReadEnvValue === false
+      ? {}
+      : {
+          async readEnvValue(path: string, key: string): Promise<string | undefined> {
+            readEnvValueCalls++
+            const content = files.get(path)
+            if (content === undefined) return undefined
+            const prefix = `${key}=`
+            const line = content.split(/\r?\n/).find(entry => entry.startsWith(prefix))
+            return line?.slice(prefix.length)
+          },
+        }),
     ...(init.withReadFile === false
       ? {}
       : {
           async readFile(path: string): Promise<string> {
+            readFileCalls++
             const content = files.get(path)
             if (content === undefined) throw new Error(`ENOENT: ${path}`)
             return content
           },
         }),
     async fetch() {
+      fetchCalls++
       return { ok: healthy }
     },
     async sleep(ms) {
@@ -86,6 +104,15 @@ function fakeSandbox(init: FakeOptions = {}) {
     },
     get healthy() {
       return healthy
+    },
+    get fetchCalls() {
+      return fetchCalls
+    },
+    get readFileCalls() {
+      return readFileCalls
+    },
+    get readEnvValueCalls() {
+      return readEnvValueCalls
     },
   }
 }
@@ -182,7 +209,7 @@ describe("bootstrapDaemon — detached-loop", () => {
       fake.primitives,
       baseOptions({
         supervisor: "detached-loop",
-        detachedLoopDir: "/var/tmp/agentproto-loop",
+        detachedLoopDir: "/var/lib/agentproto/loop",
         env: { FOO: "bar", TRICKY: tricky },
       }),
     )
@@ -190,7 +217,7 @@ describe("bootstrapDaemon — detached-loop", () => {
     expect(result.supervisor).toBe("detached-loop")
     expect(result.mcpUrl).toBe("https://box.example.test/mcp")
 
-    const scriptWrite = fake.writes.find(w => w.path === "/var/tmp/agentproto-loop/supervise.sh")
+    const scriptWrite = fake.writes.find(w => w.path === "/var/lib/agentproto/loop/supervise.sh")
     expect(scriptWrite).toBeDefined()
     expect(scriptWrite?.mode).toBe(0o700)
     expect(scriptWrite?.content).toContain("while true; do")
@@ -206,11 +233,14 @@ describe("bootstrapDaemon — detached-loop", () => {
 
     expect(fake.writes.some(w => w.path.includes("systemd"))).toBe(false)
     expect(fake.commands.some(c => c.includes("systemctl"))).toBe(false)
+    const dirSetup = fake.commands.find(c => c.includes("chmod 700"))
+    expect(dirSetup).toContain("/var/lib/agentproto/loop")
+    expect(dirSetup).toContain("[ -L")
     const launch = fake.commands.find(c => c.includes("setsid nohup"))
     expect(launch).toBeDefined()
-    expect(launch).toContain("/var/tmp/agentproto-loop/supervise.sh")
+    expect(launch).toContain("/var/lib/agentproto/loop/supervise.sh")
     expect(launch).toContain("kill -0")
-    expect(launch).toContain("/var/tmp/agentproto-loop/supervisor.pid")
+    expect(launch).toContain("/var/lib/agentproto/loop/supervisor.pid")
     for (const command of fake.commands) {
       expect(command).not.toContain(SECRET)
     }
@@ -241,6 +271,20 @@ describe("bootstrapDaemon — secrets and errors", () => {
     expect(timeout.url).toBe("https://box.example.test/health")
     expect(timeout.timeoutMs).toBe(0)
     expect(timeout.message).not.toContain(SECRET)
+  })
+
+  it("bounds the health wait to the configured timeout", async () => {
+    const fake = fakeSandbox({ healthyAfterStart: false })
+    await expect(
+      bootstrapDaemon(
+        fake.primitives,
+        baseOptions({ healthTimeoutMs: 100, healthPollIntervalMs: 60, healthFetchTimeoutMs: 5_000 }),
+      ),
+    ).rejects.toBeInstanceOf(DaemonBootstrapHealthTimeoutError)
+
+    // 1 initial already-up probe + 2 bounded post-start probes (t=0, t=60);
+    // a third probe at t=100 must not run with the full 5s fetch timeout.
+    expect(fake.fetchCalls).toBe(3)
   })
 
   it("redacts the token from exec failure details", async () => {
@@ -286,6 +330,12 @@ describe("bootstrapDaemon — secrets and errors", () => {
     })
     await expect(
       bootstrapDaemon(fake.primitives, baseOptions({ authToken: "line1\nline2" })),
+    ).rejects.toMatchObject({ code: "invalid_options" })
+    await expect(
+      bootstrapDaemon(fake.primitives, baseOptions({ authToken: "sh" })),
+    ).rejects.toMatchObject({ code: "invalid_options" })
+    await expect(
+      bootstrapDaemon(fake.primitives, baseOptions({ authToken: `bad token with spaces` })),
     ).rejects.toMatchObject({ code: "invalid_options" })
     await expect(
       bootstrapDaemon(fake.primitives, baseOptions({ authTokenEnvVar: "bad-name" })),
@@ -353,10 +403,21 @@ describe("bootstrapDaemon — idempotent re-run", () => {
     expect(second.token).toBe(first.token)
     expect(fake.commands.length).toBe(firstCommandCount)
     expect(fake.writes.length).toBe(firstWriteCount)
+    expect(fake.readEnvValueCalls).toBeGreaterThan(0)
+    expect(fake.readFileCalls).toBe(0)
   })
 
-  it("fails fast when an already-healthy daemon has no token and no readFile primitive", async () => {
-    const fake = fakeSandbox({ healthy: true, withReadFile: false })
+  it("falls back to readFile for token recovery when readEnvValue is unavailable", async () => {
+    const fake = fakeSandbox({ healthyAfterStart: true, withReadEnvValue: false })
+    const opts = baseOptions({ authToken: undefined })
+    const first = await bootstrapDaemon(fake.primitives, opts)
+    const second = await bootstrapDaemon(fake.primitives, opts)
+    expect(second.token).toBe(first.token)
+    expect(fake.readFileCalls).toBeGreaterThan(0)
+  })
+
+  it("fails fast when an already-healthy daemon has no token and no read primitive", async () => {
+    const fake = fakeSandbox({ healthy: true, withReadEnvValue: false, withReadFile: false })
     await expect(
       bootstrapDaemon(fake.primitives, baseOptions({ authToken: undefined })),
     ).rejects.toMatchObject({ code: "token_recovery_failed" })
