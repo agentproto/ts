@@ -78,13 +78,11 @@ export const providersToolDoc = defineToolFamilyDoc({
       returns:
         "`ok`, the `provider` and `model` that ran, the resolved `voice` and `language`, `characters` sent, `durationSeconds`, `cost` (`amount`, `currency`, `status`), and `file` (`path`, `mimeType`, `bytes`, `sha256`).",
       pitfalls: [
-        "One request carries at most 4000 characters: split longer text, there is no automatic continuation.",
+        "One request carries at most 4000 characters and runs for at most 120 s: split longer text yourself, there is no automatic continuation.",
         "Needs a ready speech provider (`agentproto voice setup <slug>`); without one it answers an error naming the setup command, and nothing is synthesized or billed.",
         "Without `provider`, the owner's `synthesis` preference wins, else the first ready one of openai, elevenlabs, assemblyai, mistral, local — the on-device voice is last, the no-key fallback.",
-        "`cost.status` is `unknown` when the vendor reports no price; `0` appears only for a run that really costs nothing (on-device synthesis).",
         "`outputPath` must be inside the caller's session directory or the workspace: an outside path is refused before any provider call, and a protected path is refused before writing.",
-        "`spokenText` rewrites numbers, dates and money only for a known content language (fr, en); with no `language` or another one, it strips the tokens and leaves digits as digits rather than reading them with the rules of a language the text is not in.",
-        "No retry: a failed synthesis is reported as such, a second paid call is the caller's decision.",
+        "`spokenText` rewrites numbers and dates only for a known content language (fr, en), other languages keep their digits. `cost.status` is `unknown` when the vendor reports no price, `0` only for a genuinely free run, and a failed synthesis is reported once with no retry.",
       ],
     },
     setup_voice_provider: {
