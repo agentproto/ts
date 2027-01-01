@@ -384,6 +384,7 @@
     "@agentproto/workflow-runtime": "workspace:*",
     "@agentproto/workspace": "workspace:*",
     "@agentproto/workspace-brain": "workspace:*",
+    "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/ext-apps": "1.7.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ai": "^6.0.344",
