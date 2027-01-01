@@ -58,7 +58,7 @@
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { promises as fsp } from "node:fs"
 
 import { dirname, join, resolve } from "node:path"
@@ -210,6 +210,31 @@ let tmpSeq = 0
 const tmpPathFor = (target: string): string =>
   `${target}.tmp.${process.pid}.${++tmpSeq}`
 
+/** Writes the tmp file the rename will promote. Opened `wx` so it must be a file
+ *  this call created: `mode` is only honoured on creation, and a stale tmp left
+ *  by a crashed process whose pid we now share would otherwise be reopened with
+ *  its old (possibly 0644) mode and renamed into place. */
+const writeTmp = async (tmp: string, text: string | Buffer): Promise<void> => {
+  try {
+    await fsp.writeFile(tmp, text, { mode: PRIVATE_FILE_MODE, flag: "wx" })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
+    await fsp.rm(tmp, { force: true })
+    await fsp.writeFile(tmp, text, { mode: PRIVATE_FILE_MODE, flag: "wx" })
+  }
+}
+
+/** {@link writeTmp} for the shutdown path, where Node won't await. */
+const writeTmpSync = (tmp: string, text: string | Buffer): void => {
+  try {
+    writeFileSync(tmp, text, { encoding: "utf8", mode: PRIVATE_FILE_MODE, flag: "wx" })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
+    rmSync(tmp, { force: true })
+    writeFileSync(tmp, text, { encoding: "utf8", mode: PRIVATE_FILE_MODE, flag: "wx" })
+  }
+}
+
 /** Atomic bucket write (tmp + rename), mirroring `saveWorkspacesConfig`
  *  — a concurrent reader never sees half a JSON object, and concurrent
  *  writers never share a tmp path (see `tmpSeq`). */
@@ -228,7 +253,7 @@ export async function writeBucketText(root: string, slug: string, text: string |
   await fsp.mkdir(dir, { recursive: true })
   const target = bucketSessionsFile(root, slug)
   const tmp = tmpPathFor(target)
-  await fsp.writeFile(tmp, text, { mode: PRIVATE_FILE_MODE })
+  await writeTmp(tmp, text)
   await fsp.rename(tmp, target)
 }
 
@@ -242,7 +267,7 @@ export function writeBucketSnapshotSync(
   mkdirSync(dir, { recursive: true })
   const target = bucketSessionsFile(root, slug)
   const tmp = tmpPathFor(target)
-  writeFileSync(tmp, serialize(snapshot, root), { encoding: "utf8", mode: PRIVATE_FILE_MODE })
+  writeTmpSync(tmp, serialize(snapshot, root))
   renameSync(tmp, target)
 }
 
