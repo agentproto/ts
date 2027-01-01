@@ -24,6 +24,7 @@
 import { loadConfig } from "../config/config.js"
 import type { SpawnAttachMode } from "../config/config.js"
 import { SPAWN_ATTACH_ENV, DEFAULT_SPAWN_ATTACH } from "../config-constants/spawn-attach.js"
+import { DECLARED_CC_ADDRESS } from "../messaging/session-message.js"
 
 export type { SpawnAttachMode }
 
@@ -73,6 +74,23 @@ export function normalizeAttachField(
   const request: AttachRequest = { optIn: true }
   if (field.parent !== undefined) request.parent = field.parent
   return request
+}
+
+/**
+ * True when a caller-supplied `parentSessionId` hint names no session the
+ * daemon knows. A `cc:` reference is an external address (declared, not a
+ * daemon session row) and is never treated as unknown. Used to keep an
+ * attested caller's real session as the parent when a model fills the hint
+ * with a foreign/harness-internal id.
+ */
+export function isUnknownParentSessionHint(
+  parentSessionId: string,
+  registry: { get(id: string): unknown } | undefined,
+): boolean {
+  if (!registry) return false
+  if (registry.get(parentSessionId)) return false
+  if (DECLARED_CC_ADDRESS.test(parentSessionId)) return false
+  return true
 }
 
 /**

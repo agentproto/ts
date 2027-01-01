@@ -38,7 +38,7 @@ import { fitCheckForTarget, projectInferenceBinding, resolveInferenceTarget } fr
 import { sandboxSecretsGate } from "../../secrets/sandbox-relay/session.js"
 import { isDeviceSandboxTarget } from "../../sandbox/providers/device.js"
 import { decideWorktreeIsolation, loadSharedCheckoutPolicy, loadWorktreeIsolation, normalizeWorktreeField, type WorktreeRequest } from "../../git/isolation.js"
-import { decideSpawnAttach, loadSpawnAttach } from "../attach.js"
+import { decideSpawnAttach, isUnknownParentSessionHint, loadSpawnAttach } from "../attach.js"
 import { evaluateSpawnAdmission, type SpawnAdmission, type SpawnAdmissionCheck } from "../../action-hooks/spawn-admission.js"
 import { recordSpawnAdmission } from "../../action-hooks/spawn-admission-counters.js"
 import { reactionSpawnStamp } from "../../action-hooks/reaction-context.js"
@@ -1017,18 +1017,33 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   // parent from the attach policy × the explicit hint × the trusted auto-
   // parent (`?callerSessionId=`), filling the gap that otherwise leaves an
   // agent-to-agent spawn a depth-0 orphan. `attach: false` forces a root here.
+  //
+  // An attested caller (trusted autoParentSessionId) outranks a model-supplied
+  // parentSessionId hint that names no session in the registry (e.g. a
+  // harness-internal `ses_...` id): ignore the unknown hint and keep the
+  // attested caller. A known session or a `cc:` reference keeps today's rules.
+  // Without an attested caller, keep today's behaviour.
+  const rawParentHint = ctx.input.parentSessionId
+  const autoParent = ctx.input.autoParentSessionId
+  let ignoredUnknownParentSessionId: string | undefined
+  let hint = rawParentHint
+  if (!callerScope && hint && autoParent && isUnknownParentSessionHint(hint, registry)) {
+    ignoredUnknownParentSessionId = hint
+    hint = autoParent
+  }
   const attachDecision = callerScope
     ? { parent: undefined as string | undefined, detached: false }
     : decideSpawnAttach({
         mode: resolveSpawnAttach ? await resolveSpawnAttach() : await loadSpawnAttach(),
         field: ctx.input.attach,
-        ...(ctx.input.autoParentSessionId ? { autoParent: ctx.input.autoParentSessionId } : {}),
-        ...(ctx.input.parentSessionId ? { hint: ctx.input.parentSessionId } : {}),
+        ...(autoParent ? { autoParent } : {}),
+        ...(hint ? { hint } : {}),
       })
   ctx.attachDecision = attachDecision
   const parentHint = attachDecision.parent
   const parentSessionId = callerScope?.ownerSessionId ?? parentHint
   ctx.parentSessionId = parentSessionId
+  ;(ctx as any).ignoredUnknownParentSessionId = ignoredUnknownParentSessionId
   ctx.launchedBySessionId = spawnGateCallerId(callerScope, ctx.input)
   ctx.launchIdentity = launchIdentityOf({ operator: ctx.recordedOperator, operatorProved: ctx.recordedOperatorProved, parentSessionId, launchedBySessionId: ctx.launchedBySessionId })
   // Recorded lineage depth. For a scope-attributed spawn this is the gating
@@ -1125,6 +1140,12 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
   // landed instead of discovering it from the descriptor only.
   for (const warning of authIntent.warnings) spawnWarnings.push(`agent_start: ${warning}`)
   if (harnessDefaultPresetNotice) spawnWarnings.push(harnessDefaultPresetNotice)
+  const ignoredUnknownParentSessionId = (ctx as any).ignoredUnknownParentSessionId as string | undefined
+  if (ignoredUnknownParentSessionId) {
+    spawnWarnings.push(
+      `ignored unknown parentSessionId "${ignoredUnknownParentSessionId}" (not a known session); used the attested caller as parent`,
+    )
+  }
   // The caller's OWN AIP-42 manifest identity, captured when the spawn names
   // one (`agentId`/`agentPath`). Recorded on the descriptor `meta` below so
   // the gateway can bind a per-caller grant check (`create_tool`/`delete_tool`)
