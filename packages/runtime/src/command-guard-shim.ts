@@ -889,7 +889,7 @@ async function admitAndRun() {
             liveAdmissions().some(function (a) { return a.kind === "install" && up.has(a.pid) })
         }
         // Unknown ancestry (ps missing/broken): fail closed (do not skip install
-        // admission). A forged `ps` on PATH must not grant nested-install bypass.
+        // admission). A forged ps on PATH must not grant nested-install bypass.
       }
       if (enforcingInstall && !installWorker && !nestedInstall) {
         startInstallWorker()
