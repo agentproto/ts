@@ -820,10 +820,12 @@ export interface ImportedMcpCompactEntry {
   source: DiscoveredMcp["source"]
   name: string
   type: DiscoveredMcp["type"]
+  /** The fingerprint of the connection it resolves to (`server.identity`); absent when it cannot be named. */
+  serverIdentity?: string
 }
 
 export const compactImportedMcpEntry = (
-  e: ImportedMcpEntry,
+  e: ImportedMcpEntry & { serverIdentity?: string },
 ): ImportedMcpCompactEntry => ({
   id: e.id,
   alias: e.alias,
@@ -831,6 +833,7 @@ export const compactImportedMcpEntry = (
   source: e.snapshot.source,
   name: e.snapshot.name,
   type: e.snapshot.type,
+  ...(e.serverIdentity !== undefined ? { serverIdentity: e.serverIdentity } : {}),
 })
 
 /** Default per-item shape for `skill_imported_list`: the curated-set

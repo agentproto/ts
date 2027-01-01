@@ -16,6 +16,7 @@ export const FACT_TYPES = {
   "review.head": "string",
   "session.workspace": "string",
   "session.task": "string",
+  "server.identity": "string",
 } as const
 
 export type FactName = keyof typeof FACT_TYPES
@@ -34,6 +35,10 @@ export type Truth = "true" | "false" | "unknown"
 export const MAX_CONDITION_DEPTH = 16
 
 const REVIEW_VERDICTS: readonly string[] = ["pass", "block", "incomplete"]
+/** The facts whose value names one thing exactly: `eq` or `neq` say something about them, `contains` says nothing. */
+const EXACT_FACTS: readonly string[] = ["server.identity"]
+/** What the host computes a `server.identity` to be: a keyed value, and the key it was computed under. */
+const SERVER_IDENTITY = /^hmac-sha256:([0-9a-f]{16}):([0-9a-f]{64})$/
 const OPS = ["eq", "neq", "contains"] as const
 
 export class MalformedCondition extends Error {}
@@ -59,16 +64,22 @@ export function parseCondition(raw: unknown, depth = 1): Condition {
   const fact = field as FactName
   const type = FACT_TYPES[fact]
   const value = record[op]
-  const allowed = type === "list" ? op === "contains" : type === "boolean" ? op !== "contains" : true
+  const allowed = type === "list" ? op === "contains" : (type === "boolean" || EXACT_FACTS.includes(fact)) ? op !== "contains" : true
   if (!allowed) throw new MalformedCondition(`${fact} does not take ${op}`)
   if (typeof value !== (type === "boolean" ? "boolean" : "string")) throw new MalformedCondition(`${fact}: ${op} takes a ${type === "boolean" ? "boolean" : "string"}`)
   if (fact === "review.verdict" && op !== "contains" && !REVIEW_VERDICTS.includes(value as string)) {
     throw new MalformedCondition(`review.verdict is one of ${REVIEW_VERDICTS.join(", ")}`)
   }
+  if (fact === "server.identity" && !SERVER_IDENTITY.test(value as string)) {
+    throw new MalformedCondition(`server.identity is "hmac-sha256:", the key id and 64 lowercase hexadecimal digits`)
+  }
   return { field: fact, op, value: value as string | boolean }
 }
 
 const truth = (value: boolean): Truth => (value ? "true" : "false")
+
+/** The key a `server.identity` was computed under: two values of different keys describe nothing of one another. */
+const keyOf = (value: string): string | undefined => SERVER_IDENTITY.exec(value)?.[1]
 
 function leaf(c: Extract<Condition, { field: FactName }>, facts: Facts): Truth {
   const value = Object.hasOwn(facts, c.field) ? facts[c.field] : undefined
@@ -77,6 +88,9 @@ function leaf(c: Extract<Condition, { field: FactName }>, facts: Facts): Truth {
   if (type === "list") return Array.isArray(value) ? truth(value.includes(c.value as string)) : "unknown"
   if (typeof value !== type) return "unknown"
   if (c.op === "contains") return truth((value as string).includes(c.value as string))
+  // A value made under another key of this installation says nothing about this connection, neither for `eq` nor for
+  // `neq`: the condition is unknown, so the rule is not read as if the server had changed.
+  if (c.field === "server.identity" && keyOf(value as string) !== keyOf(c.value as string)) return "unknown"
   return truth((value === c.value) === (c.op === "eq"))
 }
 
@@ -97,4 +111,21 @@ export function evaluateCondition(c: Condition, facts: Facts): Truth {
 /** The facts that describe the checkout: a part of a compound command may run after they changed. */
 export function withoutCheckoutFacts(facts: Facts): Facts {
   return Object.fromEntries(Object.entries(facts).filter(([name]) => !name.startsWith("git.") && !name.startsWith("review.")))
+}
+
+/** The `server.identity` among the facts, when the host read one: the only thing a decision may rest on. */
+export const serverIdentityIn = (facts: Facts | undefined): string | undefined => {
+  const value = facts?.["server.identity"]
+  return typeof value === "string" ? value : undefined
+}
+
+/** The facts a condition reads, in the order it names them, each once. */
+export function factsReadBy(c: Condition, out: FactName[] = []): FactName[] {
+  if ("field" in c) {
+    if (!out.includes(c.field)) out.push(c.field)
+    return out
+  }
+  if ("not" in c) return factsReadBy(c.not, out)
+  for (const member of "allOf" in c ? c.allOf : c.anyOf) factsReadBy(member, out)
+  return out
 }

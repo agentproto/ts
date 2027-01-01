@@ -162,8 +162,8 @@ import {
 import { configGet, configSet } from "../config/config-tools.js"
 import type { ConfigKeySection } from "../config/config-schema.js"
 import { discoverMcps } from "../mcp/discovery.js"
-import { redactDiscoveredMcps, redactImportedMcp, redactImportedMcps } from "../mcp/discovery/redact.js"
-
+import { redactDiscoveredMcps, redactImportedMcp } from "../mcp/discovery/redact.js"
+import { listedImports } from "../mcp/server-identity.js"
 import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
 
 import { INGRESS_PROBE_PATH } from "../ingress-guard.js"
@@ -4125,7 +4125,7 @@ export async function startHttpServer(
         if (path === "/mcps/imports" && req.method === "GET") {
           const config = await loadImportedMcps()
           res.writeHead(200, { "content-type": "application/json" })
-          res.end(JSON.stringify({ ...config, imports: redactImportedMcps(config.imports) }))
+          res.end(JSON.stringify({ ...config, imports: await listedImports(config.imports) }))
           return
         }
         if (path === "/mcps/imports" && req.method === "POST") {

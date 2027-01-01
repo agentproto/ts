@@ -4,7 +4,8 @@ import type { SessionDescriptor } from "../sessions/types.js"
 import { collectSubtree } from "../agent-tools.js"
 import { discoverMcps } from "../mcp/discovery.js"
 import type { DiscoveredMcp } from "../mcp/discovery.js"
-import { redactDiscoveredMcps, redactImportedMcps } from "../mcp/discovery/redact.js"
+import { redactDiscoveredMcps } from "../mcp/discovery/redact.js"
+import { listedImports, type ListedImport } from "../mcp/server-identity.js"
 import { loadImportedMcps, type ImportedMcpEntry } from "../mcp/imports.js"
 import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
 import { buildCapabilitiesCatalog } from "../catalog/builder.js"
@@ -320,7 +321,7 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
   // entry is the compact id/alias/addedAt + snapshot-identity projection;
   // the full snapshot (command/args/env/headers) stays behind `full: true`.
   const mcpImportedListSchema = z.object({})
-  registerPaginatedListTool<Record<string, never>, ImportedMcpEntry>({
+  registerPaginatedListTool<Record<string, never>, ListedImport<ImportedMcpEntry>>({
     id: "mcp_imported_list",
     description:
       "Return the user's curated set of MCP servers — the ones they've " +
@@ -328,12 +329,13 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
       "Use to know which MCPs the operator may freely call vs. ones still " +
       "showing up in `mcp_discovered_list` waiting on the user's blessing. " +
       "COMPACT BY DEFAULT: each entry carries id/alias/addedAt plus the " +
-      "snapshot's source/name/type; pass `full: true` for the complete " +
+      "snapshot's source/name/type and the `server.identity` of its connection " +
+      "when it can be named; pass `full: true` for the complete " +
       "entry including the full snapshot.",
     schema: mcpImportedListSchema,
     body: async () => {
       const config = await loadImportedMcps()
-      return redactImportedMcps(config.imports)
+      return listedImports(config.imports)
     },
     project: compactImportedMcpEntry,
     keyOf: e => e.id,

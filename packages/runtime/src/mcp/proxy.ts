@@ -56,6 +56,7 @@ import {
 } from "./oauth.js"
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { liveSourcePaths, resolveImportConnection, sameDecidedServer } from "./import-resolve.js"
+import { identityOf, importIdentity } from "./server-identity.js"
 import {
   loadImportedMcps,
   secretRefKeys,
@@ -108,6 +109,8 @@ interface ProxyClient {
   liveSig?: string
   /** Set by the last resolution attempt. */
   stale?: { reason: string }
+  /** `server.identity` of the configuration this connection was opened from; undefined when it cannot be named. */
+  identity?: string
   /** Name healed in memory when the source entry was renamed. */
   originName?: string
 }
@@ -205,10 +208,21 @@ export type ProxyCallGuard = (call: {
   context?: ProxyCallContext
   /** The import id the caller named it by, when `alias` is not that. Rules written on it still apply. */
   calledAs?: string
-}) => Promise<{ allow: true; headers?: Record<string, string> } | { allow: false; reason: string }>
+  /** The `server.identity` of the connection this call would be sent on, computed by the host. A guard only reads it. */
+  serverIdentity?: string
+}) => Promise<{ allow: true; headers?: Record<string, string>; identity?: string } | { allow: false; reason: string }>
 
 /** What the daemon decided about one call to an import. */
-export type ImportCallDecision = { allow: true; headers?: Record<string, string> } | { allow: false; reason: string }
+export type ImportCallDecision =
+  | {
+      allow: true
+      headers?: Record<string, string>
+      /** The `server.identity` the rules read, when they read one: a call is sent only on the connection it describes. */
+      identity?: string
+      /** The identity of the connection the decision was taken on, when the daemon could name it: a local action runs on that one. */
+      connection?: string
+    }
+  | { allow: false; reason: string }
 
 /** A call from a phone (an owner's key, a link token) never has the daemon read a local file for it: the path would be the phone's to choose. */
 export function phoneResolveRefusal(toolName: string, hint: unknown, context: ProxyCallContext | undefined): string | undefined {
@@ -257,12 +271,19 @@ export function importShape(entry: ImportedMcpEntry): string {
   return JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId, entry.localFiles])
 }
 
-/** The server a call to `entry` would go to now; a `live` entry's is read from its source. Secrets are not
- *  read: the refs are part of the shape, and no keychain is needed to say which server it is. */
+/** What a call to `entry` would reach now: the shape it rests on, and the identity of that connection. Secrets
+ *  are not read: the refs are part of the shape, and no keychain is needed to say which server it is. */
+async function stateOf(entry: ImportedMcpEntry): Promise<{ server: string; identity: string | undefined }> {
+  const resolved = await resolveImportConnection(entry)
+  return {
+    server: entry.resolve === "live" ? JSON.stringify([importShape(entry), resolved.config]) : importShape(entry),
+    identity: identityOf(resolved, entry),
+  }
+}
+
+/** The server a call to `entry` would go to now; a `live` entry's is read from its source. */
 async function serverOf(entry: ImportedMcpEntry): Promise<string> {
-  if (entry.resolve !== "live") return importShape(entry)
-  const { config } = await resolveImportConnection(entry)
-  return JSON.stringify([importShape(entry), config])
+  return (await stateOf(entry)).server
 }
 
 export class McpProxyRegistry {
@@ -471,6 +492,7 @@ export class McpProxyRegistry {
         previousOnClose?.()
         if (handle.client === client) {
           handle.client = null
+          handle.identity = undefined
           handle.tools = null
           handle.readOnlyTools = undefined
           handle.toolsFetchedAt = 0
@@ -501,6 +523,7 @@ export class McpProxyRegistry {
         return
       }
       handle.client = client
+      handle.identity = opened.identity
       handle.tools = t.tools.map(toDescriptor)
       handle.readOnlyTools = readOnlyNames(t.tools)
       handle.toolsFetchedAt = this.now()
@@ -517,6 +540,7 @@ export class McpProxyRegistry {
     } catch (err) {
       await safeClose(client)
       handle.client = null
+      handle.identity = undefined
       handle.tools = null
       handle.readOnlyTools = undefined
       handle.toolsFetchedAt = 0
@@ -536,6 +560,7 @@ export class McpProxyRegistry {
   ): void {
     if (client === null || handle.client !== client) return
     handle.client = null
+    handle.identity = undefined
     handle.tools = null
     handle.readOnlyTools = undefined
     handle.toolsFetchedAt = 0
@@ -728,18 +753,26 @@ export class McpProxyRegistry {
     entry: ImportedMcpEntry,
     toolName: string,
     args: unknown,
-    context: ProxyCallContext | undefined
+    context: ProxyCallContext | undefined,
+    /**
+     * The identity of the connection the call will be sent on, when the caller holds it itself (the MCP Apps host) or
+     * knows there is none (a local action goes to no server). Given, it is what the rules read even when `undefined`:
+     * an unknown identity never falls back to this import's.
+     */
+    onConnection?: { identity: string | undefined }
   ): Promise<ImportCallDecision> {
     const notListed = (of: ImportedMcpEntry): ImportCallDecision =>
       ({ allow: false, reason: `tool "${toolName}" is not available on import "${of.alias}" (not in its allowTools)` })
     if (!importAllows(entry, toolName)) return notListed(entry)
     if (!this.callGuard) return { allow: true }
-    const server = await serverOf(entry)
+    const state = await stateOf(entry)
+    const identity = onConnection === undefined ? state.identity : onConnection.identity
     // An import is judged under its alias, however the caller named it.
     const verdict = await this.callGuard({
       alias: entry.alias,
       toolName,
       args,
+      ...(identity !== undefined ? { serverIdentity: identity } : {}),
       ...(context ? { context } : {}),
       ...(entry.alias !== alias ? { calledAs: alias } : {}),
     })
@@ -748,10 +781,10 @@ export class McpProxyRegistry {
     const current = this.clients.get(entry.id)?.entry
     if (!current) return { allow: false, reason: `import "${entry.alias}" no longer exists; nothing was sent.` }
     if (!importAllows(current, toolName)) return notListed(current)
-    if ((await serverOf(current)) !== server) {
+    if ((await serverOf(current)) !== state.server) {
       return { allow: false, reason: `import "${entry.alias}" changed while the call was being decided; nothing was sent.` }
     }
-    return verdict
+    return { ...verdict, ...(state.identity !== undefined ? { connection: state.identity } : {}) }
   }
 
   /** The imports whose decision also covers a server configured elsewhere: same name (the import's, or the one it
@@ -786,7 +819,9 @@ export class McpProxyRegistry {
     args: unknown,
     context: ProxyCallContext | undefined,
     /** `importShape` of the entry the caller's connection was built for. */
-    resolvedShape: string
+    resolvedShape: string,
+    /** The identity of the connection the caller holds itself (`resolved.config`); `{ identity: undefined }` when it has none. */
+    onConnection?: { identity: string | undefined }
   ): Promise<ImportCallDecision> {
     await this.ensureCurrent()
     const entry = this.clients.get(importId)?.entry
@@ -794,7 +829,7 @@ export class McpProxyRegistry {
     if (importShape(entry) !== resolvedShape) {
       return { allow: false, reason: `import "${entry.alias}" changed while the call was being decided; nothing was sent.` }
     }
-    return this.decideCall(entry.alias, entry, toolName, args, context)
+    return this.decideCall(entry.alias, entry, toolName, args, context, onConnection)
   }
 
   /** What a call to `toolName` rests on, read now: the import's shape and server. Undefined once the import
@@ -846,7 +881,8 @@ export class McpProxyRegistry {
       effectiveArgs = preparedLocal.args
     }
 
-    const verdict = await this.decideCall(alias, target.entry, toolName, effectiveArgs, context)
+    // A local action runs a companion program instead of calling the server: the connection says nothing about it.
+    const verdict = await this.decideCall(alias, target.entry, toolName, effectiveArgs, context, localFile ? { identity: undefined } : undefined)
     if (!verdict.allow) return { ok: false, error: verdict.reason, answered: true }
     const callHeaders = verdict.headers
 
@@ -860,6 +896,10 @@ export class McpProxyRegistry {
       }
       const currentLocal = localFileActionFor(current.localFiles, toolName)
       if (!currentLocal || JSON.stringify(currentLocal) !== JSON.stringify(localFile) || JSON.stringify(current.localFiles) !== JSON.stringify(target.entry.localFiles)) {
+        return { ok: false, error: `import "${target.entry.alias}" changed while the call was being decided; nothing was sent.`, answered: true }
+      }
+      // The action runs from the entry the decision read, and on no other connection.
+      if (verdict.connection !== undefined && (await importIdentity(current)) !== verdict.connection) {
         return { ok: false, error: `import "${target.entry.alias}" changed while the call was being decided; nothing was sent.`, answered: true }
       }
       let accessToken: string | undefined
@@ -921,6 +961,11 @@ export class McpProxyRegistry {
         ok: false,
         error: handle.lastError ?? "client not connected",
       }
+    }
+    // The decision read one server: this connection is that one, or nothing is sent.
+    if (verdict.identity !== undefined && handle.identity !== verdict.identity) {
+      await this.dropClient(handle, client, "the connection changed since the call was decided")
+      return { ok: false, error: `import "${target.entry.alias}" changed while the call was being decided; nothing was sent.`, answered: true }
     }
     const hint = handle.tools
       ?.find(t => t.name === toolName)
@@ -1131,9 +1176,12 @@ async function openClient(entry: ImportedMcpEntry): Promise<{
   client: Client
   stale?: { reason: string }
   originName?: string
+  /** `server.identity` of the configuration the client was opened from. */
+  identity?: string
 }> {
   const credDeps = getMcpCredentialDeps()
   const { config, stale, origin } = await resolveImportConnection(entry, credDeps)
+  const identity = identityOf({ config, ...(stale ? { stale } : {}) }, entry)
   const client = await openMcpClient(config, {
     label: `import "${entry.alias}"`,
     // claude-code `.mcp.json` semantics; parity with McpClientPool.
@@ -1152,5 +1200,7 @@ async function openClient(entry: ImportedMcpEntry): Promise<{
     client,
     ...(stale ? { stale } : {}),
     ...(origin ? { originName: origin.name } : {}),
+    // Computed from the configuration that has just served to open: the connection this client really is.
+    ...(identity !== undefined ? { identity } : {}),
   }
 }
