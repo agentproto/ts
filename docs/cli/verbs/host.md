@@ -374,6 +374,29 @@ a broad command is refused with the same code. An error inside the guard lets
 the command through, journaled, except for an install, which is refused with
 exit 1. `off` passes everything through.
 
+**Chrome (macOS).** A session whose commands run under an OS sandbox cannot
+start Chrome: the launch aborts inside the sandbox and macOS shows the operator
+a crash dialog. On macOS the shim directory therefore also holds `google-chrome`,
+`google-chrome-stable`, `chrome`, `chromium`, `chromium-browser`, `open` and
+`chrome-headless-shell`. A spawn the daemon confines, and one whose adapter
+confines its own commands, tells its sessions so with
+`AGENTPROTO_CHROME_BLOCKED` (`app`: the Chrome app bundles abort here, the
+downloaded headless shell runs; `all`: nothing called Chrome runs, and every
+Chrome driver variable — `AGENTPROTO_CHROME_PATH`, `CHROME_PATH`,
+`PUPPETEER_EXECUTABLE_PATH`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` — points at
+the guard's refusing `chrome-headless-shell` instead of the shell). Each of
+those shims then answers one line naming the daemon tool to call instead,
+`page_render`, and exits 75; the journal records the name alone, never the
+arguments. This refusal is not a load decision: no wait, no slot, no operator
+exception, and no mode softens it. Every other session — no marker — is handed
+the real binary, unchanged, so the shims never stop a browser the operator
+opened, nor a session that can start Chrome. What a PATH shim cannot see stays
+as it was: a full path (`/Applications/Google Chrome.app/...`), Playwright's
+`channel: "chrome"`, and any Chromium browser whose name is not in that list
+still abort if they are launched inside a sandbox. Clearing the marker in a
+session restores the attempted launch: this is a refusal with a message, not a
+confinement.
+
 **Wait of a session's own commands.** The daemon sets
 `AGENTPROTO_COMMAND_GUARD_TOP_WAIT=90` in the env of the agent sessions it
 starts, and `hook command-guard` in Claude Desktop sessions: a command the
