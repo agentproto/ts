@@ -361,6 +361,35 @@ describe("a loopback endpoint is not a local model", () => {
     expect(device.route).toBe("local")
     expect(resolveDataPolicy(device).entry?.id).toBe("local-model")
   })
+
+  it("carries a free auth mode into the free entry, and an explicit tier wins", () => {
+    const freeKey = dataPolicyQuery({ model: "google/gemini-3.8-flash", route: "google", authMode: "free" })
+    expect(freeKey.tier).toBe("free")
+    expect(resolveDataPolicy(freeKey).entry?.id).toBe("google-api-free")
+
+    const freeRelay = dataPolicyQuery({ model: "z-ai/glm-5.3", route: "openrouter", authMode: "free" })
+    expect(resolveDataPolicy(freeRelay).entry?.id).toBe("openrouter-free")
+
+    const explicit = dataPolicyQuery({
+      model: "google/gemini-3.8-flash",
+      route: "google",
+      authMode: "free",
+      tier: "paid",
+    })
+    expect(explicit.tier).toBe("paid")
+    expect(resolveDataPolicy(explicit).entry?.id).toBe("google-api-paid")
+
+    // A paid auth mode must not be upgraded to a free tier.
+    expect(dataPolicyQuery({ route: "google", authMode: "api-key" }).tier).toBeUndefined()
+  })
+
+  it("keeps the local-not-attested reason on an unattested local route", () => {
+    const query = dataPolicyQuery({ model: "qwen/qwen4-max", route: "local" })
+    expect(query.accessKind).toBe("local")
+    const resolution = resolveDataPolicy(query)
+    expect(resolution.status).toBe("unknown")
+    expect(resolution.reason).toBe("local-inference-not-attested")
+  })
 })
 
 describe("the schema's own guardrails", () => {

@@ -153,7 +153,10 @@ Three rules the registry and its validator enforce
 A loopback endpoint does not earn the on-device entry: `local` requires an
 attested engine on this device, because a local proxy can forward the call
 anywhere. `dataPolicyQuery()` looks such an endpoint up as a relay of unknown
-provenance instead.
+provenance instead, keeps the more specific `local-inference-not-attested`
+answer when the `local` route is selected without that attestation, and turns
+a resolved `auth.mode` of `free` into `tier: "free"` so the free entries are
+reachable — an explicit `tier` always wins.
 
 To add or refresh an entry: read the operator's own page, add or update the
 source in `src/data-policy/sources.ts` with the day it was read, then the entry

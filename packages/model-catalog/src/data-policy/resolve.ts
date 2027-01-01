@@ -325,10 +325,21 @@ export interface EffectiveAccess {
 /**
  * Turn a resolved access into a lookup.
  *
- * The one decision worth naming: a loopback endpoint with no on-device
- * attestation is looked up as a relay of unknown provenance (`llm-endpoint`),
- * never as `local` — the preview may then say the destination is not
- * established, which is true, instead of claiming the call stays here.
+ * Three decisions worth naming:
+ *
+ *   - a loopback endpoint with no on-device attestation is looked up as a
+ *     relay of unknown provenance (`llm-endpoint`), never as `local` — the
+ *     preview may then say the destination is not established, which is true,
+ *     instead of claiming the call stays here;
+ *   - a `local` route whose on-device inference is NOT attested keeps the
+ *     `local` access kind, so the lookup answers `local-inference-not-attested`
+ *     rather than the vaguer `no-entry`: the caller asked for this device and
+ *     the launch cannot prove the engine runs here;
+ *   - `auth.mode: "free"` is a resolved access, not a discount, so it supplies
+ *     `tier: "free"` when the caller passed none. Without it every free entry
+ *     this registry publishes (a key on an unpaid quota, a `:free` router
+ *     variant) would be unreachable through this helper. An explicit `tier`
+ *     always wins.
  */
 export function dataPolicyQuery(access: EffectiveAccess): DataPolicyQuery {
   const attested = access.localInferenceAttested === true
@@ -337,15 +348,18 @@ export function dataPolicyQuery(access: EffectiveAccess): DataPolicyQuery {
   const route =
     access.route ?? (attested ? "local" : loopback || access.endpointBaseUrl !== undefined ? "llm-endpoint" : "")
 
-  const accessKind = attested && (access.route === undefined || access.route === "local")
+  const askedForDevice = access.route === "local" || (attested && access.route === undefined)
+  const accessKind: DataAccessKind = askedForDevice
     ? "local"
     : inferAccessKind({ route, ...(access.authMode ? { authMode: access.authMode } : {}) })
+
+  const tier: DataTier | undefined = access.tier ?? (access.authMode === "free" ? "free" : undefined)
 
   return {
     ...(access.model !== undefined ? { model: access.model } : {}),
     route,
     accessKind,
-    ...(access.tier !== undefined ? { tier: access.tier } : {}),
+    ...(tier !== undefined ? { tier } : {}),
     ...(access.endpointId !== undefined ? { endpointId: access.endpointId } : {}),
     ...(access.inferenceProvider !== undefined ? { inferenceProvider: access.inferenceProvider } : {}),
     ...(access.region !== undefined ? { region: access.region } : {}),
