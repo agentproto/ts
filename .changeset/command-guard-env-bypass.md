@@ -1,5 +1,6 @@
 ---
 "@agentproto/runtime": patch
+"@agentproto/cli": patch
 ---
 
 Harden the command guard against session-supplied environment overrides.
