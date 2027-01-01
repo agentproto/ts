@@ -26,7 +26,8 @@ import {
 } from "@agentproto/runtime/command-guard-env"
 
 export const COMMAND_GUARD_HOOK_COMMAND = "agentproto hook command-guard"
-/** `observe` pins the trial mode; `configured` leaves it to the guard's own settings. */
+/** `observe` emits the legacy observe env hint; `configured` omits it. The shim
+ * reads mode from the host config file only, so this does not control shim mode. */
 export const COMMAND_GUARD_HOOK_MODES = ["observe", "configured"] as const
 export type CommandGuardHookMode = (typeof COMMAND_GUARD_HOOK_MODES)[number]
 

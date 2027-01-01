@@ -427,10 +427,12 @@ if (installWorker) {
 function startInstallWorker() {
   // The worker is its own process group. Its lease remains on disk until
   // both the worker and the package manager's process group have exited.
+  const workerEnv = { ...process.env, [INSTALL_WORKER_ENV]: "1", [INSTALL_PPID_ENV]: String(process.ppid) }
+  delete workerEnv[INSTALL_OWNER_ENV]
   const worker = spawn(process.execPath, process.argv.slice(1), {
     detached: true,
     stdio: ["inherit", "inherit", "inherit", "ipc"],
-    env: { ...process.env, [INSTALL_WORKER_ENV]: "1", [INSTALL_PPID_ENV]: String(process.ppid) },
+    env: workerEnv,
   })
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => worker.kill(signal))
@@ -536,6 +538,7 @@ const baseEnv = Object.assign({}, process.env)
 baseEnv[DEPTH_ENV] = String(depth)
 delete baseEnv[INSTALL_WORKER_ENV]
 delete baseEnv[INSTALL_PPID_ENV]
+delete baseEnv[INSTALL_OWNER_ENV]
 // Meant for the command the session runs itself, never for what it starts.
 delete baseEnv[TOP_WAIT_ENV]
 
@@ -731,13 +734,23 @@ function pidAlive(pid) {
 function liveAdmissions() {
   const dir = admissionsDir()
   const live = []
+  const now = Date.now()
   try {
     for (const name of fs.readdirSync(dir)) {
       if (!name.endsWith(".json")) continue
+      const file = path.join(dir, name)
       try {
-        const e = JSON.parse(readFileSync(path.join(dir, name), "utf8"))
-        if (e && e.pid > 1 && (e.pid === process.pid || pidAlive(e.pid))) live.push(e)
-      } catch { /* unreadable: not a proof */ }
+        const e = JSON.parse(readFileSync(file, "utf8"))
+        const started = e && typeof e.startedAt === "string" ? Date.parse(e.startedAt) : NaN
+        const tooOld = !Number.isFinite(started) || (now - started > 24 * 60 * 60 * 1000)
+        const alive = e && e.pid > 1 && (e.pid === process.pid || pidAlive(e.pid))
+        if (alive && !tooOld) { live.push(e); continue }
+        // Dead or stale: gc opportunistically (a SIGKILLed shim leaks its file).
+        try { fs.unlinkSync(file) } catch { /* already gone */ }
+      } catch {
+        // Unreadable/corrupt: not a proof; remove to avoid unbounded buildup.
+        try { fs.unlinkSync(file) } catch { /* ignore */ }
+      }
     }
   } catch { /* no dir */ }
   return live
@@ -842,21 +855,12 @@ async function admitAndRun() {
         process.stderr.write("agentproto command guard: install admission requires process-group support\n")
         deny("unsupported_process_group")
       }
-      // An install started by an install that already holds the quota is
-      // re-entrant: it runs inside that quota instead of waiting on it.
-      const ownerPid = Number(process.env[INSTALL_OWNER_ENV])
-      const ownerLookup = enforcingInstall && !installWorker && ownerPid > 0 ? ancestorPids() : null
-      const nestedInstall = Boolean(ownerLookup && ownerLookup.has(ownerPid))
-      if (enforcingInstall && !installWorker && !nestedInstall) {
-        startInstallWorker()
-        return
-      }
-      childEnv = admittedEnv
-      if (installWorker) childEnv[INSTALL_OWNER_ENV] = String(process.pid)
       const facts = commandFacts(start, token, c)
       const command = facts.command
       const session = facts.session
-      const admissionPid = !installWorker && process.pid > 1 ? process.pid : (Number(process.env[INSTALL_OWNER_ENV]) || 0)
+      // The shim's own pid proves admission to nested descendants. Never trust a
+      // session-supplied owner pid (a session could set it to its own ancestor).
+      const admissionPid = process.pid > 1 ? process.pid : 0
       const slots = intSetting(SLOTS_ENV, "slots", DEFAULT_SLOTS, 1)
       const topWaitSec = install ? Infinity : intSetting(TOP_WAIT_ENV, "", Infinity, 0)
       const maxWaitMs = Math.min(topWaitSec, intSetting(MAX_WAIT_ENV, "max-wait", DEFAULT_MAX_WAIT_SEC, 0)) * 1000
@@ -865,6 +869,31 @@ async function admitAndRun() {
       const paths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "slot"), slots)
       const overflowPaths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "overflow"), OVERFLOW_SLOTS)
       const installPaths = [path.join(os.homedir(), ".agentproto-install-admission", "lease")]
+
+      // An install started by an install that already holds the quota is
+      // re-entrant: it runs inside that quota instead of waiting on it. Proof is
+      // host-side only (a live admission record / slot holder owned by an
+      // ancestor). AGENTPROTO_INSTALL_OWNER_PID is session-controlled and ignored.
+      let nestedInstall = false
+      if (enforcingInstall && !installWorker) {
+        const up = ancestorPids()
+        if (up) {
+          const owners = slotKit.liveHolders(paths, Date.now())
+            .concat(slotKit.liveHolders(overflowPaths, Date.now()))
+            .concat(slotKit.liveHolders(installPaths, Date.now()))
+          nestedInstall = owners.some(x => up.has(x.pid)) || liveAdmissions().some(a => up.has(a.pid))
+        } else {
+          // Unknown ancestry: cannot prove nesting, but also cannot safely start
+          // a competing worker under a possible admitted install. Pass as nested
+          // (fail-open for liveness, never grants a bypass to a forged env pid).
+          nestedInstall = true
+        }
+      }
+      if (enforcingInstall && !installWorker && !nestedInstall) {
+        startInstallWorker()
+        return
+      }
+      childEnv = admittedEnv
       const processGroup = installWorker ? process.pid : 0
       const reason = operatorException(Date.now())
       let decision = null

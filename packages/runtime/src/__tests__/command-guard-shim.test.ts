@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
@@ -333,6 +333,41 @@ describe("active mode", () => {
     expect(r.status).toBe(0)
     expect(r.ran).toBe(true)
     expect(journal()[0]).toMatchObject({ decision: "nested" })
+  })
+
+  it("writes an admission record while an admitted command runs and removes it on exit", () => {
+    const admissionsDir = join(home, "command-guard", "admissions")
+    const marker = join(root, "admissions-during.txt")
+    const realPnpm = join(realDir, "pnpm")
+    writeFileSync(realPnpm, `#!/bin/sh
+if [ "$1" = "build" ] && [ -n "$INNER_CHECK" ]; then
+  echo "inner-ran" >> "${join(root, "calls.log")}"
+  exit 0
+fi
+ls "${admissionsDir}"/*.json >/dev/null 2>&1 && echo present > "${marker}" || echo missing > "${marker}"
+INNER_CHECK=1 "${join(shimDir, "pnpm")}" build
+echo "nested=$?" >> "${marker}"
+`)
+    chmodSync(realPnpm, 0o755)
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "5" })
+    expect(r.status).toBe(0)
+    expect(readFileSync(marker, "utf8")).toContain("present")
+    expect(readFileSync(marker, "utf8")).toContain("nested=0")
+    const files = existsSync(admissionsDir) ? readdirSync(admissionsDir).filter((f) => f.endsWith(".json")) : []
+    expect(files).toEqual([])
+  })
+
+  it("ignores a session-supplied install-owner pid (no nested-install bypass)", () => {
+    // A session could set INSTALL_OWNER_PID to its own ancestor to skip install
+    // admission. The shim must ignore it and enforce admission host-side.
+    const r = run("pnpm", ["install"], {
+      ...ACTIVE,
+      ...BUSY,
+      AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+      AGENTPROTO_INSTALL_OWNER_PID: String(process.pid),
+    })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
   })
 
   it("marks an admitted heavy command's env, and leaves a light one's alone", () => {

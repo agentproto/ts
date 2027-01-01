@@ -1,6 +1,7 @@
 /**
  * Terminals the daemon opens (`spawnPty`, whoever calls it) get the installed
- * command guard shims first on their PATH, observed and never held.
+ * command guard shims first on their PATH, governed by the host command-guard
+ * config (mode file), like any other guarded session.
  */
 import { execFileSync, spawnSync } from "node:child_process"
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"

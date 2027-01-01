@@ -324,8 +324,8 @@ session it starts, of every worktree `depsCmd` / `setup` hook it runs, of
 `command_execute` and cron `command` jobs, and of the `ui.build` of an app (also
 under `agentproto app serve`, when the shims are installed). The terminals the
 daemon opens (`terminal_start`, the terminal panel, a restart into a terminal)
-get them too, observed only, once the shims are installed: the first agent
-session or hook installs them. A Claude Desktop session gets them through the opt-in
+get them too, once the shims are installed (the first agent session or hook
+installs them). A Claude Desktop session gets them through the opt-in
 [`hook command-guard`](hook.md#hook-command-guard). The shims cover `pnpm`, `npm`, `yarn`, `npx`, `turbo`, `tsup`, `tsc` and `vitest`.
 Each call is classified; only a **heavy** one is ever held:
 
@@ -424,11 +424,12 @@ write under `~/.agentproto`: a saturated host and a broad command are still
 refused, but the command takes no slot and is not journaled. With full access it
 behaves like any other session.
 
-**Terminals.** A terminal of the daemon runs in `observe` unless its caller or
-the daemon's own env sets `AGENTPROTO_COMMAND_GUARD`, so a host in `active` mode
-never holds or refuses a command typed there. This includes an agent CLI started
-in a terminal (`claude`, `codex`...): a person is at the keyboard. `gh` stays the
-plain `gh`.
+**Terminals.** A terminal of the daemon gets the shims like any other session and
+follows the host command-guard mode (`~/.agentproto/command-guard/mode`). The
+session environment cannot disable or redirect the guard; only the operator can
+grant a pid-bound, time-limited exception (`agentproto host guard-exception`).
+This includes an agent CLI started in a terminal (`claude`, `codex`...). `gh`
+stays the plain `gh`.
 
 **Wait of a daemon feature.** `ui.build` waits at most 60 s of its 180 s, and
 may queue even when it is broad. A `command_execute` or cron command waits at
@@ -458,12 +459,14 @@ saturated-host check: it still queues for its slot. Commands with no daemon
 session (a Claude Desktop session, a plain shell) have no per-session exception.
 
 **What this does not protect.** The guard is a regulation aid, not a security
-boundary, and the other settings below are still read from the environment of the
-command. A session with an unconfined shell runs as the same user as the
-daemon: it can write in the daemon's home, or
-not go through the shim at all. Only a confined session (no write access to the
-agentproto home) cannot create an exception for itself, and confinement is what
-to use when a command must really be impossible.
+boundary. The mode and home are host-owned (read from the baked home only), but
+the other settings below are still read from the environment of the command, and
+the test-only probe overrides (`AGENTPROTO_COMMAND_GUARD_LOAD`,
+`AGENTPROTO_COMMAND_GUARD_MEMORY`) are also read from the environment. A session
+with an unconfined shell runs as the same user as the daemon: it can write in
+the daemon's home, or not go through the shim at all. Only a confined session
+(no write access to the agentproto home) cannot create an exception for itself,
+and confinement is what to use when a command must really be impossible.
 
 **Slots.** At most N heavy commands run at once, machine-wide (default 2). A
 slot is a lock directory holding its owner's pid: a killed command never leaks

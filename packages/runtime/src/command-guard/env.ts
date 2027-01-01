@@ -13,9 +13,11 @@ import { agentprotoHome } from "../agentproto-home.js"
 import { GH_PROVENANCE_ENABLE_ENV } from "../config-constants/gh-provenance.js"
 import { assembleShimPath, defaultGhShimBaseDir } from "../git/shim-path.js"
 
-/** Env override of the mode (session or daemon level). */
+/** Env name for the guard mode. The shim reads mode from the host config file
+ * in the baked home only (it ignores this env), so session env cannot disable it. */
 export const COMMAND_GUARD_MODE_ENV = "AGENTPROTO_COMMAND_GUARD"
-/** Env override of the agentproto home the shim reads/writes (tests, sandboxes). */
+/** Env name for the guard home. The shim uses its baked home only (it ignores
+ * this env), so session env cannot redirect it to a forged config. */
 export const COMMAND_GUARD_HOME_ENV = "AGENTPROTO_COMMAND_GUARD_HOME"
 /** Max seconds a heavy command waits before it is refused (env; file `max-wait`). */
 export const COMMAND_GUARD_MAX_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_WAIT"
