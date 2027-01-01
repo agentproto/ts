@@ -115,42 +115,62 @@ registerHooks({
 `
 const MODULE = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "..", "server-identity.ts")).href
 
-/** A process of its own that reads the key file as fast as it can, and counts what is not a whole key. */
-function reader(path: string, ms: number): Promise<{ reads: number; partial: number }> {
+/**
+ * A process of its own that reads the key file as fast as it can and counts what is not a whole key. It starts
+ * only when it says so, runs until it is told to stop, and gives itself a wide bound so that a slow machine ends it
+ * rather than the clock deciding for the test.
+ */
+function reader(path: string): { started: Promise<void>; stop: () => void; done: Promise<{ reads: number; partial: number }> } {
   const script = `
-const { readFileSync } = require("node:fs")
-const [path, ms] = process.argv.slice(1)
-const until = Date.now() + Number(ms)
+import { readFileSync } from "node:fs"
+const [path] = process.argv.slice(1)
+const bound = Date.now() + 60_000
 let reads = 0
 let partial = 0
-while (Date.now() < until) {
-  let text
+let stopped = false
+process.stdin.setEncoding("utf8")
+process.stdin.on("data", text => { if (text.includes("stop")) stopped = true })
+process.stdin.on("end", () => { stopped = true })
+const tick = () => new Promise(resolve => setImmediate(resolve))
+// The line the caller waits for: from here on, every sample is taken while it is being asked for.
+console.log("run")
+while (!stopped && Date.now() < bound) {
+  let text = null
   try {
     text = readFileSync(path, "utf8")
   } catch {
-    continue
+    // Not published yet.
   }
-  reads += 1
-  if (text.length !== 64) partial += 1
+  if (text !== null) {
+    reads += 1
+    if (text.length !== 64) partial += 1
+  }
+  await tick()
 }
 console.log(JSON.stringify({ reads, partial }))
 `
-  return new Promise((resolve, reject) => {
-    const proc = spawn(process.execPath, ["-e", script, path, String(ms)], { stdio: ["ignore", "pipe", "pipe"] })
-    let out = ""
-    let err = ""
-    proc.stdout.on("data", part => { out += part })
-    proc.stderr.on("data", part => { err += part })
+  const proc = spawn(process.execPath, ["--input-type=module", "-e", script, path], { stdio: ["pipe", "pipe", "pipe"] })
+  let out = ""
+  let err = ""
+  let started: () => void = () => {}
+  const running = new Promise<void>(resolve => { started = resolve })
+  proc.stdout.on("data", part => {
+    out += part
+    if (out.includes("run\n")) started()
+  })
+  proc.stderr.on("data", part => { err += part })
+  const done = new Promise<{ reads: number; partial: number }>((resolve, reject) => {
     proc.on("error", reject)
     proc.on("exit", code => {
       if (code !== 0) return reject(new Error(`reader exit ${code}: ${err}`))
       try {
-        resolve(JSON.parse(out) as { reads: number; partial: number })
+        resolve(JSON.parse(out.slice(out.lastIndexOf("{"))) as { reads: number; partial: number })
       } catch (failure) {
         reject(failure instanceof Error ? failure : new Error(String(failure)))
       }
     })
   })
+  return { started: running, stop: () => { proc.stdin.end("stop\n") }, done }
 }
 
 /** One real process reading the identity of the same connection, its answer on stdout. */
@@ -303,9 +323,17 @@ console.log(JSON.stringify({ value: value ?? null }))
 `
     // Six real processes racing for one key, five times over, and a reader that watches the name they publish.
     for (let round = 0; round < 5; round++) {
-      const watcher = reader(identityKeyPath(), 1_500)
-      const answers = await Promise.all(Array.from({ length: 6 }, () => child(script)))
-      const seen = await watcher
+      const watcher = reader(identityKeyPath())
+      // The creators start once the reader says it is inside its loop, and it stops when they are done: no delay
+      // decides anything, however loaded the machine is.
+      await watcher.started
+      let answers: Array<{ value: string | null }> = []
+      try {
+        answers = await Promise.all(Array.from({ length: 6 }, () => child(script)))
+      } finally {
+        watcher.stop()
+      }
+      const seen = await watcher.done
       // The name only ever points at a whole key: a reader that catches it early, or empty, would read nothing.
       expect(seen.partial).toBe(0)
       expect(seen.reads).toBeGreaterThan(0)
