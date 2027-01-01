@@ -47,29 +47,46 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function writeMode(mode: string): void {
+function writeGuardFile(name: string, value: string): void {
   mkdirSync(join(home, "command-guard"), { recursive: true })
-  writeFileSync(join(home, "command-guard", "mode"), mode + "\n")
+  writeFileSync(join(home, "command-guard", name), value + "\n")
+}
+
+function writeMode(mode: string): void {
+  writeGuardFile("mode", mode)
+}
+
+const GUARD_FILE_BY_ENV: Record<string, string> = {
+  AGENTPROTO_COMMAND_GUARD: "mode",
+  AGENTPROTO_COMMAND_GUARD_SLOTS: "slots",
+  AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "max-wait",
+  AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "host-wait",
+  AGENTPROTO_COMMAND_GUARD_TOP_WAIT: "top-wait",
+  AGENTPROTO_COMMAND_GUARD_POLL_MS: "poll-ms",
+  AGENTPROTO_COMMAND_GUARD_BROAD: "broad",
+  AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES: "heavy-packages",
+  AGENTPROTO_COMMAND_GUARD_LOAD: "load",
+  AGENTPROTO_COMMAND_GUARD_MEMORY: "memory",
 }
 
 function baseEnv(env: Record<string, string>): Record<string, string> {
-  // The shim reads mode from the host config file (baked home), not from the
-  // session env. Lift the legacy AGENTPROTO_COMMAND_GUARD env into the file so
-  // existing tests keep their meaning while proving the file is the source.
+  // Policy/waits/facts are read from host config files only (never session env).
+  // Lift legacy env-style test inputs into host config files.
   const e = { ...env }
-  const mode = e.AGENTPROTO_COMMAND_GUARD
-  if (mode !== undefined) {
-    writeMode(mode)
-    delete e.AGENTPROTO_COMMAND_GUARD
+  if (e.AGENTPROTO_COMMAND_GUARD_MEMORY === undefined) writeGuardFile("memory", "10,60")
+  if (e.AGENTPROTO_COMMAND_GUARD_POLL_MS === undefined) writeGuardFile("poll-ms", "50")
+  for (const [envName, file] of Object.entries(GUARD_FILE_BY_ENV)) {
+    const v = e[envName]
+    if (v !== undefined) {
+      writeGuardFile(file, v)
+      delete e[envName]
+    }
   }
   return {
     PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
     HOME: home,
     AGENTPROTO_COMMAND_GUARD_HOME: home,
     AGENTPROTO_SESSION_ID: "sess_test",
-    // Deterministic memory: healthy unless a test says otherwise.
-    AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
-    AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
     ...e,
   }
 }
@@ -428,21 +445,56 @@ describe("mode sources", () => {
     // A session cannot turn the guard off via env; the host file still applies.
     const calls = join(root, "calls.log")
     if (existsSync(calls)) rmSync(calls)
+    writeGuardFile("memory", "10,60")
+    writeGuardFile("load", "80,8")
+    writeGuardFile("poll-ms", "50")
     const r = spawnSync(join(shimDir, "pnpm"), ["build"], {
       encoding: "utf8",
       env: {
         PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
         HOME: home,
         AGENTPROTO_SESSION_ID: "sess_test",
-        AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
-        AGENTPROTO_COMMAND_GUARD_LOAD: "80,8",
-        AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
-        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+        // Session tries to disable/weaken via env; shim must ignore these.
         AGENTPROTO_COMMAND_GUARD: "off",
+        AGENTPROTO_COMMAND_GUARD_MEMORY: "0,100",
+        AGENTPROTO_COMMAND_GUARD_LOAD: "0,1",
+        AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
+        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "999",
       },
     })
     expect(r.status).toBe(75)
     expect(existsSync(calls)).toBe(false)
+  })
+
+  it("ignores session-exported policy/load/memory env vars (host config only)", () => {
+    writeGuardFile("mode", "active")
+    writeGuardFile("max-wait", "0")
+    writeGuardFile("load", "80,8")
+    writeGuardFile("memory", "10,60")
+    writeGuardFile("poll-ms", "50")
+    const base: Record<string, string> = {
+      PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+      HOME: home,
+      AGENTPROTO_SESSION_ID: "sess_test",
+    }
+    const denied = spawnSync(join(shimDir, "pnpm"), ["build"], { encoding: "utf8", env: base })
+    expect(denied.status).toBe(75)
+
+    const forged = {
+      ...base,
+      AGENTPROTO_COMMAND_GUARD: "off",
+      AGENTPROTO_COMMAND_GUARD_SLOTS: "1000",
+      AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "999",
+      AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "999",
+      AGENTPROTO_COMMAND_GUARD_TOP_WAIT: "999",
+      AGENTPROTO_COMMAND_GUARD_BROAD: "queue",
+      AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES: "none",
+      AGENTPROTO_COMMAND_GUARD_LOAD: "0,1",
+      AGENTPROTO_COMMAND_GUARD_MEMORY: "0,100",
+      AGENTPROTO_COMMAND_GUARD_POLL_MS: "10",
+    }
+    const stillDenied = spawnSync(join(shimDir, "pnpm"), ["build"], { encoding: "utf8", env: forged })
+    expect(stillDenied.status).toBe(75)
   })
 
   it("off passes through with no journal", () => {
@@ -1143,25 +1195,29 @@ describe("journal", () => {
 })
 
 describe("ancestor lookup failure", () => {
-  // No `ps` on this PATH, and no env marker: the guard cannot tell whether the
-  // command runs under the slot holder (here it does: this process).
-  const NO_PS = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0", ...CALM }
+  // No absolute ps / ps fails: ancestry is unknown, so nested bypass is not
+  // granted (fail closed). The command goes through normal admission.
+  const BASE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0", ...CALM }
 
-  it("lets the command through at once, journaled", () => {
+  it("fails closed when no absolute ps is available", () => {
+    mkdirSync(join(home, "command-guard"), { recursive: true })
+    writeFileSync(join(home, "command-guard", "ps-path"), "/no/such/ps\n")
     plantSlot(0, process.pid)
-    const r = run("pnpm", ["build"], { ...NO_PS, PATH: [shimDir, realDir].join(delimiter) })
-    expect(r.status).toBe(0)
-    expect(r.ran).toBe(true)
-    expect(r.stderr).not.toContain("en attente")
-    expect(journal()[0]).toMatchObject({ decision: "pass", reasonCode: "ps_failed", slot: null })
+    const r = run("pnpm", ["build"], BASE)
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
   })
 
-  it("also when ps runs but fails", () => {
-    writeFileSync(join(realDir, "ps"), "#!/bin/sh\nexit 1\n")
-    chmodSync(join(realDir, "ps"), 0o755)
+  it("fails closed when the configured ps fails", () => {
+    const ps = join(realDir, "ps-fail")
+    writeFileSync(ps, "#!/bin/sh\nexit 1\n")
+    chmodSync(ps, 0o755)
+    mkdirSync(join(home, "command-guard"), { recursive: true })
+    writeFileSync(join(home, "command-guard", "ps-path"), ps + "\n")
     plantSlot(0, process.pid)
-    expect(run("pnpm", ["build"], NO_PS).status).toBe(0)
-    expect(journal()[0]).toMatchObject({ decision: "pass", reasonCode: "ps_failed" })
+    const r = run("pnpm", ["build"], BASE)
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
   })
 })
 

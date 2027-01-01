@@ -559,27 +559,24 @@ function resolveMode() {
   return norm(readSetting("mode")) || "observe"
 }
 
-function intSetting(envName, file, def, min) {
-  for (const raw of [process.env[envName], readSetting(file)]) {
-    const v = String(raw == null ? "" : raw).trim()
-    if (/^\d+$/.test(v) && Number(v) >= min) return Number(v)
-  }
+// Policy settings: host config file only (session env is never trusted).
+function intSetting(_envName, file, def, min) {
+  const raw = readSetting(file)
+  const v = String(raw == null ? "" : raw).trim()
+  if (/^\d+$/.test(v) && Number(v) >= min) return Number(v)
   return def
 }
 
 function heavyPackages() {
-  for (const raw of [process.env[HEAVY_PACKAGES_ENV], readSetting("heavy-packages")]) {
-    const names = String(raw == null ? "" : raw).split(/[\s,]+/).filter(Boolean)
-    if (names.length > 0) return names[0] === "none" ? [] : names
-  }
+  const raw = readSetting("heavy-packages")
+  const names = String(raw == null ? "" : raw).split(/[\s,]+/).filter(Boolean)
+  if (names.length > 0) return names[0] === "none" ? [] : names
   return DEFAULT_HEAVY_PACKAGES
 }
 
 function broadPolicy() {
-  for (const raw of [process.env[BROAD_ENV], readSetting("broad")]) {
-    const v = String(raw == null ? "" : raw).trim().toLowerCase()
-    if (v === "deny" || v === "queue") return v
-  }
+  const v = readSetting("broad").trim().toLowerCase()
+  if (v === "deny" || v === "queue") return v
   return DEFAULT_BROAD
 }
 
@@ -596,7 +593,9 @@ function hostVerdict(now) {
 // Top memory consumers ("name pid MB"), best effort, for the refusal message.
 function topConsumers(n) {
   try {
-    const r = spawnSync("ps", ["-A", "-o", "pid=,rss=,comm="], { encoding: "utf8", timeout: 2000 })
+    const ps = resolvePsPath()
+    if (!ps) return []
+    const r = spawnSync(ps, ["-A", "-o", "pid=,rss=,comm="], { encoding: "utf8", timeout: 2000 })
     const rows = []
     for (const line of String(r.stdout || "").split("\n")) {
       const m = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line)
@@ -608,7 +607,7 @@ function topConsumers(n) {
 }
 
 function loadFacts() {
-  const forced = process.env[LOAD_ENV]
+  const forced = readSetting("load")
   if (forced) {
     const p = forced.split(",")
     const l = Number(p[0]); const c = Number(p[1])
@@ -621,7 +620,7 @@ function loadFacts() {
 // measured. level: the macOS kernel's own pressure level (1 normal, 2 warning,
 // 4 critical), journaled only; null elsewhere.
 function memoryFacts() {
-  const forced = process.env[MEMORY_ENV]
+  const forced = readSetting("memory")
   if (forced) {
     const p = forced.split(",")
     const s = Number(p[0]); const a = Number(p[1])
@@ -681,12 +680,20 @@ function health(now) {
   return { verdict: verdict, perCore: perCore, mem: mem, reasons: reasons, codes: codes, saturated: reasons.length > 0 }
 }
 
-// Pids above this process (parent, grandparent...), for nested detection when
-// the env marker was stripped on the way down. null when ps fails: unknown.
-function ancestorPids(ps) {
+function resolvePsPath() {
+  const configured = readSetting("ps-path")
+  if (configured) return configured
+  return ["/bin/ps", "/usr/bin/ps"].find(function (p) { return fs.existsSync(p) }) || null
+}
+
+// Pids above this process (parent, grandparent...), for nested detection.
+// null when no absolute ps is available or ps fails: unknown (fail closed).
+function ancestorPids(psPath) {
   const out = new Set()
   try {
-    const r = spawnSync(ps || "ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 })
+    const ps = psPath
+    if (!ps) return null
+    const r = spawnSync(ps, ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 })
     if (r.status !== 0) return null
     const parent = new Map()
     for (const line of String(r.stdout || "").split("\n")) {
@@ -715,7 +722,7 @@ function operatorException(now) {
     }
   } catch { return null }
   if (live.length === 0) return null
-  const up = ancestorPids(["/bin/ps", "/usr/bin/ps"].find(function (p) { return fs.existsSync(p) }))
+  const up = ancestorPids(resolvePsPath())
   const found = up && live.find(function (e) { return up.has(e.pid) })
   return found ? found.reason : null
 }
@@ -866,10 +873,10 @@ async function admitAndRun() {
       // session-supplied owner pid (a session could set it to its own ancestor).
       const admissionPid = process.pid > 1 ? process.pid : 0
       const slots = intSetting(SLOTS_ENV, "slots", DEFAULT_SLOTS, 1)
-      const topWaitSec = install ? Infinity : intSetting(TOP_WAIT_ENV, "", Infinity, 0)
+      const topWaitSec = install ? Infinity : intSetting(TOP_WAIT_ENV, "top-wait", Infinity, 0)
       const maxWaitMs = Math.min(topWaitSec, intSetting(MAX_WAIT_ENV, "max-wait", DEFAULT_MAX_WAIT_SEC, 0)) * 1000
       const hostWaitMs = Math.min(maxWaitMs, intSetting(HOST_WAIT_ENV, "host-wait", DEFAULT_HOST_WAIT_SEC, 0) * 1000)
-      const pollMs = intSetting(POLL_MS_ENV, "", DEFAULT_POLL_MS, 10)
+      const pollMs = intSetting(POLL_MS_ENV, "poll-ms", DEFAULT_POLL_MS, 10)
       const paths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "slot"), slots)
       const overflowPaths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "overflow"), OVERFLOW_SLOTS)
       const installPaths = [path.join(os.homedir(), ".agentproto-install-admission", "lease")]
@@ -881,15 +888,14 @@ async function admitAndRun() {
       // session-controlled and ignored.
       let nestedInstall = false
       if (enforcingInstall && !installWorker) {
-        const psPath = ["/bin/ps", "/usr/bin/ps"].find(function (p) { return fs.existsSync(p) })
-        const up = ancestorPids(psPath)
+        const up = ancestorPids(resolvePsPath())
         if (up) {
           const installOwners = slotKit.liveHolders(installPaths, Date.now())
           nestedInstall = installOwners.some(function (x) { return up.has(x.pid) }) ||
             liveAdmissions().some(function (a) { return a.kind === "install" && up.has(a.pid) })
         }
-        // Unknown ancestry (ps missing/broken): fail closed (do not skip install
-        // admission). A forged ps on PATH must not grant nested-install bypass.
+        // Unknown ancestry (no absolute ps / ps failed): fail closed (do not skip
+        // install admission). No PATH lookup.
       }
       if (enforcingInstall && !installWorker && !nestedInstall) {
         startInstallWorker()
@@ -918,12 +924,12 @@ async function admitAndRun() {
         const owners = holders.concat(slotKit.liveHolders(overflowPaths, Date.now()))
         const admissions = liveAdmissions()
         if (owners.length > 0 || admissions.length > 0) {
-          const psPath = ["/bin/ps", "/usr/bin/ps"].find(function (p) { return fs.existsSync(p) })
-          const up = ancestorPids(psPath)
-          // Unknown ancestry: a nested command that waited could block the very
-          // holder it runs under, so it passes.
-          if (!up) { decision = "pass"; reasonCode = "ps_failed" }
-          else if (owners.some(function (x) { return up.has(x.pid) }) || admissions.some(function (a) { return up.has(a.pid) })) decision = "nested"
+          const up = ancestorPids(resolvePsPath())
+          // Unknown ancestry (no absolute ps / ps failed): fail closed, no PATH
+          // lookup. Nested bypass requires proven host-side ancestry.
+          if (up && (owners.some(function (x) { return up.has(x.pid) }) || admissions.some(function (a) { return up.has(a.pid) }))) {
+            decision = "nested"
+          }
         }
       }
 
