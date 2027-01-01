@@ -83,13 +83,13 @@ function buttons(call: TgCall): Array<{ text: string; callback_data: string }> {
   }>
 }
 
-function tap(data: string, opts: { userId?: string; chatId?: string } = {}) {
+function tap(data: string, opts: { userId?: string; chatId?: string; messageId?: number } = {}) {
   return {
     update_id: 9,
     callback_query: {
       id: "cb-1",
       from: { id: Number(opts.userId ?? JEREMY) },
-      message: { message_id: 700, chat: { id: Number(opts.chatId ?? CHAT) } },
+      message: { message_id: opts.messageId ?? 700, chat: { id: Number(opts.chatId ?? CHAT) } },
       data,
     },
   }
@@ -242,7 +242,7 @@ describe("createApprovalTelegramBridge", () => {
     // Same guarantees as any card: a tap from the allowed user decides through the engine.
     const data = buttons(last)[0]!.callback_data
     expect(data).not.toContain(record.id)
-    expect(await bridge.handleUpdate(tap(data))).toEqual({ handled: true })
+    expect(await bridge.handleUpdate(tap(data, { messageId: 700 + tg.calls.indexOf(last) }))).toEqual({ handled: true })
     expect(engine.get(record.id)!.status).toBe("approved")
     expect(engine.get(record.id)!.decision!.channel).toBe("telegram")
     bridge.stop()
@@ -1220,7 +1220,7 @@ describe("createApprovalTelegramBridge", () => {
       expect(engine.get(record.id)!.status).toBe("pending")
       const answers = tg.calls.filter(c => c.method === "answerCallbackQuery")
       expect(answers).toHaveLength(2)
-      for (const c of answers) expect(c.body.text).toBe("Not authorised.")
+      for (const c of answers) expect(c.body.text).toBe("You can't answer this request here.")
       expect(tg.calls.some(c => c.method === "editMessageText")).toBe(false)
       bridge.stop()
     })
@@ -1344,7 +1344,7 @@ describe("createApprovalTelegramBridge", () => {
       bridge.start()
       // Restoring a still-pending legacy card tracks it silently: no message
       // is sent, only the tap answers.
-      expect(await bridge.handleUpdate(tap(`apr:legacy01:a`))).toEqual({ handled: true })
+      expect(await bridge.handleUpdate(tap(`apr:legacy01:a`, { messageId: 61 }))).toEqual({ handled: true })
       const decided = engine.get(record.id)!
       expect(decided.status).toBe("approved")
       expect(decided.decision?.channel).toBe("telegram")

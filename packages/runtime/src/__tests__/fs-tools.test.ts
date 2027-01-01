@@ -11,7 +11,7 @@
 
 import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -133,6 +133,125 @@ describe("file_delete — description and behavior", () => {
     const result = await client.callTool({ name: "file_delete", arguments: { path: "dir" } })
     expect(result.isError).toBeFalsy()
     expect(existsSync(join(tmp, "dir"))).toBe(false)
+
+    await cleanup()
+  })
+})
+
+describe("path confinement — symlink real-destination checks", () => {
+  it("refuses read through a symlink that points outside the workspace", async () => {
+    const { client, cleanup } = await makeSetup()
+    const outside = mkdtempSync(join(tmpdir(), "fs-tools-outside-"))
+    try {
+      writeFileSync(join(outside, "secret.txt"), "TOP-SECRET", "utf8")
+      symlinkSync(join(outside, "secret.txt"), join(tmp, "leak.txt"))
+
+      const result = await client.callTool({ name: "file_read", arguments: { path: "leak.txt" } })
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toMatch(/escapes the workspace/)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+      await cleanup()
+    }
+  })
+
+  it("refuses write through a symlink that points outside the workspace and writes zero bytes", async () => {
+    const { client, cleanup } = await makeSetup()
+    const outside = mkdtempSync(join(tmpdir(), "fs-tools-outside-"))
+    try {
+      const target = join(outside, "target.txt")
+      writeFileSync(target, "original", "utf8")
+      symlinkSync(target, join(tmp, "link.txt"))
+
+      const result = await client.callTool({
+        name: "file_write",
+        arguments: { path: "link.txt", content: "pwned" },
+      })
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toMatch(/escapes the workspace/)
+      // The outside file must not be created or modified.
+      expect(readFileSync(target, "utf8")).toBe("original")
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+      await cleanup()
+    }
+  })
+
+  it("refuses a new file under a symlinked parent that resolves outside the workspace", async () => {
+    const { client, cleanup } = await makeSetup()
+    const outside = mkdtempSync(join(tmpdir(), "fs-tools-outside-"))
+    try {
+      symlinkSync(outside, join(tmp, "escape-dir"))
+
+      const result = await client.callTool({
+        name: "file_write",
+        arguments: { path: "escape-dir/new.txt", content: "pwned" },
+      })
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toMatch(/escapes the workspace/)
+      expect(existsSync(join(outside, "new.txt"))).toBe(false)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+      await cleanup()
+    }
+  })
+
+  it("allows a symlink that stays inside the workspace", async () => {
+    const { client, cleanup } = await makeSetup()
+    writeFileSync(join(tmp, "real.txt"), "hello", "utf8")
+    symlinkSync(join(tmp, "real.txt"), join(tmp, "alias.txt"))
+
+    const read = await client.callTool({ name: "file_read", arguments: { path: "alias.txt" } })
+    expect(read.isError).toBeFalsy()
+    expect(textOf(read)).toBe("hello")
+
+    const write = await client.callTool({
+      name: "file_write",
+      arguments: { path: "alias.txt", content: "updated" },
+    })
+    expect(write.isError).toBeFalsy()
+    expect(readFileSync(join(tmp, "real.txt"), "utf8")).toBe("updated")
+
+    await cleanup()
+  })
+
+  it("accepts a workspace root that is itself a symlink", async () => {
+    const real = mkdtempSync(join(tmpdir(), "fs-tools-realroot-"))
+    const link = join(tmpdir(), `fs-tools-rootlink-${Date.now()}`)
+    symlinkSync(real, link)
+    try {
+      const server = new McpServer({ name: "test-fs", version: "0.0.1" })
+      registerFsTools(server, { workspace: link, callerScope: HOST_CALLER })
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      await server.connect(serverTransport)
+      const client = new Client({ name: "test-client", version: "0.0.1" })
+      await client.connect(clientTransport)
+
+      writeFileSync(join(real, "ok.txt"), "ok", "utf8")
+      const result = await client.callTool({ name: "file_read", arguments: { path: "ok.txt" } })
+      expect(result.isError).toBeFalsy()
+      expect(textOf(result)).toBe("ok")
+      await client.close()
+    } finally {
+      rmSync(link, { recursive: true, force: true })
+      rmSync(real, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses a dangling symlink", async () => {
+    const { client, cleanup } = await makeSetup()
+    symlinkSync(join(tmp, "no-such-target"), join(tmp, "dangling.txt"))
+
+    const read = await client.callTool({ name: "file_read", arguments: { path: "dangling.txt" } })
+    expect(read.isError).toBe(true)
+    expect(textOf(read)).toMatch(/escapes the workspace/)
+
+    const write = await client.callTool({
+      name: "file_write",
+      arguments: { path: "dangling.txt", content: "x" },
+    })
+    expect(write.isError).toBe(true)
+    expect(existsSync(join(tmp, "no-such-target"))).toBe(false)
 
     await cleanup()
   })

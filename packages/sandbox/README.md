@@ -103,6 +103,25 @@ by default), so a forgotten box does not accumulate forever;
 `lifecycle.destroy_on` always kills, even over `reuse` or
 `pause_after_idle`.
 
+## Provider conformance suite
+
+`sandbox/conformance` exports `runProviderConformance(...)`, a vitest helper that
+checks a `SandboxProvider`/`BootedSandbox` against the contract agentproto relies on.
+A provider test passes a `makeContext()` factory that returns a fresh provider wired to
+its fake client/server plus `spec`, `bootOpts`, `armQuotaError()`, and
+`countLiveSandboxes()`.
+
+Checks: boot returns a working sandbox; `exec` returns stdout/stderr/exit code and
+honours a timeout; `writeFile`/`readFile` round-trip text and binary; `stop` is
+idempotent; a quota/limit failure surfaces as `SandboxQuotaError`; teardown leaves no
+live sandbox. Capability-dependent checks (`pause`/`connect`/`expose`) run only when the
+provider declares the capability. Mark a real contract gap with `skip.<check> = "reason"`
+and list it in the PR.
+
+Env-gated integration template (not run in CI): wrap the suite in
+`describe.runIf(process.env.MY_PROVIDER_INTEGRATION === "1")(...)` and pass a real
+provider/spec (no fake). Skip `quota-error` against a real account.
+
 ## License
 
 MIT — see [LICENSE](./LICENSE).

@@ -36,6 +36,7 @@
 
 import { clearStopMarker, writeCliJson } from "./daemon/contract.js"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
+import { nonLoopbackBindAuthError } from "@agentproto/runtime"
 import { parseArgs } from "node:util"
 import { resolveEffortOption } from "./_effort-option.js"
 import { resolveDaemonPort } from "../daemon-target.js"
@@ -522,6 +523,17 @@ export async function runServe(args: readonly string[]): Promise<number> {
     ...(cfgDaemon.mcpAppSandbox ? { mcpAppSandbox: cfgDaemon.mcpAppSandbox } : {}),
     ...(authToken ? { authToken } : {}),
     ...(cfgTunnel.e2e === true ? { e2e: true } : {}),
+  }
+
+  const bindAuthErr = nonLoopbackBindAuthError({
+    bind: opts.bind,
+    authConfigured: typeof authToken === "string" && authToken.length > 0,
+    fixCommand: "agentproto serve --auth-token <token> (or set AGENTPROTO_AUTH_TOKEN)",
+    fixConfigKey: "daemon.authToken",
+  })
+  if (bindAuthErr) {
+    process.stderr.write(`agentproto serve: ${bindAuthErr}\n`)
+    return 2
   }
 
   // E2E requested but no token to authenticate the handshake against — the
