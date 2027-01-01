@@ -10809,6 +10809,73 @@
     }
   },
   {
+    "name": "page_render",
+    "description": "Render a page to a PNG or a PDF OUTSIDE the agent's sandbox. Give `source` — an HTML file in this session's working directory (relative, or absolute inside it), or an http(s) URL — with `format` and an `out` file name; the daemon runs its own headless browser with a throwaway profile and writes the result into the working directory. Use this for a screenshot or a PDF instead of launching a browser yourself: a browser launched from a sandboxed session aborts and makes the user's machine show a crash dialog. Returns the file's path relative to the working directory. Refusals are named: `render:path_outside_workspace`, `render:path_denied`, `render:url_denied`, `render:not_a_file`, `render:not_html`, `render:too_large`, `render:timeout`, `render:unavailable`, `render:exists`, `render:busy`, `render:rate_limited`, `render:failed`. The page's OWN loads are held to the same policy before they are fetched: an image, a frame, a stylesheet, a script or a request it makes cannot read a file outside this session's working directory, and cannot reach a local or private address, whatever the page asks for; `blocked` in the result counts the ones refused. `data:`, `blob:` and `about:` are not checked. A WebSocket handshake is the one load the browser's interception cannot stop: a page that opens one at a refused address fails the render rather than return a file.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Page to render: a file relative to this session's working directory (or absolute, inside it), or an http(s) URL. A file must start with a doctype or <html."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "png",
+            "pdf"
+          ],
+          "description": "Output format."
+        },
+        "out": {
+          "type": "string",
+          "minLength": 1,
+          "description": "File name to write, in this session's working directory: letters, digits, dot, dash, underscore; no path separator. The format's extension is appended when absent. An existing file is replaced only with `overwrite`."
+        },
+        "width": {
+          "description": "Viewport width. Default 1280.",
+          "type": "integer",
+          "minimum": 320,
+          "maximum": 3840
+        },
+        "height": {
+          "description": "Viewport height. Default 800.",
+          "type": "integer",
+          "minimum": 240,
+          "maximum": 2160
+        },
+        "fullPage": {
+          "description": "PNG: capture the whole document, not just the viewport. Default false.",
+          "type": "boolean"
+        },
+        "landscape": {
+          "description": "PDF: landscape orientation. Default false.",
+          "type": "boolean"
+        },
+        "printBackground": {
+          "description": "PDF: print background graphics. Default true.",
+          "type": "boolean"
+        },
+        "overwrite": {
+          "description": "Replace `out` when it already exists. Default false.",
+          "type": "boolean"
+        },
+        "timeoutMs": {
+          "description": "Render deadline. Default 30000.",
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 60000
+        }
+      },
+      "required": [
+        "source",
+        "format",
+        "out"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "mcp_app_ui_index",
     "description": "MCP Apps host: which tools of one MCP server (as a session's harness names it, e.g. `acme` in `mcp__acme__…`) declare a UI (`_meta.ui.resourceUri`), plus every app-only tool. The server is resolved in the session's scope (session config → project → user → imports). Returns `{ server, status, tools, appOnlyTools, allToolNames, notAppVisibleTools, error?, source?, refused? }`; status is ok | unresolved | unreachable | auth_required | refused (the server answered 403 to this action; it is reachable, not disconnected). Cached; failures are retried at most once a minute. `refused: true` when the calling session may not use the named session.",
     "inputSchema": {

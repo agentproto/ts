@@ -180,6 +180,17 @@ export interface SpawnDefaultsConfig {
      *  built-in `browser` bundle mount that import. */
     proxyImport?: string
   }
+  /** `page_render` — the daemon-side screenshot and PDF relay (render/
+   *  page-render.ts). Read at tool registration, so a change applies on the
+   *  next `/mcp` session. Written by the operator, never by an agent. */
+  render?: {
+    /** Whether a URL resolving to a local, link-local or private address may be
+     *  rendered (a page a development server on this machine serves). Default
+     *  false: public http(s) pages only. */
+    allowPrivateUrls?: boolean
+    /** Leave `page_render` out of the tool surface entirely. Default false. */
+    disabled?: boolean
+  }
   contextContinuity?: ContextContinuityPolicy
   /** AIP-46 name of the block; same keys as contextContinuity, which stays an
    *  alias. Within one layer, a key set here wins over the same key in

@@ -22,6 +22,7 @@ import { followupsToolDoc } from "./followups.js"
 import { agentToolDoc } from "./agent.js"
 import { appDataToolDoc, appToolDoc, appUiToolDoc } from "./app.js"
 import { browserToolDoc } from "./browser.js"
+import { renderToolDoc } from "./render.js"
 import { daemonStatusToolDoc } from "./daemon-status.js"
 import { fsToolDoc } from "./fs.js"
 import { introspectionToolDoc } from "./introspection.js"
@@ -94,6 +95,7 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   llmEndpointToolDoc,
   decisionToolDoc,
   browserToolDoc,
+  renderToolDoc,
   daemonStatusToolDoc,
   fsToolDoc,
   introspectionToolDoc,

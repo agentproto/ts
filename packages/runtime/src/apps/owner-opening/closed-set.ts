@@ -201,7 +201,7 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
     "session_bg_task_tail", "sandbox_attach", "sandbox_egress_health", "sandbox_exec", "sandbox_gc", "sandbox_list",
     "browser_click", "browser_evaluate", "browser_extract_text", "browser_fill", "browser_get_dom", "browser_list_tabs", "browser_navigate",
     "browser_press_key", "browser_screencast_frame", "browser_screencast_start", "browser_screencast_stop", "browser_screenshot", "browser_scroll", "browser_select",
-    "list_browsers",
+    "list_browsers", "page_render",
   ]),
   ...group("imported MCP servers: their lists and status, and what they can run", [
     "mcp_app_tool_call", "mcp_app_ui_index", "mcp_app_ui_read", "mcp_discovered_list", "mcp_import", "mcp_imported_call", "mcp_imported_list",

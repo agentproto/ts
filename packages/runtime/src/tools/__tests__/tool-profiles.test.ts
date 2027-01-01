@@ -51,10 +51,11 @@ describe("profiles that expose a detachable tool also expose tool_job_get", () =
 })
 
 describe("MCP surface profile budgets", () => {
-  it("keeps core at 30 to 46 tools", () => {
+  it("keeps core at 30 to 47 tools", () => {
     expect(CORE_PROFILE_TOOLS.length).toBeGreaterThanOrEqual(30)
-    // 46, not 45: tool_job_get, so a detached call (command_execute, mcp_imported_call) can be read.
-    expect(CORE_PROFILE_TOOLS.length).toBeLessThanOrEqual(46)
+    // 47, not 46: page_render, the daemon-side screenshot/PDF relay an agent
+    // calls instead of launching a browser its own sandbox would kill.
+    expect(CORE_PROFILE_TOOLS.length).toBeLessThanOrEqual(47)
   })
 
   it("keeps orchestrator at 45 tools or fewer", () => {
