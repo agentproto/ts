@@ -2114,7 +2114,7 @@
           "minLength": 1
         },
         "parentSessionId": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"parentSessionId\"}",
+          "description": "Leave it out; the daemon knows the caller. Details: tool_help {name:\"agent_start\", topic:\"parentSessionId\"}",
           "type": "string",
           "minLength": 1
         },
@@ -12006,7 +12006,7 @@
                   "minLength": 1
                 },
                 "parentSessionId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"parentSessionId\"}",
+                  "description": "Leave it out; the daemon knows the caller. Details: tool_help {name:\"agent_start\", topic:\"parentSessionId\"}",
                   "type": "string",
                   "minLength": 1
                 },
@@ -12611,7 +12611,7 @@
                   "minLength": 1
                 },
                 "parentSessionId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"parentSessionId\"}",
+                  "description": "Leave it out; the daemon knows the caller. Details: tool_help {name:\"agent_start\", topic:\"parentSessionId\"}",
                   "type": "string",
                   "minLength": 1
                 },
