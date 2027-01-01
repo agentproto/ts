@@ -55,7 +55,7 @@ interface FakePort {
   expiresAt: null
 }
 
-function fakeResponse(status: number, body: unknown): Response {
+export function fakeResponse(status: number, body: unknown): Response {
   const text = typeof body === "string" ? body : JSON.stringify(body)
   return {
     ok: status >= 200 && status < 300,
@@ -65,7 +65,7 @@ function fakeResponse(status: number, body: unknown): Response {
   } as unknown as Response
 }
 
-function fakeErrorBody(status: number, code: string, message: string): Response {
+export function fakeErrorBody(status: number, code: string, message: string): Response {
   return fakeResponse(status, { error: { code, message, requestId: `req_${status}`, retryable: false } })
 }
 
@@ -372,11 +372,11 @@ function machineJson(machine: FakeMachine): Record<string, unknown> {
   }
 }
 
-function bufferOf(text: string): Uint8Array {
+export function bufferOf(text: string): Uint8Array {
   return new Uint8Array(Buffer.from(text, "utf8"))
 }
 
-function decodeBytes(bytes: Uint8Array): string {
+export function decodeBytes(bytes: Uint8Array): string {
   return new TextDecoder().decode(bytes)
 }
 
