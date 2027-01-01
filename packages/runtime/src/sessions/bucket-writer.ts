@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto"
 import { stat } from "node:fs/promises"
+import { dirname } from "node:path"
 
 import { bucketSessionsFile, writeBucketText } from "../workspace-buckets.js"
+import { sealRow } from "./sessions-at-rest.js"
 
 /** Idle time after a bucket's last write before its cold text is released. */
 export const BUCKET_COLD_TEXT_IDLE_MS = 30_000
@@ -30,7 +32,8 @@ export interface BucketWriteStats {
 }
 
 /** `JSON.stringify(row, null, 2)` as it appears inside `sessions` of a bucket file. */
-const rowText = (row: unknown): string => "    " + JSON.stringify(row, null, 2).replaceAll("\n", "\n    ")
+const rowText = (row: unknown, home: string): string =>
+  "    " + JSON.stringify(sealRow(row, home), null, 2).replaceAll("\n", "\n    ")
 
 /**
  * Writes the per-workspace registry files, byte for byte what
@@ -98,7 +101,8 @@ export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: numbe
       const contiguous = !rows.slice(0, firstCold).some(isCold)
       const hotRows = contiguous ? rows.slice(0, firstCold) : rows
       const cold = (contiguous ? rows.slice(firstCold) : []) as object[]
-      const hot = hotRows.map(rowText)
+      const home = dirname(root)
+      const hot = hotRows.map(row => rowText(row, home))
       const hotDigest = createHash("sha1").update(hot.join(",\n")).digest("hex")
 
       const target = bucketSessionsFile(root, slug)
@@ -117,7 +121,7 @@ export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: numbe
         if (cached && same(cached.cold, cold)) {
           coldPart = cached.text
         } else {
-          coldPart = Buffer.from(cold.map(rowText).join(",\n"), "utf8")
+          coldPart = Buffer.from(cold.map(row => rowText(row, home)).join(",\n"), "utf8")
           coldText.delete(slug)
           // Only a bucket that is being rewritten is worth keeping text for:
           // the first write of every bucket after boot would otherwise fill it.

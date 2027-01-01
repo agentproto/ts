@@ -1,15 +1,19 @@
 import { readFileSync, renameSync } from "node:fs"
+import { dirname } from "node:path"
 
 import { isRetired } from "../automation/session-retirement.js"
 import { isLiveSession } from "../orchestration/lineage-handover.js"
 import { coldSessionDescriptor, hasColdSession, isForgottenSession, markSessionForgotten } from "./cold-list.js"
 import { isReviewOrWorkflowSession } from "./list-filters.js"
+import { hardenHistoryFile, unsealRow } from "./sessions-at-rest.js"
 import type { SessionDescriptor } from "./types.js"
 
 /** Ordinary history budget per workspace. Operational rows have their own lifetime. */
 const HISTORY_CAP = 200
 
-export function readHistorySnapshot(path: string): SessionDescriptor[] {
+/** `home` owns the seal key: the file's own directory for a pooled snapshot. */
+export function readHistorySnapshot(path: string, home: string = dirname(path)): SessionDescriptor[] {
+  hardenHistoryFile(path)
   let raw: string
   try {
     raw = readFileSync(path, "utf8")
@@ -31,7 +35,7 @@ export function readHistorySnapshot(path: string): SessionDescriptor[] {
     return []
   }
   return Array.isArray(parsed?.sessions)
-    ? parsed.sessions.filter(row => row && typeof row.id === "string")
+    ? parsed.sessions.filter(row => row && typeof row.id === "string").map(row => unsealRow(row, home))
     : []
 }
 

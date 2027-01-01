@@ -31,7 +31,7 @@ import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath, type FSWatcher } from "node:fs"
+import { promises as fs, readFileSync, existsSync, watch as watchFsPath, type FSWatcher } from "node:fs"
 import { adoptConversationId, restoresConversation, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import { recordedSessionProblem } from "../apps/session-refusals/host-release.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
@@ -148,6 +148,7 @@ import { markSessionTraced } from "./trace-metadata.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { createBucketWriter } from "./bucket-writer.js"
+import { writePooledSnapshot, writePooledSnapshotSync } from "./sessions-at-rest.js"
 import { createColdHistory, historyLineageIds, readHistorySnapshot } from "./history-snapshot.js"
 import { stampOperator } from "./operator-stamp.js"; import { inheritedAtSpawn, unionGrants } from "./inherited-refusals.js"
 import { compactTerminalRows, finalOutputTail, persistedDescriptor, TERMINAL_ROW_SWEEP_MS } from "./registry-compaction/terminal-rows.js"
@@ -1805,7 +1806,7 @@ export function createSessionsRegistry(opts?: {
       const snapshots = new Map<string, SessionDescriptor[]>()
       for (const slug of listBuckets(bucketsRoot)) {
         knownBuckets.add(slug)
-        snapshots.set(slug, readHistorySnapshot(bucketSessionsFile(bucketsRoot, slug)))
+        snapshots.set(slug, readHistorySnapshot(bucketSessionsFile(bucketsRoot, slug), dirname(bucketsRoot)))
       }
       const retained = historyLineageIds(snapshots.values())
       for (const [slug, rows] of snapshots) {
@@ -3065,8 +3066,7 @@ export function createSessionsRegistry(opts?: {
         return
       }
       const snapshot = { savedAt, sessions: snapshotRows() }
-      await fs.mkdir(dirname(legacyPath), { recursive: true })
-      await fs.writeFile(legacyPath, JSON.stringify(snapshot, null, 2) + "\n")
+      await writePooledSnapshot(legacyPath, snapshot)
     } catch (err) {
       // Persistence is best-effort — log only, never throw.
       console.warn(
@@ -11601,8 +11601,7 @@ export function createSessionsRegistry(opts?: {
           }
         } else {
           const snapshot = { savedAt: nowIso, sessions: snapshotRows() }
-          mkdirSync(dirname(legacyPath), { recursive: true })
-          writeFileSync(legacyPath, JSON.stringify(snapshot, null, 2) + "\n")
+          writePooledSnapshotSync(legacyPath, snapshot)
         }
       } catch {
         // best-effort — same policy as the async path
