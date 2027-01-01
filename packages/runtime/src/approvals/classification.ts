@@ -105,6 +105,9 @@ export interface AppManifestCategories {
 /** Step 1: declared on a requestable target. */
 export const TARGET_DECLARED_CATEGORY: Readonly<Record<string, ApprovalCategory>> = {
   "action:pull-request:merge": "code",
+  // A site goes on the internet, and stopping one withdraws it: both are outward acts.
+  "action:site:publish": "outbound",
+  "action:site:stop": "outbound",
 }
 
 /** Step 6: the legacy `kind` values the daemon and its known producers wrote. */
@@ -119,6 +122,8 @@ const LEGACY_KIND_CATEGORY: Readonly<Record<string, ApprovalCategory>> = {
   "bureau.recipe-write": "browser",
   "bureau.protected-login": "browser",
   "action:pull-request:merge": "code",
+  "action:site:publish": "outbound",
+  "action:site:stop": "outbound",
   created_tool_call: "install",
   sudo_winget_package: "install",
   device_pairing: "authority",

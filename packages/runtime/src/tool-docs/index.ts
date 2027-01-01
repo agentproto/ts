@@ -64,6 +64,7 @@ import { llmEndpointToolDoc } from "./llm-endpoint.js"
 import { remoteToolDoc } from "./remote.js"
 import { sandboxToolDoc } from "./sandbox.js"
 import { tunnelsToolDoc } from "./tunnels.js"
+import { sitesToolDoc } from "./sites.js"
 import { channelsToolDoc } from "./channels.js"
 import { reachToolDoc } from "./reach.js"
 import { conversationToolDoc } from "./conversation.js"
@@ -90,6 +91,7 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   reachToolDoc,
   channelsToolDoc,
   tunnelsToolDoc,
+  sitesToolDoc,
   sandboxToolDoc,
   remoteToolDoc,
   llmEndpointToolDoc,
