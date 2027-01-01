@@ -46,8 +46,6 @@ vi.mock("@modelcontextprotocol/client", () => {
   }
 })
 
-const { createDriveModernClient } = await import("../modern/drive-client.js")
-
 describe("drive modern client connect()", () => {
   afterEach(() => {
     state.fetchImpl = undefined

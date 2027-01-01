@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -68,6 +69,21 @@ export interface DriveModernClientOptions {
 const PINNED_PROTOCOL = "2026-07-28"
 const MAX_DEFAULT_BYTES = 2 * 1024 * 1024
 
+/** Per-round state: the guard this round's single POST goes through, plus its auth headers. */
+interface DriveAttempt {
+  readonly guard: OnePostGuard
+  /** Filled once prepareHeaders() resolved, before any POST can leave. */
+  headers: Record<string, string>
+}
+
+/**
+ * Rounds on one client keep their own guard and headers, so two concurrent
+ * calls cannot clobber each other's attempt. The transport's fetch delegate runs
+ * inside the round that issued the request, so it reads the state from the async
+ * context rather than from a field shared by the whole client.
+ */
+const attemptStorage = new AsyncLocalStorage<DriveAttempt>()
+
 /** Minimal Standard Schema v1 passthrough used on the explicit-schema path. */
 const passthroughSchema = {
   "~standard": {
@@ -104,17 +120,15 @@ function localCode(err: unknown): string {
 
 export function createDriveModernClient(opts: DriveModernClientOptions): DriveModernClient {
   const baseFetch = opts.baseFetch ?? fetch
-  let currentGuard: OnePostGuard | undefined
-  let currentHeaders: Record<string, string> = {}
 
   const delegatingFetch: typeof fetch = async (input, init) => {
-    const guard = currentGuard
-    if (!guard) {
+    const attempt = attemptStorage.getStore()
+    if (!attempt) {
       throw new OnePostError({ kind: "not-sent", code: "no_active_attempt" }, "no active attempt")
     }
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
-    for (const [k, v] of Object.entries(currentHeaders)) headers.set(k, v)
-    return guard.fetch(input, { ...init, headers })
+    for (const [k, v] of Object.entries(attempt.headers)) headers.set(k, v)
+    return attempt.guard.fetch(input, { ...init, headers })
   }
 
   const transport = new StreamableHTTPClientTransport(new URL(opts.url), {
@@ -146,7 +160,7 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
       deadline,
       maxBytes: opts.maxBytes ?? MAX_DEFAULT_BYTES,
     })
-    currentGuard = guard
+    const attempt: DriveAttempt = { guard, headers: {} }
     try {
       // Prepare auth before engagement.
       if (signal.aborted) {
@@ -155,14 +169,14 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
       if (Date.now() >= deadline) {
         return { ok: false, outcome: { kind: "not-sent", code: "deadline_before_post" } }
       }
-      currentHeaders = await opts.prepareHeaders()
+      attempt.headers = await opts.prepareHeaders()
       if (signal.aborted) {
         return { ok: false, outcome: { kind: "not-sent", code: "aborted_before_post" } }
       }
       if (Date.now() >= deadline) {
         return { ok: false, outcome: { kind: "not-sent", code: "deadline_before_post" } }
       }
-      const value = await fn()
+      const value = await attemptStorage.run(attempt, fn)
       return { ok: true, value }
     } catch (err) {
       if (err instanceof OnePostError) {
@@ -177,9 +191,6 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
       }
       // Certain error before engagement (e.g. bad discovery shape surfaced by SDK).
       return { ok: false, outcome: { kind: "not-sent", code: localCode(err) } }
-    } finally {
-      if (currentGuard === guard) currentGuard = undefined
-      currentHeaders = {}
     }
   }
 
@@ -252,11 +263,11 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
         deadline: Date.now() + 30_000,
         maxBytes: opts.maxBytes ?? MAX_DEFAULT_BYTES,
       })
-      currentGuard = guard
+      const attempt: DriveAttempt = { guard, headers: {} }
       try {
         if (signal.aborted) throw new OnePostError({ kind: "not-sent", code: "aborted_before_post" }, "aborted")
-        currentHeaders = await opts.prepareHeaders()
-        await client.connect(transport)
+        attempt.headers = await opts.prepareHeaders()
+        await attemptStorage.run(attempt, () => client.connect(transport))
         // Confirm modern era observed.
         assertModern()
       } catch (err) {
@@ -270,9 +281,6 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
         if (failure) throw new OnePostError(failure, failure.code)
         if (guard.engaged) throw new OnePostError({ kind: "unknown", code: "error_after_engagement" }, messageOf(err))
         throw new OnePostError({ kind: "not-sent", code: localCode(err) }, messageOf(err))
-      } finally {
-        if (currentGuard === guard) currentGuard = undefined
-        currentHeaders = {}
       }
     },
 

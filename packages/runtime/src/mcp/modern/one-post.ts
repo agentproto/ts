@@ -172,6 +172,17 @@ export function createOnePostFetch(opts: OnePostOptions): OnePostGuard {
       if (opts.signal.aborted) onAbort()
       else opts.signal.addEventListener("abort", onAbort, { once: true })
       const timer = setTimeout(() => timeout.abort(new Error("deadline exceeded")), remaining)
+      if (timer.unref) timer.unref()
+      // The deadline and the caller's abort must bound the response body too, not
+      // just the header exchange: ownership of the timer and the listener moves to
+      // the body stream, and is released when it closes, errors or is cancelled.
+      let released = false
+      const release = () => {
+        if (released) return
+        released = true
+        clearTimeout(timer)
+        opts.signal.removeEventListener("abort", onAbort)
+      }
 
       try {
         const res = await opts.baseFetch(input, {
@@ -180,17 +191,15 @@ export function createOnePostFetch(opts: OnePostOptions): OnePostGuard {
           redirect: "error",
           signal: timeout.signal,
         })
-        return boundResponse(res, maxBytes, timeout.signal)
+        return boundResponse(res, maxBytes, timeout.signal, release)
       } catch (err) {
+        release()
         if (err instanceof OnePostError) throw err
         // After engagement, any transport/read/redirect error is unknown.
         throw new OnePostError(
           setTerminal({ kind: "unknown", code: classifyEngagedError(err) }),
           `POST failed after engagement: ${messageOf(err)}`,
         )
-      } finally {
-        clearTimeout(timer)
-        opts.signal.removeEventListener("abort", onAbort)
       }
     }
 
@@ -230,40 +239,72 @@ function messageOf(err: unknown): string {
   return String(err)
 }
 
-function boundResponse(response: Response, maxBytes: number, signal: AbortSignal): Response {
+function boundResponse(
+  response: Response,
+  maxBytes: number,
+  signal: AbortSignal,
+  release: () => void,
+): Response {
   const body = response.body
-  if (!body) return response
+  if (!body) {
+    release()
+    return response
+  }
   const reader = body.getReader()
   let read = 0
+  let settled = false
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined
+
+  const settle = () => {
+    if (settled) return
+    settled = true
+    signal.removeEventListener("abort", onAbort)
+    release()
+  }
+
+  const fail = (err: unknown) => {
+    if (settled) return
+    settle()
+    reader.cancel(err).catch(() => undefined)
+    controller?.error(err)
+  }
+
+  // A stalled body must still be bounded by the attempt deadline and the caller's
+  // abort, so the abort terminal reaches the stream and not only the reader.
+  const onAbort = () => fail(signal.reason ?? new Error("aborted"))
+
   const stream = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (signal.aborted) {
-        reader.cancel().catch(() => undefined)
-        controller.error(signal.reason ?? new Error("aborted"))
-        return
-      }
+    start(c) {
+      controller = c
+      if (signal.aborted) onAbort()
+      else signal.addEventListener("abort", onAbort, { once: true })
+    },
+    async pull(c) {
       let chunk: { done: boolean; value?: Uint8Array }
       try {
         chunk = await reader.read()
       } catch (err) {
-        controller.error(err)
+        fail(err)
         return
       }
+      if (settled) return
       if (chunk.done || !chunk.value) {
-        controller.close()
+        settle()
+        c.close()
         return
       }
       const value = chunk.value
       read += value.byteLength
       if (read > maxBytes) {
-        reader.cancel().catch(() => undefined)
-        controller.error(new Error(`response exceeded ${maxBytes} bytes`))
+        fail(new Error(`response exceeded ${maxBytes} bytes`))
         return
       }
-      controller.enqueue(value)
+      c.enqueue(value)
     },
     cancel(reason) {
-      return reader.cancel(reason)
+      const cancelled = reader.cancel(reason)
+      settle()
+      return cancelled
     },
   })
   return new Response(stream, {

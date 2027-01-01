@@ -113,6 +113,28 @@ function rpcParams(rec: Recorded): any {
   return (rec.bodyJson as { params?: unknown } | undefined)?.params
 }
 
+/**
+ * The `arguments` object of a tools/call body as it appears on the wire, sliced
+ * by brace depth so a nested object or array does not truncate it.
+ */
+function argumentsFragment(bodyText: string): string | undefined {
+  const key = '"arguments":'
+  const at = bodyText.indexOf(key)
+  if (at < 0) return undefined
+  const start = at + key.length
+  if (bodyText[start] !== "{") return undefined
+  let depth = 0
+  for (let i = start; i < bodyText.length; i++) {
+    const ch = bodyText[i]
+    if (ch === "{") depth++
+    else if (ch === "}") {
+      depth--
+      if (depth === 0) return bodyText.slice(start, i + 1)
+    }
+  }
+  return undefined
+}
+
 function defaultHandler(rec: Recorded, _req: IncomingMessage, res: ServerResponse) {
   if (isJsonRpcMethod(rec, "server/discover")) {
     return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
@@ -396,8 +418,8 @@ describe("drive modern client", () => {
       const secondArgs = rpcParams(second).arguments
       expect(secondArgs).toEqual(firstArgs)
       // Verify bytes of the arguments fragment on the wire.
-      const firstFrag = first.bodyText.match(/"arguments":(\{.*?\})(?=,"_meta"|,"requestState"|,"inputResponses"|}|$)/)?.[1]
-      const secondFrag = second.bodyText.match(/"arguments":(\{.*?\})(?=,"_meta"|,"requestState"|,"inputResponses"|}|$)/)?.[1]
+      const firstFrag = argumentsFragment(first.bodyText)
+      const secondFrag = argumentsFragment(second.bodyText)
       expect(firstFrag).toBeTruthy()
       expect(secondFrag).toBe(firstFrag)
 
@@ -641,6 +663,78 @@ describe("drive modern client", () => {
       expect(requests.filter(r => isJsonRpcMethod(r, "tools/call"))).toHaveLength(0)
     } finally {
       clock.restore()
+      await client.close()
+    }
+  })
+
+  it("bounds a response body that stalls after the headers", async () => {
+    const { createOnePostFetch } = await import("../modern/one-post.js")
+    const stalledBody = () => new ReadableStream<Uint8Array>({ pull: () => new Promise<void>(() => {}) })
+    const postBody = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} })
+
+    // deadline, after the headers arrived
+    {
+      const guard = createOnePostFetch({
+        baseFetch: async () => new Response(stalledBody(), {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+        beforePost: () => {},
+        signal: new AbortController().signal,
+        deadline: Date.now() + 40,
+      })
+      const res = await guard.fetch("http://x.test/mcp", { method: "POST", body: postBody })
+      // The body is stalled, so the deadline must still end it.
+      await expect(res.text()).rejects.toThrow(/deadline|abort/i)
+    }
+
+    // caller abort, after the headers arrived
+    {
+      const caller = new AbortController()
+      const guard = createOnePostFetch({
+        baseFetch: async () => new Response(stalledBody(), {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+        beforePost: () => {},
+        signal: caller.signal,
+        deadline: Date.now() + 60_000,
+      })
+      const res = await guard.fetch("http://x.test/mcp", { method: "POST", body: postBody })
+      caller.abort(new Error("caller gave up"))
+      await expect(res.text()).rejects.toThrow(/caller gave up/i)
+    }
+  })
+
+  it("keeps concurrent rounds on their own guard and auth", async () => {
+    const { url, requests } = await setup()
+    const tokens: string[] = []
+    const client = createDriveModernClient({
+      url,
+      prepareHeaders: async () => {
+        // Both rounds prepare headers before either POST leaves: the attempts overlap.
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        const token = `t${tokens.length + 1}`
+        tokens.push(token)
+        return { authorization: `Bearer ${token}` }
+      },
+    })
+    try {
+      await client.connect(new AbortController().signal)
+      const round = (fileId: string) => client.start(
+        { fileId, emailAddress: "a@example.com", role: "reader" },
+        { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} },
+      )
+      const [first, second] = await Promise.all([round("file-a"), round("file-b")])
+      // Neither round spent the other's single POST or stole its headers.
+      expect(first.kind).toBe("complete")
+      expect(second.kind).toBe("complete")
+      const calls = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
+      expect(calls).toHaveLength(2)
+      expect(calls.map(c => rpcParams(c).arguments.fileId).sort()).toEqual(["file-a", "file-b"])
+      const auth = calls.map(c => c.headers["authorization"])
+      expect(new Set(auth).size).toBe(2)
+    } finally {
       await client.close()
     }
   })
