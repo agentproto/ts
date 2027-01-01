@@ -76,6 +76,8 @@ re-ping cron will keep nagging a session that no longer needs it.
   re-invokes you to go check — not a wait result delivered automatically.
   Your re-invoked turn still has to call agent_output or session_events_poll
   to actually learn the outcome.
+- If you may be relaunched before it fires, target your agent label
+  (`"agent": "<label>"`) instead of your session id: see ap-cron.
 - Never foreground-block your own turn with a long sleep to simulate a wait
   — watchdogs will kill long in-turn sleeps, and (per ap-wait-fanin) killing
   a wait mid-flight can corrupt the session being waited on.

@@ -1473,6 +1473,7 @@ jobs:
           # active rung's key, so a key whose quota or credit is exhausted moves
           # the review to the next key, then to Go flash on a Go key.
           OPENCODE_API_KEY_HODL: ${{ secrets.OPENCODE_API_KEY_HODL }}
+          OPENCODE_API_KEY_WS02: ${{ secrets.OPENCODE_API_KEY_WS02 }}
           OPENCODE_API_KEY_WS03: ${{ secrets.OPENCODE_API_KEY_WS03 }}
           OPENCODE_API_KEY_DEFAULT: ${{ secrets.OPENCODE_API_KEY }}
           OPENCODE_GO_API_KEY_HODL: ${{ secrets.OPENCODE_GO_API_KEY_HODL }}
@@ -1497,7 +1498,11 @@ jobs:
             OPENCODE_GO_API_KEY_HODL opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
             OPENCODE_GO_API_KEY_WS01 opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
             OPENCODE_GO_API_KEY_DEFAULT opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
+            OPENCODE_GO_API_KEY_HODL opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
+            OPENCODE_GO_API_KEY_WS01 opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
+            OPENCODE_GO_API_KEY_DEFAULT opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
             OPENCODE_API_KEY_HODL opencode
+            OPENCODE_API_KEY_WS02 opencode
             OPENCODE_API_KEY_WS03 opencode
             OPENCODE_API_KEY_DEFAULT opencode
           # The key authenticates OpenCode. It is selected by the resolved
@@ -1505,8 +1510,8 @@ jobs:
           # Zen key). The resolver step above fails closed unless the model is
           # a zero-priced free id OR an owner-sanctioned metered id.
           auth-mode: ${{ steps.cliver.outputs.auth-mode }}
-          api-key: ${{ (startsWith(steps.cliver.outputs.model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
-          provider-key: ${{ (startsWith(steps.cliver.outputs.model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
+          api-key: ${{ (startsWith(steps.cliver.outputs.model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS02 || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS02 || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
+          provider-key: ${{ (startsWith(steps.cliver.outputs.model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS02 || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS02 || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
           provider-key-env: OPENCODE_API_KEY
           model: ${{ steps.cliver.outputs.model }}
           # Sandbox for the reviewer session: a placement ladder in the config
@@ -1949,6 +1954,7 @@ jobs:
           # active rung's key, so a key whose quota or credit is exhausted moves
           # the review to the next key, then to Go flash on a Go key.
           OPENCODE_API_KEY_HODL: ${{ secrets.OPENCODE_API_KEY_HODL }}
+          OPENCODE_API_KEY_WS02: ${{ secrets.OPENCODE_API_KEY_WS02 }}
           OPENCODE_API_KEY_WS03: ${{ secrets.OPENCODE_API_KEY_WS03 }}
           OPENCODE_API_KEY_DEFAULT: ${{ secrets.OPENCODE_API_KEY }}
           OPENCODE_GO_API_KEY_HODL: ${{ secrets.OPENCODE_GO_API_KEY_HODL }}
@@ -1974,11 +1980,15 @@ jobs:
             OPENCODE_GO_API_KEY_HODL opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
             OPENCODE_GO_API_KEY_WS01 opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
             OPENCODE_GO_API_KEY_DEFAULT opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
+            OPENCODE_GO_API_KEY_HODL opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
+            OPENCODE_GO_API_KEY_WS01 opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
+            OPENCODE_GO_API_KEY_DEFAULT opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
             OPENCODE_API_KEY_WS03 opencode
             OPENCODE_API_KEY_HODL opencode
+            OPENCODE_API_KEY_WS02 opencode
             OPENCODE_API_KEY_DEFAULT opencode
-          api-key: ${{ (startsWith(steps.cliver.outputs.fallback-model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY }}
-          provider-key: ${{ (startsWith(steps.cliver.outputs.fallback-model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY }}
+          api-key: ${{ (startsWith(steps.cliver.outputs.fallback-model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY_WS02 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS02 || secrets.OPENCODE_API_KEY }}
+          provider-key: ${{ (startsWith(steps.cliver.outputs.fallback-model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY_WS02 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS02 || secrets.OPENCODE_API_KEY }}
           provider-key-env: OPENCODE_API_KEY
           model: ${{ steps.cliver.outputs.fallback-model }}
           e2b-api-key: ${{ secrets.E2B_API_KEY }}
@@ -2168,6 +2178,7 @@ jobs:
           else
             echo "outcome=failure" >> "$GITHUB_OUTPUT"
             echo "mode=none" >> "$GITHUB_OUTPUT"
+            echo "::warning::Reviewer attempts ended without a successful outcome or a confirmed GitHub review. See the reviewer attempt logs."
           fi
 
           # Which tier's session actually produced the review — feeds the
@@ -2711,7 +2722,8 @@ jobs:
           done
           if [ -z "$COUNT" ]; then
             echo "posted=false" >> "$GITHUB_OUTPUT"
-            echo "::error::Could not verify the review row (GitHub API unreachable after 3 attempts) — treating as not posted."
+            echo "api_error=true" >> "$GITHUB_OUTPUT"
+            echo "::error::Could not verify review publication after 3 GitHub API attempts."
             exit 1
           fi
           echo "Reviews posted against live head $SHA: $COUNT"
@@ -2754,7 +2766,7 @@ jobs:
             exit 0
           else
             echo "posted=false" >> "$GITHUB_OUTPUT"
-            echo "::error::No review found for the reviewed commit $SHA — the reviewer reported success but nothing landed on the PR."
+            echo "::error::GitHub returned no review for commit $REVIEWED on PR #$PR_NUMBER."
             exit 1
           fi
 
@@ -2863,20 +2875,28 @@ jobs:
           #     independent of the reviewer's own success report)
           #   CHANGES_REQUESTED + blocking → failure
           #   else                → success
+          note=""
           if [ "$BYPASS" = "true" ]; then
             state=success
           elif [ "$REVIEWER_OUTCOME" != "success" ]; then
-            echo "::error::Agentic reviewer did not post a review (outcome=$REVIEWER_OUTCOME)."
+            note="Reviewer did not report success (outcome=${REVIEWER_OUTCOME:-missing})"
+            echo "::error::$note."
             state=failure
           elif [ "$VERIFY_POSTED" != "true" ]; then
             if [ "$VERIFY_MOVED" = "true" ]; then
               state=neutral
               echo "::warning::Reviewer verification was deferred: the head moved outside this job. The mover's run owns the review of the new head."
             else
-              echo "::error::Reviewer reported success but no review exists for the reviewed SHA (verify.posted=$VERIFY_POSTED) - refusing a false green."
+              if [ "$VERIFY_API_ERROR" = "true" ]; then
+                note="GitHub API could not verify review publication"
+              else
+                note="No GitHub review verified for the reviewed commit"
+              fi
+              echo "::error::$note."
               state=failure
             fi
           elif [ "$BLOCKING" = "true" ] && [ "$DECISION" = "CHANGES_REQUESTED" ]; then
+            note="Review requested changes in blocking mode"
             state=failure
           else
             state=success
@@ -2902,6 +2922,7 @@ jobs:
           CAS_ACTUAL=""
           if [ "$FIXES_CAS_OUTCOME" = "rejected_other" ] || [ "$CHANGESET_CAS_OUTCOME" = "rejected_other" ]; then
             state=failure
+            note="GitHub rejected the commit push${note:+. $note}"
           elif [ "$FIXES_CAS_OUTCOME" = "head_moved" ] || [ "$CHANGESET_CAS_OUTCOME" = "head_moved" ]; then
             CAS_ACTUAL="${FIXES_CAS_ACTUAL:-$CHANGESET_CAS_ACTUAL}"
             if [ "$state" = "success" ]; then
@@ -2925,7 +2946,6 @@ jobs:
           #                             longer the PR head; the mover's run
           #                             owns the new one)
           status="$state"
-          note=""
           if [ "$state" = "neutral" ]; then
             if [ "$BUILD_OK" = "false" ] && [ "$BUILD_CANCELLED" = "true" ]; then
               status=pending
@@ -2946,6 +2966,7 @@ jobs:
           BYPASS: ${{ needs.pr-review.outputs.bypass__skip }}
           REVIEWER_OUTCOME: ${{ needs.pr-review.outputs.reviewer__outcome }}
           VERIFY_POSTED: ${{ steps.verify.outputs.posted }}
+          VERIFY_API_ERROR: ${{ steps.verify.outputs.api_error }}
           VERIFY_MOVED: ${{ steps.verify.outputs.external_move }}
           BUILD_OK: ${{ steps.buildwait.outputs.build_ok }}
           BUILD_CANCELLED: ${{ steps.buildwait.outputs.build_cancelled }}
@@ -3052,6 +3073,7 @@ jobs:
           # follows it (next step).
           echo "verdict=${KEPT:-$STATUS}" >> "$GITHUB_OUTPUT"
           if [ -n "$KEPT" ]; then
+            echo "verdict_note=Run $PRIOR_RUN already posted Agentic review = $KEPT" >> "$GITHUB_OUTPUT"
             echo "::notice::run $PRIOR_RUN already posted 'Agentic review' = $KEPT on $TARGET; not replacing it with '$STATUS' ($DESCRIPTION)."
           elif [ -n "$TARGET" ]; then
             post_status "Agentic review" "$STATUS" "$DESCRIPTION" "$TARGET" || rc=1
@@ -3111,18 +3133,15 @@ jobs:
       # same colour as the status that stands on the commit, so neither can read
       # green while the other is red. GitHub requires both, so on a pending
       # status this job ends green and the status alone holds the merge.
-      - name: Gate — fail run if blocking changes requested
+      - name: Fail the job when the review gate is red
         if: |
           needs.pr-review.outputs.prstate__skip != 'true' &&
           steps.post.outputs.verdict == 'failure'
         env:
+          VERDICT_NOTE: ${{ steps.post.outputs.verdict_note }}
           STATUS_NOTE: ${{ steps.gate.outputs.status_note }}
         run: |
-          if [ -n "$STATUS_NOTE" ]; then
-            echo "::error::$STATUS_NOTE: the review stands, but this commit must not merge."
-          else
-            echo "::error::Agentic reviewer requested changes (blocking mode) — merge blocked until fixes or admin force-merge."
-          fi
+          echo "::error::${VERDICT_NOTE:-${STATUS_NOTE:-Agentic review gate failed}}."
           exit 1
 
   # On PRs: if pr-review posted CHANGES_REQUESTED, apply the fixes automatically.

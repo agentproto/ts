@@ -40,7 +40,9 @@ The boss targets a session id, so know yours (from your spawn descriptor or
 }
 ```
 
-Replace `sess_5f9a3c38` with your own session id.
+Replace `sess_5f9a3c38` with your own session id. If you are a named agent
+that may be relaunched, use `"agent": "<your label>"` in place of `sessionId`
+so the check-in follows you.
 
 Five-field cron in LOCAL time: minute hour day-of-month month day-of-week.
 The response returns the job id and `nextRunAt` — note both. A morning tick
@@ -78,8 +80,8 @@ forgotten boss pings your session forever. This step is not optional.
 
 ## Gotchas
 
-- `prompt-session` targets a LIVING session by id. A dead session is a
-  SILENT MISS — the job fires, nothing happens. If your session might not
+- A `prompt-session` id target needs that session (or its successor) alive;
+  otherwise the run fails and the recipient or operator is told. If your session might not
   survive, restart it first or switch to the `agent` kind, which always
   spawns fresh.
 - Cron survives daemon restarts. ALWAYS delete it when done — or it pings

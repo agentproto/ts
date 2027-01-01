@@ -418,9 +418,12 @@ describe("AIP-53 owner opening: the button value", () => {
     const page = await fetch(`${base}/apps/${enc(SC)}/open/telegram?button=${value}`, { headers: FORWARDED })
     expect(page.headers.get("referrer-policy")).toBe("no-referrer")
     const html = await page.text()
-    // The page was asked for through a forwarder, so the request log has it, without its query.
-    expect(JSON.stringify(events)).toContain("/open/telegram?<redacted>")
-    expect(JSON.stringify(events)).not.toContain(payload)
+    // The page was asked for through a forwarder, so the request log has it, as a route label without its query.
+    const logged = JSON.stringify(events)
+    expect(logged).toContain("[http-in] GET /apps/:id/open/:id ")
+    expect(logged).not.toContain("?")
+    expect(logged).not.toContain("button=")
+    expect(logged).not.toContain(payload)
     expect(html).not.toContain(payload)
     const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)![1]!
     const cfgText = /<script type="application\/json" id="cfg">([\s\S]*?)<\/script>/.exec(html)![1]!

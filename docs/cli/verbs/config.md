@@ -99,7 +99,7 @@ Creates the file if missing before launching the editor.
 | `adapters` | `string[]` | Swarm-kernel adapter package ids loaded by `run-swarm`. Managed via [`adapters.md`](./adapters.md). (Formerly `plugins[]` — the verb was renamed `plugins`→`adapters`.) |
 | `profileAliases` | `Record<string,string>` | Map of `runtime-profile/<name>` → npm package, for third-party profiles. See [`../concepts/runtime-profiles.md`](../concepts/runtime-profiles.md). |
 | `daemon.port` | `number` | Default `18790`. |
-| `daemon.bind` | `string` | Default `127.0.0.1`. |
+| `daemon.bind` | `string` | Default `127.0.0.1`. Non-loopback values require `daemon.authToken` (or `--auth-token`). |
 | `daemon.workspace` | `string` | Absolute path; passed as `serve --workspace` when set. |
 | `daemon.allowedOrigins` | `string[]` | Trusted browser origins for mutating routes (in addition to localhost defaults). |
 | `daemon.frameAncestors` | `string[]` | Extra origins allowed to embed the app page in an iframe (for example a browser-based Telegram client). See [`serve`](./serve.md#framing-the-app-page). |
