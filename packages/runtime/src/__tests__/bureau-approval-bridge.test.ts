@@ -775,6 +775,28 @@ describe("Bureau approval bridge robustness", () => {
     expect(calls[0]?.["decision"]).toBe("denied")
   })
 
+  it("treats local_authority_required as a final refusal too", async () => {
+    const home = tmpHome()
+    const { engine, bus } = newEngine(home)
+    const { fetch: f, calls } = scriptedFetch([json(403, { error: "local_authority_required" })])
+    const bridge = createBureauApprovalBridge({
+      engine,
+      sessionEvents: bus,
+      resolveImport,
+      fetch: f,
+      log: () => {},
+      retry: RETRY,
+    })
+    cleanups.push(() => bridge.dispose())
+    const { approvalId } = await requestApproval(bridge, "req_final_authority")
+    await decide(engine, approvalId, "deny")
+
+    await waitFor(() => (engine.listRelayOutbox().length === 0 ? true : undefined))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.["decision"]).toBe("denied")
+  })
+
   it("redelivers once at boot from the persisted record after a restart", async () => {
     const home = tmpHome()
     const first = newEngine(home)

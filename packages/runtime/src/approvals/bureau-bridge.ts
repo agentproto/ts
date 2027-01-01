@@ -111,6 +111,7 @@ const FINAL_W2_CODES = new Set([
   "input_mismatch",
   "wrong_device",
   "subsession_forbidden",
+  "local_authority_required",
 ])
 
 /** Used when Bureau's `expiresAt` is missing, unparsable or already past. */
