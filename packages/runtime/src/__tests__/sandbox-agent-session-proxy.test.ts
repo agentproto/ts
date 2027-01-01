@@ -172,6 +172,73 @@ describe("sandbox proxy — structured SSE stream", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
+  it("relays the turn its own prompt started, never an earlier turn the host never consumed", async () => {
+    // The box's transcript still holds a whole turn nothing on the host ever
+    // read (a notice turn the box ran on its own). Opening the stream at the
+    // cursor replays it: relaying those records answers this prompt with the
+    // PREVIOUS turn's work and closes on its `turn-end`, ~1s after
+    // `agent_prompt` answered "delivered", while the prompt's real turn runs
+    // on inside the box.
+    const prompt = "Update the two entry.test.mjs files to the new policy, then push"
+    const records = [
+      { seq: 10, ts: "t", kind: "user-prompt", sessionId: "remote_1", text: "[github] CI failure for agentproto/ts" },
+      { seq: 11, ts: "t", kind: "thought", sessionId: "remote_1", text: "investigating the CI failure\n" },
+      { seq: 12, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+      { seq: 13, ts: "t", kind: "user-prompt", sessionId: "remote_1", text: prompt },
+      { seq: 14, ts: "t", kind: "text-delta", sessionId: "remote_1", text: "updating both files\n" },
+      { seq: 15, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+    ]
+    const fetchMock = vi.fn(async () => sseResponse(records))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const host = makeHost()
+    const proxy = createSandboxAgentSessionProxy({ host, remoteSessionId: "remote_1" })
+
+    const events = await collect(proxy.send(prompt))
+
+    expect(events).toEqual([
+      { kind: "text-delta", text: "updating both files\n" },
+      { kind: "turn-end", reason: "completed" },
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not end a turn on an earlier turn's turn-end alone while the prompt's own turn is still to come", async () => {
+    vi.useFakeTimers()
+    const prompt = "Update the two entry.test.mjs files to the new policy, then push"
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        // Only the stale turn: its `turn-end` must not close this turn.
+        return sseResponse([
+          { seq: 1, ts: "t", kind: "user-prompt", sessionId: "remote_1", text: "[github] approving review" },
+          { seq: 2, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+        ])
+      })
+      .mockImplementationOnce(async () => {
+        return sseResponse([
+          { seq: 3, ts: "t", kind: "user-prompt", sessionId: "remote_1", text: prompt },
+          { seq: 4, ts: "t", kind: "text-delta", sessionId: "remote_1", text: "done\n" },
+          { seq: 5, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+        ])
+      })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const host = makeHost()
+    const proxy = createSandboxAgentSessionProxy({ host, remoteSessionId: "remote_1" })
+
+    const done = collect(proxy.send(prompt))
+    // The stale stream closes without a turn-end of ours: the relay reconnects.
+    await vi.advanceTimersByTimeAsync(10_000)
+    const events = await done
+
+    expect(events).toEqual([
+      { kind: "text-delta", text: "done\n" },
+      { kind: "turn-end", reason: "completed" },
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it("re-opens the stream from the last consumed seq when it drops mid-turn instead of failing a live turn", async () => {
     vi.useFakeTimers()
     const fetchMock = vi
