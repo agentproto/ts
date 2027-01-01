@@ -65,7 +65,8 @@ import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { RestartAgentSessionOptions } from "../lifecycle/restart-core.js"
 import { createPromptSessionTarget } from "../cron/prompt-session-target.js"
-import { isRetired, resolveSuccessor } from "./session-retirement.js"
+import { liveHeirOf, nameCronTarget } from "../cron/named-target.js"
+import { isRetired } from "./session-retirement.js"
 import { toAgentStartCall } from "../spawn/agent-start-schema.js"
 import { creatorAfterEdit, isCronCreator, type CronCreator } from "./cron-creator.js"
 import { isCronCwdLexicallyOutside, isCronCwdOutsideWorkspace, resolveCronCommandCwd, resolveStoredCronCommandCwd } from "./cron-cwd.js"
@@ -652,14 +653,9 @@ export function createCronScheduler(opts: {
     const desc = registry.get(owner)
     if (!desc) return `owner session '${owner}' is gone`
     if (!isRetired(desc)) return undefined
-    const successorId = resolveSuccessor(id => registry.get(id), desc.id)
-    const successor = successorId ? registry.get(successorId) : undefined
-    if (
-      successorId &&
-      successor &&
-      (successor.status === "running" || successor.status === "starting")
-    ) {
-      job.ownedBy = successorId
+    const heir = liveHeirOf(registry, desc)
+    if (heir) {
+      job.ownedBy = heir.id
       persistNow()
       return undefined
     }
@@ -1284,8 +1280,9 @@ export function createCronScheduler(opts: {
       // field, refuses an action that names two (or zero) targets, and
       // requires every field the action's kind needs (the HTTP create route
       // casts a body, so the check cannot rely on the MCP schema alone).
-      const action = parseCronAction(normalizeCronAction(rawAction))
       const creatorApp = appOfCreator(createdBy, registry)
+      const parsed = parseCronAction(normalizeCronAction(rawAction))
+      const action = creatorApp ? parsed : nameCronTarget(parsed, registry) // an app job may only name an id
       assertAppJob(creatorApp, action)
       if (action.kind === "command") resolveCronCommandCwd(workspace, action.cwd)
       await assertCreatorMayCall(opts.toolGuard, action, createdBy)
@@ -1409,7 +1406,7 @@ export function createCronScheduler(opts: {
       state.cronInstance = active ? cronInstance : undefined
       job.schedule = schedule
       job.timezone = timezone
-      job.action = action; if (patch.action !== undefined) job.createdBy = creatorAfterEdit(job.createdBy, editor)
+      job.action = appOfJob(job, registry) ? action : nameCronTarget(action, registry); if (patch.action !== undefined) job.createdBy = creatorAfterEdit(job.createdBy, editor)
       job.notify = notify
       job.recurring = patch.recurring ?? job.recurring
       if (patch.label !== undefined) job.label = patch.label === null ? undefined : patch.label

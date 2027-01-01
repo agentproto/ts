@@ -129,6 +129,10 @@ job fires**:
   a retired session's live successor → an ended session revived through the
   usual restart path → otherwise the tick fails and the label is named in
   `lastResult`.
+- **Prefer the label** for any reminder meant for an agent, yourself
+  included. When you pass the session id of a named agent (a root session with
+  an operator label that has been relaunched or is permanent), the daemon
+  records the label instead and says so in `target`.
 - The run result records the session id the label resolved to, so the ledger
   and the UI can link to it.
 
@@ -167,7 +171,7 @@ Spawn the mission agent once (see ap-spawn-agent), then attach a `prompt-session
 ## Gotchas
 
 - Cron jobs are persistent HOST-level jobs that survive daemon restarts. One-shot jobs MUST set `recurring: false` or they fire forever.
-- `prompt-session` targets a session id, not a name — dead ids fail; check `lastResult` to see it. Use the `agent` label target when the target agent may be relaunched (a new id, same label) — a label target survives the relaunch, an id target does not.
+- A `sessionId` target follows that session and its successors only; a dead end fails the run. Check `lastResult` to see it. Use the `agent` label target when the target agent may be relaunched (a new id, same label) — a label target survives the relaunch, an id target does not.
 - The `command` kind is allowlist-gated by basename: the executable's basename must appear in `<workspace>/.agentproto/allowed-commands.json`, even when you pass an absolute path.
 - Schedules are local time, not UTC — `0 9 * * 1-5` means 9am wherever the daemon runs.
 - Deleting is permanent; there is no pause. To suspend a job, delete and recreate it with the same label.
