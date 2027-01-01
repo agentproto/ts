@@ -33,6 +33,7 @@ import type {
   SandboxProbeResult,
   SandboxProvider,
   SandboxSpec,
+  SandboxStatus,
 } from "@agentproto/sandbox"
 import {
   bootstrapDaemon,
@@ -390,12 +391,12 @@ async function revive(client: GaaraClient, box: GaaraSandbox): Promise<void> {
 }
 
 /** Gaara's states in the shared vocabulary; transitional ones are left out. */
-const STATUS: ReadonlyMap<string, "running" | "paused" | "stopped" | "failed"> = new Map([
+const STATUS: ReadonlyMap<string, SandboxStatus> = new Map<string, SandboxStatus>([
   ["running", "running"],
   ["paused", "paused"],
   ["stopped", "stopped"],
   ["failed", "failed"],
-] as const)
+])
 
 /**
  * `createGaaraSandboxProvider(config)`: an AIP-36 `SandboxProvider` factory.
@@ -486,12 +487,10 @@ export function createGaaraSandboxProvider(baseConfig: GaaraSandboxSpecConfig = 
       try {
         const box = await existingBox(clientFor(resolve()), sandboxId)
         const status = STATUS.get(box.state)
-        const result = { alive: true, ...(status ? { status } : {}), state: box.state }
-        return result
+        return { alive: true, ...(status ? { status } : {}), state: box.state }
       } catch (err) {
         if (err instanceof SandboxBoxGoneError) {
-          const gone = { alive: false, status: "gone" as const }
-          return gone
+          return { alive: false, status: "gone" }
         }
         throw err
       }
