@@ -57,15 +57,20 @@ export async function handleMcpLoginRoutes(
   try {
     if (id === undefined && req.method === "POST") {
       const body = (await readBoundedJson(req, 32 * 1024).catch(() => null)) as Record<string, unknown> | null
-      const { alias, scope, url, allowTools, authorizationParams, client } = body ?? {}
+      const aliasRaw = body?.alias
+      const scopeRaw = body?.scope
+      const urlRaw = body?.url
+      const allowToolsRaw = body?.allowTools
+      const authorizationParamsRaw = body?.authorizationParams
+      const clientRaw = body?.client
       if (
-        typeof alias !== "string" ||
-        alias === "" ||
-        (scope !== undefined && typeof scope !== "string") ||
-        (url !== undefined && typeof url !== "string") ||
-        (allowTools !== undefined && (!Array.isArray(allowTools) || (allowTools as unknown[]).some(v => typeof v !== "string"))) ||
-        (authorizationParams !== undefined && (typeof authorizationParams !== "object" || authorizationParams === null || Array.isArray(authorizationParams))) ||
-        (client !== undefined && (typeof client !== "object" || client === null || Array.isArray(client)))
+        typeof aliasRaw !== "string" ||
+        aliasRaw === "" ||
+        (scopeRaw !== undefined && typeof scopeRaw !== "string") ||
+        (urlRaw !== undefined && typeof urlRaw !== "string") ||
+        (allowToolsRaw !== undefined && (!Array.isArray(allowToolsRaw) || allowToolsRaw.some(v => typeof v !== "string"))) ||
+        (authorizationParamsRaw !== undefined && (typeof authorizationParamsRaw !== "object" || authorizationParamsRaw === null || Array.isArray(authorizationParamsRaw))) ||
+        (clientRaw !== undefined && (typeof clientRaw !== "object" || clientRaw === null || Array.isArray(clientRaw)))
       ) {
         return json(400, {
           error: "invalid_body",
@@ -73,22 +78,27 @@ export async function handleMcpLoginRoutes(
             "body must be { alias: string, url?: string, scope?: string, allowTools?: string[], authorizationParams?: Record<string,string>, client?: { clientId?: string, clientSecret?: string, clientMetadataUrl?: string } }",
         })
       }
-      if (authorizationParams && Object.values(authorizationParams as Record<string, unknown>).some(v => typeof v !== "string")) {
+      if (authorizationParamsRaw !== undefined && Object.values(authorizationParamsRaw as Record<string, unknown>).some(v => typeof v !== "string")) {
         return json(400, { error: "invalid_body", message: "authorizationParams values must be strings" })
       }
-      if (client) {
-        const c = client as Record<string, unknown>
+      if (clientRaw !== undefined) {
+        const c = clientRaw as Record<string, unknown>
         const ok = ["clientId", "clientSecret", "clientMetadataUrl"].every(k => c[k] === undefined || typeof c[k] === "string")
         if (!ok) return json(400, { error: "invalid_body", message: "client fields must be strings when present" })
       }
+      const scope = typeof scopeRaw === "string" ? scopeRaw : undefined
+      const url = typeof urlRaw === "string" ? urlRaw : undefined
+      const allowTools = Array.isArray(allowToolsRaw) ? allowToolsRaw.filter((v): v is string => typeof v === "string") : undefined
+      const authorizationParams = authorizationParamsRaw !== undefined ? (authorizationParamsRaw as Record<string, string>) : undefined
+      const client = clientRaw !== undefined ? (clientRaw as { clientId?: string; clientSecret?: string; clientMetadataUrl?: string }) : undefined
       const { authorizationUrl, instruction, ...login } = await sessions.start(
         {
-          alias,
+          alias: aliasRaw,
           ...(scope !== undefined ? { scope } : {}),
           ...(url !== undefined ? { url } : {}),
-          ...(allowTools !== undefined ? { allowTools: allowTools as string[] } : {}),
-          ...(authorizationParams !== undefined ? { authorizationParams: authorizationParams as Record<string, string> } : {}),
-          ...(client !== undefined ? { client: client as { clientId?: string; clientSecret?: string; clientMetadataUrl?: string } } : {}),
+          ...(allowTools !== undefined ? { allowTools } : {}),
+          ...(authorizationParams !== undefined ? { authorizationParams } : {}),
+          ...(client !== undefined ? { client } : {}),
         },
         { ...(deps.proxy ? { proxy: deps.proxy } : {}) },
       )
