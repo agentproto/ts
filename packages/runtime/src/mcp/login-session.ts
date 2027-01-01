@@ -245,6 +245,20 @@ function validateAlias(alias: string): void {
   }
 }
 
+/** Key-order-insensitive deep equality; also drops the empty `scope` that `normalize()` removes. */
+function canonicalJson(value: unknown): string {
+  if (value === undefined) return "undefined"
+  if (value === null || typeof value !== "object") return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`
+  const obj = value as Record<string, unknown>
+  const keys = Object.keys(obj)
+    .filter(k => obj[k] !== undefined && !(k === "scope" && obj[k] === ""))
+    .sort()
+  return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`
+}
+
+const sameValue = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b)
+
 interface LoginFieldChange {
   allowTools: boolean
   scope: boolean
@@ -252,7 +266,7 @@ interface LoginFieldChange {
   authAdded: boolean
 }
 
-/** Undo only the fields this `start` changed, preserving concurrent edits to the same entry. */
+/** Undo only the fields this `start` changed, preserving concurrent edits to the same entry or field. */
 function revertLoginFields(
   current: ImportedMcpEntry,
   before: ImportedMcpEntry,
@@ -260,26 +274,32 @@ function revertLoginFields(
   changed: LoginFieldChange
 ): ImportedMcpEntry {
   const out: ImportedMcpEntry = { ...current }
-  if (changed.allowTools) {
+  if (changed.allowTools && sameValue(current.allowTools, attempted.allowTools)) {
     if (before.allowTools === undefined) delete out.allowTools
     else out.allowTools = before.allowTools
   }
   if (changed.authAdded) {
     // This start created `auth`; only remove it if nobody else changed it since.
-    if (JSON.stringify(current.auth) === JSON.stringify(attempted.auth)) delete out.auth
+    if (sameValue(current.auth, attempted.auth)) delete out.auth
   } else if (changed.scope || changed.authorizationParams) {
     if (out.auth?.type === "oauth") {
       const auth = { ...out.auth }
-      if (changed.scope) {
+      let touched = false
+      if (changed.scope && sameValue(current.auth?.scope, attempted.auth?.scope)) {
         if (before.auth?.type === "oauth" && before.auth.scope !== undefined) auth.scope = before.auth.scope
         else delete auth.scope
+        touched = true
       }
-      if (changed.authorizationParams) {
+      if (
+        changed.authorizationParams &&
+        sameValue(current.auth?.authorizationParams, attempted.auth?.authorizationParams)
+      ) {
         if (before.auth?.type === "oauth" && before.auth.authorizationParams !== undefined) {
           auth.authorizationParams = before.auth.authorizationParams
         } else delete auth.authorizationParams
+        touched = true
       }
-      out.auth = auth
+      if (touched) out.auth = auth
     }
   }
   return out
@@ -396,15 +416,15 @@ export class McpLoginSessions {
               }
             : {}),
         }
-        if (JSON.stringify(nextEntry) !== JSON.stringify(entry)) {
+        if (!sameValue(nextEntry, entry)) {
           previousEntry = entry
           changedFields = {
-            allowTools: allowTools !== undefined && JSON.stringify(entry.allowTools) !== JSON.stringify(nextEntry.allowTools),
+            allowTools: allowTools !== undefined && !sameValue(entry.allowTools, nextEntry.allowTools),
             authAdded: entry.auth === undefined && nextEntry.auth !== undefined,
             scope: input.scope !== undefined && entry.auth?.scope !== nextEntry.auth?.scope,
             authorizationParams:
               authorizationParams !== undefined &&
-              JSON.stringify(entry.auth?.authorizationParams) !== JSON.stringify(nextEntry.auth?.authorizationParams),
+              !sameValue(entry.auth?.authorizationParams, nextEntry.auth?.authorizationParams),
           }
         }
       }
@@ -533,13 +553,13 @@ export class McpLoginSessions {
         const current = config.imports.find(e => e.id === (createdEntry ? entry!.id : previousEntry!.id))
         if (createdEntry) {
           // Only drop our own import if nobody edited it since we saved it.
-          if (current && JSON.stringify(current) === JSON.stringify(entry)) {
+          if (current && sameValue(current, entry)) {
             await save({ ...config, imports: config.imports.filter(e => e.id !== entry!.id) })
           }
         } else if (previousEntry && current && changedFields) {
           const before = previousEntry
           const restored = revertLoginFields(current, before, entry!, changedFields)
-          if (JSON.stringify(restored) !== JSON.stringify(current)) {
+          if (!sameValue(restored, current)) {
             await save({ ...config, imports: config.imports.map(e => (e.id === before.id ? restored : e)) })
           }
         }
