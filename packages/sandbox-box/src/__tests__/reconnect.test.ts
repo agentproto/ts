@@ -125,7 +125,9 @@ describe("boxSandboxProvider.connect", () => {
     const { boxSandboxProvider } = await import("../provider.js")
     await expect(boxSandboxProvider.connect!("bx_abc", spec, { env: {} })).rejects.toMatchObject({
       code: "token_recovery_failed",
+      message: expect.stringMatching(/set no daemon token: recreate it \(nothing is deleted automatically\)/),
     })
+    expect(boxApiMock.remove).not.toHaveBeenCalled()
   })
 
   it("uses config.port/workspace overrides from the spec, same as boot", async () => {

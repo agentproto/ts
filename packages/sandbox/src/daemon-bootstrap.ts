@@ -439,6 +439,15 @@ function envFileContents(opts: ResolvedOptions, token: string): string {
   return lines.length === 0 ? "" : `${lines.join("\n")}\n`
 }
 
+function missingTokenError(opts: ResolvedOptions): DaemonBootstrapError {
+  return new DaemonBootstrapError(
+    "token_recovery_failed",
+    `daemon is already healthy but ${opts.envFilePath} has no ${opts.authTokenEnvVar} entry. ` +
+      "This sandbox was most likely created by a version that set no daemon token: recreate it " +
+      "(nothing is deleted automatically).",
+  )
+}
+
 async function recoverTokenFromEnvFile(
   primitives: DaemonBootstrapPrimitives,
   opts: ResolvedOptions,
@@ -456,10 +465,7 @@ async function recoverTokenFromEnvFile(
       )
     }
     if (rawValue === undefined) {
-      throw new DaemonBootstrapError(
-        "token_recovery_failed",
-        `daemon is already healthy but ${opts.envFilePath} has no ${opts.authTokenEnvVar} entry`,
-      )
+      throw missingTokenError(opts)
     }
   } else if (primitives.readFile) {
     let raw: string
@@ -477,10 +483,7 @@ async function recoverTokenFromEnvFile(
     const prefix = `${opts.authTokenEnvVar}=`
     const line = raw.split(/\r?\n/).find(entry => entry.startsWith(prefix))
     if (!line) {
-      throw new DaemonBootstrapError(
-        "token_recovery_failed",
-        `daemon is already healthy but ${opts.envFilePath} has no ${opts.authTokenEnvVar} entry`,
-      )
+      throw missingTokenError(opts)
     }
     rawValue = line.slice(prefix.length)
   } else {

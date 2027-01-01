@@ -580,6 +580,23 @@ describe("bootstrapDaemon — idempotent re-run", () => {
     ).rejects.toMatchObject({ code: "token_recovery_failed" })
   })
 
+  it("tells the user to recreate a healthy sandbox that has no daemon token", async () => {
+    for (const withReadEnvValue of [true, false]) {
+      const fake = fakeSandbox({ healthy: true, withReadEnvValue })
+      // A healthy daemon whose env file exists but carries no token entry.
+      await fake.primitives.writeFile("/etc/agentproto/agentproto.env", "FOO=bar\n", { mode: 0o600 })
+      await expect(
+        bootstrapDaemon(fake.primitives, baseOptions({ authToken: undefined })),
+      ).rejects.toMatchObject({
+        code: "token_recovery_failed",
+        message: expect.stringContaining(
+          "created by a version that set no daemon token: recreate it (nothing is deleted automatically)",
+        ),
+      })
+      expect(fake.commands).toEqual([])
+    }
+  })
+
   it("runs setup hooks on the already-up path without reinstalling", async () => {
     const fake = fakeSandbox({ healthy: true })
     const result = await bootstrapDaemon(
