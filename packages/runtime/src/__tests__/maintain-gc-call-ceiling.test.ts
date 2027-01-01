@@ -5,21 +5,23 @@
  * it, so a `wait: true` plan on a large repo died as
  * "tool 'worktree_gc' timed out after 30000 ms." while the tool was still
  * working. Each such step now declares a `timeout_ms` ceiling of its own,
- * which the runtime hands this dispatch as `runTool`'s host ceiling (it wins
- * over the contract's).
+ * which `run-workflow.ts` hands to `runTool` as the host ceiling of this
+ * dispatch (it wins over the contract's).
  *
  * This file loads the REAL shipped WORKFLOW.md (not a fixture of the steps
- * under test) and records what the dispatch received, so a step that loses
- * its ceiling fails here.
+ * under test) and runs it through `runWorkflow`, recording what the dispatch
+ * received, so a step that loses its ceiling, or a runtime that stops
+ * forwarding it, fails here.
  */
 
 import { describe, it, expect, vi } from "vitest"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
-import { runTool, type DriverHandle } from "@agentproto/driver"
-import { compileWorkflow } from "@agentproto/workflow-runtime"
-import type { Step, ToolStep } from "@agentproto/workflow-runtime"
+import type { DriverHandle } from "@agentproto/driver"
+import { compileWorkflow, runWorkflow } from "@agentproto/workflow-runtime"
+import type { RunStep, ToolStep } from "@agentproto/workflow-runtime"
+import type { WorkflowHandle } from "@agentproto/workflow"
 import { createDaemonToolRegistry, type DispatchTool } from "../tools/workflow-tool-registry.js"
 
 const WORKFLOW_PATH = join(
@@ -45,13 +47,13 @@ function mcpResult(value: unknown) {
 }
 
 /** Every compiled tool step whose tool is one of the gc calls, nested bodies included. */
-function gcToolSteps(steps: readonly Step[], out: ToolStep[] = []): ToolStep[] {
+function gcToolSteps(steps: readonly RunStep[], out: ToolStep[] = []): ToolStep[] {
   for (const step of steps) {
     if (step.kind === "tool") {
       if (GC_TOOLS.test(step.tool.id)) out.push(step)
     } else if (step.kind === "map") {
       // A map body is built per item; a body of the unconditional kind does not read the item.
-      gcToolSteps([step.body(undefined, 0, { input: {}, item: undefined, steps: {} })] as readonly Step[], out)
+      gcToolSteps([step.body(undefined, 0, { input: {}, item: undefined, steps: {} } as never)], out)
     } else if (step.kind === "loop") {
       gcToolSteps(step.body, out)
     } else if (step.kind === "parallel") {
@@ -91,8 +93,26 @@ describe("maintain workflow: the long gc calls declare a ceiling above the old 3
     })
   })
 
-  it("hands the step's ceiling to the worktree_gc dispatch as its host ceiling (wait: true)", async () => {
+  // Drives the PRODUCTION path: the real workflow's own `worktreeGcPlan` step (as
+  // the shipped manifest declares it), through `runWorkflow` into the daemon's
+  // passthrough contract (which still carries the old 30 s), out to a driver that
+  // records the ceiling `runTool` gave it. The full workflow is not run here: its
+  // review fan-out spawns agents. The driver never answers, so the run is
+  // cancelled as soon as the call is in flight: the plan is slow past 30 s, and
+  // nothing here waits that long.
+  it("passes the step's ceiling to the worktree_gc dispatch, over the contract's 30 s", async () => {
     const handle = await loadWorkflowHandle(WORKFLOW_PATH)
+    // The manifest's own declaration of the step (the entry graph is the source of
+    // truth for the run; the manifest mirrors it).
+    const declared = handle.steps.find(s => s.id === "worktreeGcPlan") as unknown as {
+      kind: "tool"
+      id: string
+      tool: string
+      inputs: Record<string, unknown>
+      timeout_ms?: number
+    }
+    expect(declared.timeout_ms).toBeGreaterThan(OLD_CONTRACT_CEILING_MS)
+
     const dispatchTool: DispatchTool = vi.fn(async () => mcpResult({ mode: "plan", plan: {} }))
     const registry = createDaemonToolRegistry(handle, dispatchTool)
     // The passthrough contract the daemon builds still carries the old 30 s ceiling;
@@ -108,31 +128,31 @@ describe("maintain workflow: the long gc calls declare a ceiling above the old 3
         ...catchAll.execute,
         worktree_gc: (...args: Parameters<NonNullable<DriverHandle["execute"][string]>>) => {
           deadlines.push(args[0].deadlineMs)
-          return { mode: "plan", plan: {} }
+          return new Promise(() => {})
         },
       },
     }
-
-    const compiled = compileWorkflow(handle, {
+    const workflow = {
+      id: "maintain-plan-only",
+      description: "The maintain workflow's worktree gc plan step, alone.",
+      steps: [{ kind: "tool", id: declared.id, tool: declared.tool, inputs: declared.inputs, timeout_ms: declared.timeout_ms }],
+    } as unknown as WorkflowHandle
+    // Compiles the manifest's OWN step (tool ref, inputs, timeout_ms) against the
+    // daemon registry, exactly as the run does, then runs it.
+    const compiled = compileWorkflow(workflow, {
       ...registry,
       tools: { ...(registry.tools as Record<string, ToolStep["tool"]>), worktree_gc: contract },
       candidates: [driver],
-      agentRefs: { "@agentproto/repo-maintenance-reviewer": { adapter: "mock-agent" } },
-    })
-    const planStep = gcToolSteps(compiled.steps).find(s => s.id === "worktreeGcPlan")!
-    expect(planStep.tool.timeoutMs).toBe(OLD_CONTRACT_CEILING_MS)
-
-    await runTool({
-      tool: planStep.tool,
-      candidates: planStep.candidates,
-      input: { apply: false, wait: true },
-      ...(planStep.timeoutMs !== undefined ? { timeoutMs: planStep.timeoutMs } : {}),
     })
 
-    expect(deadlines).toHaveLength(1)
-    expect(deadlines[0]).toBeGreaterThan(OLD_CONTRACT_CEILING_MS)
-    // The ceiling the step declared survives compilation unchanged.
-    const declared = handle.steps.find(s => s.id === "worktreeGcPlan") as unknown as { timeout_ms?: number }
+    const controller = new AbortController()
+    const run = runWorkflow({ workflow: compiled, input: { repoRoot: "/repo" }, signal: controller.signal })
+    // As soon as the call is in flight, read the ceiling it was given and stop.
+    for (let i = 0; i < 200 && deadlines.length === 0; i++) await new Promise(r => setTimeout(r, 25))
+    controller.abort(new Error("test done"))
+    await Promise.race([run.catch(() => undefined), new Promise(r => setTimeout(r, 3_000))])
+
+    // The ceiling the step declared is the host ceiling of the dispatch, unchanged.
     expect(deadlines[0]).toBe(declared.timeout_ms)
-  })
+  }, 20_000)
 })
