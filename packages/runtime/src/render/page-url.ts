@@ -104,31 +104,129 @@ export function createRequestPolicy(opts: {
   }
 }
 
-/** IPv4/v6 literals in a local, link-local or private range (and the unspecified address). */
-export function isPrivateAddress(address: string): boolean {
-  const plain = address.startsWith("[") && address.endsWith("]") ? address.slice(1, -1) : address
-  if (plain.includes(":")) {
-    const lower = plain.toLowerCase()
-    if (lower === "::" || lower === "::1") return true
-    // IPv4-mapped: judge the embedded v4 address.
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
-    if (mapped) return isPrivateAddress(mapped[1] as string)
-    const first = lower.split(":").find(part => part.length > 0) ?? ""
-    const group = Number.parseInt(first, 16)
-    if (Number.isNaN(group)) return false
-    if ((group & 0xfe00) === 0xfc00) return true // fc00::/7 unique local
-    if ((group & 0xffc0) === 0xfe80) return true // fe80::/10 link-local
-    return false
+/** The four octets of a dotted-quad, or null when the text is not one. */
+function ipv4Bytes(text: string): [number, number, number, number] | null {
+  const parts = text.split(".")
+  if (parts.length !== 4) return null
+  const octets = parts.map(part => (/^\d{1,3}$/.test(part) ? Number(part) : Number.NaN))
+  if (octets.some(o => !Number.isInteger(o) || o < 0 || o > 255)) return null
+  return octets as [number, number, number, number]
+}
+
+/**
+ * A dotted-quad that is not a public unicast address: this network (0/8),
+ * private (10/8, 172.16/12, 192.168/16), shared address space (100.64/10),
+ * loopback (127/8), link-local (169.254/16), and the ranges nothing ever serves
+ * a page from — multicast (224/4) and reserved/broadcast (240/4).
+ */
+function ipv4IsPrivate([a, b]: [number, number, number, number]): boolean {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    a >= 224
+  )
+}
+
+/**
+ * The 16 bytes of an IPv6 literal, or null. Accepts what a URL carries
+ * (`[::ffff:7f00:1]`), what a resolver answers (`::ffff:127.0.0.1`), and the
+ * compressed, expanded or dotted-tail spellings of either.
+ */
+function ipv6Bytes(text: string): Uint8Array | null {
+  let body = text
+  if (body.startsWith("[") && body.endsWith("]")) body = body.slice(1, -1)
+  if (body.length === 0 || body.includes("%")) return null
+
+  // A dotted-quad tail is two hextets: fold it in so one parser reads both forms.
+  const lastColon = body.lastIndexOf(":")
+  const tail = body.slice(lastColon + 1)
+  if (tail.includes(".")) {
+    const quad = ipv4Bytes(tail)
+    if (!quad) return null
+    body = `${body.slice(0, lastColon + 1)}${((quad[0] << 8) | quad[1]).toString(16)}:${((quad[2] << 8) | quad[3]).toString(16)}`
   }
-  const octets = plain.split(".").map(Number)
-  if (octets.length !== 4 || octets.some(o => !Number.isInteger(o) || o < 0 || o > 255)) return false
-  const [a, b] = octets as [number, number, number, number]
-  if (a === 0 || a === 127) return true // this network, loopback
-  if (a === 10) return true
-  if (a === 169 && b === 254) return true // link-local
-  if (a === 172 && b >= 16 && b <= 31) return true
-  if (a === 192 && b === 168) return true
+
+  const halves = body.split("::")
+  if (halves.length > 2) return null
+  const hextets = (part: string | undefined): number[] | null => {
+    if (part === undefined || part.length === 0) return []
+    const out: number[] = []
+    for (const group of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/i.test(group)) return null
+      out.push(Number.parseInt(group, 16))
+    }
+    return out
+  }
+  const head = hextets(halves[0])
+  const rest = halves.length === 2 ? hextets(halves[1]) : null
+  if (head === null || rest === null && halves.length === 2) return null
+  let groups: number[]
+  if (rest === null) {
+    if (head.length !== 8) return null
+    groups = head
+  } else {
+    const zeros = 8 - head.length - rest.length
+    if (zeros < 0) return null
+    groups = [...head, ...new Array<number>(zeros).fill(0), ...rest]
+  }
+  const bytes = new Uint8Array(16)
+  groups.forEach((group, index) => {
+    bytes[index * 2] = group >> 8
+    bytes[index * 2 + 1] = group & 0xff
+  })
+  return bytes
+}
+
+/** An IPv6 address that is not a public unicast address, judged from its bytes. */
+function ipv6IsPrivate(bytes: Uint8Array): boolean {
+  const embeddedV4 = (offset: number): boolean =>
+    ipv4IsPrivate([bytes[offset]!, bytes[offset + 1]!, bytes[offset + 2]!, bytes[offset + 3]!])
+  const zeros = (from: number, to: number): boolean => bytes.subarray(from, to).every(byte => byte === 0)
+
+  // `::` (unspecified) and `::1` (loopback).
+  if (zeros(0, 15) && bytes[15]! <= 1) return true
+  // `::ffff:a.b.c.d`, writable in hex (`::ffff:7f00:1`) — what `new URL()` produces.
+  if (zeros(0, 10) && bytes[10] === 0xff && bytes[11] === 0xff) return embeddedV4(12)
+  // `::a.b.c.d`, the deprecated IPv4-compatible form (`::7f00:1`).
+  if (zeros(0, 12)) return embeddedV4(12)
+  // NAT64 `64:ff9b::/96`, which wraps an IPv4 address the same way.
+  if (bytes[0] === 0x00 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b && zeros(4, 12)) {
+    return embeddedV4(12)
+  }
+  // 6to4 `2002::/16`, with the IPv4 address in the next four bytes.
+  if (bytes[0] === 0x20 && bytes[1] === 0x02) return embeddedV4(2)
+  // `fc00::/7` unique local.
+  if ((bytes[0]! & 0xfe) === 0xfc) return true
+  // `fe80::/10` link-local, and the deprecated `fec0::/10` site-local.
+  if (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0x80) return true
+  if (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0xc0) return true
+  // `ff00::/8` multicast: no page is served from it, as with IPv4 224/4.
+  if (bytes[0] === 0xff) return true
   return false
+}
+
+/**
+ * Whether an address is one a page is never rendered from: loopback, link-local,
+ * private, shared, multicast or reserved — in IPv4, IPv6, and in every form that
+ * WRAPS one of them (IPv4-mapped, IPv4-compatible, NAT64, 6to4), which is what a
+ * URL and a resolver actually hand over (`new URL("http://[::ffff:127.0.0.1]/")`
+ * carries `::ffff:7f00:1`). Judged from the bytes, never from the spelling.
+ *
+ * Text that is not an address at all counts as refused: a filter that cannot
+ * place an address must not pass it.
+ */
+export function isPrivateAddress(address: string): boolean {
+  const plain = address.trim()
+  const quad = ipv4Bytes(plain)
+  if (quad) return ipv4IsPrivate(quad)
+  const bytes = ipv6Bytes(plain)
+  if (bytes === null) return true
+  return ipv6IsPrivate(bytes)
 }
 
 const IS_IP_LITERAL = /^[\d.]+$|:/

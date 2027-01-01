@@ -18,6 +18,7 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import { readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { resolveChrome } from "@agentproto/plugin-local-browser"
 import { WebSocket } from "ws"
 import { RenderError } from "./errors.js"
 import { measureRender, type RenderEngine, type RenderJob } from "./job.js"
@@ -302,10 +303,6 @@ export function resetRenderEngineCache(): void {
 async function defaultResolveBin(): Promise<string> {
   if (unavailable !== undefined) throw new RenderError("render:unavailable", unavailable)
   try {
-    // Loaded on first use: the browser plugin drags the profile-copying code in
-    // with it, and a daemon that never renders should not pay for it — nor hold
-    // the dependency open in a test that drives the tool with its own engine.
-    const { resolveChrome } = await import("@agentproto/plugin-local-browser")
     return (await resolveChrome({ sources: ["env", "headless-shell"] })).path
   } catch (err) {
     unavailable =

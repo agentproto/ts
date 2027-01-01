@@ -25,6 +25,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { loadAdapterSpawnSandboxConfig } from "@agentproto/command-sandbox"
 import { z } from "zod"
 import { fileURLToPath } from "node:url"
+import { refuseProtectedPath } from "../access/protected-files.js"
 import { createChromeEngine } from "./chrome-render.js"
 import { RenderError, renderErrorText } from "./errors.js"
 import type { RenderDecision, RenderEngine, RenderFormat, RenderGuard, RenderSource } from "./job.js"
@@ -357,6 +358,13 @@ export function registerPageRenderTools(server: McpServer, opts: RegisterPageRen
       const outName = resolveOutName(input.out, format)
       root = await rootOf(sessionId)
       const destination = join(root, outName)
+      // Same guard as `file_write`: the name is the caller's, and a working
+      // directory inside an agentproto home must not let it land on a record.
+      try {
+        refuseProtectedPath(destination)
+      } catch (err) {
+        throw new RenderError("render:path_denied", err instanceof Error ? err.message : String(err))
+      }
       if (!input.overwrite) {
         // `lstat`: a symlink at that name exists too, and the move would replace it.
         const existing = await lstat(destination).catch(() => undefined)

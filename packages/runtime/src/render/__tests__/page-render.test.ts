@@ -313,6 +313,17 @@ describe("page_render: which addresses", () => {
     "https://user:pass@example.com/",
     "http://example.com:6379/",
     "http://example.com:22/",
+    "http://[::ffff:127.0.0.1]/",
+    "http://[::ffff:7f00:1]/",
+    "http://[::7f00:1]/",
+    "http://[::]/",
+    "http://[64:ff9b::7f00:1]/",
+    "http://[2002:7f00:1::]/",
+    "http://[fc00::1]/",
+    "http://[fec0::1]/",
+    "http://0.0.0.0/",
+    "http://100.64.0.1/",
+    "http://255.255.255.255/",
   ])("refuses %s", async raw => {
     await expect(
       resolveRenderUrl({ raw, allowPrivate: false, lookup: publicLookup, fetch: okFetch }),
@@ -379,6 +390,123 @@ describe("page_render: which addresses", () => {
     const { call } = harness(writingEngine, { networkDenied: () => true })
     const result = await call({ source: "https://example.com/", format: "png", out: "shot" })
     expect(code(result)).toBe("render:url_denied")
+  })
+
+  it("judges an address the URL parser has already rewritten", async () => {
+    // The parser folds the integer, octal and hex spellings of an IPv4 address
+    // into a dotted quad, and writes a wrapped one in hex, before the daemon
+    // sees it: the check has to read the bytes, not the text it was handed.
+    for (const [raw, hostname] of [
+      ["http://2130706433/", "127.0.0.1"],
+      ["http://0x7f000001/", "127.0.0.1"],
+      ["http://0177.0.0.1/", "127.0.0.1"],
+      ["http://127.1/", "127.0.0.1"],
+      ["http://[::ffff:127.0.0.1]/", "[::ffff:7f00:1]"],
+    ] as const) {
+      expect(new URL(raw).hostname, raw).toBe(hostname)
+      await expect(
+        resolveRenderUrl({ raw, allowPrivate: false, lookup: publicLookup, fetch: okFetch }),
+        raw,
+      ).rejects.toMatchObject({ code: "render:url_denied" })
+    }
+  })
+
+  it("classifies an address from its bytes, whatever the spelling", () => {
+    // The wrapped forms: IPv4-mapped, IPv4-compatible, NAT64 and 6to4, in the
+    // hex spelling a URL carries and the dotted one a resolver answers.
+    for (const address of [
+      "::ffff:127.0.0.1",
+      "::ffff:7f00:1",
+      "[::ffff:7f00:1]",
+      "::ffff:10.0.0.5",
+      "::ffff:a00:5",
+      "::ffff:192.168.1.1",
+      "::ffff:c0a8:101",
+      "::7f00:1",
+      "::a00:1",
+      "64:ff9b::7f00:1",
+      "64:ff9b::10.0.0.1",
+      "2002:7f00:1::",
+      "2002:c0a8:101::1",
+      "fc00::1",
+      "fec0::1",
+      "::",
+      "0.0.0.0",
+      "0.1.2.3",
+      "100.64.0.1",
+      "100.127.255.255",
+      "255.255.255.255",
+      "ff02::1",
+    ]) {
+      expect(isPrivateAddress(address), address).toBe(true)
+    }
+    for (const address of [
+      "8.8.8.8",
+      "1.1.1.1",
+      PUBLIC_V4,
+      "172.32.0.1",
+      "100.128.0.1",
+      "223.255.255.255",
+      "::ffff:8.8.8.8",
+      "::ffff:808:808",
+      "64:ff9b::808:808",
+      "2002:808:808::1",
+      "2606:4700::1111",
+    ]) {
+      expect(isPrivateAddress(address), address).toBe(false)
+    }
+    // Text that is not an address at all is refused rather than passed.
+    for (const text of ["", "example.com", "127.0.0.1.nip.io", "fe80::1%en0", "999.1.1.1"]) {
+      expect(isPrivateAddress(text), text).toBe(true)
+    }
+  })
+
+  it("refuses a name that answers with a wrapped private address", async () => {
+    for (const address of ["::ffff:10.0.0.5", "::ffff:c0a8:101", "64:ff9b::7f00:1", "2002:7f00:1::"]) {
+      await expect(
+        resolveRenderUrl({
+          raw: "https://rebind.example.com/",
+          allowPrivate: false,
+          lookup: async () => [{ address, family: 6 }],
+          fetch: okFetch,
+        }),
+        address,
+      ).rejects.toMatchObject({ code: "render:url_denied" })
+    }
+  })
+
+  it("refuses a redirect that lands on a wrapped or rewritten address", async () => {
+    for (const to of [
+      "http://[::ffff:127.0.0.1]/admin",
+      "http://[::ffff:7f00:1]/admin",
+      "http://100.64.0.7/",
+      "http://2130706433/",
+      "http://[64:ff9b::7f00:1]/",
+    ]) {
+      await expect(
+        resolveRenderUrl({
+          raw: "https://example.com/go",
+          allowPrivate: false,
+          lookup: publicLookup,
+          fetch: redirecting("https://example.com/go", to),
+        }),
+        to,
+      ).rejects.toMatchObject({ code: "render:url_denied" })
+    }
+  })
+
+  it("follows a public redirect to a host that answers over IPv6", async () => {
+    const resolved = await resolveRenderUrl({
+      raw: "https://example.com/go",
+      allowPrivate: false,
+      lookup: async host =>
+        host === "cdn.example.net"
+          ? [{ address: "2606:4700::1111", family: 6 }]
+          : [{ address: PUBLIC_V4, family: 4 }],
+      fetch: redirecting("https://example.com/go", "https://cdn.example.net/landing"),
+    })
+    expect(resolved.url).toBe("https://cdn.example.net/landing")
+    expect(resolved.hostPins).toEqual({ "example.com": PUBLIC_V4, "cdn.example.net": "2606:4700::1111" })
   })
 
   it("classifies the private ranges the plan names", () => {
@@ -500,6 +628,14 @@ describe("page_render: what the page itself may reach", () => {
     "http://169.254.169.254/latest/meta-data/",
     "http://router.internal/",
     "http://nas.local/",
+    "http://[::ffff:127.0.0.1]:8080/admin",
+    "http://[::ffff:7f00:1]/",
+    "http://[64:ff9b::7f00:1]/",
+    "http://[2002:7f00:1::]/",
+    "http://0.0.0.0:3000/",
+    "http://100.64.0.1/",
+    "http://2130706433/",
+    "http://0x7f000001/",
   ])("refuses the private or local address %s", async url => {
     expect((await guardFor()({ url })).allow).toBe(false)
   })
