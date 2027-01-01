@@ -14,6 +14,17 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createChromeEngine } from "../chrome-render.js"
 import { registerPageRenderTools } from "../page-render.js"
 
+const pngOf = (width: number, height: number): Buffer => {
+  const bytes = Buffer.alloc(33)
+  bytes.writeUInt32BE(0x89504e47, 0)
+  bytes.writeUInt32BE(0x0d0a1a0a, 4)
+  bytes.writeUInt32BE(13, 8)
+  bytes.write("IHDR", 12, "latin1")
+  bytes.writeUInt32BE(width, 16)
+  bytes.writeUInt32BE(height, 20)
+  return bytes
+}
+
 /** The shell `@agentproto/plugin-local-browser` installs, newest build first. */
 function installedShell(): string | undefined {
   const override = process.env.AGENTPROTO_CHROME_PATH
@@ -84,6 +95,34 @@ describe.skipIf(process.platform !== "darwin" || shell === undefined)("page_rend
     expect(pdf.isError, pdf.content[0]?.text).toBeUndefined()
     expect(pdf.structuredContent?.path).toBe("out.pdf")
     expect((await readFile(join(root, "out.pdf"))).subarray(0, 4).toString("latin1")).toBe("%PDF")
+  }, 90_000)
+
+  it("refuses what the page itself asks for outside the accepted folder and the public network", async () => {
+    await writeFile(join(root, "logo.png"), pngOf(1, 1))
+    await writeFile(
+      join(root, "linked.html"),
+      '<html><body><img src="logo.png"><img src="file:///etc/hosts">' +
+        '<iframe src="http://127.0.0.1:9/"></iframe>' +
+        '<script>fetch("http://127.0.0.1:9/data").catch(() => {})</script></body></html>',
+    )
+    const result = await call({ source: "linked.html", format: "png", out: "linked", width: 400, height: 200 })
+    expect(result.isError, result.content[0]?.text).toBeUndefined()
+    // The page's own file load outside the folder, its frame and its request to a
+    // local address: three refusals, and the PNG is still produced.
+    expect(result.structuredContent?.blocked as number).toBeGreaterThanOrEqual(3)
+    const bytes = await readFile(join(root, "linked.png"))
+    expect([...bytes.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47])
+  }, 90_000)
+
+  it("fails the render when the page opens a socket at a refused address", async () => {
+    await writeFile(
+      join(root, "socket.html"),
+      '<html><body><script>try { new WebSocket("ws://127.0.0.1:9/") } catch (e) {}</script></body></html>',
+    )
+    const result = await call({ source: "socket.html", format: "png", out: "socket", width: 320, height: 240 })
+    expect(result.isError).toBe(true)
+    expect(result.content[0]?.text).toContain("render:url_denied")
+    expect(existsSync(join(root, "socket.png"))).toBe(false)
   }, 90_000)
 
   it("captures a whole page taller than the viewport", async () => {

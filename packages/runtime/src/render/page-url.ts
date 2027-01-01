@@ -23,6 +23,7 @@
  */
 import { lookup as dnsLookup } from "node:dns/promises"
 import { RenderError } from "./errors.js"
+import type { RenderDecision } from "./job.js"
 
 /** Redirects followed before giving up. */
 export const MAX_REDIRECTS = 5
@@ -67,6 +68,40 @@ export interface ResolveRenderUrlOptions {
   lookup?: LookupFn
   fetch?: FetchLike
   maxRedirects?: number
+}
+
+/**
+ * The same policy, one request at a time: the document, but also every image,
+ * stylesheet, frame, script and XHR the page asks for. The engine suspends each
+ * request and asks this; the hosts it has already judged are remembered for the
+ * rest of the render, so a page with forty images costs one lookup.
+ */
+export function createRequestPolicy(opts: {
+  allowPrivate: boolean
+  lookup?: LookupFn
+}): (raw: string) => Promise<RenderDecision> {
+  const decided = new Map<string, Promise<RenderDecision>>()
+  return async raw => {
+    let url: URL
+    try {
+      url = new URL(raw)
+    } catch {
+      return { allow: false, reason: `"${raw}" is not a URL this renderer loads` }
+    }
+    const key = url.origin
+    const cached = decided.get(key)
+    if (cached) return cached
+    const pending = (async (): Promise<RenderDecision> => {
+      try {
+        await checkHop(url, { allowPrivate: opts.allowPrivate, lookup: opts.lookup ?? defaultLookup })
+        return { allow: true }
+      } catch (err) {
+        return { allow: false, reason: err instanceof Error ? err.message : String(err) }
+      }
+    })()
+    decided.set(key, pending)
+    return pending
+  }
 }
 
 /** IPv4/v6 literals in a local, link-local or private range (and the unspecified address). */

@@ -43,13 +43,13 @@ export const renderToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`path` (relative to the working directory), `format`, `bytes`, `width`/`height` (the PNG's pixels, or the CSS viewport for a PDF) and `durationMs`. A call with no calling session also gets `absolutePath`.",
+        "`path` (relative to the working directory), `format`, `bytes`, `width`/`height` (the PNG's pixels, or the CSS viewport for a PDF), `blocked` (how many of the page's own loads the policy refused) and `durationMs`. A call with no calling session also gets `absolutePath`.",
       pitfalls: [
         "A file source must sit in the calling session's working directory and open with a doctype or `<html`; anything else is `render:not_a_file`, `render:path_outside_workspace` or `render:not_html`.",
         "`out` is a plain file name in that directory (no separator) and an existing file is only replaced with `overwrite: true`. A source page is capped at 5 MB, a rendered file at 20 MB.",
         "A URL must be http(s), without credentials, on a port other than 22, 23 or 6379, and must not resolve to a local, link-local or private address (nor a `.local`, `.internal` or `.localhost` name) unless the operator set `defaults.render.allowPrivateUrls`; a session confined without a network renders files only.",
         "One render runs at a time per session (a second waits up to 60 s, then `render:busy`) and ten per minute (`render:rate_limited`).",
-        "The resources the page loads on its own — absolute `file:///…` references, network requests — are fetched with the daemon's rights, not the agent's: the daemon cannot filter them for the browser.",
+        "The page's own loads are checked before they are fetched — a file outside the working directory, or a local or private address, is refused whatever the page asks (image, frame, stylesheet, script, request) and `blocked` counts them; `data:`/`blob:`/`about:` are not checked, and a WebSocket handshake, which interception cannot stop, fails the whole render when its address is refused.",
       ],
     },
   },

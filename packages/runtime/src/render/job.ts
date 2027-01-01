@@ -6,6 +6,13 @@
  * drive the whole tool (path and address policy, queue, timeout, temp profile,
  * move into the working directory) with a fake that only writes bytes. The
  * daemon's own engine (`chrome-render.ts`) runs `chrome-headless-shell`.
+ *
+ * `guard` is how the page's OWN loads stay under the same policy as the page
+ * itself: the engine suspends every request the browser is about to make, asks
+ * the tool, and only continues the ones it allows. A page therefore cannot
+ * reach a file outside the accepted folder, or a local or private address,
+ * through an image, a frame or a script — which is exactly what a page could do
+ * while the browser ran with the daemon's rights.
  */
 import { readFile } from "node:fs/promises"
 import { RenderError } from "./errors.js"
@@ -16,6 +23,16 @@ export type RenderFormat = "png" | "pdf"
 export type RenderSource =
   | { kind: "file"; path: string }
   | { kind: "url"; url: string }
+
+/** One request the page is about to make, and the answer the engine must honor. */
+export interface RenderRequest {
+  url: string
+}
+
+export type RenderDecision = { allow: true } | { allow: false; reason: string }
+
+/** The page's own loads: the engine asks before every request. */
+export type RenderGuard = (request: RenderRequest) => RenderDecision | Promise<RenderDecision>
 
 export interface RenderJob {
   source: RenderSource
@@ -36,6 +53,11 @@ export interface RenderJob {
   profileDir: string
   /** hostname → address the caller already cleared, pinned for this launch. */
   hostPins: Readonly<Record<string, string>>
+  /**
+   * Asked before every request the page makes, the document included. A refused
+   * request is failed, never fetched. Absent: no interception (a fake engine).
+   */
+  guard?: RenderGuard
   /** Aborted when the job's timeout expires: the engine must stop and clean up. */
   signal: AbortSignal
 }
@@ -44,6 +66,8 @@ export interface RenderResult {
   /** Pixel size of a PNG. For a PDF, the CSS viewport the page laid out in. */
   width: number
   height: number
+  /** Requests the guard refused during this render. */
+  blocked?: number
 }
 
 export type RenderEngine = (job: RenderJob) => Promise<RenderResult>

@@ -14,6 +14,7 @@ import { createChromeEngine } from "../chrome-render.js"
 import { RenderError } from "../errors.js"
 import type { RenderEngine, RenderJob } from "../job.js"
 import {
+  pageRenderGuard,
   RENDER_RATE_LIMIT,
   registerPageRenderTools,
   resetPageRenderState,
@@ -453,6 +454,108 @@ describe("page_render: the file it writes", () => {
 
 // ── Engine lifecycle ──────────────────────────────────────────────────────────
 
+// ── The page's own loads ──────────────────────────────────────────────────────
+
+describe("page_render: what the page itself may reach", () => {
+  const guardFor = (overrides: { allowPrivate?: boolean } = {}) =>
+    pageRenderGuard({ root, allowPrivate: overrides.allowPrivate === true, lookup: publicLookup })
+
+  it("lets the page load a file inside its working directory", async () => {
+    await writeFile(join(root, "logo.png"), pngOf(1, 1))
+    const guard = guardFor()
+    await expect(guard({ url: `file://${join(root, "logo.png")}` })).resolves.toEqual({ allow: true })
+  })
+
+  it.each([
+    ["a file outside the working directory", "/etc/hosts"],
+    ["a credential folder", join(homedir(), ".ssh", "id_rsa")],
+  ])("refuses %s", async (_label, target) => {
+    const decision = await guardFor()({ url: `file://${target}` })
+    expect(decision.allow).toBe(false)
+    if (!decision.allow) expect(decision.reason).toMatch(/page_render|render:|outside/)
+  })
+
+  it("refuses a neighbour reached through ..", async () => {
+    const outside = join(root, "..", `outside-${process.pid}.html`)
+    await writeFile(outside, "<html>outside</html>")
+    roots.push(outside)
+    expect((await guardFor()({ url: `file://${outside}` })).allow).toBe(false)
+  })
+
+  it("refuses a file the caller's node scope hides", async () => {
+    const hidden = await realpath(await page("hidden.html"))
+    const guard = pageRenderGuard({
+      root,
+      allowPrivate: false,
+      visible: abs => abs !== hidden,
+      lookup: publicLookup,
+    })
+    expect((await guard({ url: `file://${hidden}` })).allow).toBe(false)
+  })
+
+  it.each([
+    "http://127.0.0.1:8080/admin",
+    "http://192.168.1.10/secret",
+    "http://[::1]:9000/",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://router.internal/",
+    "http://nas.local/",
+  ])("refuses the private or local address %s", async url => {
+    expect((await guardFor()({ url })).allow).toBe(false)
+  })
+
+  it("refuses a WebSocket, which the browser cannot suspend", async () => {
+    expect((await guardFor()({ url: "ws://example.com/socket" })).allow).toBe(false)
+    expect((await guardFor()({ url: "wss://example.com/socket" })).allow).toBe(false)
+  })
+
+  it("allows a public https resource", async () => {
+    await expect(guardFor()({ url: "https://cdn.example.com/logo.png" })).resolves.toEqual({ allow: true })
+  })
+
+  it("allows what the page already carries", async () => {
+    const guard = guardFor()
+    for (const url of ["data:image/png;base64,AAAA", "blob:null/abc", "about:blank"]) {
+      await expect(guard({ url }), url).resolves.toEqual({ allow: true })
+    }
+  })
+
+  it("refuses a development-server address unless the operator allowed it", async () => {
+    const allowed = pageRenderGuard({
+      root,
+      allowPrivate: true,
+      lookup: async () => [{ address: "127.0.0.1", family: 4 }],
+    })
+    await expect(allowed({ url: "http://localhost:5173/app.js" })).resolves.toEqual({ allow: true })
+    await expect(guardFor({ allowPrivate: false })({ url: "http://localhost:5173/app.js" })).resolves.toMatchObject({
+      allow: false,
+    })
+  })
+
+  it("hands the guard to the engine and reports what it refused", async () => {
+    await page()
+    await writeFile(join(root, "local.css"), "body{}")
+    const decisions: Array<{ url: string; allow: boolean }> = []
+    const engine: RenderEngine = async job => {
+      // What the browser does: ask, then load only what was allowed.
+      for (const url of [`file://${join(root, "local.css")}`, "file:///etc/hosts", "http://127.0.0.1:9/"]) {
+        const decision = await job.guard!({ url })
+        decisions.push({ url, allow: decision.allow })
+      }
+      await writeFile(job.outputPath, pngOf(job.width, job.height))
+      return { width: job.width, height: job.height, blocked: decisions.filter(d => !d.allow).length }
+    }
+    const { call } = harness(engine)
+    const result = await call({ source: "page.html", format: "png", out: "shot" })
+    expect(decisions).toEqual([
+      { url: `file://${join(root, "local.css")}`, allow: true },
+      { url: "file:///etc/hosts", allow: false },
+      { url: "http://127.0.0.1:9/", allow: false },
+    ])
+    expect(result.structuredContent?.blocked).toBe(2)
+  })
+})
+
 describe("page_render: the engine", () => {
   it("cleans the work directory when the render times out", async () => {
     await page()
@@ -585,6 +688,6 @@ describe("page_render: the engine", () => {
     const { call } = harness(writingEngine, { log: line => lines.push(line) })
     await call({ source: "page.html", format: "png", out: "shot" })
     expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatch(/^\[page_render\] session=sess_test format=png source=page.html bytes=33 durationMs=\d+$/)
+    expect(lines[0]).toMatch(/^\[page_render\] session=sess_test format=png source=page.html bytes=33 blocked=0 durationMs=\d+$/)
   })
 })

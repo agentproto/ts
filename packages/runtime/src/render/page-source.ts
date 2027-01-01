@@ -82,7 +82,7 @@ export function looksLikeHtml(head: Buffer): boolean {
   return /^<!doctype[\s>]/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)
 }
 
-export interface ResolvePageFileOptions {
+export interface ResolveReadablePathOptions {
   /** As the caller gave it: relative to the session's working directory, or absolute. */
   raw: string
   /** The calling session's working directory. Resolved to its real path first: on
@@ -93,18 +93,22 @@ export interface ResolvePageFileOptions {
   visible?: (abs: string) => boolean
   /** Home whose credential folders are refused. Default the daemon user's. */
   home?: string
-  /** Refuse a page above this size. Default {@link MAX_PAGE_BYTES}. */
+  /** Refuse a file above this size. No limit when absent. */
   maxBytes?: number
+  /** Require the file to open with a doctype or `<html` (a page, not a resource). */
+  requireHtml?: boolean
 }
 
 /**
- * The real path of the page to render, after every refusal. Throws
+ * The real path of a file the render may read, after every refusal: the page
+ * itself, and every file the page loads on its own (an image, a stylesheet, a
+ * script, a frame — all of them confined to the same folder). Throws
  * {@link RenderError} with `render:path_outside_workspace` (a path outside the
- * session's working directory), `render:path_denied` (a credential folder, or
- * outside the caller's node scope), `render:not_a_file` (missing, a directory, a
- * device), `render:too_large` or `render:not_html`.
+ * session's working directory), `render:path_denied` (a credential folder, the
+ * agentproto home's secrets, or outside the caller's node scope),
+ * `render:not_a_file`, `render:too_large` or `render:not_html`.
  */
-export async function resolvePageFile(opts: ResolvePageFileOptions): Promise<string> {
+export async function resolveReadablePath(opts: ResolveReadablePathOptions): Promise<string> {
   const { raw } = opts
   if (raw.length === 0) throw new RenderError("render:not_a_file", "source is empty")
   if (raw.startsWith("file://")) {
@@ -170,25 +174,33 @@ export async function resolvePageFile(opts: ResolvePageFileOptions): Promise<str
     if (err instanceof RenderError) throw err
     throw new RenderError("render:not_a_file", `"${raw}" cannot be read`)
   }
-  if (size > (opts.maxBytes ?? MAX_PAGE_BYTES)) {
+  const maxBytes = opts.maxBytes
+  if (maxBytes !== undefined && size > maxBytes) {
     throw new RenderError(
       "render:too_large",
-      `"${raw}" is ${size} bytes: a page over ${Math.floor((opts.maxBytes ?? MAX_PAGE_BYTES) / (1024 * 1024))} MB is refused`,
+      `"${raw}" is ${size} bytes: over ${Math.floor(maxBytes / (1024 * 1024))} MB is refused`,
     )
   }
-  let head: Buffer
-  try {
-    head = (await readFile(real)).subarray(0, SNIFF_BYTES)
-  } catch {
-    throw new RenderError("render:not_a_file", `"${raw}" cannot be read`)
-  }
-  if (!looksLikeHtml(head)) {
-    throw new RenderError(
-      "render:not_html",
-      `"${raw}" does not start with a doctype or <html: only an HTML page can be rendered`,
-    )
+  if (opts.requireHtml === true) {
+    let head: Buffer
+    try {
+      head = (await readFile(real)).subarray(0, SNIFF_BYTES)
+    } catch {
+      throw new RenderError("render:not_a_file", `"${raw}" cannot be read`)
+    }
+    if (!looksLikeHtml(head)) {
+      throw new RenderError(
+        "render:not_html",
+        `"${raw}" does not start with a doctype or <html: only an HTML page can be rendered`,
+      )
+    }
   }
   return real
+}
+
+/** The page to render: a readable file that really is an HTML page, at most {@link MAX_PAGE_BYTES}. */
+export function resolvePageFile(opts: ResolveReadablePathOptions): Promise<string> {
+  return resolveReadablePath({ ...opts, requireHtml: true, maxBytes: opts.maxBytes ?? MAX_PAGE_BYTES })
 }
 
 /** File name characters `out` accepts: no separator, no `..`, no hidden control. */

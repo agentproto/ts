@@ -24,11 +24,12 @@ import { dirname, join, normalize, relative, resolve } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { loadAdapterSpawnSandboxConfig } from "@agentproto/command-sandbox"
 import { z } from "zod"
+import { fileURLToPath } from "node:url"
 import { createChromeEngine } from "./chrome-render.js"
 import { RenderError, renderErrorText } from "./errors.js"
-import type { RenderEngine, RenderFormat, RenderSource } from "./job.js"
-import { resolveOutName, resolvePageFile } from "./page-source.js"
-import { resolveRenderUrl } from "./page-url.js"
+import type { RenderDecision, RenderEngine, RenderFormat, RenderGuard, RenderSource } from "./job.js"
+import { resolveOutName, resolvePageFile, resolveReadablePath } from "./page-source.js"
+import { createRequestPolicy, resolveRenderUrl } from "./page-url.js"
 
 /** Rendered files larger than this are refused (`render:too_large`). */
 export const MAX_RENDERED_BYTES = 20 * 1024 * 1024
@@ -145,6 +146,64 @@ function spendRateBudget(key: string, now: number): void {
   renderTimes.set(key, recent)
 }
 
+/** Schemes that grant nothing beyond what the page already holds. */
+const HARMLESS_SCHEMES = new Set(["data:", "blob:", "about:"])
+
+/**
+ * The guard the engine asks before every request the page makes, the document
+ * included. It applies the SAME policy as the page the caller named:
+ *
+ *   - `file:` — a path is readable only inside the accepted folder (the session's
+ *     working directory, real path), and never under a credential folder, the
+ *     agentproto home's secrets, or a node scope the caller cannot see. This is
+ *     what keeps an image, a stylesheet, a script or a frame from reaching a file
+ *     the tool itself would refuse.
+ *   - `http:`/`https:` — scheme, credentials, port, and the addresses the name
+ *     resolves to, exactly as for the page: a local, link-local or private
+ *     address is refused unless the operator allowed them, and every hop of a
+ *     redirect is asked again.
+ *   - `ws:`/`wss:` — refused. A handshake is not interceptable (see
+ *     `chrome-render.ts`), so the policy refuses the address here and the engine
+ *     fails the render when one was opened.
+ *
+ * `data:`, `blob:` and `about:` load without asking: they carry a copy of what
+ * the page already has.
+ */
+export function pageRenderGuard(opts: {
+  /** Real path of the session's working directory: the only folder a file may come from. */
+  root: string
+  allowPrivate: boolean
+  visible?: (abs: string) => boolean
+  lookup?: Parameters<typeof createRequestPolicy>[0]["lookup"]
+}): RenderGuard {
+  const decideUrl = createRequestPolicy({
+    allowPrivate: opts.allowPrivate,
+    ...(opts.lookup ? { lookup: opts.lookup } : {}),
+  })
+  return async (request): Promise<RenderDecision> => {
+    let scheme: string
+    try {
+      scheme = new URL(request.url).protocol
+    } catch {
+      return { allow: false, reason: "not a URL this renderer loads" }
+    }
+    if (HARMLESS_SCHEMES.has(scheme)) return { allow: true }
+    if (scheme === "file:") {
+      try {
+        await resolveReadablePath({
+          raw: fileURLToPath(request.url),
+          root: opts.root,
+          ...(opts.visible ? { visible: opts.visible } : {}),
+        })
+        return { allow: true }
+      } catch (err) {
+        return { allow: false, reason: err instanceof Error ? err.message : String(err) }
+      }
+    }
+    return decideUrl(request.url)
+  }
+}
+
 /** A URL reduced to what the journal may hold: no credentials, query or fragment. */
 export function safeUrlForLog(raw: string): string {
   try {
@@ -169,9 +228,13 @@ const DESCRIPTION =
   "`render:url_denied`, `render:not_a_file`, `render:not_html`, `render:too_large`, " +
   "`render:timeout`, `render:unavailable`, `render:exists`, `render:busy`, " +
   "`render:rate_limited`, `render:failed`. " +
-  "Limits: the resources a page loads on its own (absolute `file:///…` references, network " +
-  "requests) are fetched with the daemon's rights; only a page already in this session's " +
-  "working directory is accepted as a file."
+  "The page's OWN loads are held to the same policy before they are fetched: an image, a " +
+  "frame, a stylesheet, a script or a request it makes cannot read a file outside this " +
+  "session's working directory, and cannot reach a local or private address, whatever the " +
+  "page asks for; `blocked` in the result counts the ones refused. `data:`, `blob:` and " +
+  "`about:` are not checked. A WebSocket handshake is the one load the browser's " +
+  "interception cannot stop: a page that opens one at a refused address fails the render " +
+  "rather than return a file."
 
 const INPUT = {
   source: z
@@ -358,6 +421,15 @@ export function registerPageRenderTools(server: McpServer, opts: RegisterPageRen
               outputPath,
               profileDir: join(workDir, "profile"),
               hostPins,
+              // Every request the page makes answers to the policy of the page
+              // itself: no file outside the accepted folder, no local or private
+              // address, whatever the page asks through an image, a frame or a
+              // script.
+              guard: pageRenderGuard({
+                root,
+                allowPrivate: opts.allowPrivateUrls === true,
+                ...(opts.visible ? { visible: opts.visible } : {}),
+              }),
               signal: controller.signal,
             }),
             controller.signal,
@@ -382,7 +454,13 @@ export function registerPageRenderTools(server: McpServer, opts: RegisterPageRen
             )
           }
           await place(outputPath, destination)
-          return { bytes: written.size, width: measured.width, height: measured.height, logged }
+          return {
+            bytes: written.size,
+            width: measured.width,
+            height: measured.height,
+            blocked: measured.blocked ?? 0,
+            logged,
+          }
         } finally {
           clearTimeout(timer)
           await rm(workDir, { recursive: true, force: true }).catch(() => undefined)
@@ -392,7 +470,7 @@ export function registerPageRenderTools(server: McpServer, opts: RegisterPageRen
       const durationMs = clock() - startedAt
       log(
         `[page_render] session=${sessionId ?? "host"} format=${format} source=${outcome.logged} ` +
-          `bytes=${outcome.bytes} durationMs=${durationMs}`,
+          `bytes=${outcome.bytes} blocked=${outcome.blocked} durationMs=${durationMs}`,
       )
       return ok({
         path: normalize(relative(root, destination)),
@@ -401,6 +479,7 @@ export function registerPageRenderTools(server: McpServer, opts: RegisterPageRen
         bytes: outcome.bytes,
         width: outcome.width,
         height: outcome.height,
+        blocked: outcome.blocked,
         durationMs,
       })
     } catch (err) {

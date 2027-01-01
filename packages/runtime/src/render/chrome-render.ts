@@ -48,6 +48,7 @@ class CdpClient {
   #nextId = 1
   readonly #pending = new Map<number, PendingCall>()
   readonly #events: CdpMessage[] = []
+  readonly #handlers: Array<{ method: string; handler: (params: Record<string, unknown>, sessionId: string) => void }> = []
   #closed: Error | undefined
 
   constructor(ws: WebSocket) {
@@ -66,6 +67,15 @@ class CdpClient {
     }
     if (message.id === undefined) {
       this.#events.push(message)
+      const session = message.sessionId ?? ""
+      for (const { method, handler } of this.#handlers) {
+        if (method !== message.method) continue
+        try {
+          handler((message.params ?? {}) as Record<string, unknown>, session)
+        } catch {
+          // a handler never breaks the protocol loop
+        }
+      }
       return
     }
     const pending = this.#pending.get(message.id)
@@ -92,6 +102,15 @@ class CdpClient {
         reject(err)
       })
     })
+  }
+
+  /**
+   * Handle one event, now and for every later one. The handler runs off the
+   * message loop, so a slow answer (a DNS lookup for a suspended request) never
+   * blocks the rest of the protocol.
+   */
+  on(method: string, handler: (params: Record<string, unknown>, sessionId: string) => void): void {
+    this.#handlers.push({ method, handler })
   }
 
   /** Wait for one event, including one that already arrived. */
@@ -149,13 +168,81 @@ async function connect(port: number, signal: AbortSignal): Promise<CdpClient> {
   })
 }
 
+interface GuardedRun {
+  /** Requests the guard refused. */
+  blocked: number
+  /** A WebSocket the page opened at a refused address, if any. */
+  refusedSocket?: string
+}
+
+/**
+ * Ask the guard about every request the page makes, and refuse what it refuses.
+ *
+ * A request the guard is still thinking about when the render is over is left
+ * unanswered: Chrome waits, the deadline kills it, and the call fails — never a
+ * silent allow.
+ */
+function intercept(client: CdpClient, session: string, job: RenderJob, run: GuardedRun): void {
+  const guard = job.guard
+  if (!guard) return
+  const answer = (params: Record<string, unknown>): void => {
+    const requestId = String(params.requestId)
+    const request = params.request as { url?: string } | undefined
+    const url = request?.url ?? ""
+    void Promise.resolve(guard({ url }))
+      .then(decision => {
+        if (decision.allow) return client.send("Fetch.continueRequest", { requestId }, session)
+        run.blocked += 1
+        return client.send(
+          "Fetch.failRequest",
+          { requestId, errorReason: "BlockedByClient" },
+          session,
+        )
+      })
+      .catch(() => client.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, session))
+      .catch(() => undefined)
+  }
+  client.on("Fetch.requestPaused", (params, from) => {
+    if (from === session) answer(params)
+  })
+  // A page that wants a credential never gets a prompt: refused, like an address
+  // the policy refuses.
+  client.on("Fetch.authRequired", (params, from) => {
+    if (from !== session) return
+    void client
+      .send(
+        "Fetch.continueWithAuth",
+        { requestId: String(params.requestId), authChallengeResponse: { response: "CancelAuth" } },
+        session,
+      )
+      .catch(() => undefined)
+  })
+  // The DevTools network interception does not cover a WebSocket handshake. The
+  // connection cannot be stopped, so the render is: a page that opens a socket to
+  // an address the policy refuses never hands back a file.
+  client.on("Network.webSocketCreated", (params, from) => {
+    if (from !== session) return
+    const url = typeof params.url === "string" ? params.url : ""
+    void Promise.resolve(guard({ url }))
+      .then(decision => {
+        if (!decision.allow && run.refusedSocket === undefined) run.refusedSocket = decision.reason
+      })
+      .catch(() => undefined)
+  })
+}
+
 /** Open the page, wait for its load event, and capture it. */
-async function renderTarget(client: CdpClient, job: RenderJob): Promise<void> {
+async function renderTarget(client: CdpClient, job: RenderJob, run: GuardedRun): Promise<void> {
   const { targetId } = await client.send("Target.createTarget", { url: "about:blank" })
   const { sessionId } = await client.send("Target.attachToTarget", { targetId, flatten: true })
   const session = String(sessionId)
   try {
     await client.send("Page.enable", {}, session)
+    await client.send("Network.enable", {}, session)
+    intercept(client, session, job, run)
+    if (job.guard) {
+      await client.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, session)
+    }
     await client.send(
       "Emulation.setDeviceMetricsOverride",
       { width: job.width, height: job.height, deviceScaleFactor: 1, mobile: false },
@@ -269,6 +356,7 @@ export function createChromeEngine(
     let child: ChildProcess | undefined
     let client: CdpClient | undefined
     let stderr = ""
+    const run: GuardedRun = { blocked: 0 }
     const stop = (): void => {
       try {
         child?.kill("SIGKILL")
@@ -295,7 +383,10 @@ export function createChromeEngine(
       exited.catch(() => undefined)
       const port = await Promise.race([waitForDevTools(job.profileDir, job.signal), exited])
       client = await Promise.race([connect(port, job.signal), exited])
-      await Promise.race([renderTarget(client, job), exited])
+      await Promise.race([renderTarget(client, job, run), exited])
+      if (run.refusedSocket !== undefined) {
+        throw new RenderError("render:url_denied", `the page opened a socket the policy refuses: ${run.refusedSocket}`)
+      }
       const written = await stat(job.outputPath).catch(() => undefined)
       if (!written || written.size === 0) {
         throw new RenderError("render:failed", `the browser wrote no ${job.format}`)
@@ -309,6 +400,6 @@ export function createChromeEngine(
       client?.close()
       stop()
     }
-    return measureRender(job.outputPath, job)
+    return { ...(await measureRender(job.outputPath, job)), ...(run.blocked > 0 ? { blocked: run.blocked } : {}) }
   }
 }
