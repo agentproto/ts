@@ -8,18 +8,19 @@
  * builds the replay (`inputResponses` + the unchanged `requestState`) for the
  * single retry the proxy sends.
  *
+ * The opaque `requestState` never leaves this process: it is kept only in an
+ * in-memory continuation and is never stored in an approval record, preview,
+ * log, or error. The approval carries only a random continuation id.
+ *
  * Spec (MCP draft, MRTR + elicitation):
  * - https://modelcontextprotocol.io/specification/draft/basic/patterns/mrtr
  * - https://modelcontextprotocol.io/specification/draft/client/elicitation
- *
- * The daemon acts as the MCP *client* here (it calls the imported server). The
- * server's `input_required` result carries `inputRequests` and an opaque
- * `requestState`; the client retries the original request with the same
- * arguments plus `requestState` and `inputResponses`.
+ * Google Workspace MCP form-elicitation shape (read for the exact field/values):
+ * - https://developers.google.com/workspace/guides/mcp-elicitation
  */
 
+import { randomUUID } from "node:crypto"
 import { requestHumanApproval } from "../approvals/human-approval.js"
-import { maskedPreview } from "../approvals/masked-preview.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { ApprovalRequester } from "../approvals/types.js"
 import { importedTarget } from "../permissions/target-id.js"
@@ -39,12 +40,18 @@ export interface ParsedInputRequired {
   key: string
   /** Exact message from the server, shown verbatim. */
   message: string
-  /** The input request as received, kept for building the response. */
+  /** Field name carrying the choice (Google: `approval_choice`). */
+  choiceField: string
+  /** The one-time allow value (e.g. ALLOW_ONCE) when present. */
+  allowValue: string
+  /** The one-time deny value (e.g. DENY_ONCE). */
+  denyValue: string
+  /** The input request as received (kept in memory only, never persisted). */
   request: Record<string, unknown>
 }
 
 type InputRequiredHandlerOutcome =
-  | { ok: true; inputResponses: Record<string, unknown> }
+  | { ok: true; continuationId: string; inputResponses: Record<string, unknown> }
   | { ok: false; reason: string }
 
 export interface InputRequiredContext {
@@ -53,6 +60,9 @@ export interface InputRequiredContext {
   args: unknown
   /** Who the call is made for (same shape the guard uses). */
   requester: ApprovalRequester
+  /** Identity of the import/server for the recheck before replay (point 2). */
+  importId?: string
+  expectedServer?: string
 }
 
 export type InputRequiredHandler = (
@@ -66,6 +76,103 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 function asTrimmedString(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined
 }
+
+// One-time Google Workspace MCP values (exact, from the documented spec table).
+const ALLOW_ONCE = "ALLOW_ONCE"
+const DENY_ONCE = "DENY_ONCE"
+const PERSISTENT_CHOICES = new Set([
+  "ALLOW_TOOL_ALWAYS",
+  "ALLOW_RESOURCE_ALWAYS",
+  "ALLOW_AUDIENCE_ALWAYS",
+  "ALLOW_OWNER_ALWAYS",
+])
+
+export interface InputRequiredContinuation {
+  id: string
+  requestState: string
+  key: string
+  choiceField: string
+  allowValue: string
+  denyValue: string
+  alias: string
+  toolName: string
+  args: unknown
+  requester: ApprovalRequester
+  importId?: string
+  expectedServer?: string
+  createdAt: number
+  expiresAt: number
+  reserved: boolean
+  used: boolean
+  /** Set when the replay was sent; a transport failure after this means unknown result. */
+  sent: boolean
+}
+
+/** In-memory only. Never persisted, never copied into approvals/logs/errors. */
+export class InputRequiredContinuations {
+  private readonly map = new Map<string, InputRequiredContinuation>()
+
+  create(input: Omit<InputRequiredContinuation, "id" | "createdAt" | "reserved" | "used" | "sent">): InputRequiredContinuation {
+    const entry: InputRequiredContinuation = {
+      ...input,
+      id: randomUUID(),
+      createdAt: Date.now(),
+      reserved: false,
+      used: false,
+      sent: false,
+    }
+    this.map.set(entry.id, entry)
+    return entry
+  }
+
+  get(id: string): InputRequiredContinuation | undefined {
+    return this.map.get(id)
+  }
+
+  /** Atomically reserve a continuation for one replay. */
+  reserve(id: string, now = Date.now()): InputRequiredContinuation | undefined {
+    const entry = this.map.get(id)
+    if (!entry) return undefined
+    if (entry.used || entry.reserved) return undefined
+    if (entry.expiresAt <= now) {
+      this.map.delete(id)
+      return undefined
+    }
+    entry.reserved = true
+    return entry
+  }
+
+  markSent(id: string): void {
+    const entry = this.map.get(id)
+    if (!entry) return
+    entry.sent = true
+    entry.used = true
+    entry.reserved = false
+  }
+
+  /** Release a reservation without consuming it (only before send). */
+  release(id: string): void {
+    const entry = this.map.get(id)
+    if (!entry || entry.sent) return
+    entry.reserved = false
+  }
+
+  clear(id: string): void {
+    this.map.delete(id)
+  }
+
+  clearIfExpired(id: string, now = Date.now()): boolean {
+    const entry = this.map.get(id)
+    if (!entry) return false
+    if (entry.expiresAt <= now || entry.used) {
+      this.map.delete(id)
+      return true
+    }
+    return false
+  }
+}
+
+export const inputRequiredContinuations = new InputRequiredContinuations()
 
 /**
  * Recognize and validate an `input_required` tool result. Returns `null` when
@@ -105,7 +212,7 @@ export function parseInputRequired(result: unknown):
 
   const method = asTrimmedString(rawRequest.method)
   if (method !== "elicitation/create") {
-    return { ok: false, error: `unsupported input_required request method "${method ?? ""}"` }
+    return { ok: false, error: "unsupported input_required request method" }
   }
 
   const params = rawRequest.params
@@ -115,7 +222,7 @@ export function parseInputRequired(result: unknown):
 
   const mode = params.mode === undefined ? "form" : params.mode
   if (mode !== "form") {
-    return { ok: false, error: `unsupported elicitation mode "${String(mode)}"` }
+    return { ok: false, error: "unsupported elicitation mode" }
   }
 
   const message = asTrimmedString(params.message)
@@ -123,54 +230,104 @@ export function parseInputRequired(result: unknown):
     return { ok: false, error: "input_required elicitation request is missing message" }
   }
 
-  // We can only answer a simple confirmation (Allow once / Deny). A form that
-  // requires fields needs content we must not invent (rule 5) -> refuse (rule 7).
   const schema = params.requestedSchema
-  if (schema !== undefined) {
-    if (!isRecord(schema)) {
-      return { ok: false, error: "input_required elicitation requestedSchema is malformed" }
-    }
-    const required = schema.required
-    if (Array.isArray(required) && required.length > 0) {
-      return { ok: false, error: "input_required elicitation requires form fields that cannot be answered here" }
-    }
+  if (!isRecord(schema) || schema.type !== "object" || !isRecord(schema.properties)) {
+    return { ok: false, error: "input_required elicitation requestedSchema is malformed" }
   }
 
-  return { ok: true, value: { requestState, key, message, request: rawRequest } }
+  const properties = Object.entries(schema.properties)
+  const required = Array.isArray(schema.required) ? schema.required.filter((v): v is string => typeof v === "string") : []
+
+  // Only a single required choice field is representable (Google approval_choice style).
+  // Any optional field could change scope; reject (point 5 / rule 7).
+  if (properties.length !== 1 || required.length !== 1) {
+    return { ok: false, error: "input_required form is not a supported single-choice confirmation" }
+  }
+  const [fieldName, rawProp] = properties[0]!
+  if (required[0] !== fieldName || !isRecord(rawProp)) {
+    return { ok: false, error: "input_required form is not a supported single-choice confirmation" }
+  }
+  if (rawProp.type !== "string" || !Array.isArray(rawProp.enum) || !rawProp.enum.every((v) => typeof v === "string")) {
+    return { ok: false, error: "input_required form choice field is malformed" }
+  }
+  const choices = rawProp.enum as string[]
+  // Do not offer/send persistent choices. Require recognized one-time choices.
+  const hasAllowOnce = choices.includes(ALLOW_ONCE)
+  const hasDenyOnce = choices.includes(DENY_ONCE)
+  if (!hasAllowOnce || !hasDenyOnce) {
+    return { ok: false, error: "input_required form does not expose the supported one-time choices" }
+  }
+  // Reject if there are unknown choices that would change meaning? The form may include
+  // persistent choices alongside one-time ones (Google does). We only expose once/deny.
+  // But any extra choice is a scope we must not hide; persistent choices are present in
+  // Google's form. The decision says "Never propose or send persistent choices" and
+  // "Reject schemas we can't represent, including an optional field that changes scope".
+  // A persistent choice is an option value, not an optional field. We can represent the
+  // form by offering only the one-time allow and deny, and we never send persistent ones.
+  // However to be safe and explicit, refuse if there are unknown (non-recognized) values.
+  const known = new Set([ALLOW_ONCE, DENY_ONCE, ...PERSISTENT_CHOICES])
+  if (choices.some((c) => !known.has(c))) {
+    return { ok: false, error: "input_required form contains unsupported choices" }
+  }
+
+  // The field name is carried; we do not hardcode "approval_choice".
+  return {
+    ok: true,
+    value: {
+      requestState,
+      key,
+      message,
+      choiceField: fieldName,
+      allowValue: ALLOW_ONCE,
+      denyValue: DENY_ONCE,
+      request: rawRequest,
+    },
+  }
 }
 
 /** Build the `inputResponses` map for a human decision on a parsed request. */
 export function buildInputResponses(
-  parsed: ParsedInputRequired,
+  parsed: Pick<ParsedInputRequired, "key" | "choiceField" | "allowValue" | "denyValue">,
   decision: "allow_once" | "deny",
 ): Record<string, unknown> {
-  // Decline on deny. Accept on allow; no content is sent (only requests with no
-  // required fields reach this point).
-  const result = decision === "allow_once" ? { action: "accept" } : { action: "decline" }
-  return { [parsed.key]: result }
+  const value = decision === "allow_once" ? parsed.allowValue : parsed.denyValue
+  // Google expects action "accept" with content carrying the exact choice value.
+  return { [parsed.key]: { action: "accept", content: { [parsed.choiceField]: value } } }
 }
 
 export interface InputRequiredEngine {
   request: ApprovalsEngine["request"]
   wait: ApprovalsEngine["wait"]
   consume: ApprovalsEngine["consume"]
+  cancel: ApprovalsEngine["cancel"]
+  get: ApprovalsEngine["get"]
 }
 
 const DEFAULT_TTL_MS = 10 * 60 * 1000
 
-/**
- * Ask the human to answer an upstream `input_required` confirmation through the
- * existing approvals engine. The card carries the server's exact message,
- * labelled as coming from the service. Only "Allow once" and "Deny" are offered.
- */
 export async function askHumanForInputRequired(
   engine: InputRequiredEngine,
   ctx: InputRequiredContext,
   parsed: ParsedInputRequired,
-  opts?: { ttlMs?: number; signal?: AbortSignal },
+  opts?: { ttlMs?: number; signal?: AbortSignal; continuations?: InputRequiredContinuations; expectedServer?: string },
 ): Promise<InputRequiredHandlerOutcome> {
   const ttlMs = opts?.ttlMs ?? DEFAULT_TTL_MS
-  const deadline = Date.now() + ttlMs + 1_000
+  const continuations = opts?.continuations ?? inputRequiredContinuations
+  const expiresAt = Date.now() + ttlMs
+  const continuation = continuations.create({
+    requestState: parsed.requestState,
+    key: parsed.key,
+    choiceField: parsed.choiceField,
+    allowValue: parsed.allowValue,
+    denyValue: parsed.denyValue,
+    alias: ctx.alias,
+    toolName: ctx.toolName,
+    args: ctx.args,
+    requester: ctx.requester,
+    ...(ctx.importId ? { importId: ctx.importId } : {}),
+    ...(opts?.expectedServer ? { expectedServer: opts.expectedServer } : {}),
+    expiresAt,
+  })
   const target = importedTarget(ctx.alias, ctx.toolName)
   try {
     const outcome = await requestHumanApproval(
@@ -185,78 +342,77 @@ export async function askHumanForInputRequired(
           reason: "service-request",
         },
         title: `Confirmation requested by ${ctx.alias}`,
-        // The service's message is shown verbatim and attributed to the service.
+        // No requestState, no raw args. Daemon-produced act + verbatim service text.
         preview: {
           alias: ctx.alias,
           toolName: ctx.toolName,
           source: "imported-mcp-service",
           serviceMessage: parsed.message,
-          args: maskedPreview(ctx.args),
-          note: "Message below comes from the imported MCP service (verbatim).",
+          note: "The message below comes from the imported MCP service (verbatim). The action section is produced by the daemon.",
         },
         payload: {
+          continuationId: continuation.id,
           alias: ctx.alias,
           toolName: ctx.toolName,
-          args: ctx.args,
-          requestState: parsed.requestState,
           requestKey: parsed.key,
-          serviceMessage: parsed.message,
         },
-        expiresAt: new Date(Date.now() + ttlMs).toISOString(),
+        expiresAt: new Date(expiresAt).toISOString(),
       },
       ctx.requester,
-      { deadline, signal: opts?.signal },
+      { deadline: expiresAt + 1_000, signal: opts?.signal },
     )
 
-    if (outcome.outcome === "expired" || outcome.outcome === "disappeared" || outcome.outcome === "cancelled") {
-      return { ok: false, reason: `input_required confirmation for ${ctx.toolName} on ${ctx.alias} was not answered; nothing was sent.` }
-    }
-    if (outcome.status !== "approved") {
-      return { ok: false, reason: `input_required confirmation for ${ctx.toolName} on ${ctx.alias} was denied; nothing was sent.` }
+    if (outcome.outcome !== "decided" || outcome.status !== "approved") {
+      continuations.clear(continuation.id)
+      return { ok: false, reason: `input_required confirmation for ${ctx.toolName} on ${ctx.alias} was not approved; nothing was sent.` }
     }
 
-    // Consume against the exact payload so the answer cannot be replayed for a
-    // different question (requestState/message/args bound).
-    engine.consume(outcome.id, ctx.requester, {
-      alias: ctx.alias,
-      toolName: ctx.toolName,
-      args: ctx.args,
-      requestState: parsed.requestState,
-      requestKey: parsed.key,
-      serviceMessage: parsed.message,
-    })
+    // Bind consumption to the continuation id only (no requestState in payload).
+    try {
+      engine.consume(outcome.id, ctx.requester, {
+        continuationId: continuation.id,
+        alias: ctx.alias,
+        toolName: ctx.toolName,
+        requestKey: parsed.key,
+      })
+    } catch (err) {
+      continuations.clear(continuation.id)
+      const detail = err instanceof Error ? err.message : String(err)
+      return { ok: false, reason: `input_required confirmation for ${ctx.toolName} on ${ctx.alias} could not be consumed (${detail}); nothing was sent.` }
+    }
 
-    return { ok: true, inputResponses: buildInputResponses(parsed, "allow_once") }
+    return { ok: true, continuationId: continuation.id, inputResponses: buildInputResponses(parsed, "allow_once") }
   } catch (err) {
+    continuations.clear(continuation.id)
     const detail = err instanceof Error ? err.message : String(err)
     return { ok: false, reason: `input_required confirmation for ${ctx.toolName} on ${ctx.alias} could not be completed (${detail}); nothing was sent.` }
   }
 }
 
-/**
- * Handle an input_required result end-to-end: validate the shape, ask the human,
- * return the inputResponses to replay. Never throws; returns a refusal reason on
- * any problem.
- */
 export async function handleInputRequired(
   engine: InputRequiredEngine | undefined,
   ctx: InputRequiredContext,
   result: unknown,
-  opts?: { ttlMs?: number; signal?: AbortSignal },
+  opts?: { ttlMs?: number; signal?: AbortSignal; continuations?: InputRequiredContinuations; expectedServer?: string },
 ): Promise<
   | { handled: false }
-  | { handled: true; ok: true; requestState: string; inputResponses: Record<string, unknown> }
+  | { handled: true; ok: true; continuationId: string; inputResponses: Record<string, unknown> }
   | { handled: true; ok: false; reason: string }
 > {
   const parsed = parseInputRequired(result)
   if (parsed === null) return { handled: false }
   if (!parsed.ok) {
-    return { handled: true, ok: false, reason: `input_required result refused: ${parsed.error}` }
+    return { handled: true, ok: false, reason: "input_required result refused: unsupported or malformed request" }
   }
   if (!engine) {
-    return { handled: true, ok: false, reason: `input_required confirmation for ${ctx.toolName} on ${ctx.alias} cannot be answered (no approvals engine); nothing was sent.` }
+    return { handled: true, ok: false, reason: `input_required confirmation for ${ctx.toolName} on ${ctx.alias} cannot be answered; nothing was sent.` }
   }
   const answer = await askHumanForInputRequired(engine, ctx, parsed.value, opts)
   if (!answer.ok) return { handled: true, ok: false, reason: answer.reason }
-  return { handled: true, ok: true, requestState: parsed.value.requestState, inputResponses: answer.inputResponses }
+  return {
+    handled: true,
+    ok: true,
+    continuationId: answer.continuationId,
+    inputResponses: answer.inputResponses,
+  }
 }

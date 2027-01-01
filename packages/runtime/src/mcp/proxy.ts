@@ -80,7 +80,7 @@ import {
   type PreparedLocalFileAction,
 } from "./local-file-transfer.js"
 
-import { handleInputRequired, importedCallMeta, type InputRequiredEngine } from "./input-required.js"
+import { handleInputRequired, importedCallMeta, inputRequiredContinuations, type InputRequiredEngine } from "./input-required.js"
 
 interface ProxyClient {
   entry: ImportedMcpEntry
@@ -997,15 +997,50 @@ export class McpProxyRegistry {
         : context?.ownerOpening
           ? { sessionId: context.ownerOpening }
           : { operator: true as const }
+      const expectedServer = await serverOf(target.entry)
       if (context?.ownerOpening) {
         // An owner opening cannot be asked a human question through the engine.
-        const ir = await handleInputRequired(undefined, { alias, toolName, args: baseArgs, requester }, result)
+        const ir = await handleInputRequired(undefined, { alias, toolName, args: baseArgs, requester, importId: target.entry.id, expectedServer }, result)
         if (ir.handled && !ir.ok) return { ok: false, error: ir.reason, answered: true }
       } else {
-        const ir = await handleInputRequired(this.inputRequiredEngine, { alias, toolName, args: baseArgs, requester }, result)
+        const ir = await handleInputRequired(this.inputRequiredEngine, { alias, toolName, args: baseArgs, requester, importId: target.entry.id, expectedServer }, result)
         if (ir.handled) {
           if (!ir.ok) return { ok: false, error: ir.reason, answered: true }
-          result = await send({ requestState: ir.requestState, inputResponses: ir.inputResponses })
+          // Re-check import/action/rights/context immediately before replay (point 2).
+          await this.ensureCurrent()
+          const current = this.clients.get(target.entry.id)?.entry
+          if (!current) {
+            inputRequiredContinuations.clear(ir.continuationId)
+            return { ok: false, error: `import "${target.entry.alias}" no longer exists; nothing was sent.`, answered: true }
+          }
+          if (!importAllows(current, toolName)) {
+            inputRequiredContinuations.clear(ir.continuationId)
+            return { ok: false, error: `tool "${toolName}" is not available on import "${current.alias}" (not in its allowTools)`, answered: true }
+          }
+          if ((await serverOf(current)) !== expectedServer) {
+            inputRequiredContinuations.clear(ir.continuationId)
+            return { ok: false, error: `import "${target.entry.alias}" changed before replay; nothing was sent.`, answered: true }
+          }
+          const re = await this.decideCall(alias, current, toolName, baseArgs, context)
+          if (!re.allow) {
+            inputRequiredContinuations.clear(ir.continuationId)
+            return { ok: false, error: re.reason, answered: true }
+          }
+          const cont = inputRequiredContinuations.reserve(ir.continuationId)
+          if (!cont) {
+            return { ok: false, error: `input_required confirmation for ${toolName} on ${alias} is no longer valid; nothing was sent.`, answered: true }
+          }
+          cont.sent = true
+          cont.used = true
+          cont.reserved = false
+          try {
+            result = await send({ requestState: cont.requestState, inputResponses: ir.inputResponses })
+            inputRequiredContinuations.clear(ir.continuationId)
+          } catch (err) {
+            // After send attempt: never auto-resend. Result is unknown.
+            inputRequiredContinuations.clear(ir.continuationId)
+            return { ok: false, error: `input_required replay for ${toolName} on ${alias}: result unknown (transport error after replay was sent); no automatic resend.`, answered: true }
+          }
           if (resultIsUnknownTool(result)) {
             handle.tools = null
             handle.readOnlyTools = undefined
@@ -1015,7 +1050,7 @@ export class McpProxyRegistry {
           // No repeated questions: a second input_required is refused.
           const ir2 = await handleInputRequired(undefined, { alias, toolName, args: baseArgs, requester }, result)
           if (ir2.handled) {
-            return { ok: false, error: ir2.ok ? "input_required result refused: repeated input_required" : ir2.reason, answered: true }
+            return { ok: false, error: "input_required result refused: repeated input_required", answered: true }
           }
         }
       }

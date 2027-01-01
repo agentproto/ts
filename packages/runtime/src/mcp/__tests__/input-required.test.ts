@@ -57,16 +57,28 @@ function startInputRequiredServer() {
       }
       const hasResponse = params.requestState !== undefined || params.inputResponses !== undefined
       if (!hasResponse) {
+        // Google-style approval_choice form (one-time + persistent choices).
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(jsonRpcResult(id, {
           resultType: "input_required",
           requestState,
           inputRequests: {
-            confirm_share: {
+            approval_choice: {
               method: "elicitation/create",
               params: {
                 mode: "form",
                 message: question,
-                requestedSchema: { type: "object", properties: {} },
+                requestedSchema: {
+                  type: "object",
+                  required: ["approval_choice"],
+                  properties: {
+                    approval_choice: {
+                      type: "string",
+                      title: "Allow this action?",
+                      enum: ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+                      enumNames: ["Allow once", "Always allow this tool", "Don't allow"],
+                    },
+                  },
+                },
               },
             },
           },
@@ -155,13 +167,20 @@ describe("MCP input_required relay (MRTR)", () => {
       arguments: { path: "/tmp/a.txt" },
       requestState: srv.requestState,
     })
-    expect(srv.calls[1].inputResponses).toEqual({ confirm_share: { action: "accept" } })
+    // Google form: accept with content.approval_choice = ALLOW_ONCE (never persistent).
+    expect(srv.calls[1].inputResponses).toEqual({
+      approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } },
+    })
 
     // The human saw the service's exact message, marked as coming from the service.
     expect(requests).toHaveLength(1)
     expect(requests[0].preview.serviceMessage).toBe(srv.question)
     expect(requests[0].preview.source).toBe("imported-mcp-service")
     expect(requests[0].title).toContain("filesvc")
+    // Point 1: requestState must not be stored in approval payload/preview.
+    expect(JSON.stringify(requests[0])).not.toContain(srv.requestState)
+    expect(requests[0].payload.requestState).toBeUndefined()
+    expect(requests[0].payload.continuationId).toEqual(expect.any(String))
   })
 
   it("deny executes nothing", async () => {
@@ -257,7 +276,7 @@ describe("parseInputRequired / handleInputRequired", () => {
       { resultType: "input_required", requestState: "s", inputRequests: { a: { method: "elicitation/create", params: { message: "x", requestedSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } } } } },
     ]
     for (const r of bad) {
-      const res = await handleInputRequired({ request: () => ({}) as any, wait: async () => ({}) as any, consume: () => ({}) as any }, { alias: "a", toolName: "t", args: {}, requester: { operator: true } }, r)
+      const res = await handleInputRequired({ request: () => ({}) as any, wait: async () => ({}) as any, consume: () => ({}) as any, cancel: () => ({}) as any, get: () => undefined as any }, { alias: "a", toolName: "t", args: {}, requester: { operator: true } }, r)
       expect(res.handled).toBe(true)
       if (res.handled) expect(res.ok).toBe(false)
     }
@@ -268,10 +287,51 @@ describe("parseInputRequired / handleInputRequired", () => {
     expect(res.handled).toBe(false)
   })
 
-  it("builds decline/accept responses and keeps the request key", () => {
-    const parsed = parseInputRequired({ resultType: "input_required", requestState: "S", inputRequests: { k: { method: "elicitation/create", params: { message: "m" } } } }) as any
+  it("builds Google approval_choice responses (one-time only) and keeps the request key", () => {
+    const parsed = parseInputRequired({
+      resultType: "input_required",
+      requestState: "S",
+      inputRequests: {
+        approval_choice: {
+          method: "elicitation/create",
+          params: {
+            mode: "form",
+            message: "m",
+            requestedSchema: {
+              type: "object",
+              required: ["approval_choice"],
+              properties: {
+                approval_choice: {
+                  type: "string",
+                  title: "Allow?",
+                  enum: ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+                  enumNames: ["Allow once", "Always allow this tool", "Don't allow"],
+                },
+              },
+            },
+          },
+        },
+      },
+    }) as any
     expect(parsed.ok).toBe(true)
-    expect(buildInputResponses(parsed.value, "deny")).toEqual({ k: { action: "decline" } })
-    expect(buildInputResponses(parsed.value, "allow_once")).toEqual({ k: { action: "accept" } })
+    expect(buildInputResponses(parsed.value, "deny")).toEqual({
+      approval_choice: { action: "accept", content: { approval_choice: "DENY_ONCE" } },
+    })
+    expect(buildInputResponses(parsed.value, "allow_once")).toEqual({
+      approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } },
+    })
+  })
+
+  it("rejects schemas that would change scope or cannot be represented (no persistent choice sent)", async () => {
+    const bad: unknown[] = [
+      { resultType: "input_required", requestState: "s", inputRequests: { a: { method: "elicitation/create", params: { mode: "form", message: "x", requestedSchema: { type: "object", required: ["approval_choice", "other"], properties: { approval_choice: { type: "string", enum: ["ALLOW_ONCE", "DENY_ONCE"] }, other: { type: "string" } } } } } } },
+      { resultType: "input_required", requestState: "s", inputRequests: { a: { method: "elicitation/create", params: { mode: "form", message: "x", requestedSchema: { type: "object", required: ["approval_choice"], properties: { approval_choice: { type: "string", enum: ["ALLOW_ONCE", "DENY_ONCE"] }, extra: { type: "string" } } } } } } },
+      { resultType: "input_required", requestState: "s", inputRequests: { a: { method: "elicitation/create", params: { mode: "form", message: "x", requestedSchema: { type: "object", properties: { approval_choice: { type: "string", enum: ["ALLOW_ONCE", "DENY_ONCE"] } } } } } } }, // optional (missing required)
+    ]
+    for (const r of bad) {
+      const res = await handleInputRequired({ request: () => ({}) as any, wait: async () => ({}) as any, consume: () => ({}) as any, cancel: () => ({}) as any, get: () => undefined as any }, { alias: "a", toolName: "t", args: {}, requester: { operator: true } }, r)
+      expect(res.handled).toBe(true)
+      if (res.handled) expect(res.ok).toBe(false)
+    }
   })
 })
