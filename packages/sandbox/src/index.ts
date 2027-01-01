@@ -49,6 +49,7 @@ export {
   type SandboxExecResult,
   type SandboxProvider,
   type SandboxProbeResult,
+  type SandboxStatus,
   type SandboxProviderChoice,
   type SandboxProviderBox,
   type SandboxBox,

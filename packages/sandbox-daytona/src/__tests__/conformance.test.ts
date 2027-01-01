@@ -26,6 +26,8 @@ function fakeSandbox(overrides: Record<string, unknown> = {}) {
     state: "started",
     exec: vi.fn(async (command: string, _options?: Record<string, unknown>): Promise<ExecResult> => {
       if (command.includes("$HOME")) return okExec("/work/home")
+      // `connect` to a healthy daemon reads its token back from the env file.
+      if (command.startsWith("awk ")) return okExec("a".repeat(64))
       return okExec("")
     }),
     process: { start: vi.fn(async () => ({})) },
@@ -78,6 +80,10 @@ describe("daytona provider conformance", () => {
     makeContext: () => {
       const sandbox = fakeSandbox()
       const client = fakeClient(sandbox)
+      // A deleted sandbox answers `get` with a 404.
+      sandbox.delete.mockImplementation(async () => {
+        client.get.mockRejectedValue(Object.assign(new Error("not found"), { status: 404 }))
+      })
       let started = false
       sandbox.process.start.mockImplementation(async () => {
         started = true

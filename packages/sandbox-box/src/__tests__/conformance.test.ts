@@ -7,7 +7,7 @@ const { boxApiMock, boxApiCtorMock, configCtorMock } = vi.hoisted(() => {
     create: vi.fn(),
     get: vi.fn(),
     resume: vi.fn(),
-    command: vi.fn(async () => ({ exitCode: 0 })),
+    command: vi.fn(),
     writeFile: vi.fn(async () => ({})),
     remove: vi.fn(async () => ({})),
     stop: vi.fn(async () => ({})),
@@ -40,7 +40,11 @@ function resetBoxApiMock() {
   boxApiMock.create.mockReset()
   boxApiMock.get.mockReset()
   boxApiMock.resume.mockReset()
-  boxApiMock.command.mockReset().mockResolvedValue({ exitCode: 0 })
+  // `connect` to a healthy daemon reads its token back from the env file.
+  boxApiMock.command.mockReset().mockImplementation(
+    async (req?: { commandRequest?: { command?: string } }) =>
+      req?.commandRequest?.command?.includes("awk") ? { exitCode: 0, stdout: "a".repeat(64) } : { exitCode: 0 },
+  )
   boxApiMock.writeFile.mockReset().mockResolvedValue({})
   boxApiMock.remove.mockReset().mockResolvedValue({})
   boxApiMock.stop.mockReset().mockResolvedValue({})
@@ -71,6 +75,11 @@ describe("box provider conformance", () => {
       fetchMock.mockRejectedValueOnce(new Error("connect refused"))
       fetchMock.mockResolvedValue({ ok: true })
       vi.stubGlobal("fetch", fetchMock)
+      // A removed box answers `get` with a 404.
+      boxApiMock.remove.mockImplementation(async () => {
+        boxApiMock.get.mockRejectedValue(Object.assign(new Error("not found"), { response: { status: 404 } }))
+        return {}
+      })
 
       const { boxSandboxProvider } = await import("../provider.js")
       const spec: SandboxSpec = { provider: "box", config: { healthProbeTimeoutMs: 0 } }

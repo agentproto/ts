@@ -885,9 +885,9 @@ describe("computerSandboxProvider.connect + probe", () => {
 
       // the old id still resolves for liveness via the in-process alias
       const alive = await computerSandboxProvider.probe!(oldId)
-      expect(alive).toEqual({ alive: true, state: "running" })
+      expect(alive).toEqual({ alive: true, status: "running", state: "running" })
       const dead = await computerSandboxProvider.probe!("cmp-not-a-box")
-      expect(dead).toEqual({ alive: false })
+      expect(dead).toEqual({ alive: false, status: "gone" })
     } finally {
       delete process.env.COMPUTER_CONTROLLER_URL
       delete process.env.COMPUTER_CONTROLLER_TOKEN
@@ -909,7 +909,7 @@ describe("computerSandboxProvider.connect + probe", () => {
     process.env.COMPUTER_TENANT_ID = "tenant-a"
     try {
       const booted = await computerSandboxProvider.boot(spec(controller.url), bootOpts)
-      expect(await computerSandboxProvider.probe!(booted.sandboxId)).toEqual({ alive: true, state: "running" })
+      expect(await computerSandboxProvider.probe!(booted.sandboxId)).toEqual({ alive: true, status: "running", state: "running" })
     } finally {
       delete process.env.COMPUTER_TENANT_ID
     }

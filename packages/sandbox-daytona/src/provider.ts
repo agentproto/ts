@@ -39,6 +39,7 @@ import {
   type SandboxExecResult,
   type SandboxProbeResult,
   type SandboxProvider,
+  type SandboxStatus,
   type SandboxSpec,
 } from "@agentproto/sandbox"
 
@@ -56,6 +57,16 @@ const READY_TIMEOUT_SECONDS = 120
 const EXEC_WAIT_SLACK_SECONDS = 15
 const EXEC_IDLE_CLOSE_MS = 10_000
 const PREVIEW_TOKEN_HEADER = "X-Daytona-Preview-Token"
+/** Daytona states for `probe()`. */
+const DAYTONA_STATUS: ReadonlyMap<string, SandboxStatus> = new Map<string, SandboxStatus>([
+  ["started", "running"],
+  ["paused", "paused"],
+  ["stopped", "stopped"],
+  ["archiving", "stopped"],
+  ["archived", "stopped"],
+  ["error", "failed"],
+  ["build_failed", "failed"],
+])
 const PREVIEW_SKIP_WARNING_HEADER = "X-Daytona-Skip-Preview-Warning"
 
 /** Result of `sandbox.exec` / `process.run` (the fields this provider reads). */
@@ -672,9 +683,10 @@ export function createDaytonaSandboxProvider(
       try {
         const sandbox = await client.get(sandboxId)
         const gone = sandbox.state === "destroyed" || sandbox.state === "destroying"
-        return { alive: !gone, state: sandbox.state }
+        const status = gone ? "gone" : DAYTONA_STATUS.get(sandbox.state)
+        return { alive: !gone, ...(status ? { status } : {}), state: sandbox.state }
       } catch (err) {
-        if (isNotFound(err)) return { alive: false }
+        if (isNotFound(err)) return { alive: false, status: "gone" }
         throw err
       } finally {
         await client.close?.().catch(() => {})

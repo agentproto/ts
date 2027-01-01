@@ -542,8 +542,8 @@ describe("connect", () => {
     const provider = createInstaboxSandboxProvider({ apiKey: SENTINEL_API_KEY })
     expect(await provider.probe!(
       "m_probe",
-    )).toEqual({ alive: true, state: "running" })
-    expect(await provider.probe!("m_absent")).toEqual({ alive: false })
+    )).toEqual({ alive: true, status: "running", state: "running" })
+    expect(await provider.probe!("m_absent")).toEqual({ alive: false, status: "gone" })
   })
 
   it("expose keeps the stable per (machine, port) URL", async () => {

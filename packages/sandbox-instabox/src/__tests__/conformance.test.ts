@@ -1,7 +1,7 @@
 import { describe, vi } from "vitest"
 import { runProviderConformance } from "@agentproto/sandbox/conformance"
-import { instaboxSandboxProvider } from "../provider.js"
-import { FakeApi, makeSpec, makeBootOpts } from "./_helpers.js"
+import { createInstaboxSandboxProvider } from "../provider.js"
+import { FakeApi, SENTINEL_API_KEY, makeSpec, makeBootOpts } from "./_helpers.js"
 
 describe("instabox provider conformance", () => {
   runProviderConformance({
@@ -10,7 +10,8 @@ describe("instabox provider conformance", () => {
       const api = new FakeApi()
       vi.stubGlobal("fetch", api.buildFetch() as unknown as typeof fetch)
       return {
-        provider: instaboxSandboxProvider,
+        // probe() gets no spec, so the key also goes to the factory.
+        provider: createInstaboxSandboxProvider({ apiKey: SENTINEL_API_KEY }),
         spec: makeSpec(),
         bootOpts: makeBootOpts(),
         armQuotaError: () => {
