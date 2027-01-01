@@ -529,8 +529,8 @@ export function registerAgentTools(
       description:
         "Spawn a long-running agent CLI (claude-code, hermes, …) on the host; " +
       "it stays alive across turns (continue with `agent_prompt`). " +
-      "Returns the id + a compact descriptor (`full:true`: whole; `fields:[...]`: picked). " +
-      'Field docs: tool_help {name:"agent_start", topic:"<field>"}',
+      'Every field is documented in tool_help {name:"agent_start", topic:"<field>"}. ' +
+      "Returns the id + a compact descriptor (`full:true`: whole; `fields:[...]`: picked).",
       inputSchema: agentStartInputShape,
       // Session-chat widget: rendering agent_start's result auto-mounts the
       // session-chat launcher for the new session (ext-apps
