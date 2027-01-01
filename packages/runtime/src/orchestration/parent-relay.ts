@@ -39,7 +39,10 @@
  *    sweep while both its sessions are live; it is REVOKED when the box
  *    session or the parent ends / is archived / is forgotten, when the box
  *    boot fails, and by the sweep once either session is dead. Expired
- *    grants are pruned.
+ *    grants are pruned. A grant minted from the PROVEN public-origin
+ *    fallback is also bound to that exact origin: as soon as the ingress
+ *    guard no longer proves it (address changed, proof lost, address gone)
+ *    the grant is revoked, never renewed.
  *
  * Reachability (design item 4): the host's relay URL must be reachable FROM
  * the box. An explicit `AGENTPROTO_PARENT_RELAY_URL` wins; otherwise PARENT
@@ -125,6 +128,12 @@ export interface ParentRelayGrant {
    *  host spawn). Names only, never a credential. Absent or empty ⇒ the
    *  grant cannot be used for the credential relay. */
   profileRefs?: string[]
+  /** The public origin whose ingress proof authorized this grant, present
+   *  only when the relay URL came from the daemon's public-origin fallback
+   *  (never for the explicit `AGENTPROTO_PARENT_RELAY_URL` opt-in). While
+   *  set, the grant is valid only while that exact origin is still proven
+   *  by the ingress guard; a changed, lost or expired proof revokes it. */
+  publicOrigin?: string
   expiresAt: number
   /** The grant's own lifetime - reused to SLIDE the expiry on every
    *  successful relay use (see `slideParentRelayGrant`). */
@@ -202,6 +211,7 @@ function isGrantShape(v: unknown): v is ParentRelayGrant {
     (g.parentSessionId === undefined || typeof g.parentSessionId === "string") &&
     (g.profileRefs === undefined ||
       (Array.isArray(g.profileRefs) && g.profileRefs.every(r => typeof r === "string"))) &&
+    (g.publicOrigin === undefined || typeof g.publicOrigin === "string") &&
     typeof g.boxSessionId === "string" &&
     typeof g.expiresAt === "number" &&
     typeof g.ttlMs === "number"
@@ -247,6 +257,7 @@ function loadGrants(path: string, nowMs: number): void {
           tokenHash: g.tokenHash,
           ...(g.parentSessionId !== undefined ? { parentSessionId: g.parentSessionId } : {}),
           ...(g.profileRefs !== undefined ? { profileRefs: g.profileRefs } : {}),
+          ...(g.publicOrigin !== undefined ? { publicOrigin: g.publicOrigin } : {}),
           boxSessionId: g.boxSessionId,
           expiresAt: g.expiresAt,
           ttlMs: g.ttlMs,
@@ -398,13 +409,17 @@ function publicOriginProven(origin: string): boolean {
   return status.state === "proven" && status.origin === origin
 }
 
-/** Resolve the relay base URL for parent messaging: the explicit env opt-in
- *  wins; otherwise only a stable, ingress-proven designated public origin of
- *  the daemon's own process may be used. The process-global resolver/ingress
- *  view is never consulted for a custom env (tests, embedded hosts). */
-function resolveParentRelayUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
+/** Resolve the relay base URL AND whether its authority depends on the
+ *  ingress proof: the explicit env opt-in wins (no proof binding);
+ *  otherwise only a stable, ingress-proven designated public origin of the
+ *  daemon's own process may be used, and the grant is bound to that exact
+ *  origin. The process-global resolver/ingress view is never consulted for
+ *  a custom env (tests, embedded hosts). */
+function resolveParentRelayTarget(
+  env: NodeJS.ProcessEnv = process.env,
+): { url: string; publicOrigin?: string } | undefined {
   const explicit = explicitParentRelayUrlFromEnv(env)
-  if (explicit) return explicit
+  if (explicit) return { url: explicit }
   // Only the daemon's own process may borrow the process-global public-URL
   // resolver and ingress proof; a custom env is explicit-env-only.
   if (env !== process.env) return undefined
@@ -412,7 +427,20 @@ function resolveParentRelayUrl(env: NodeJS.ProcessEnv = process.env): string | u
   if (!pub || !pub.stable) return undefined
   const url = normalizeRelayUrl(pub.url)
   if (!url || !publicOriginProven(url)) return undefined
-  return url
+  return { url, publicOrigin: url }
+}
+
+function resolveParentRelayUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return resolveParentRelayTarget(env)?.url
+}
+
+/** A grant minted from the proven public-origin fallback stays valid ONLY
+ *  while the ingress guard still proves that exact origin reaches this
+ *  daemon alone. A changed, lost, expired or disappeared proof invalidates
+ *  it; explicit-env grants carry no `publicOrigin` and are unaffected. */
+function grantAddressStillProven(grant: ParentRelayGrant): boolean {
+  if (grant.publicOrigin === undefined) return true
+  return publicOriginProven(grant.publicOrigin)
 }
 
 /** Drop every grant whose expiry has passed. Called on each mint and on a
@@ -449,6 +477,14 @@ export function sweepParentRelayGrants(nowMs: number = Date.now()): {
     if (grant.expiresAt <= nowMs) {
       grants.delete(hash)
       pruned++
+      continue
+    }
+    // The address proof is checked even with no liveness probe wired: a
+    // grant authorized by a public origin that is no longer proven must be
+    // revoked (and never renewed below).
+    if (!grantAddressStillProven(grant)) {
+      grants.delete(hash)
+      revoked++
       continue
     }
     if (!liveness) continue
@@ -489,6 +525,7 @@ export function mintBoxRelayGrant(input: {
   parentSessionId?: string
   boxSessionId: string
   url: string
+  publicOrigin?: string
   profileRefs?: readonly string[]
   ttlMs?: number
   nowMs?: number
@@ -506,6 +543,7 @@ export function mintBoxRelayGrant(input: {
     tokenHash,
     ...(input.parentSessionId !== undefined ? { parentSessionId: input.parentSessionId } : {}),
     ...(profileRefs.length > 0 ? { profileRefs } : {}),
+    ...(input.publicOrigin !== undefined ? { publicOrigin: input.publicOrigin } : {}),
     boxSessionId: input.boxSessionId,
     expiresAt: now + ttlMs,
     ttlMs,
@@ -520,6 +558,7 @@ export function mintParentRelayGrant(input: {
   parentSessionId: string
   boxSessionId: string
   url: string
+  publicOrigin?: string
   ttlMs?: number
   nowMs?: number
 }): RemoteParent {
@@ -542,7 +581,28 @@ export function resolveParentRelayGrant(
     persistGrants()
     return undefined
   }
+  if (!grantAddressStillProven(grant)) {
+    grants.delete(hash)
+    persistGrants()
+    return undefined
+  }
   return grant
+}
+
+/** Revoke every grant bound to a public origin that is no longer proven by
+ *  the ingress guard (address changed, proof expired/lost or no address at
+ *  all). Called when the ingress verdict changes and by the periodic sweep;
+ *  resolve/deliver also enforce it on every use. Returns the count revoked. */
+export function revokeParentRelayGrantsForUnprovenAddress(): number {
+  let revoked = 0
+  for (const [hash, grant] of grants) {
+    if (!grantAddressStillProven(grant)) {
+      grants.delete(hash)
+      revoked++
+    }
+  }
+  if (revoked > 0) persistGrants()
+  return revoked
 }
 
 /** Forget a grant by its raw token (e.g. when the box boot fails). */
@@ -576,9 +636,13 @@ export function mintRemoteParentForBox(
   env: NodeJS.ProcessEnv = process.env,
 ): RemoteParent | undefined {
   if (!parentRelay) return undefined
-  const url = resolveParentRelayUrl(env)
-  if (!url) return undefined
-  return mintParentRelayGrant({ ...parentRelay, url })
+  const target = resolveParentRelayTarget(env)
+  if (!target) return undefined
+  return mintParentRelayGrant({
+    ...parentRelay,
+    url: target.url,
+    ...(target.publicOrigin !== undefined ? { publicOrigin: target.publicOrigin } : {}),
+  })
 }
 
 /** HOST: mint ONE grant for a box session and return what to forward into
@@ -601,7 +665,8 @@ export function mintRelayForBox(
   // Parent messaging may use the proven public-origin fallback; the
   // credential relay stays OFF unless the operator explicitly opted in via
   // AGENTPROTO_PARENT_RELAY_URL.
-  const parentUrl = parentSessionId !== undefined ? resolveParentRelayUrl(env) : undefined
+  const parentTarget = parentSessionId !== undefined ? resolveParentRelayTarget(env) : undefined
+  const parentUrl = parentTarget?.url
   const credentialUrl = delegates ? explicitParentRelayUrlFromEnv(env) : undefined
   const url = parentUrl ?? credentialUrl
   if (!url) return undefined
@@ -610,6 +675,9 @@ export function mintRelayForBox(
     ...(parentSessionId !== undefined ? { parentSessionId } : {}),
     boxSessionId: relay.boxSessionId,
     url,
+    // Bind the grant to the exact public origin whose proof authorized it
+    // (only the proven fallback; the explicit env opt-in is unbound).
+    ...(parentTarget?.publicOrigin !== undefined ? { publicOrigin: parentTarget.publicOrigin } : {}),
     // Only stamp the allowlist on a grant the operator opted into; a
     // parent-only fallback grant must not authorize credential reads.
     ...(includeCredential ? { profileRefs: relay.profileRefs } : {}),
