@@ -304,6 +304,17 @@ function boxBootstrapPrimitives(
         `daemon bootstrap file ${path}`,
       )
     },
+    async readEnvValue(path, key) {
+      const { exitCode, stdout } = await boxExec(
+        api,
+        boxId,
+        `sudo awk -F= -v k=${shellQuote(key)} '$1==k{print substr($0,index($0,"=")+1); exit}' ${shellQuote(path)}`,
+        10,
+      )
+      if (exitCode !== 0) return undefined
+      const v = stdout.trim()
+      return v.length > 0 ? v : undefined
+    },
     resolveUrl: () => `https://${host}`,
   }
 }
@@ -325,19 +336,17 @@ async function ensureDaemonHealthy(
   config: BoxSandboxConfig,
   env: Record<string, string>,
   expose: "public" | "private" = "public",
-): Promise<string | undefined> {
+): Promise<{ daemonToken: string; portToken?: string } | undefined> {
   const healthUrl = `https://${host}/health`
   const daemonReadyTimeoutMs = config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS
   let token: string | undefined
 
+  let portToken: string | undefined
   const options: DaemonBootstrapOptions = {
     port,
     installCli: config.updateCliOnBoot ?? true,
     cliVersion: config.cliVersion,
     cliExtras: config.installPackages,
-    // Box's public/private port edge is the auth boundary; the daemon itself
-    // has never required its own bearer token.
-    requireAuth: false,
     envFilePath: ENV_FILE_PATH,
     unitPath: SYSTEMD_UNIT_PATH,
     unitName: "agentproto",
@@ -360,7 +369,7 @@ async function ensureDaemonHealthy(
         `box host ${boxId} ${port} ${expose === "private" ? "--private" : "--public"}`,
         30,
       )
-      if (expose === "private") token = parseBoxHostToken(hostCommand.stdout)
+      if (expose === "private") portToken = parseBoxHostToken(hostCommand.stdout)
     },
     alreadyUpProbeTimeoutMs: config.healthProbeTimeoutMs ?? HEALTH_PROBE_TIMEOUT_MS,
     healthTimeoutMs: daemonReadyTimeoutMs,
@@ -371,7 +380,8 @@ async function ensureDaemonHealthy(
   }
 
   try {
-    await bootstrapDaemon(boxBootstrapPrimitives(api, boxId, host), options)
+    const bootstrapped = await bootstrapDaemon(boxBootstrapPrimitives(api, boxId, host), options)
+    return { daemonToken: bootstrapped.token, ...(portToken ? { portToken } : {}) }
   } catch (err) {
     if (err instanceof DaemonBootstrapHealthTimeoutError) {
       await withBoxRetry(() => api.remove({ boxId }))
@@ -439,11 +449,21 @@ function parseBoxHostToken(stdout: string): string {
  *  `stop()` fully reaps the box. When gated (`token` present, attach path),
  *  the caller authenticates with a `Cookie: _port_auth=<token>` — see
  *  `parseBoxHostToken`. */
-function toBootedSandbox(api: BoxApi, boxId: string, host: string, token?: string): BootedSandbox {
+function toBootedSandbox(
+  api: BoxApi,
+  boxId: string,
+  host: string,
+  auth?: { daemonToken: string; portToken?: string },
+): BootedSandbox {
+  const authHeaders = {
+    ...(auth?.portToken ? { Cookie: `${PORT_AUTH_COOKIE}=${auth.portToken}` } : {}),
+    ...(auth?.daemonToken ? { Authorization: `Bearer ${auth.daemonToken}` } : {}),
+  }
   return {
     mcpUrl: `https://${host}/mcp`,
     sandboxId: boxId,
-    ...(token ? { token, authHeaders: { Cookie: `${PORT_AUTH_COOKIE}=${token}` } } : {}),
+    ...(auth?.daemonToken ? { token: auth.daemonToken } : {}),
+    ...(Object.keys(authHeaders).length > 0 ? { authHeaders } : {}),
     async stop(): Promise<void> {
       // VERIFIED LIVE: `api.remove` alone on a box that isn't actively
       // running acks `{"status":"deleted"}` but leaves it in state `idle`,
@@ -482,8 +502,11 @@ export const boxSandboxProvider: SandboxProvider = {
       throw new Error(`@agentproto/sandbox-box: box ${boxId} has no assigned subdomain.`)
     }
     const host = `${box.subdomain}-${port}.on.ascii.dev`
-    await ensureDaemonHealthy(api, boxId, host, port, workspace, config, opts.env)
-    return toBootedSandbox(api, boxId, host)
+    const auth = await ensureDaemonHealthy(api, boxId, host, port, workspace, config, opts.env)
+    if (!auth) {
+      throw new Error(`@agentproto/sandbox-box: agentproto daemon did not become healthy at https://${host}/health (box ${boxId}).`)
+    }
+    return toBootedSandbox(api, boxId, host, auth)
   },
 
   async connect(boxId: string, spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
@@ -510,8 +533,11 @@ export const boxSandboxProvider: SandboxProvider = {
       throw new Error(`@agentproto/sandbox-box: box ${boxId} has no assigned subdomain.`)
     }
     const host = `${box.subdomain}-${port}.on.ascii.dev`
-    const token = await ensureDaemonHealthy(api, boxId, host, port, workspace, config, opts.env, opts.expose)
-    return toBootedSandbox(api, boxId, host, token)
+    const auth = await ensureDaemonHealthy(api, boxId, host, port, workspace, config, opts.env, opts.expose)
+    if (!auth) {
+      throw new Error(`@agentproto/sandbox-box: agentproto daemon did not become healthy at https://${host}/health (box ${boxId}).`)
+    }
+    return toBootedSandbox(api, boxId, host, auth)
   },
 
   /** The `stop()` pair (best-effort stop, then remove) WITHOUT connecting —
