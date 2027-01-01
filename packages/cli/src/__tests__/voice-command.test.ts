@@ -8,8 +8,8 @@ describe("agentproto voice", () => {
   let home: string
   let out: string[]
   let err: string[]
-  let outSpy: ReturnType<typeof vi.spyOn>
-  let errSpy: ReturnType<typeof vi.spyOn>
+  let outSpy: any
+  let errSpy: any
   const prevHome = process.env.AGENTPROTO_HOME
 
   beforeEach(() => {
