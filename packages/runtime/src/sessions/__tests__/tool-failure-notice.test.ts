@@ -112,7 +112,7 @@ describe("createToolFailureNotice", () => {
   })
 
   it("resets when the error class changes", async () => {
-    const { deps, descriptor } = makeDeps()
+    const { deps, events, descriptor } = makeDeps()
     const notice = createToolFailureNotice({ enabled: true, threshold: 3 }, deps)
 
     notice.noteToolCall("s1", "c1", "read_file")
@@ -120,6 +120,9 @@ describe("createToolFailureNotice", () => {
     await notice.observeToolResult("s1", { toolCallId: "c1", isError: true, result: "timeout again" })
     await notice.observeToolResult("s1", { toolCallId: "c1", isError: true, result: "401 unauthorized" })
 
+    expect(events).toEqual([
+      expect.objectContaining({ type: "session:tool-failure-streak-cleared", sessionId: "s1" }),
+    ])
     expect(descriptor.toolFailureStreak).toMatchObject({
       tool: "read_file",
       errorClass: "auth",

@@ -279,6 +279,7 @@ export function createToolFailureNotice(
       const { errorClass, matchKey } = classifyWithKey(event.result, true)
       const now = new Date().toISOString()
       const same = current && current.tool === tool && current.matchKey === matchKey
+      if (current && !same) emitCleared(sessionId)
       const next: StreakState = same
         ? { ...current, count: current.count + 1, updatedAt: now }
         : {
