@@ -2,7 +2,7 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadImportedMcps, saveImportedMcps, withImportsLock } from "@agentproto/runtime/mcp-imports"
-import { resolveImportConnection } from "../../../../runtime/src/mcp/import-resolve.js"
+import { resolveImportConnection } from "@agentproto/runtime/mcp-import-resolve"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mcpAddLocal, parseAddLocalArgs, type McpAddLocalDeps } from "../mcp-add-local.js"
 
@@ -71,8 +71,13 @@ afterEach(async () => {
 })
 
 describe("mcp add-local", () => {
+  it("accepts wildcard allow-tools patterns", () => {
+    const parsed = parseAddLocalArgs(["demo", "--from", "source.json", "--allow-tools", "*,*_issue,_tool"])
+    expect(parsed).toMatchObject({ alias: "demo", allowTools: ["*", "*_issue", "_tool"] })
+  })
+
   it("imports a loopback config and resolveImportConnection returns the Authorization header", async () => {
-    const r = await run(["demo", "--from", sourcePath, "--allow-tools", "search,read"])
+    const r = await run(["demo", "--from", sourcePath, "--allow-tools", "search,read,*_issue,*"])
     expect(r.credentialPath).toBe(join(home, "mcp-credentials", "demo.json"))
 
     const imports = await loadImportedMcps(file)
@@ -85,7 +90,7 @@ describe("mcp add-local", () => {
       subsession: "aip-59",
       snapshot: { type: "http", url: "http://127.0.0.1:43123/mcp", name: "demo" },
       secretRefs: { headers: { Authorization: "host-file:demo" } },
-      allowTools: ["search", "read"],
+      allowTools: ["search", "read", "*_issue", "*"],
     })
     expect(JSON.stringify(imports)).not.toContain(SECRET)
 

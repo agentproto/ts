@@ -2,8 +2,8 @@
  * `agentproto mcp add-local <alias> --from <config 0600> [--allow-tools a,b,…]`
  *
  * Imports a loopback MCP server from a local config file by storing its
- * Authorization credential as an operator-provisioned local file
- * (`host-file:<alias>`). The secret never enters argv, env, command output,
+ * Authorization credential in a local credential file (`host-file:<alias>`)
+ * managed by this command. The secret never enters argv, env, command output,
  * logs, imported-mcps.json, or the OS keychain.
  */
 
@@ -19,6 +19,7 @@ import {
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
+import { urlHoldsSecret } from "./mcp-add.js"
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,80}$/
 const MAX_CONFIG_BYTES = 64 * 1024
@@ -55,7 +56,7 @@ function isControl(value: string): boolean {
   return /[\x00-\x1f\x7f]/.test(value)
 }
 
-const ALLOW_TOOL = /^[A-Za-z0-9][A-Za-z0-9._:*?-]*$/
+const ALLOW_TOOL = /^[A-Za-z0-9_*?][A-Za-z0-9._:*?-]*$/
 
 function parseAllowTools(value: string): string[] | { error: string } {
   const items = value.split(",").map(s => s.trim()).filter(Boolean)
@@ -96,14 +97,6 @@ export function parseAddLocalArgs(argv: readonly string[]): AddLocalArgs | { err
   return { alias, from, ...(allowTools ? { allowTools } : {}) }
 }
 
-const SECRET_NAME = /token|secret|passw(or)?d|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|bearer/i
-const SECRET_SHAPE =
-  /^(sk[-_][\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|glpat-[\w-]{8,}|xox[abposr]-[\w-]{8,}|AKIA[0-9A-Z]{16}|AIza[\w-]{20,}|r8_\w{8,}|hf_\w{8,}|npm_\w{8,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)|^bearer\s+[^$\s]/i
-const isPlaceholder = (v: string): boolean => v.includes("${")
-const isSecretParam = (k: string): boolean => SECRET_NAME.test(k) || /^(key|sig|signature|auth)$/i.test(k)
-function urlHoldsSecret(url: URL): boolean {
-  return [...url.searchParams].some(([k, v]) => !isPlaceholder(v) && v !== "" && (isSecretParam(k) || SECRET_SHAPE.test(v)))
-}
 
 function parseLoopbackHttpUrl(raw: unknown): string | { error: string } {
   if (typeof raw !== "string" || raw.length === 0) return { error: "the source config URL is invalid" }
@@ -252,7 +245,7 @@ async function publishCredentialFile(opts: {
   }
 
   const tmp = join(opts.dir, `.${opts.alias}.tmp-${process.pid}-${Date.now()}`)
-  const payload = JSON.stringify({ url: opts.url, value: opts.authorization })
+  const payload = JSON.stringify({ url: opts.url, value: opts.authorization, managedBy: "mcp-add-local" })
   if (Buffer.byteLength(payload, "utf8") > MAX_CREDENTIAL_BYTES) {
     throw fail("the source config credential is too large")
   }

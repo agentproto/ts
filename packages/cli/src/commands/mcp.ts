@@ -91,9 +91,10 @@ value is kept in the OS keychain, and a secret found in the server's arguments
 or in the URL is refused. Pin package versions (npx -y pkg@1.2.3).
 
 add-local imports a local loopback MCP config (source file mode 0600) and stores
-its Authorization header as an operator-provisioned local credential file
-(host-file:<alias>). The secret is never passed as an argument, env var, log, or
-saved in imported-mcps.json/keychain.
+its Authorization header as a local credential file managed by add-local
+(host-file:<alias>, under ~/.agentproto/mcp-credentials/). The secret is never
+passed as an argument, env var, log, or saved in imported-mcps.json/keychain.
+`mcp remove` removes this managed credential file when the import is removed.
 
 migrate-secrets lists the header/env values in imported-mcps.json that would
 move to the OS keychain (names only; dry-run by default). --apply stores them,

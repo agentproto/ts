@@ -3,7 +3,7 @@
  * dependency-free fixture), a temp imports file and an in-memory keychain.
  */
 
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadImportedMcps, saveImportedMcps, withImportsLock } from "@agentproto/runtime/mcp-imports"
@@ -318,5 +318,50 @@ describe("mcp list / remove", () => {
 
   it("says so for an unknown name", async () => {
     await expect(mcpRemove("nope", { force: false }, { ...deps(), sessionsUsing: async () => [] })).rejects.toThrow(/no imported MCP/i)
+  })
+
+  it("removes a managed local host-file credential created by add-local shape", async () => {
+    await add(["demo", "--", process.execPath, server])
+    const credDir = join(dir, "mcp-credentials")
+    await mkdir(credDir, { recursive: true })
+    const credPath = join(credDir, "demo.json")
+    await writeFile(credPath, JSON.stringify({ url: "http://127.0.0.1:43123/mcp", value: "Bearer test-local-secret", managedBy: "mcp-add-local" }))
+    // Rewrite import to look like an add-local entry.
+    const config = await loadImportedMcps(file)
+    const base = config.imports[0]!
+    config.imports[0] = {
+      ...base,
+      snapshot: { ...base.snapshot, type: "http", url: "http://127.0.0.1:43123/mcp", command: undefined, args: undefined },
+      resolve: "snapshot",
+      subsession: "aip-59",
+      secretRefs: { headers: { Authorization: "host-file:demo" } },
+    }
+    await saveImportedMcps(config, file)
+
+    await mcpRemove("demo", { force: false }, { ...deps(), home: dir, sessionsUsing: async () => [] })
+    expect(await exists(credPath)).toBe(false)
+    expect(output.join("\n")).toContain("removed local credential file")
+  })
+
+  it("does not delete an unmanaged/operator-provisioned host-file credential", async () => {
+    await add(["demo", "--", process.execPath, server])
+    const credDir = join(dir, "mcp-credentials")
+    await mkdir(credDir, { recursive: true })
+    const credPath = join(credDir, "demo.json")
+    await writeFile(credPath, JSON.stringify({ url: "http://127.0.0.1:43123/mcp", value: "Bearer operator-secret" }))
+    const config = await loadImportedMcps(file)
+    const base = config.imports[0]!
+    config.imports[0] = {
+      ...base,
+      snapshot: { ...base.snapshot, type: "http", url: "http://127.0.0.1:43123/mcp", command: undefined, args: undefined },
+      resolve: "snapshot",
+      subsession: "aip-59",
+      secretRefs: { headers: { Authorization: "host-file:demo" } },
+    }
+    await saveImportedMcps(config, file)
+
+    await mcpRemove("demo", { force: false }, { ...deps(), home: dir, sessionsUsing: async () => [] })
+    expect(await exists(credPath)).toBe(true)
+    expect(output.join("\n")).not.toContain("removed local credential file")
   })
 })

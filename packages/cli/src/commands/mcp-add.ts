@@ -10,7 +10,7 @@
  */
 
 import { existsSync } from "node:fs"
-import { rm } from "node:fs/promises"
+import { readFile, rm } from "node:fs/promises"
 import { basename, isAbsolute, resolve as resolvePath } from "node:path"
 import { KeychainStore } from "@agentproto/auth"
 import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
@@ -73,7 +73,7 @@ function hideArgs(args: readonly string[]): string[] {
 
 const isSecretParam = (k: string): boolean => SECRET_NAME.test(k) || /^(key|sig|signature|auth)$/i.test(k)
 
-function urlHoldsSecret(url: URL): boolean {
+export function urlHoldsSecret(url: URL): boolean {
   if (url.password || url.username) return true
   return [...url.searchParams].some(([k, v]) => !isPlaceholder(v) && v !== "" && (isSecretParam(k) || SECRET_SHAPE.test(v)))
 }
@@ -410,18 +410,40 @@ export async function mcpList(deps: Pick<McpAddDeps, "load" | "print">): Promise
 export interface McpRemoveDeps extends Pick<McpAddDeps, "load" | "save" | "lock" | "secrets" | "print"> {
   /** Ids of running sessions that mount the import. */
   sessionsUsing: (id: string) => Promise<string[]>
+  /** Agentproto home (tests). Defaults to agentprotoHome(). */
+  home?: string
 }
 
-function localCredentialRefPath(entry: ImportedMcpEntry, home = agentprotoHome()): string | undefined {
+async function localCredentialRefPath(entry: ImportedMcpEntry, home = agentprotoHome()): Promise<string | undefined> {
+  // Only clean up credentials created by `mcp add-local`: snapshot http, loopback,
+  // resolve snapshot, aip-59, and a host-file ref for the entry's own alias.
+  if (entry.snapshot.type !== "http" || entry.resolve === "live" || entry.subsession !== "aip-59") return undefined
+  let target: URL
+  try {
+    target = new URL(entry.snapshot.url ?? "")
+    if (!["http:", "https:"].includes(target.protocol) || !["127.0.0.1", "[::1]"].includes(target.hostname) || target.username || target.password) return undefined
+  } catch {
+    return undefined
+  }
   const refs = entry.secretRefs?.headers ?? {}
   for (const [key, ref] of Object.entries(refs)) {
     if (key.toLowerCase() !== "authorization" || typeof ref !== "string" || !ref.startsWith("host-file:")) continue
     const alias = ref.slice("host-file:".length)
     if (alias !== entry.alias || !/^[a-z0-9][a-z0-9_-]{0,80}$/.test(alias)) continue
-    const dir = resolvePath(home, "mcp-credentials")
-    const path = resolvePath(dir, `${alias}.json`)
-    const prefix = dir.endsWith("/") ? dir : dir + "/"
-    if (!path.startsWith(prefix)) continue
+    const path = resolvePath(home, "mcp-credentials", `${alias}.json`)
+    // Alias is already constrained to [a-z0-9_-]; join/resolve cannot escape dir.
+    // Only delete files that were created by `mcp add-local` (marked) for this exact URL.
+    try {
+      const raw = await readFile(path, "utf8")
+      const parsed = JSON.parse(raw) as { url?: unknown; value?: unknown; managedBy?: unknown }
+      if (parsed.managedBy !== "mcp-add-local") return undefined
+      if (parsed.url !== target.href) return undefined
+      if (typeof parsed.value !== "string" || !parsed.value.startsWith("Bearer ")) return undefined
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === "ENOENT") return undefined
+      return undefined // unknown/unreadable file: do not delete
+    }
     return path
   }
   return undefined
@@ -460,7 +482,7 @@ export async function mcpRemove(key: string, opts: { force: boolean }, deps: Mcp
       deps.print(`  warning: could not remove this OS keychain entry: ${ref}`)
     }
   }
-  const localCred = localCredentialRefPath(removed)
+  const localCred = await localCredentialRefPath(removed, deps.home)
   if (localCred) {
     try {
       await rm(localCred, { force: false })
