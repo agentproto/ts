@@ -80,7 +80,7 @@ below it ("below" rows). Defaults, each overridable by the flag shown:
   load          >=${D.warnLoadPerCore}x/core    >=${D.critLoadPerCore}x/core    --warn-load <x>  --crit-load <x>      (1m load / cores)
   ram           <${D.warnMemAvailablePercent}% avail   (never CRIT alone) --warn-mem <%>  (available / total)
   swap          >=${D.warnSwapPercent}% used   (never CRIT alone) --warn-swap <%>
-  mem pressure  -           swap >=${D.critSwapPercent}% AND ram <=${D.critMemAvailablePercent}% avail   --crit-swap <%>  --crit-mem <%>
+  mem pressure  -           linux: swap >=${D.critSwapPercent}% AND ram <=${D.critMemAvailablePercent}% avail; macos: memory_pressure free <=${D.critMemAvailablePercent}%   --crit-swap <%>  --crit-mem <%>
   daemon        up <${D.warnDaemonUptimeSec}s      unreachable --warn-uptime <s>     (unreachable = CRIT)
   daemon mem    >=${D.warnDaemonMemGb} GB     (never CRIT)  --warn-daemon-mem <GB>
   sessions      >=${D.warnSessions} live     >=${D.critSessions} live     --warn-sessions <n>  --crit-sessions <n>
@@ -89,9 +89,10 @@ below it ("below" rows). Defaults, each overridable by the flag shown:
   busy orphans  >=${D.warnBusyOrphans}           >=${D.critBusyOrphans}           --warn-busy-orphans <n>  --crit-busy-orphans <n>
   disk          <${D.warnDiskFreeGb} GB free   <${D.critDiskFreeGb} GB free    --warn-disk <GB>  --crit-disk <GB>  (sessions dir)
 
-Checks with no data (e.g. no swap probe, --local) show SKIP and never move the
-verdict. If the daemon is unreachable the verdict is CRIT, but the rest is still
-reported from an in-process sample.
+Checks with no data (e.g. no swap probe on Linux, --local) show SKIP and never
+move the verdict. On macOS swap is reported only and never gates memory
+pressure. If the daemon is unreachable the verdict is CRIT, but the rest is
+still reported from an in-process sample.
 
 Read-only: needs no sudo and never kills anything.
 `

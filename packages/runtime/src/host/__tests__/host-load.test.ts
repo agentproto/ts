@@ -413,6 +413,7 @@ function fakeProbes(over: Partial<HostProbes> = {}): HostProbes {
     platform: "darwin",
     table: async () => TABLE,
     vmStat: async () => VM_STAT,
+    memoryPressure: async () => "System-wide memory free percentage: 41%",
     swapUsage: async () => SWAP,
     iostat: async () => IOSTAT,
     top: async () => TOP,
@@ -436,6 +437,7 @@ describe("collectHostSample", () => {
     expect(s.partial).toEqual([])
     expect(s.cpu).toEqual({ userPercent: 50, sysPercent: 50, idlePercent: 0, source: "iostat" })
     expect(s.memory.wiredBytes).toBe(358086 * 16384)
+    expect(s.memoryPressureFreePercent).toBe(41)
     expect(s.swap?.percent).toBe(91.8)
     expect(s.disks.map(d => d.name)).toEqual(["disk0", "disk6"])
     expect(s.table).toHaveLength(TABLE.length)
@@ -496,6 +498,21 @@ describe("collectHostSample", () => {
     expect(s.partial.some(p => /since-boot/.test(p))).toBe(true)
     expect(s.disks).toEqual([])
     expect(s.cpu?.source).toBe("top")
+  })
+
+  it("keeps vm_stat memory when the memory_pressure probe fails", async () => {
+    const s = await collectHostSample(
+      fakeProbes({
+        memoryPressure: async () => {
+          throw new Error("memory_pressure: not found")
+        },
+      }),
+      SESSIONS,
+      { uid: 501 },
+    )
+    expect(s.partial).toEqual(["memory_pressure: memory_pressure: not found"])
+    expect(s.memoryPressureFreePercent).toBeUndefined()
+    expect(s.memory.wiredBytes).toBe(358086 * 16384)
   })
 
   it("drops the collector's own child processes from the table", async () => {

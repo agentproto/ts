@@ -131,6 +131,13 @@ function adjustableLoad(): { env: Record<string, string>; set(load: number): voi
   return { env: { AGENTPROTO_COMMAND_GUARD_LOAD: "", NODE_OPTIONS: `--require ${preload}` }, set }
 }
 
+/** Override process.platform in the shim process (shared tests run on Linux). */
+function platformEnv(platform: string): Record<string, string> {
+  const preload = join(root, `platform-${platform}.cjs`)
+  writeFileSync(preload, `Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} })\n`)
+  return { NODE_OPTIONS: `--require ${preload}` }
+}
+
 function armHostGuard(verdict: string, expiresAt = FAR_FUTURE): void {
   mkdirSync(join(home, "host-guard"), { recursive: true })
   writeFileSync(join(home, "host-guard", "state.json"), JSON.stringify({ verdict, expiresAt, reasons: ["test"] }))
@@ -350,18 +357,84 @@ describe("mode sources", () => {
 describe("memory pressure", () => {
   const ACTIVE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" }
 
-  it("counts swap and RAM exhausted together as saturated", () => {
-    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_MEMORY: "96,3" })
+  it("counts swap and RAM exhausted together as saturated on Linux", () => {
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, ...platformEnv("linux"), AGENTPROTO_COMMAND_GUARD_MEMORY: "96,3" })
     expect(r.status).toBe(75)
     expect(r.ran).toBe(false)
     expect(r.stderr).toContain("mémoire épuisée")
     expect(journal()[0]).toMatchObject({ decision: "deny", swapPercent: 96, memAvailablePercent: 3 })
   })
 
-  it("does not count high swap alone (macOS keeps swap after a spike)", () => {
-    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_MEMORY: "96,40" })
+  it("does not count high swap alone on Linux", () => {
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, ...platformEnv("linux"), AGENTPROTO_COMMAND_GUARD_MEMORY: "96,40" })
     expect(r.status).toBe(0)
     expect(journal()[0]).toMatchObject({ decision: "allow" })
+  })
+
+  it("on macOS, high swap with healthy free memory passes and swap is still reported", () => {
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, ...platformEnv("darwin"), AGENTPROTO_COMMAND_GUARD_MEMORY: "91,41" })
+    expect(r.status).toBe(0)
+    expect(r.ran).toBe(true)
+    expect(journal()[0]).toMatchObject({ decision: "allow", swapPercent: 91, memAvailablePercent: 41 })
+  })
+
+  it("on macOS, low free memory still refuses and names free memory, not swap", () => {
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, ...platformEnv("darwin"), AGENTPROTO_COMMAND_GUARD_MEMORY: "91,4" })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+    expect(r.stderr).toContain("mémoire libre")
+    expect(r.stderr).toContain("memory_pressure")
+    expect(r.stderr).not.toContain("swap")
+    expect(journal()[0]).toMatchObject({ decision: "deny", reasons: ["memory"], swapPercent: 91, memAvailablePercent: 4 })
+  })
+
+  it("on macOS, measures the memory_pressure free percentage for the decision", () => {
+    writeFileSync(join(realDir, "sysctl"), "#!/bin/sh\nfor key in \"$@\"; do case $key in\n  vm.swapusage) echo 'total = 1000.00M  used = 910.00M  free = 90.00M  (encrypted)' ;;\n  kern.memorystatus_vm_pressure_level) echo 1 ;;\nesac; done\n")
+    writeFileSync(join(realDir, "memory_pressure"), "#!/bin/sh\necho 'System-wide memory free percentage: 41%'\n")
+    writeFileSync(join(realDir, "vm_stat"), "#!/bin/sh\necho 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'\necho 'Pages free: 1.'\n")
+    for (const tool of ["sysctl", "memory_pressure", "vm_stat"]) chmodSync(join(realDir, tool), 0o755)
+    const r = run("pnpm", ["build"], {
+      ...ACTIVE,
+      ...CALM,
+      ...platformEnv("darwin"),
+      AGENTPROTO_COMMAND_GUARD_MEMORY: "",
+    })
+    expect(r.status).toBe(0)
+    expect(r.ran).toBe(true)
+    expect(journal()[0]).toMatchObject({ decision: "allow", swapPercent: 91, memAvailablePercent: 41 })
+  })
+
+  it("on macOS, refuses on low free memory even when the swap probe fails", () => {
+    writeFileSync(join(realDir, "sysctl"), "#!/bin/sh\nexit 1\n")
+    writeFileSync(join(realDir, "memory_pressure"), "#!/bin/sh\necho 'System-wide memory free percentage: 3%'\n")
+    for (const tool of ["sysctl", "memory_pressure"]) chmodSync(join(realDir, tool), 0o755)
+    const r = run("pnpm", ["build"], {
+      ...ACTIVE,
+      ...CALM,
+      ...platformEnv("darwin"),
+      AGENTPROTO_COMMAND_GUARD_MEMORY: "",
+    })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+    expect(r.stderr).toContain("mémoire libre")
+    expect(journal()[0]).toMatchObject({ decision: "deny", reasons: ["memory"], swapPercent: null, memAvailablePercent: 3, memSource: "memory_pressure" })
+  })
+
+  it("on macOS, falls back to vm_stat when memory_pressure fails and names vm_stat", () => {
+    writeFileSync(join(realDir, "sysctl"), "#!/bin/sh\nfor key in \"$@\"; do case $key in\n  vm.swapusage) echo 'total = 1000.00M  used = 100.00M  free = 900.00M  (encrypted)' ;;\n  kern.memorystatus_vm_pressure_level) echo 1 ;;\nesac; done\n")
+    writeFileSync(join(realDir, "memory_pressure"), "#!/bin/sh\necho 'no percentage here'\n")
+    writeFileSync(join(realDir, "vm_stat"), "#!/bin/sh\necho 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'\necho 'Pages free: 1.'\n")
+    for (const tool of ["sysctl", "memory_pressure", "vm_stat"]) chmodSync(join(realDir, tool), 0o755)
+    const r = run("pnpm", ["build"], {
+      ...ACTIVE,
+      ...CALM,
+      ...platformEnv("darwin"),
+      AGENTPROTO_COMMAND_GUARD_MEMORY: "",
+    })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+    expect(r.stderr).toContain("vm_stat")
+    expect(journal()[0]).toMatchObject({ decision: "deny", reasons: ["memory"], memSource: "vm_stat" })
   })
 })
 
@@ -377,7 +450,7 @@ describe("queue", () => {
     expect(r.ran).toBe(false)
     expect(r.stderr).toContain("charge 3.3 par coeur")
     expect(r.stderr).not.toContain("host-guard")
-    expect(r.stderr).toContain("swap 10%")
+    expect(r.stderr).not.toContain("swap")
     expect(r.stderr).toContain("agentproto host guard-exception --session sess_test")
     expect(journal()[0]).toMatchObject({ decision: "deny", reasonCode: "host_pressure" })
   })
@@ -807,7 +880,7 @@ describe("journal", () => {
     expect(journal()[0]).toMatchObject({ decision: "deny", reasons: ["load", "memory"], memPressureLevel: 4 })
   })
 
-  it.runIf(process.platform === "darwin")("measures the kernel pressure level next to the swap usage", () => {
+  it("measures the kernel pressure level next to the swap usage on macOS", () => {
     writeFileSync(join(realDir, "sysctl"), [
       "#!/bin/sh",
       "for key in \"$@\"; do case $key in",
@@ -815,9 +888,10 @@ describe("journal", () => {
       "  kern.memorystatus_vm_pressure_level) echo 2 ;;",
       "esac; done",
     ].join("\n"))
+    writeFileSync(join(realDir, "memory_pressure"), "#!/bin/sh\necho 'System-wide memory free percentage: 3%'\n")
     writeFileSync(join(realDir, "vm_stat"), "#!/bin/sh\necho 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'\necho 'Pages free: 1.'\n")
-    for (const tool of ["sysctl", "vm_stat"]) chmodSync(join(realDir, tool), 0o755)
-    run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_MEMORY: "", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
+    for (const tool of ["sysctl", "memory_pressure", "vm_stat"]) chmodSync(join(realDir, tool), 0o755)
+    run("pnpm", ["build"], { ...ACTIVE, ...CALM, ...platformEnv("darwin"), AGENTPROTO_COMMAND_GUARD_MEMORY: "", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
     expect(journal()[0]).toMatchObject({ swapPercent: 96, reasons: ["memory"], memPressureLevel: 2 })
   })
 
