@@ -1298,8 +1298,8 @@ jobs:
           # home daemon does — join-token-registry.ts synthesizes
           # "<token name> #<pr>" from these labels when the box doesn't
           # self-report one. No AGENTPROTO_JOIN_PROVIDER here: reviewerPlacement
-          # is a ladder in the config order (computer, e2b, computer with the
-          # paid fallback model), which AGENT_REVIEW_PLACEMENT can reorder, so
+          # is a ladder in the config order (computer,
+          # then e2b), which AGENT_REVIEW_PLACEMENT can reorder, so
           # reviewerPlacementFor defaults it to the first rung's provider.
           AGENTPROTO_JOIN_LABELS: "pr=${{ github.event.pull_request.number }},repo=${{ github.repository }},run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           # Owner-controlled placement preference (repo VARIABLE, e.g. `e2b` or
@@ -1326,7 +1326,7 @@ jobs:
           provider-key-env: OPENCODE_API_KEY
           model: ${{ steps.cliver.outputs.model }}
           # Sandbox for the reviewer session: a placement ladder in the config
-          # order (computer fleet, e2b, computer with the paid fallback model;
+          # order (computer fleet, then e2b;
           # reviewerPlacement in .github/agentic-review.json), which the
           # AGENT_REVIEW_PLACEMENT repo variable can reorder. The
           # daemon-internal spawn failure on the runner does not reproduce
