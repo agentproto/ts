@@ -106,6 +106,15 @@ const INSTABOX_CAPABILITIES: SandboxProviderCapabilities = {
   maxSessionMs: 24 * 60 * 60_000,
 }
 
+/** A Gaara VM pauses and wakes with its memory (`freeze`/`wake`), runs
+ *  commands up to 24 hours and takes network rules at create time. */
+const GAARA_CAPABILITIES: SandboxProviderCapabilities = {
+  ...CAPABILITIES_TODAY,
+  lifecyclePause: true,
+  exec: true,
+  maxTimeoutMs: 86_400_000,
+}
+
 /** Built-in sandbox providers keyed by canonical slug — resolve without any import. */
 export const BUILTIN_SANDBOX_PROVIDERS: Record<string, SandboxProviderFactory> = {
   [LOCAL_SLUG]: () => ({
@@ -301,6 +310,24 @@ const THIRD_PARTY_SANDBOX_PROVIDERS: Record<string, ThirdPartySandboxDescriptor>
       {
         name: "apiKey",
         description: "InstaBox API key (INSTABOX_API_KEY, from instabox.sh).",
+        required: true,
+        sensitive: true,
+      },
+    ],
+  },
+  gaara: {
+    packageName: "@agentproto/sandbox-gaara",
+    exportName: "gaaraSandboxProvider",
+    name: "Gaara",
+    description:
+      "Runs the agentproto daemon inside a Gaara VM, reached through a public port address (pause/resume, exec, files, exposed ports).",
+    capabilities: GAARA_CAPABILITIES,
+    credEnvVar: "GAARA_API_KEY",
+    defaultCwd: "/workspace",
+    setupFields: [
+      {
+        name: "apiKey",
+        description: "Gaara API key (GAARA_API_KEY, from app.gaara.sh > Settings > API keys).",
         required: true,
         sensitive: true,
       },

@@ -117,6 +117,14 @@ export const SANDBOX_CATALOG: AdapterCatalog = [
     hint: "instabox · cloud",
   },
   {
+    slug: "gaara",
+    name: "Gaara",
+    description:
+      "Runs the agentproto daemon inside a Gaara VM, reached through a public port address (pause/resume, exec, files, exposed ports).",
+    packageName: "@agentproto/sandbox-gaara",
+    hint: "gaara · cloud",
+  },
+  {
     slug: "modal",
     name: "Modal",
     description: "Modal sandbox backend. Catalog placeholder — no package published yet.",
