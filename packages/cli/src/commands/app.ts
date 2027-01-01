@@ -38,6 +38,7 @@ import {
   AgentAppPackError,
   assertNoPackDenyViolations,
   findPackDenyViolations,
+  formatInstallNotice,
   loadAppHandle,
   packApp,
   peekAppUi,
@@ -568,6 +569,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto app install: --sha256 only applies to a .agentapp; pin a git URL with --sha.\n`)
       return 2
     }
+    process.stderr.write(`${formatInstallNotice({ kind: kind === "agentapp" ? "package" : "git", ref: appDirArg })}\n`)
     return callDaemonAppTool("install", "app_install", {
       url: appDirArg,
       ...(refArg !== undefined ? { ref: refArg } : {}),
@@ -610,6 +612,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto app install: bundle not found: ${file}\n`)
       return 2
     }
+    process.stderr.write(`${formatInstallNotice({ kind: "package", ref: file })}\n`)
     return callDaemonAppTool("install", "app_install", {
       file,
       ...(sha256Arg !== undefined ? { sha256: sha256Arg } : {}),
@@ -649,6 +652,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
     },
     () => false,
   )
+  process.stderr.write(`${formatInstallNotice({ kind: "file", ref: appDir })}\n`)
   if (daemonUp) {
     // callDaemonAppTool checks /health's home identity before writing, so a
     // second home that reaches the default daemon is refused rather than
@@ -1339,6 +1343,7 @@ export async function installFromCatalog(
   }
   if (entry.catalogUrl !== undefined) payload.catalogUrl = entry.catalogUrl
   if (opts.dataDirArg !== undefined) payload.dataDir = opts.dataDirArg
+  process.stderr.write(`${formatInstallNotice({ kind: source.kind === "agentapp" ? "package" : "git", ref: source.url, publisher: typeof (entry as any).publisher === "string" ? (entry as any).publisher : undefined })}\n`)
   if (opts.dependencies !== undefined && opts.dependencies !== "none") {
     const done = await installWithPlan(appId, entry.catalogUrl, { ...opts, dependencies: opts.dependencies })
     if (done !== undefined) return done
@@ -1365,6 +1370,7 @@ async function installWithLicense(request: LicenseRequest, dataDir: string | und
   // The daemon may hold an older copy of the catalog.
   const { code } = await callDaemonAppToolRaw("install", "app_catalog", { refresh: true })
   if (code !== 0) return code
+  process.stderr.write(`${formatInstallNotice({ kind: "package", ref: catalog.package.url })}\n`)
   return callDaemonAppTool("install", "app_install", {
     url: catalog.package.url,
     sha256: catalog.package.sha256,

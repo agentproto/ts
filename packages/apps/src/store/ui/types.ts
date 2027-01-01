@@ -133,6 +133,10 @@ export interface InstallConfirmationRequest {
   ref?: string
   subdir?: string
   runsBuildCommand?: boolean
+  /** Shared install notice shown before confirmation. */
+  notice?: string
+  /** Human-readable source (publisher declared, not verified; address/package). */
+  sourceLabel?: string
 }
 
 /** One app an install plan installs (`app_install_plan` steps). */

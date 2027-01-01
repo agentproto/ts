@@ -4,6 +4,7 @@ import {
   buildInstallPayload,
   describeApplyFailure,
   describePlan,
+  describePreview,
   isAgentappUrl,
   isBuiltin,
   isInstallPlan,
@@ -79,30 +80,13 @@ function runInstallConfirm(
     .catch((e: Error) => setStatus(`Install failed: ${e.message}`))
 }
 
-function describePreview(preview: InstallConfirmationRequest): string {
-  const sha =
-    preview.kind === "agentapp"
-      ? preview.sha256
-        ? `sha256 ${preview.sha256}`
-        : "no pinned digest"
-      : preview.sha
-        ? `commit ${preview.sha}`
-        : "no pinned commit"
-  const buildLine = preview.runsBuildCommand
-    ? "It WILL run the app's ui.build command."
-    : "It will not run any build command."
-  return (
-    `Install ${preview.url}? (${preview.kind}; ${sha})\n\n${buildLine}\n\nConfirm to proceed.`
-  )
-}
-
 function armInstall(entry: CatalogRow): void {
   const payload = buildInstallPayload(entry)
   if (!payload) {
     setStatus("Catalog entry has no remote source — cannot install.")
     return
   }
-  const usual = (): void => runInstallConfirm(payload, preview => window.confirm(describePreview(preview)))
+  const usual = (): void => runInstallConfirm(payload, preview => window.confirm(describePreview(preview, entry.publisher)))
   // An app that requires others installs through the plan the daemon computed: one dialog lists
   // everything, and the agreement installs exactly that list. An app that adds nothing, or a
   // daemon without the plan tools, keeps the flow above.
@@ -179,9 +163,10 @@ function installFromUrl(url: string, sha256?: string, ref?: string, subdir?: str
 }
 
 function resync(appId: string): void {
-  callTool<{ appId: string }, { changed: boolean }>("app_resync", { appId })
+  callTool<{ appId: string }, { changed: boolean; whatsNew?: string[] }>("app_resync", { appId })
     .then(result => {
-      setStatus(result.changed ? `${appId} updated` : `${appId} already up to date`)
+      const extra = result.whatsNew && result.whatsNew.length > 0 ? ` What's new: ${result.whatsNew.join("; ")}` : ""
+      setStatus(result.changed ? `${appId} updated.${extra}` : `${appId} already up to date`)
       return refresh()
     })
     .catch((e: Error) => setStatus(`Update failed: ${e.message}`))

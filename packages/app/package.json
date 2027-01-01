@@ -32,6 +32,11 @@
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
     },
+    "./install-notice": {
+      "types": "./dist/install-notice.d.ts",
+      "import": "./dist/install-notice.mjs",
+      "default": "./dist/install-notice.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [

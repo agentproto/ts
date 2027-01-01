@@ -5,7 +5,7 @@ export default createTsupConfig({
  * @agentproto/app v0.1.0
  * Declare an agent + its workflows in one TS module (AIP-42 + AIP-15).
  */`,
-  entry: { index: "src/index.ts" },
+  entry: { index: "src/index.ts", "install-notice": "src/install-notice.ts" },
   format: ["esm"],
   splitting: false,
   // dts emitted by `tsc -p tsconfig.build.json` instead — @mastra/core's

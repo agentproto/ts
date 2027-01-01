@@ -3,7 +3,8 @@
  * deps) so jsdom can execute the bundle and its tests can assert on the
  * exact emitted markup without a shadow DOM.
  */
-import type { AppSourceRow, CatalogRow, InstalledRow, InstallPlanRow, PlanApplyFailureRow, RunRow, StoreSnapshot, UpdateRow, ViewState } from "./types.js"
+import { APP_INSTALL_NOTICE_EN, formatInstallSourceLine } from "@agentproto/app/install-notice"
+import type { AppSourceRow, CatalogRow, InstallConfirmationRequest, InstalledRow, InstallPlanRow, PlanApplyFailureRow, RunRow, StoreSnapshot, UpdateRow, ViewState } from "./types.js"
 
 export function esc(value: string): string {
   return value
@@ -626,6 +627,30 @@ export function isUnknownPlanTool(err: unknown): boolean {
   return err instanceof Error && err.message.includes("Tool app_install_plan not found")
 }
 
+/** The dialog that asks before a single app is installed. */
+export function describePreview(preview: InstallConfirmationRequest, publisher?: string): string {
+  const sha =
+    preview.kind === "agentapp"
+      ? preview.sha256
+        ? `sha256 ${preview.sha256}`
+        : "no pinned digest"
+      : preview.sha
+        ? `commit ${preview.sha}`
+        : "no pinned commit"
+  const buildLine = preview.runsBuildCommand
+    ? "It WILL run the app's ui.build command."
+    : "It will not run any build command."
+  const notice = preview.notice ?? APP_INSTALL_NOTICE_EN
+  // The daemon does not know the catalog's publisher, so a known one wins over its label.
+  const kind = preview.kind === "agentapp" ? "package" : "git"
+  const sourceLine = publisher?.trim()
+    ? formatInstallSourceLine({ kind, ref: preview.url, publisher })
+    : (preview.sourceLabel ?? formatInstallSourceLine({ kind, ref: preview.url }))
+  return (
+    `${notice}\n${sourceLine}\n\nInstall ${preview.url}? (${preview.kind}; ${sha})\n${buildLine}\n\nConfirm to proceed.`
+  )
+}
+
 /** The plan in plain text, the body of the one dialog that asks before anything is installed. */
 export function describePlan(plan: InstallPlanRow): string {
   const lines: string[] = []
@@ -638,6 +663,7 @@ export function describePlan(plan: InstallPlanRow): string {
   }
   const last = plan.steps[plan.steps.length - 1]
   const others = plan.steps.slice(0, -1)
+  lines.push(APP_INSTALL_NOTICE_EN, "Publishers are declared, not verified.", "")
   lines.push(`Install ${plan.steps.length} apps?`, "")
   if (last !== undefined) {
     lines.push(stepLabel(last))

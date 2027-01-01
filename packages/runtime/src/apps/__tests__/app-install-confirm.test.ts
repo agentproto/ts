@@ -69,6 +69,19 @@ describe("appInstallConfirmationClass / buildAppInstallPreview", () => {
     expect(git.runsBuildCommand).toBe(true)
   })
 
+  it("the preview carries the shared install notice and source before confirmation", () => {
+    const preview = buildAppInstallPreview({ url: "https://x.test/app.agentapp", sha256: "abc123x" })
+    expect(preview.notice).toBe("This app runs programs on this computer with your permissions. Install it only if you trust where it comes from.")
+    expect(preview.sourceLabel).toContain("declared, not verified")
+    expect(preview.sourceLabel).toContain("https://x.test/app.agentapp")
+    expect(preview.sourceLabel).toContain("package")
+
+    const git = buildAppInstallPreview({ url: "https://x.test/repo.git", sha: "deadbeef" })
+    expect(git.notice).toBe(preview.notice)
+    expect(git.sourceLabel).toContain("git address")
+    expect(git.sourceLabel).toContain("https://x.test/repo.git")
+  })
+
   it("the confirm value is a server-issued nonce — a payload hash computed OFF the server is refused", () => {
     const payload = { url: "https://x.test/repo.git", sha: "deadbeef" }
     // What a blind CSRF caller could derive: the OLD deterministic token was
