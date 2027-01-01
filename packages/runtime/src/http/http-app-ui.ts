@@ -116,7 +116,9 @@ export async function handleAppUiPage(
   appId: string,
   appRegistry: AppRegistry,
   frameAncestors: readonly string[],
+  opts?: { detailed?: boolean },
 ): Promise<void> {
+  const publicView = !opts?.detailed
   const app = appRegistry.getApp(appId)
   // A built page loads `./assets/...`, which a browser resolves against the
   // document's directory: without the closing slash that is `/apps/<id>/assets/`
@@ -161,6 +163,7 @@ export async function handleAppUiPage(
       message: `The app's directory "${app.dir}" no longer exists.`,
       detailPath: app.dir,
       fix: "Reinstall with `app_install <dir>`, or remove the stale install.",
+      publicView,
     })
     res.writeHead(500, { "content-type": "text/html; charset=utf-8" })
     res.end(html)
@@ -181,6 +184,7 @@ export async function handleAppUiPage(
         appName: app.name ?? appId,
         startedAt: state.startedAt,
         logTail: state.logTail,
+        publicView,
       })
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
       res.end(html)
@@ -192,6 +196,7 @@ export async function handleAppUiPage(
         message: state.message,
         detailPath: state.logPath,
         logTail: state.logTail,
+        publicView,
       })
       res.writeHead(500, { "content-type": "text/html; charset=utf-8" })
       res.end(html)
@@ -252,6 +257,7 @@ export async function handleAppUiPage(
       message: `Could not read this app's ui html at "${app?.ui?.path}".`,
       detailPath: app?.ui?.path,
       logTail: err instanceof Error ? err.message : String(err),
+      publicView,
     })
     res.writeHead(500, { "content-type": "text/html; charset=utf-8" })
     res.end(html)

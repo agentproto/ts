@@ -300,6 +300,7 @@ test('the stage diagram names the fix + re-review loop and its bound', () => {
 // agent steps declare no `turnRetry`.
 
 const FLASH = 'opencode-go/deepseek-v4.1-flash'
+const FREE_GO = 'opencode-go/iceman-contributor-free'
 const rawReviewConfig = JSON.parse(readFileSync(new URL('../../agentic-review.json', import.meta.url), 'utf8'))
 // The CI review lane resolves the primary OpenCode preset over the top-level
 // subscription lane; use that resolved config for the host-step policy tests.
@@ -338,7 +339,7 @@ test('host steps get the one policy from agentic-review.json, via the shared hel
       const policy = st.turnRetry(b)
       assert.deepEqual(policy, reviewerTurnRetryFor(reviewConfig, name === 'fix' ? 'fix' : 'review'), name)
       assert.deepEqual(policy, reviewConfig.reviewerTurnRetry, name)
-      assert.deepEqual(policy.fallback, [{ model: FLASH }], name)
+      assert.deepEqual(policy.fallback, [{ model: FREE_GO }, { model: FLASH }], name)
       assert.equal(policy.on.includes('usage-limit'), true, name)
     }
   })
@@ -354,12 +355,20 @@ test('the policy is a superset of the box default: transient classes, maxRetries
   })
 })
 
-test('without the allowlist entry or the Go key the paid fallback is dropped, the rest stays', () => {
-  for (const env of [{ OPENCODE_GO_API_KEY: 'go-key' }, { AGENT_ALLOWED_METERED_MODELS: FLASH }, {}]) {
+test('without the metered allowlist entry, the paid fallback is dropped and only the free Go one stays', () => {
+  withEnv({ OPENCODE_GO_API_KEY: 'go-key' }, () => {
+    const policy = loop.steps.find((s) => s.id === 'fix').turnRetry(bindings({ reviewConfig }))
+    assert.deepEqual(policy.fallback, [{ model: FREE_GO }])
+    for (const cls of TRANSIENT) assert.equal(policy.on.includes(cls), true, cls)
+  })
+})
+
+test('without OPENCODE_GO_API_KEY, both Go fallbacks are dropped', () => {
+  for (const env of [{ AGENT_ALLOWED_METERED_MODELS: FLASH }, {}]) {
     withEnv(env, () => {
       const policy = loop.steps.find((s) => s.id === 'fix').turnRetry(bindings({ reviewConfig }))
       assert.equal(policy.fallback, undefined, JSON.stringify(env))
-      for (const cls of TRANSIENT) assert.equal(policy.on.includes(cls), true)
+      for (const cls of TRANSIENT) assert.equal(policy.on.includes(cls), true, cls)
     })
   }
 })

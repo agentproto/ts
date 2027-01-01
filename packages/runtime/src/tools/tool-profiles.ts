@@ -103,6 +103,9 @@ export const CORE_PROFILE_TOOLS: readonly string[] = [
   "terminal_input",
   "terminal_output",
   "terminal_start",
+  // Render a page to PNG or PDF outside the agent's sandbox: the relay that
+  // exists so an agent never has to launch a browser itself.
+  "page_render",
   // Git worktree status for isolated spawns.
   "worktree_status",
   // Imported third-party MCP servers: call, enumerate servers, enumerate tools.

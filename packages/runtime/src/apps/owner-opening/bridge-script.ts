@@ -363,7 +363,8 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
         });
       }).then(function (o) {
         var b = o.b;
-        if (o.res.ok && b && typeof b.token === "string") return { token: b.token, exp: b.exp, sessionId: b.sessionId };
+        // The two lists are the host's, for display: what the key may do, and what this token may do.
+        if (o.res.ok && b && typeof b.token === "string") return { token: b.token, exp: b.exp, sessionId: b.sessionId, capabilities: b.capabilities, tokenCapabilities: b.tokenCapabilities };
         var slug = b && typeof b.error === "string" ? b.error : "http_" + o.res.status;
         // No notice here: the session app says itself why the session did not open, and two messages at once contradict each other.
         throw fail(slug, b && (b.message || b.error), o.res.status);
@@ -394,7 +395,29 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
         throw fail("host_unreachable", "handover failed: host unreachable");
       });
     }
-    return { call: call, session: session, open: chatWindow(facts), handover: handover };
+    // What the key may do now, as the host says it: for display only. Read again at each call, so a withdrawal shows.
+    var listUrl = keyUrl ? keyUrl.replace(/\/open\/telegram\/key$/, "/open/telegram/capabilities") : null;
+    function capabilities() {
+      if (!listUrl) return Promise.reject(fail("bad_target"));
+      return ready.then(function () {
+        if (key === null) throw fail(failure);
+        var h = { "content-type": "application/json" };
+        h[${JSON.stringify(OWNER_KEY_HEADER)}] = key;
+        return timed(15000, function (signal) {
+          return fetch(listUrl, { method: "POST", headers: h, redirect: "error", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer", body: "{}", signal: signal })
+            .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b || {} }; }, function () { return { s: r.status, b: {} }; }); });
+        });
+      }).then(function (o) {
+        if (o.s === 200 && o.b.capabilities) return o.b.capabilities;
+        var slug = typeof o.b.error === "string" ? o.b.error : "http_" + o.s;
+        // No notice: a list the page could not read changes nothing it may do.
+        throw fail(slug, o.b.message || o.b.error, o.s);
+      }, function (e) {
+        if (e && e.code) throw e;
+        throw fail("host_unreachable", "capability list failed: host unreachable");
+      });
+    }
+    return { call: call, session: session, open: chatWindow(facts), handover: handover, capabilities: capabilities };
   }
 
   // Cross-document navigations the browser lets us intercept: to this app's own pages only (a reload too), not a download or a step back.

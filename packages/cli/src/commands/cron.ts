@@ -65,6 +65,8 @@ Three action kinds:
                           'agent:<label>': the job then resolves the label to
                           the live session carrying it AT FIRE TIME, so it
                           survives the agent being relaunched under a new id.
+                          PREFER the label for any reminder meant for an agent.
+                          A named agent's session id is recorded as its label.
 
 --options-json <json|@file> (agent kind only): extra agent_start spawn fields
   beyond the discrete flags, so a cron job can spawn a session exactly like
@@ -77,8 +79,8 @@ Three action kinds:
 Examples:
   agentproto cron add --schedule "* * * * *" --command echo --args hello --once
   agentproto cron add --schedule "0 9 * * 1-5" --harness claude-code --prompt "daily standup"
-  agentproto cron add --schedule "*/15 * * * *" --target-session sess_abc123 --prompt "status?"
   agentproto cron add --schedule "*/15 * * * *" --target-session agent:pm --prompt "status?"
+  agentproto cron add --schedule "*/15 * * * *" --target-session sess_abc123 --prompt "status?"
   agentproto cron add --schedule "0 */2 * * *" --harness pi --model openrouter/z-ai/glm-5.3-flash \
     --prompt "health check" --options-json '{"mcpServers":[{"name":"gateway","transport":"http","ref":"http://127.0.0.1:18790/mcp"}]}'
   agentproto cron list --json
@@ -330,9 +332,20 @@ async function runCronAdd(args: readonly string[]): Promise<number> {
     `\u2713 Created cron job ${String(result["id"])}\n` +
       `  Schedule:  ${String(result["schedule"])}\n` +
       `  Recurring: ${String(result["recurring"])}\n` +
-      `  Next run:  ${String(result["nextRunAt"] ?? "(computing)")}\n`,
+      `  Next run:  ${String(result["nextRunAt"] ?? "(computing)")}\n` +
+      keptTargetLine(result["action"]),
   )
   return 0
+}
+
+/** The target the daemon kept for a `prompt-session` job (it may record an
+ *  agent label in place of the session id given). */
+function keptTargetLine(action: unknown): string {
+  const a = action as { kind?: string; agent?: string; sessionId?: string; fromSessionId?: string } | undefined
+  if (a?.kind !== "prompt-session") return ""
+  if (!a.agent) return `  Target:    session ${a.sessionId}\n`
+  const trace = a.fromSessionId ? ` (recorded instead of session ${a.fromSessionId})` : ""
+  return `  Target:    agent:${a.agent}${trace}\n`
 }
 
 // ── cron list ───────────────────────────────────────────────────────

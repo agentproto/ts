@@ -472,8 +472,8 @@ function messageOutcome(result: { queued: boolean; delivered?: { via: string } |
   return result.delivered?.via === "inbox" ? "inbox" : "delivered"
 }
 
-import { bearerFromHeader, bearerTokenMatches, type AuthOptions, type AuthSource } from "./http-auth.js"
-export { bearerFromHeader, bearerTokenMatches, type AuthOptions, type AuthSource } from "./http-auth.js"
+import { bearerFromHeader, bearerTokenMatches, guardedAuthReader, type AuthOptions } from "./http-auth.js"
+export { bearerFromHeader, bearerTokenMatches, isLoopbackBindAddress, nonLoopbackBindAuthError, type AuthOptions, type AuthSource } from "./http-auth.js"
 
 import type { RuntimeHttpServerOptions } from "./http-server-options.js"
 export type { RuntimeHttpServerOptions } from "./http-server-options.js"
@@ -485,6 +485,7 @@ export interface RuntimeHttpServerHandle {
 export async function startHttpServer(
   opts: RuntimeHttpServerOptions,
 ): Promise<RuntimeHttpServerHandle> {
+  const readAuth = guardedAuthReader(opts.bind, opts.auth)
   const launcher = await prepareOwnerLauncher(opts, req => isLoopback(req) && validateHost(req))
   const startedAt = opts.meta.startedAt ?? Date.now()
   const requestTiming = createRequestTiming({ slowRequests: true })
@@ -493,9 +494,6 @@ export async function startHttpServer(
     port: opts.port,
     ...(opts.bind ? { bind: opts.bind } : {}),
   })
-  const authSource: AuthSource = opts.auth ?? { mode: "none" }
-  const readAuth = (): AuthOptions =>
-    typeof authSource === "function" ? authSource() : authSource
 
   /**
    * Loopback bypass — requests originating from 127.0.0.1 / ::1 with
@@ -5254,7 +5252,7 @@ export async function startHttpServer(
               uiAppId,
               opts.appRegistry,
               frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]),
-            )
+              { detailed: isLoopback(req) || ((auth) => auth.mode === "none" || bearerTokenMatches(auth, bearerFromHeader(req.headers.authorization)))(readAuth()) })
             return
           }
           const sessionRunning = (id: string) => opts.sessions?.get(id)?.status === "running"
@@ -5339,7 +5337,7 @@ export async function startHttpServer(
           const linkAuthMatch = path.match(/^\/apps\/(.+)\/link-auth$/)
           if (linkAuthMatch && req.method === "POST") {
             if (!isSameOriginRequest(req) && guardBrowserOrigin(req, res)) return
-            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry)
+            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry, { actorIds: opts.approvalsHumanTelegramIds ?? [], botAliases: opts.appToolCallDeps?.linkOwner?.botAliases ?? ["default"], channelWired: opts.approvals !== undefined && opts.approvalsLinkChannel !== undefined })
             return
           }
           // Binary sibling of the app_external_read MCP tool — streams a

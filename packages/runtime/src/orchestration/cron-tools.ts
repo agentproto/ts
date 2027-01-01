@@ -11,6 +11,7 @@ import { z } from "zod"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { cronCreatorOf } from "../automation/cron-creator.js"
+import { describeCronTarget } from "../cron/named-target.js"
 import {
   cronActionSchema,
   cronJobHealth,
@@ -112,7 +113,9 @@ export function registerCronTools(
       "and a command, agent-spawn, session-reprompt, or daemon-tool action. " +
       "A session-reprompt action may target a session id OR an agent label ('agent:<label>'), " +
       "which is resolved to the live session carrying that label when the job fires — so the job " +
-      "survives the agent being relaunched under a new id. " +
+      "survives the agent being relaunched under a new id. PREFER the label over a session id for any " +
+      "reminder or check-in meant for an agent, yourself included; a named agent's id is recorded as " +
+      "its label, and `target` in the answer says what was kept. " +
       "Returns the created job id and nextRunAt. " +
       "WARNING: this installs a persistent host-level job that survives daemon restarts.",
     {
@@ -202,6 +205,7 @@ export function registerCronTools(
               type: "text",
               text: JSON.stringify({
                 jobId: job.id,
+                ...(job.action.kind === "prompt-session" ? { target: describeCronTarget(job.action) } : {}),
                 schedule: job.schedule,
                 recurring: job.recurring,
                 nextRunAt: job.nextRunAt,

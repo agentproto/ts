@@ -37,10 +37,13 @@ function fakeTelegram() {
 
 type Keyboard = Array<Array<{ text: string; callback_data?: string }>>
 const keys = (call: TgCall) => (call.body.reply_markup as { inline_keyboard: Keyboard }).inline_keyboard.flat()
-const tap = (data: string, userId = OWNER) => ({
-  update_id: 1,
-  callback_query: { id: "cb", from: { id: Number(userId) }, message: { message_id: 700, chat: { id: Number(CHAT) } }, data },
-})
+const tap = (data: string, opts: string | { userId?: string; messageId?: number } = OWNER) => {
+  const o = typeof opts === "string" ? { userId: opts } : opts
+  return {
+    update_id: 1,
+    callback_query: { id: "cb", from: { id: Number(o.userId ?? OWNER) }, message: { message_id: o.messageId ?? 700, chat: { id: Number(CHAT) } }, data },
+  }
+}
 
 describe("a reminder card", () => {
   let home: string
@@ -117,7 +120,7 @@ describe("a reminder card", () => {
 
     await bridge.handleUpdate(tap(later, "9999"))
     expect(answers).toHaveLength(1)
-    expect(tg.calls.at(-1)!.body.text).toBe("Not authorised.")
+    expect(tg.calls.at(-1)!.body.text).toBe("You can't answer this request here.")
 
     await bridge.handleUpdate(tap("wt:fu_x:evil"))
     expect(answers).toHaveLength(1)
@@ -154,7 +157,7 @@ describe("a reminder card", () => {
     expect(tg.calls.filter(c => c.method === "sendMessage")).toHaveLength(2)
   })
 
-  it("a tap on a replaced card is the same answer to the same approval; once decided it is refused cleanly", async () => {
+  it("a tap on a replaced card cannot decide the approval; the current card does", async () => {
     const apr = request()
     await bridge.announce(apr.id)
     const oldApprove = keys(tg.calls[0]!)[0]!.callback_data!
@@ -162,12 +165,18 @@ describe("a reminder card", () => {
     await bridge.supersede(apr.id)
     await bridge.announce(apr.id, { ordinal: 2, preface: "again" })
 
-    expect(await bridge.handleUpdate(tap(oldApprove))).toEqual({ handled: true })
-    expect(engine.get(apr.id)?.status).toBe("approved")
-    expect(engine.get(apr.id)?.decision?.channel).toBe("telegram")
+    // Replaced card callbacks leave the request intact.
+    expect(await bridge.handleUpdate(tap(oldApprove, { messageId: 700 + tg.calls.indexOf(tg.calls.filter(c => c.method === "sendMessage")[0]!) }))).toEqual({ handled: true })
+    expect(engine.get(apr.id)?.status).toBe("pending")
+    expect(tg.calls.at(-1)).toMatchObject({ method: "answerCallbackQuery", body: { text: "This request is no longer available on this message." } })
 
-    await bridge.handleUpdate(tap(oldRefuse))
-    expect(tg.calls.at(-1)).toMatchObject({ method: "answerCallbackQuery", body: { text: "Already handled or expired." } })
+    await bridge.handleUpdate(tap(oldRefuse, { messageId: 700 + tg.calls.indexOf(tg.calls.filter(c => c.method === "sendMessage")[0]!) }))
+    expect(engine.get(apr.id)?.status).toBe("pending")
+
+    // The current card is the only one that can decide.
+    const current = tg.calls.filter(c => c.method === "sendMessage").at(-1)!
+    const currentApprove = keys(current)[0]!.callback_data!
+    expect(await bridge.handleUpdate(tap(currentApprove, { messageId: 700 + tg.calls.indexOf(current) }))).toEqual({ handled: true })
     expect(engine.get(apr.id)?.status).toBe("approved")
   })
 

@@ -70,6 +70,8 @@ export type CronAction =
        * Mutually exclusive with `sessionId`.
        */
       agent?: string
+      /** Daemon-recorded: the session id `agent` replaced (`cron/named-target.ts`). */
+      fromSessionId?: string
       prompt: string
     }
   | {
@@ -135,7 +137,11 @@ const cronPromptSessionActionSchema = z.object({
     "Agent label to re-prompt, resolved at FIRE time to the live session carrying that label " +
       "(exact, case-insensitive; the newest live one wins). Use this instead of `sessionId` " +
       "when the target agent gets relaunched under a new id — the label survives the relaunch. " +
-      "Mutually exclusive with `sessionId`.",
+      "Mutually exclusive with `sessionId`. PREFER this to `sessionId` for any reminder or check-in " +
+      "meant for an agent rather than for one session.",
+  ),
+  fromSessionId: z.string().min(1).optional().describe(
+    "Set by the daemon when it records an agent label in place of a session id. Do not pass it.",
   ),
   prompt: z.string().min(1).describe("Prompt to send to the existing session."),
 }).refine(a => (a.sessionId ? 1 : 0) + (a.agent ? 1 : 0) === 1, {
@@ -244,6 +250,7 @@ export function normalizeCronAction(action: CronAction): CronAction {
     kind: "prompt-session",
     ...(sessionId ? { sessionId } : {}),
     ...(agent ? { agent } : {}),
+    ...(agent && action.fromSessionId ? { fromSessionId: action.fromSessionId } : {}),
     prompt: action.prompt,
   }
 }
@@ -296,6 +303,7 @@ export function mergeCronAction(existing: CronAction, patch: CronActionPatch): C
     // A patch naming one target replaces the flavour: clear the counterpart.
     if (patch.sessionId !== undefined && patch.agent === undefined) delete merged.agent
     if (patch.agent !== undefined && patch.sessionId === undefined) delete merged.sessionId
+    if (patch.agent !== undefined || patch.sessionId !== undefined) delete merged.fromSessionId
     return merged
   }
   return { ...existing, ...carried } as CronAction

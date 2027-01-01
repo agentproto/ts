@@ -42,7 +42,7 @@ test('"Agentic review" waits for the build through needs, and never skips after 
   assert.match(gate, /BUILD_RESULT: \$\{\{ needs\.build-and-test\.result \}\}/)
   assert.match(gate, /success\|skipped\) build_ok=true/)
   // The side effects and the status live here.
-  for (const step of ['Commit changeset (if written by reviewer)', 'Verify review was posted', 'Post explicit statuses on PR HEAD', 'Gate — fail run if blocking changes requested']) {
+  for (const step of ['Commit changeset (if written by reviewer)', 'Verify review was posted', 'Post explicit statuses on PR HEAD', 'Fail the job when the review gate is red']) {
     assert.ok(gate.includes(`- name: ${step}\n`), step)
   }
   assert.match(gate, /post_status "Agentic review"/)

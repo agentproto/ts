@@ -12,6 +12,10 @@ import { handleModuleRoleCall } from "./module-role-call.js"
 import type { WorkflowRunner } from "../../orchestration/workflow-runner.js"
 import { errorResult } from "../../apps/install/tool-result.js"
 import { authorizeAppLink, type AuthorizeAppLinkInput } from "../../apps/link-auth.js"
+import { linkCapabilities, type LinkApprovalFacts } from "../../apps/owner-opening/capabilities.js"
+import { currentApprovalPageApp } from "../../apps/link-gate.js"
+import { verifyAppLinkSessionToken } from "../../apps/link-token.js"
+import { TELEGRAM_PROVIDER } from "../../messaging/telegram-channel-adapter.js"
 import type { TelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
 import type { AgentAdapterResolver } from "../http-adapter-types.js"
@@ -237,6 +241,7 @@ export async function handleAppLinkAuth(
   keyPath?: string,
   useProof?: AuthorizeAppLinkInput["useProof"],
   registry?: AppRegistry,
+  approvals?: Omit<LinkApprovalFacts, "pageApp">,
 ): Promise<void> {
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
@@ -267,7 +272,16 @@ export async function handleAppLinkAuth(
     json(result.status, { ok: false, error: result.error })
     return
   }
+  // Display information for the page: an answer that carries a token never fails for it.
+  const verifiedSession = verifyAppLinkSessionToken(result.sessionToken, keyPath)
+  const capabilities = verifiedSession.ok
+    ? await (async () => linkCapabilities({
+        app: registry?.getApp(appId), appId, tokenAppId: result.appId, channel: TELEGRAM_PROVIDER, claims: verifiedSession.payload.claims,
+        ...(approvals ? { approvals: { ...approvals, pageApp: await currentApprovalPageApp() } } : {}),
+      }))().catch(() => undefined)
+    : undefined
   json(200, {
+    ...(capabilities ? { capabilities } : {}),
     ok: true,
     token: result.sessionToken,
     exp: result.exp,

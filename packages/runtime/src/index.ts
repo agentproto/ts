@@ -62,6 +62,7 @@ import {
   type BrowserAdapterLister,
 } from "./browser/tools.js"
 import { resolveBrowserBuiltin } from "./browser/proxy.js"
+import { registerPageRenderFromConfig } from "./render/registration.js"
 import { registerAuthProfileTools } from "./accounts/profile-tools.js"
 import { registerConfigTools, type ConfigToolsDeps } from "./config/config-tools.js"
 import { modelRoles, registerModelRolesTools } from "./model-roles-tools.js"
@@ -541,7 +542,7 @@ export {
   signPublicBase,
 } from "./public-origins.js"
 export type { PublicBase, PublicBaseSource } from "./public-origins.js"
-export { startHttpServer } from "./http/http-server.js"
+export { startHttpServer, isLoopbackBindAddress, nonLoopbackBindAuthError } from "./http/http-server.js"
 export { createSessionsRegistry } from "./sessions/sessions.js"
 export {
   answerTerminalQuery,
@@ -5278,13 +5279,12 @@ export async function createGateway(
     registerWebSearchTools(server)
     registerBrowserTools(server, {
       mcpProxy,
-      // `defaults.browser.builtin` decides the registered surface. Read once
-      // per `/mcp` session (registration fixes the tool list): a config
-      // change applies on the next MCP session, no daemon restart. Every
-      // browser tool forwards to Bureau; a legacy "on" is read as "proxy".
+      // `defaults.browser.builtin` decides the registered surface, read once per `/mcp`
+      // session: a change applies on the next one. A legacy "on" reads as "proxy".
       builtin: resolveBrowserBuiltin((await loadConfig()).defaults?.browser),
       ...(callerSessionId ? { callerSessionId } : {}),
     })
+    await registerPageRenderFromConfig(server, { workspace, sessions, callerScope, ...(callerSessionId ? { callerSessionId } : {}) })
     // MCP Apps host verbs — same root-/mcp-only exposure as mcp_imported_*.
     registerMcpAppHostTools(server, { service: mcpAppsHost, sessions, grants: messagingDefaults.grants, ...(callerSessionId ? { callerSessionId } : {}), ...(credentialSessionId ? { credentialSessionId } : {}) })
     registerOrchestrationTools(server, {

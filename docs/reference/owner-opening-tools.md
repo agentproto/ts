@@ -230,3 +230,52 @@ Telegram exchanges, key redemption and checks, and signed-link exchanges read th
 Edit `apps.linkPolicy` in `config.json` by hand. A malformed policy or a duplicate key in a file that mentions the policy closes the affected link routes and prevents daemon configuration writes until the file is corrected. While the daemon runs, an enabled policy ends only with a readable file that no longer enables it: a missing or unreadable file keeps the affected links closed.
 
 With the policy enabled, a new manifest declaration of `ui.linkRoute: telegram-allowed` is reported as `linkRouteAdded` in install, provision, and resync results, apply results that install an app, and install plans that can read the local manifest. The daemon warns when a startup reinstall or re-point finds the same change.
+
+## The capability list
+
+A page must not guess what its caller may do. The daemon says it, computed by the functions that judge real calls, never copied by hand. It is
+**information for display and never an authorization**: every call is judged again when it is made.
+
+| Answer | Field | What it describes |
+|---|---|---|
+| `POST …/open/telegram/key` | `capabilities` | the key |
+| `POST …/open/telegram/capabilities` (header `x-agentproto-owner-key`, body `{}`) | `capabilities` | the key, read again: a withdrawal is refused like a call |
+| `POST …/open/telegram/session-link` | `capabilities`, `tokenCapabilities` | the key, and the session token just made |
+| `POST /apps/:appId/link-auth` | `capabilities` | the link-session token: never anything of the owner's |
+
+In an owner window the page never holds the key: it reads the list with `window.McpApp.capabilities()`, and `window.McpApp.openSession(id)` also
+resolves `capabilities` and `tokenCapabilities`. An absent field means an older host.
+
+```json
+{
+  "access": "owner",
+  "channel": "telegram",
+  "fromButton": true,
+  "appId": "@agentproto/session-chat",
+  "can": {
+    "listSessions": true, "readConversation": false, "createSession": true,
+    "prompt": true, "message": false, "interrupt": true, "stop": true, "markDone": true,
+    "restart": true, "continueFresh": true, "rename": true, "archive": true, "pin": true, "compact": true,
+    "setModel": true, "setEffort": true, "setPosture": true,
+    "queue": { "read": true, "deliver": true, "promote": true, "drop": true },
+    "permissions": { "read": true, "answer": false },
+    "usage": true, "sessionUsage": false, "artifacts": false, "activity": true, "settings": false,
+    "tasks": { "read": true, "create": false, "update": false },
+    "presets": { "read": true, "save": true, "delete": true },
+    "accounts": { "read": true, "write": false },
+    "schedule": { "read": true, "create": false, "update": false, "delete": true, "run": true },
+    "approvals": false, "pair": false, "accessSettings": false, "tunnels": false
+  },
+  "where": { "permissions.answer": "approval-card", "schedule.create": "paired-browser" }
+}
+```
+
+The values above are an example: they follow the app's `ui.tools` or `ui.toolScope` and the caller.
+
+- `access`: `owner`, `guest` (screen only) or `link` (a link-session token). `channel` comes from the credential the daemon verified.
+- `fromButton`: key lists only. `sessionId`: set when the list holds for that one session.
+- `can`: a fixed vocabulary. The tool behind each name is `CAPABILITY_WITNESSES` (`apps/owner-opening/capabilities.ts`).
+- `where`: for some refused entries of a registry owner's key, the word the refused call would carry.
+
+A `true` entry says the door lets the call through. A host approval rule, the action gate or an approval card can still stop or hold it. A read tied
+to the app's own sessions is `false` for an arbitrary session.

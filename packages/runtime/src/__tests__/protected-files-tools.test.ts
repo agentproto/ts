@@ -31,6 +31,7 @@ import { registerWorkflowTools } from "../workflows/orchestration-tools.js"
 import { resolveInstallDataDir } from "../apps/tools.js"
 import { BatchService } from "../batch/service.js"
 import { registerFsTools } from "../fs-tools.js"
+import { registerPageRenderTools } from "../render/page-render.js"
 import { sendOutbound } from "../messaging/outbound-adapters.js"
 import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { stageCollectEvidence, stageSelectReview } from "../review/decision-workflow-tools.js"
@@ -51,6 +52,7 @@ const GUARDED: Record<string, string> = {
   "app_data_relocate:to": "here",
   "app_install:dataDir": "here (resolveInstallDataDir)",
   "app_apply:dataDir": "here (resolveInstallDataDir)",
+  "page_render:out": "here (page-render)",
   "review_export:outPath": "review/__tests__/review-runner.test.ts",
   "workflow_publish:to": "run-workspace.test.ts",
   "create_driver:dir": "here",
@@ -243,6 +245,23 @@ describe("each guarded tool refuses", () => {
     writeFileSync(agentprotoPath("ranked-jobs.json"), JSON.stringify([{ jobId: "../config" }]))
     await client.callTool({ name: "app_data_migrate", arguments: { appId: "@x/a" } }).catch(() => undefined)
     intact()
+  })
+
+  it("page_render, whose output name is the caller's", async () => {
+    const server = new McpServer({ name: "render", version: "0.0.0" })
+    registerPageRenderTools(server, {
+      workspace: root,
+      sessions: { get: () => ({ cwd: agentprotoHome() }) },
+      callerSessionId: "sess_test",
+      engine: async () => {
+        throw new Error("the engine must not run")
+      },
+      log: () => undefined,
+      networkDenied: () => false,
+    })
+    const client = await connect(server)
+    await refuses(client, "page_render", { source: "page.html", format: "png", out: "config.json" })
+    await refuses(client, "page_render", { source: "page.html", format: "png", out: "sessions.json", overwrite: true })
   })
 
   it("app_data_write over a link the way to them goes through", async () => {
