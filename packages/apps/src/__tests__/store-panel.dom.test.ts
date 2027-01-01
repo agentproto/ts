@@ -182,6 +182,7 @@ describe("store panel — render (real panel script, fake bridge)", () => {
     let confirmText = ""
     const { window } = renderPanel({
       handlers: {
+        app_catalog: () => ok([{ ...CATALOG_ENTRY, publisher: "acme" }]),
         app_install: args => {
           if (typeof args.confirm !== "string") {
             return ok({ needsConfirmation: true, confirm: "tok-" + args.url, kind: "agentapp", url: args.url, sha256: "e".repeat(64), runsBuildCommand: false })
@@ -195,7 +196,7 @@ describe("store panel — render (real panel script, fake bridge)", () => {
     click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
     await settle(100)
     expect(confirmText).toContain("This app runs programs on this computer with your permissions. Install it only if you trust where it comes from.")
-    expect(confirmText).toContain("not verified")
+    expect(confirmText).toContain("Publisher: acme (declared, not verified)")
     expect(confirmText).toContain(String(CATALOG_ENTRY.source.url))
     expect(confirmText).toContain("package")
   })

@@ -1,10 +1,10 @@
 import "./style.css"
-import { APP_INSTALL_NOTICE_EN, formatInstallSourceLine } from "@agentproto/app/install-notice"
 import {
   availableCount,
   buildInstallPayload,
   describeApplyFailure,
   describePlan,
+  describePreview,
   isAgentappUrl,
   isBuiltin,
   isInstallPlan,
@@ -78,32 +78,6 @@ function runInstallConfirm(
       }
     })
     .catch((e: Error) => setStatus(`Install failed: ${e.message}`))
-}
-
-function describePreview(preview: InstallConfirmationRequest, publisher?: string): string {
-  const sha =
-    preview.kind === "agentapp"
-      ? preview.sha256
-        ? `sha256 ${preview.sha256}`
-        : "no pinned digest"
-      : preview.sha
-        ? `commit ${preview.sha}`
-        : "no pinned commit"
-  const buildLine = preview.runsBuildCommand
-    ? "It WILL run the app's ui.build command."
-    : "It will not run any build command."
-  const notice = preview.notice ?? APP_INSTALL_NOTICE_EN
-  const sourceLine = preview.sourceLabel ?? formatInstallSourceLine({
-    kind: preview.kind === "agentapp" ? "package" : "git",
-    ref: preview.url,
-    publisher,
-  })
-  const sourceWithPublisher = publisher && !/Publisher:/.test(sourceLine)
-    ? formatInstallSourceLine({ kind: preview.kind === "agentapp" ? "package" : "git", ref: preview.url, publisher })
-    : sourceLine
-  return (
-    `${notice}\n${sourceWithPublisher}\n\nInstall ${preview.url}? (${preview.kind}; ${sha})\n${buildLine}\n\nConfirm to proceed.`
-  )
 }
 
 function armInstall(entry: CatalogRow): void {
