@@ -206,7 +206,7 @@ import { createCheckpointSources } from "./lifecycle/checkpoint-extract.js"
 import { sweepAppRuns } from "./apps/run-liveness.js"
 import { deliverToFeedWatchers, wireDeliverySupervision } from "./messaging/delivery-supervision-wiring.js"
 import { allowAutomaticAccess, classifyAutomaticAccess } from "./lifecycle/automatic-access.js"
-import { defaultApprovalsHomeDir } from "./approvals/store.js"; import { filePermissionCardStore } from "./reach/permission-cards.js"
+import { defaultApprovalsHomeDir } from "./approvals/store.js"; import { filePermissionCardStore } from "./reach/permission-cards.js"; import { mayPostTelegramCards } from "./approvals/telegram-cards-eligibility.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./messaging/session-message.js"; import { startMemoryGuard } from "./host/memory-guard-wiring.js"; import { startOsDenials } from "./host/os-denials/start.js"
@@ -4142,7 +4142,7 @@ export async function createGateway(
   // `~/.agentproto/approvals` is NEVER touched by a `persist:false`
   // gateway — the same hermetic-tests guarantee `taskLedger` gets from its
   // own `persist` switch, expressed here as a homeDir choice instead of an
-  // internal no-op flag (this module has no in-memory-only mode).
+  // internal no-op flag (this module has no in-memory-only mode). A throwaway home also means no Telegram card (see below).
   const approvalsHomeDir = persist ? undefined : gatewayTmp.make("agentproto-approvals-")
   const permissionTelegramCfg = daemonConfig.approvals
   const { telegramCardsOn: telegramApprovalCardsOn, humanTelegramIds: approvalsHumanTelegramIds } =
@@ -5834,7 +5834,7 @@ export async function createGateway(
     timezone: () => followupRepresentCfg?.quietHours?.timezone ?? "UTC",
   })
   const permissionTelegramOn =
-    !!permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
+    mayPostTelegramCards(approvalsHomeDir) && !!permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
   const permissionTelegramTools = permissionTelegramCfg?.permissionTelegramTools ?? DEFAULT_BRIDGED_TOOLS
   const reachPlan = planReachRoute(reachOwnerEntries, {
     telegramBridge: () => approvalTelegram,
@@ -5882,7 +5882,7 @@ export async function createGateway(
         })
       : undefined
   permissionTelegram?.start()
-  const approvalTelegram = telegramApprovalCardsOn
+  const approvalTelegram = telegramApprovalCardsOn && mayPostTelegramCards(approvalsHomeDir) // a card outlives the process posting it: a throwaway home posts none
     ? createApprovalTelegramBridge({
         events: sessionEvents,
         engine: approvalsEngine,
