@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url"
 import {
   classifyCredentialFailure,
   errorLinesFromText,
+  exhaustedRecord,
   parseCredentialLadder,
   resolveCredentialRungs,
   reviewConfigForRung,
@@ -101,7 +102,7 @@ test("resolveCredentialRungs: unset and duplicate keys, route mismatch, metered 
       ["GO_B", GO_FLASH],
     ],
   )
-  assert.deepEqual(zenLane.skipped, ["ZEN_B holds the same key as ZEN_A", "GO_A is not set"])
+  assert.deepEqual(zenLane.skipped, [`ZEN_B holds the same key as ZEN_A for ${ZEN_FREE}`, "GO_A is not set"])
 
   // A Go lane model (the AGENT_REVIEW_MODEL override): a Zen key cannot fund
   // it, so the Zen rungs are skipped instead of running it on a Zen key.
@@ -357,6 +358,41 @@ test("run-with-rotation: without a ladder the driver runs once with the action's
   assert.deepEqual(attempts.map(a => [a.key, a.configKey]), [["action-input-key", "action-input-key"]])
 })
 
+test("usage-limit exhaustion is per key and model (same key may still be tried on another model)", () => {
+  assert.equal(exhaustedRecord({ keyEnv: "GO_A", model: GO_FLASH }, "usage-limit"), `GO_A ${GO_FLASH}`)
+  assert.equal(exhaustedRecord({ keyEnv: "GO_A", model: GO_FLASH }, "credit-exhausted"), "GO_A *")
+
+  const ladder = parseCredentialLadder(
+    `GO_A ${GO_FLASH} OPENCODE_GO_API_KEY\nGO_A opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY\n`,
+  )
+  const r = resolveCredentialRungs({
+    ladder,
+    env: { GO_A: "k1" },
+    laneModel: ZEN_FREE,
+    allowedMetered: [GO_FLASH],
+    exhausted: [`GO_A ${GO_FLASH}`],
+  })
+  assert.deepEqual(r.rungs.map(x => [x.keyEnv, x.model]), [["GO_A", "opencode-go/iceman-contributor-free"]])
+  assert.match(
+    r.skipped.join("\n"),
+    /GO_A already reported an exhausted quota or credit for opencode-go\/deepseek-v4.1-flash in this job/,
+  )
+})
+
+test("run-with-rotation: no usable rung stops at once and names each rung and its cause (no blind run)", () => {
+  const { status, attempts, stdout } = runRotation({
+    ladder: ROTATION_LADDER,
+    plan: { "action-input-key": { exit: 0 } },
+    env: { ZEN_A: "", ZEN_B: "", GO_A: "" },
+  })
+  assert.equal(status, 1, stdout)
+  assert.deepEqual(attempts, [], "driver must not run")
+  assert.match(stdout, /no usable rung; refusing a blind run/)
+  assert.match(stdout, /ZEN_A is not set/)
+  assert.match(stdout, /ZEN_B is not set/)
+  assert.match(stdout, /GO_A is not set/)
+})
+
 // ── wiring ──────────────────────────────────────────────────────────────────
 
 const read = rel => readFileSync(join(REPO, rel), "utf8")
@@ -384,6 +420,7 @@ test("action.yml runs the driver through run-with-rotation.mjs with the ladder",
 })
 
 test("ci.yml and the manual review try the Go keys first (HODL, WS01, then the exhausted default), then the Zen keys", () => {
+  const GO_FREE = "opencode-go/iceman-contributor-free"
   const lanes = [
     [read(".github/workflows/ci.yml"), "reviewer-agentproto"],
     [read(".github/workflows/ci.yml"), "reviewer-agentproto-opencode"],
@@ -401,15 +438,29 @@ test("ci.yml and the manual review try the Go keys first (HODL, WS01, then the e
     // allowance on 2026-12-11: it is the last Go rung, behind the HODL and WS01 keys.
     assert.equal(ladder[0].keyEnv, "OPENCODE_GO_API_KEY_HODL", `${id}: the HODL Go key comes first`)
     assert.ok(ladder.indexOf(go.at(-1)) < ladder.indexOf(zen[0]), `${id}: Go keys before the Zen keys`)
+    // Each Go key is tried with the metered flash model first, then with a free Go model
+    // (separate quota pool) before falling back to Zen keys.
     assert.deepEqual(
       go.map(g => g.keyEnv),
-      ["OPENCODE_GO_API_KEY_HODL", "OPENCODE_GO_API_KEY_WS01", "OPENCODE_GO_API_KEY_DEFAULT"],
-      `${id}: Go key order`,
+      [
+        "OPENCODE_GO_API_KEY_HODL",
+        "OPENCODE_GO_API_KEY_WS01",
+        "OPENCODE_GO_API_KEY_DEFAULT",
+        "OPENCODE_GO_API_KEY_HODL",
+        "OPENCODE_GO_API_KEY_WS01",
+        "OPENCODE_GO_API_KEY_DEFAULT",
+      ],
+      `${id}: Go key order (metered then free)`,
+    )
+    assert.deepEqual(
+      go.map(g => g.model),
+      [GO_FLASH, GO_FLASH, GO_FLASH, GO_FREE, GO_FREE, GO_FREE],
+      `${id}: Go rungs use metered flash then free Go`,
     )
     for (const g of go) {
-      assert.equal(g.model, GO_FLASH, `${id}: Go rungs fall back to Go flash`)
       assert.deepEqual(g.exportAs, ["OPENCODE_GO_API_KEY"], `${id}: the Go provider variable follows the rung`)
     }
+    assert.ok(zen.some(e => e.keyEnv === "OPENCODE_API_KEY_WS02"), `${id}: WS02 Zen key is present`)
     for (const e of ladder) {
       assert.match(block, new RegExp(`\\n\\s+${e.keyEnv}: \\$\\{\\{ secrets\\.`), `${id}: ${e.keyEnv} comes from a secret`)
     }
