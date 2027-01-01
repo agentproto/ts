@@ -23,4 +23,6 @@ registerFirstPartyModules({
     import("@agentproto/sandbox-daytona"),
   "@agentproto/sandbox-instabox": () =>
     import("@agentproto/sandbox-instabox") as unknown as Promise<ProviderModule>,
+  "@agentproto/sandbox-gaara": async (): Promise<ProviderModule> =>
+    import("@agentproto/sandbox-gaara"),
 })
