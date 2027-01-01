@@ -1,9 +1,9 @@
 /** `agentproto mcp search`, against a fake source and a local fake server. */
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
-import type { LibraryEntry, LibrarySource } from "@agentproto/runtime/mcp-library"
+import type { LibraryEntry, LibraryHit, LibrarySource } from "@agentproto/runtime/mcp-library"
 import { afterEach, describe, expect, it } from "vitest"
-import { mcpSearch, parseSearchArgs } from "../commands/mcp-search.js"
+import { formatHit, mcpSearch, parseSearchArgs } from "../commands/mcp-search.js"
 
 let server: Server | undefined
 afterEach(() => { server?.closeAllConnections(); server?.close(); server = undefined })
@@ -57,6 +57,14 @@ describe("mcp search", () => {
     const out2: string[] = []
     await mcpSearch({ query: "tool", json: false, limit: 5 }, { sources: [{ id: "f", search: async () => [entry(port)] }], print: l => void out2.push(l), probe })
     expect(out2.join("\n")).not.toContain("add:")
+  })
+
+  it("strips invisible characters from the address, in the line and in the add command", () => {
+    const hit: LibraryHit = { entry: { ...entry(3000), url: "https://tool.example/mcp\u202e\u0007" }, probe: { status: "open" } }
+    const lines = formatHit(hit, 0)
+    expect(lines).toContain("   https://tool.example/mcp")
+    expect(lines).toContain("   add: agentproto mcp add <name> --url 'https://tool.example/mcp' --read-only")
+    for (const line of lines) expect(line).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e]/)
   })
 
   it("exits 1 when every source failed, in json too", async () => {

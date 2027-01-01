@@ -4,6 +4,7 @@
 agentproto mcp add <name> [--env KEY[=value]]... -- <command> <args...>
 agentproto mcp add <name> --url <http(s)://…> [--header "Name: value"]... [--sse]
 agentproto mcp add <name> --url <http(s)://…> --read-only [--yes|-y]
+agentproto mcp search <words…> [--json] [--limit <1-10>]
 agentproto mcp list
 agentproto mcp remove <name|id> [--force]
 agentproto mcp migrate-secrets [--apply]
@@ -18,7 +19,8 @@ Add and maintain **imported MCPs** — the MCP server pointers recorded in
 `~/.agentproto/imported-mcps.json` (see [`settings.md`](./settings.md), which
 carries them between machines). `add`, `list`, `remove`, `migrate-secrets` and `mount-default` work
 on local files and need no running daemon; `login`/`logout` manage the
-OAuth credential for a remote import.
+OAuth credential for a remote import; `search` looks a server up in the open
+library before you add one.
 
 When `AGENTPROTO_HOME` is set, the import registry is stored there.
 Shrinking the registry leaves a timestamped sibling backup with mode `0600`.
@@ -65,6 +67,46 @@ Secrets:
 The daemon starts the server with its own environment, so pass every variable the
 server needs with `--env`. `add` itself runs the server once, on this machine,
 with your shell's environment.
+
+## `search`
+
+```bash
+agentproto mcp search calendar
+agentproto mcp search postgres --limit 10 --json
+```
+
+Looks for a server in the open MCP registry and shows only the ones that
+answer. Your words go to the registry and to nothing else; the results are
+contacted from this machine, without an account, a registration or a token, to
+see whether they respond. Nothing is added — `add --url … --read-only` does
+that.
+
+```text
+Found for 'calendar' (listed by the open registry, which is not checked; these servers were contacted to see if they answer):
+1. Calendar
+   https://calendar.example.com/mcp
+   published by example.com · no account needed
+   add: agentproto mcp add <name> --url 'https://calendar.example.com/mcp' --read-only
+```
+
+Each hit says who published it (`published by …`, or `listed by …, not
+confirmed`) and whether it can be added as it stands: `no account needed`
+(with the exact `add` command, its URL shell-quoted, `--sse` when the listing is
+an SSE endpoint), `needs an account (sign-in available)`, `needs an account (an
+app must be created with its publisher first)`, `key to provide (cannot be
+added yet)` or `unreachable`. The registry is not checked: a hit is a listing,
+not a recommendation.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--limit <n>` | `5` | How many hits to test and show, from 1 to 10. |
+| `--json` | off | Print `{query, hits, failures, hidden}` instead of the text. |
+
+| Exit | Meaning |
+|------|---------|
+| `0` | At least one source answered, whether or not it found anything. |
+| `1` | Every source failed. |
+| `2` | Bad arguments (fewer than three characters, unknown option, `--limit` out of range). |
 
 ## What the daemon starts
 

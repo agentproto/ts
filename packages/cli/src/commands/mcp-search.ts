@@ -64,12 +64,13 @@ export function formatHit(hit: LibraryHit, index: number): string[] {
   const { entry, probe } = hit
   const title = short(printable(entry.title || entry.name), 80)
   const who = entry.publisherConfirmed ? `published by ${printable(entry.publisher)}` : `listed by ${printable(entry.publisher)}, not confirmed`
+  const url = printable(entry.url)
   const lines = [
     `${index + 1}. ${title}`,
-    `   ${entry.url}`,
+    `   ${url}`,
     `   ${who} · ${STATUS_TEXT[probe.status]}${entry.needsHeader ? " · the listing asks for a header" : ""}`,
   ]
-  if (probe.status === "open") lines.push(`   add: ${addCommand(entry)}`)
+  if (probe.status === "open") lines.push(`   add: ${addCommand({ url, transport: entry.transport })}`)
   else if (probe.status === "sign-in" || probe.status === "needs-client") lines.push("   cannot be added read-only yet")
   const description = short(printable(entry.description).replace(/\s+/g, " ").trim(), 120)
   if (description) lines.push(`   ${description}`)
