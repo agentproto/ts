@@ -97,8 +97,29 @@ export interface McpLoginProxy {
   listTools(alias: string): Promise<{ ok: true; tools: Array<{ name: string }> } | { ok: false; error: string }>
 }
 
+export interface McpLoginClientInput {
+  clientId?: string
+  clientSecret?: string
+  clientMetadataUrl?: string
+}
+
+export interface McpLoginStartInput {
+  alias: string
+  scope?: string
+  ttlMs?: number
+  /** When set, create/import this remote MCP before starting the login (operator-only HTTP route). */
+  url?: string
+  /** Tool allow-list stored on the import when `url` creates it. */
+  allowTools?: string[]
+  /** Extra OAuth authorization-request parameters stored on the import. */
+  authorizationParams?: Record<string, string>
+  /** Own OAuth client to use for this login (and to store for reuse). */
+  client?: McpLoginClientInput
+}
+
 export interface McpLoginSessionsDeps {
   load?: () => Promise<ImportedMcpsConfig>
+  save?: (config: ImportedMcpsConfig) => Promise<void>
   /** Persist `auth` on an import under the imports lock; returns when saved. */
   markOAuth?: (importId: string, scope: string | undefined) => Promise<void>
   io?: () => McpOAuthSecretIO | undefined
@@ -141,6 +162,70 @@ function reasonOf(error: unknown): string {
   return text.replace(/\s+/g, " ").slice(0, 300)
 }
 
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
+function validateClient(client: McpLoginClientInput | undefined): McpLoginClientInput | undefined {
+  if (client === undefined) return undefined
+  if (!client || typeof client !== "object" || Array.isArray(client)) {
+    throw new McpLoginError("invalid_input", "client must be an object")
+  }
+  const out: McpLoginClientInput = {}
+  if (client.clientId !== undefined) {
+    if (typeof client.clientId !== "string" || client.clientId.trim() === "") {
+      throw new McpLoginError("invalid_input", "client.clientId must be a non-empty string")
+    }
+    out.clientId = client.clientId.trim()
+  }
+  if (client.clientSecret !== undefined) {
+    if (typeof client.clientSecret !== "string" || client.clientSecret === "") {
+      throw new McpLoginError("invalid_input", "client.clientSecret must be a non-empty string")
+    }
+    out.clientSecret = client.clientSecret
+  }
+  if (client.clientMetadataUrl !== undefined) {
+    if (typeof client.clientMetadataUrl !== "string" || client.clientMetadataUrl.trim() === "") {
+      throw new McpLoginError("invalid_input", "client.clientMetadataUrl must be a non-empty string")
+    }
+    out.clientMetadataUrl = client.clientMetadataUrl.trim()
+  }
+  if (out.clientId && out.clientMetadataUrl) {
+    throw new McpLoginError("invalid_input", "pass either client.clientId or client.clientMetadataUrl, not both")
+  }
+  if (out.clientSecret && !out.clientId) {
+    throw new McpLoginError("invalid_input", "client.clientSecret needs client.clientId")
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function validateAuthorizationParams(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return undefined
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new McpLoginError("invalid_input", "authorizationParams must be an object of string values")
+  }
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v !== "string") {
+      throw new McpLoginError("invalid_input", `authorizationParams.${k} must be a string`)
+    }
+    out[k] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function validateAllowTools(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.some(v => typeof v !== "string" || v.trim() === "")) {
+    throw new McpLoginError("invalid_input", "allowTools must be an array of non-empty strings")
+  }
+  return value.map(v => v.trim())
+}
+
 export class McpLoginSessions {
   private readonly sessions = new Map<string, Session>()
   private readonly now: () => number
@@ -150,7 +235,7 @@ export class McpLoginSessions {
   }
 
   async start(
-    input: { alias: string; scope?: string; ttlMs?: number },
+    input: McpLoginStartInput,
     ctx: { proxy?: McpLoginProxy } = {}
   ): Promise<McpLoginStarted> {
     const key = typeof input.alias === "string" ? input.alias.trim() : ""
@@ -158,9 +243,68 @@ export class McpLoginSessions {
     if (input.scope !== undefined && (typeof input.scope !== "string" || input.scope.length > 1000)) {
       throw new McpLoginError("invalid_input", "scope must be a string of at most 1000 characters")
     }
+    const urlInput = input.url === undefined ? undefined : String(input.url).trim()
+    if (urlInput !== undefined && urlInput === "") {
+      throw new McpLoginError("invalid_input", "url must be a non-empty string")
+    }
+    if (urlInput !== undefined && !isHttpsUrl(urlInput)) {
+      throw new McpLoginError("invalid_input", "url must use https")
+    }
+    const client = validateClient(input.client)
+    const authorizationParams = validateAuthorizationParams(input.authorizationParams)
+    const allowTools = validateAllowTools(input.allowTools)
     this.sweep()
     const config = await (this.deps.load ?? loadImportedMcps)()
-    const entry = config.imports.find(e => e.alias === key || e.id === key)
+    let entry = config.imports.find(e => e.alias === key || e.id === key)
+    if (urlInput) {
+      const sameAlias = config.imports.find(e => e.alias === key)
+      if (sameAlias && (!entry || sameAlias.id !== entry.id)) {
+        throw new McpLoginError("invalid_input", `an imported MCP named "${key}" already exists`)
+      }
+      if (entry && (!entry.snapshot.url || (entry.snapshot.type !== "http" && entry.snapshot.type !== "sse"))) {
+        throw new McpLoginError("not_remote", `import "${entry.alias}" is not a remote (http/sse) MCP: OAuth does not apply`)
+      }
+      if (entry && entry.snapshot.url && entry.snapshot.url !== urlInput) {
+        throw new McpLoginError("invalid_input", `import "${entry.alias}" already exists with a different URL`)
+      }
+      if (!entry) {
+        const id = `manual:${randomBytes(12).toString("hex")}:${key}`
+        const snapshot = { id, source: "workspace" as const, scope: "manual", name: key, type: "http" as const, url: urlInput }
+        entry = {
+          id,
+          alias: key,
+          addedAt: new Date(this.now()).toISOString(),
+          snapshot,
+          origin: { kind: "manual" as const, scope: "manual", name: key },
+          resolve: "snapshot" as const,
+          ...(allowTools ? { allowTools } : {}),
+          ...(input.scope || authorizationParams ? { auth: { type: "oauth" as const, ...(input.scope ? { scope: input.scope } : {}), ...(authorizationParams ? { authorizationParams } : {}) } } : {}),
+        }
+        const next = { ...config, imports: [...config.imports, entry] }
+        if (this.deps.save) await this.deps.save(next)
+        else await withImportsLock(async () => saveImportedMcps(next))
+      } else if (allowTools || authorizationParams || input.scope !== undefined) {
+        const nextEntry: ImportedMcpEntry = {
+          ...entry,
+          ...(allowTools ? { allowTools } : {}),
+          ...(input.scope || authorizationParams
+            ? {
+                auth: {
+                  type: "oauth",
+                  ...(input.scope ? { scope: input.scope } : entry.auth?.type === "oauth" && entry.auth.scope ? { scope: entry.auth.scope } : {}),
+                  ...(authorizationParams ?? (entry.auth?.type === "oauth" ? entry.auth.authorizationParams : undefined)
+                    ? { authorizationParams: authorizationParams ?? entry.auth?.authorizationParams }
+                    : {}),
+                },
+              }
+            : {}),
+        }
+        const next = { ...config, imports: config.imports.map(e => (e.id === entry!.id ? nextEntry : e)) }
+        if (this.deps.save) await this.deps.save(next)
+        else await withImportsLock(async () => saveImportedMcps(next))
+        entry = nextEntry
+      }
+    }
     if (!entry) {
       throw new McpLoginError(
         "unknown_import",
@@ -228,6 +372,9 @@ export class McpLoginSessions {
       serverUrl: url,
       ...(scope ? { scope } : {}),
       ...(entry.auth?.authorizationParams ? { authorizationParams: entry.auth.authorizationParams } : {}),
+      ...(client?.clientId ? { clientId: client.clientId } : {}),
+      ...(client?.clientSecret ? { clientSecret: client.clientSecret } : {}),
+      ...(client?.clientMetadataUrl ? { clientMetadataUrl: client.clientMetadataUrl } : {}),
       io,
       // The session's own timer ends it; this one only keeps the listener from outliving it.
       timeoutMs: ttl + 5_000,

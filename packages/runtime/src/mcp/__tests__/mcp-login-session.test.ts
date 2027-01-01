@@ -271,4 +271,75 @@ describe("McpLoginSessions", () => {
     expect(JSON.stringify([done, sessions.list()])).not.toContain(started.authorizationUrl)
     expect(JSON.stringify([done, sessions.list()])).not.toContain("127.0.0.1")
   })
+
+  it("creates and connects an unknown https MCP in one start when url is provided", async () => {
+    const sessions = make({
+      // use a real save path via load/save seam
+    })
+    // fake server is http; we need https enforcement only on the input url. Use https URL but point login to our server via override.
+    // Easier: provide a https url for validation, but the session will use entry.snapshot.url (https) which login() would contact.
+    // So instead bypass by making login() observe the passed serverUrl and use shop.url.
+    const seen: string[] = []
+    const sessions2 = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async (config) => { entries = config.imports },
+      markOAuth: async (id, scope) => void marked.push({ id, scope }),
+      io: () => io,
+      now: () => clock,
+      callbackPort: 40_000 + Math.floor(Math.random() * 20_000),
+      login: async (opts) => {
+        seen.push(opts.serverUrl)
+        // redirect actual oauth to the fake server by swapping url
+        const { loginMcpOAuth } = await import("../oauth.js")
+        return loginMcpOAuth({ ...opts, serverUrl: shop.url, onAuthorizationUrl: opts.onAuthorizationUrl, manualCallback: opts.manualCallback })
+      },
+    })
+    const started = await sessions2.start({ alias: "newshop", url: "https://shop.example.com/mcp", scope: "catalog.read", allowTools: ["search_*"], authorizationParams: { prompt: "consent" } } as any, { proxy })
+    expect(started.status).toBe("pending")
+    const created = entries.find(e => e.alias === "newshop")
+    expect(created).toBeTruthy()
+    expect(created?.snapshot.url).toBe("https://shop.example.com/mcp")
+    expect(created?.auth).toMatchObject({ type: "oauth", scope: "catalog.read", authorizationParams: { prompt: "consent" } })
+    expect(created?.allowTools).toEqual(["search_*"])
+    expect(created?.origin?.kind).toBe("manual")
+    const pasted = await browserApproves(started.authorizationUrl)
+    const done = await sessions2.complete({ loginId: started.loginId, callbackUrl: pasted, waitMs: 10_000 })
+    expect(done.status).toBe("connected")
+    expect(seen[0]).toBe("https://shop.example.com/mcp")
+  })
+
+  it("refuses a url that is not https", async () => {
+    const sessions = make()
+    const err = await errorOf(sessions.start({ alias: "x", url: "http://shop.example.com/mcp" } as any))
+    expect(err.code).toBe("invalid_input")
+    expect(err.message).toMatch(/https/)
+  })
+
+  it("refuses a url when the alias is already taken by another import", async () => {
+    const sessions = make()
+    const err = await errorOf(sessions.start({ alias: "shop", url: "https://other.example.com/mcp" } as any))
+    expect(err.code).toBe("invalid_input")
+    expect(err.message).toMatch(/already exists/)
+  })
+
+  it("passes an own client through to the OAuth login", async () => {
+    let seen: any
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      callbackPort: 40_000 + Math.floor(Math.random() * 20_000),
+      login: async (opts) => {
+        seen = opts
+        const { loginMcpOAuth } = await import("../oauth.js")
+        return loginMcpOAuth({ ...opts, serverUrl: shop.url })
+      },
+    })
+    const started = await sessions.start({ alias: "shop", client: { clientId: "cid", clientSecret: "sec" } } as any)
+    const back = await browserApproves(started.authorizationUrl)
+    await sessions.complete({ loginId: started.loginId, callbackUrl: back, waitMs: 10_000 })
+    expect(seen.clientId).toBe("cid")
+    expect(seen.clientSecret).toBe("sec")
+  })
 })

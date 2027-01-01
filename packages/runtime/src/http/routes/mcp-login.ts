@@ -56,13 +56,40 @@ export async function handleMcpLoginRoutes(
   const sessions = deps.sessions ?? mcpLoginSessions()
   try {
     if (id === undefined && req.method === "POST") {
-      const body = (await readBoundedJson(req, 16 * 1024).catch(() => null)) as Record<string, unknown> | null
-      const { alias, scope } = body ?? {}
-      if (typeof alias !== "string" || alias === "" || (scope !== undefined && typeof scope !== "string")) {
-        return json(400, { error: "invalid_body", message: "body must be { alias: string, scope?: string }" })
+      const body = (await readBoundedJson(req, 32 * 1024).catch(() => null)) as Record<string, unknown> | null
+      const { alias, scope, url, allowTools, authorizationParams, client } = body ?? {}
+      if (
+        typeof alias !== "string" ||
+        alias === "" ||
+        (scope !== undefined && typeof scope !== "string") ||
+        (url !== undefined && typeof url !== "string") ||
+        (allowTools !== undefined && (!Array.isArray(allowTools) || (allowTools as unknown[]).some(v => typeof v !== "string"))) ||
+        (authorizationParams !== undefined && (typeof authorizationParams !== "object" || authorizationParams === null || Array.isArray(authorizationParams))) ||
+        (client !== undefined && (typeof client !== "object" || client === null || Array.isArray(client)))
+      ) {
+        return json(400, {
+          error: "invalid_body",
+          message:
+            "body must be { alias: string, url?: string, scope?: string, allowTools?: string[], authorizationParams?: Record<string,string>, client?: { clientId?: string, clientSecret?: string, clientMetadataUrl?: string } }",
+        })
+      }
+      if (authorizationParams && Object.values(authorizationParams as Record<string, unknown>).some(v => typeof v !== "string")) {
+        return json(400, { error: "invalid_body", message: "authorizationParams values must be strings" })
+      }
+      if (client) {
+        const c = client as Record<string, unknown>
+        const ok = ["clientId", "clientSecret", "clientMetadataUrl"].every(k => c[k] === undefined || typeof c[k] === "string")
+        if (!ok) return json(400, { error: "invalid_body", message: "client fields must be strings when present" })
       }
       const { authorizationUrl, instruction, ...login } = await sessions.start(
-        { alias, ...(scope !== undefined ? { scope } : {}) },
+        {
+          alias,
+          ...(scope !== undefined ? { scope } : {}),
+          ...(url !== undefined ? { url } : {}),
+          ...(allowTools !== undefined ? { allowTools: allowTools as string[] } : {}),
+          ...(authorizationParams !== undefined ? { authorizationParams: authorizationParams as Record<string, string> } : {}),
+          ...(client !== undefined ? { client: client as { clientId?: string; clientSecret?: string; clientMetadataUrl?: string } } : {}),
+        },
         { ...(deps.proxy ? { proxy: deps.proxy } : {}) },
       )
       return json(202, { login, authorizationUrl, instruction })
