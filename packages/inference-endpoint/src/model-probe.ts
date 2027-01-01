@@ -58,9 +58,13 @@ export function probeOpenAiModels(upstream: ConfigurableUpstream, cred: Upstream
     let req: ReturnType<typeof sendUpstreamRequest>;
     try {
       req = sendUpstreamRequest(upstream.protocol, options, (res) => {
-        // Bytes, counted on the wire chunks (`Buffer.byteLength` of a utf8
-        // string undercounts nothing here since chunks are strings, but the
-        // explicit byte count keeps the limit comparable to the header value).
+        // Bytes, counted as the decoded chunks arrive. `res.setEncoding('utf8')`
+        // hands out strings, and `StringDecoder` holds back a multibyte
+        // character split across packets until it can complete it, so
+        // `Buffer.byteLength` of the chunks equals the wire bytes except for
+        // one trailing partial character (≤ 3 bytes). The cap is exact to that
+        // margin, and it is enforced HERE — while the body streams in, before
+        // any `JSON.parse`, never after.
         let bytes = 0;
         let body = '';
         let overflowed = false;
