@@ -300,6 +300,14 @@ Removed from the daemon: `browser_wait_for`, `browser_upload_file`, `browser_new
 
 The tool list is fixed when `registerBrowserTools` runs, once per `/mcp` session, so a config change applies on the next MCP session rather than mid-session; no daemon restart is needed.
 
+### Rendering a page to a file (`page_render`)
+
+`page_render` is the file-shaped path: it renders a page with the daemon's own `chrome-headless-shell`, outside the agent's sandbox, and answers the result's path relative to the working directory. Call it when a file is what is wanted — `browser_screenshot` returns the image inline and needs the relay above — and in any session whose commands run under an OS sandbox, where a browser launch aborts and macOS shows the operator a crash dialog. It takes no binary path and no flag: `source` is an HTML file in the calling session's working directory or a public http(s) URL, `format` is `png` or `pdf`, and `out` is a plain file name in that directory. The result carries `path`, `format`, `bytes`, `width`/`height` and `blocked`, the number of the page's own loads the address policy refused.
+
+It refuses a path outside that directory or in a credential folder, a file that does not open with a doctype or `<html`, a page over 5 MB, a URL carrying credentials or on port 22, 23 or 6379, an address that is local, link-local or private (nor a `.local`, `.internal` or `.localhost` name), and an existing `out` without `overwrite: true`; each refusal is one named code (`render:path_outside_workspace`, `render:not_html`, `render:url_denied`, `render:exists`...). A session confined without a network renders files only. It also refuses to pile up: a second render in the same session waits up to 60 s (`render:busy`), ten a minute are allowed (`render:rate_limited`), and a render past its deadline is `render:timeout`. `defaults.render.allowPrivateUrls` widens the addresses, `defaults.render.disabled` takes the tool off the surface; both are the operator's.
+
+`render:unavailable` means no headless shell is installed on the host. Say so and stop — do not fall back to launching a browser, which is what the sandbox refuses. The operator installs it with `npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.agentproto/chrome-headless-shell`. `render:failed` is the other shape: the engine ran and the page did not render, so there is nothing to retry blindly.
+
 ## License
 
 MIT — see [LICENSE](../../LICENSE).
