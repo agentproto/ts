@@ -203,6 +203,105 @@ describe("sandbox proxy — structured SSE stream", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it("does not latch on a stale turn whose prompt merely CONTAINS a short prompt", async () => {
+    // A one-word prompt is contained in almost any sentence, so containment is
+    // no evidence for it: the stale turn below embeds "go" and used to match,
+    // replaying the very backlog this relay exists to skip.
+    const stale = "[github] please go ahead and approve the review when CI is green"
+    const fetchMock = vi.fn(async () =>
+      sseResponse([
+        { seq: 1, ts: "t", kind: "user-prompt", sessionId: "remote_1", text: stale },
+        { seq: 2, ts: "t", kind: "text-delta", sessionId: "remote_1", text: "approving\n" },
+        { seq: 3, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+        { seq: 4, ts: "t", kind: "user-prompt", sessionId: "remote_1", text: "go" },
+        { seq: 5, ts: "t", kind: "text-delta", sessionId: "remote_1", text: "working on it\n" },
+        { seq: 6, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+      ]),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const proxy = createSandboxAgentSessionProxy({ host: makeHost(), remoteSessionId: "remote_1" })
+    const events = await collect(proxy.send("go"))
+
+    expect(events).toEqual([
+      { kind: "text-delta", text: "working on it\n" },
+      { kind: "turn-end", reason: "completed" },
+    ])
+  })
+
+  it("does not latch on a stale turn whose SHORT prompt the long prompt contains", async () => {
+    // The reverse direction: a long prompt contains a stale record's two-letter
+    // prompt, which is equally worthless as evidence.
+    const prompt = "Update the two entry.test.mjs files to the new policy, then push"
+    const fetchMock = vi.fn(async () =>
+      sseResponse([
+        { seq: 1, ts: "t", kind: "user-prompt", sessionId: "remote_1", text: "push" },
+        { seq: 2, ts: "t", kind: "text-delta", sessionId: "remote_1", text: "acknowledged\n" },
+        { seq: 3, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+        { seq: 4, ts: "t", kind: "user-prompt", sessionId: "remote_1", text: prompt },
+        { seq: 5, ts: "t", kind: "text-delta", sessionId: "remote_1", text: "updating both files\n" },
+        { seq: 6, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+      ]),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const proxy = createSandboxAgentSessionProxy({ host: makeHost(), remoteSessionId: "remote_1" })
+    const events = await collect(proxy.send(prompt))
+
+    expect(events).toEqual([
+      { kind: "text-delta", text: "updating both files\n" },
+      { kind: "turn-end", reason: "completed" },
+    ])
+  })
+
+  it("does not take a turn-start that carries no text as the prompt's own turn", async () => {
+    // A record with no comparable text proves nothing about WHICH turn it
+    // opens; taking it is how a stale backlog gets relayed as this prompt's
+    // answer. The prompt's own mark carries its text, so it identifies itself.
+    const fetchMock = vi.fn(async () =>
+      sseResponse([
+        { seq: 1, ts: "t", kind: "user-prompt", sessionId: "remote_1" },
+        { seq: 2, ts: "t", kind: "text-delta", sessionId: "remote_1", text: "stale work\n" },
+        { seq: 3, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+        { seq: 4, ts: "t", kind: "user-prompt", sessionId: "remote_1", text: "go" },
+        { seq: 5, ts: "t", kind: "text-delta", sessionId: "remote_1", text: "working on it\n" },
+        { seq: 6, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+      ]),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const proxy = createSandboxAgentSessionProxy({ host: makeHost(), remoteSessionId: "remote_1" })
+    const events = await collect(proxy.send("go"))
+
+    expect(events).toEqual([
+      { kind: "text-delta", text: "working on it\n" },
+      { kind: "turn-end", reason: "completed" },
+    ])
+  })
+
+  it("still matches a fused batch by containment when both sides carry real text", async () => {
+    // The path containment exists for: the box drained a coalesced batch, so its
+    // recorded ask embeds the host's prompt inside a composed header.
+    const prompt = "Update the two entry.test.mjs files to the new policy, then push"
+    const batch = `Batch of 2 queued prompts:\n\n[1] ${prompt}\n\n[2] run the full suite`
+    const fetchMock = vi.fn(async () =>
+      sseResponse([
+        { seq: 1, ts: "t", kind: "user-prompt", sessionId: "remote_1", text: batch },
+        { seq: 2, ts: "t", kind: "text-delta", sessionId: "remote_1", text: "both done\n" },
+        { seq: 3, ts: "t", kind: "turn-end", sessionId: "remote_1", reason: "completed" },
+      ]),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const proxy = createSandboxAgentSessionProxy({ host: makeHost(), remoteSessionId: "remote_1" })
+    const events = await collect(proxy.send(prompt))
+
+    expect(events).toEqual([
+      { kind: "text-delta", text: "both done\n" },
+      { kind: "turn-end", reason: "completed" },
+    ])
+  })
+
   it("does not end a turn on an earlier turn's turn-end alone while the prompt's own turn is still to come", async () => {
     vi.useFakeTimers()
     const prompt = "Update the two entry.test.mjs files to the new policy, then push"

@@ -265,23 +265,28 @@ export function isTurnStartRecord(record: Record<string, unknown>): boolean {
 export function recordStartsPromptTurn(record: Record<string, unknown>, promptText: string): boolean {
   if (!isTurnStartRecord(record)) return false
   const recorded = turnStartText(record)
-  // No text to compare (a block-only or hand-written record): the kind alone
-  // is the best mark available, so take it rather than stall the turn.
-  if (recorded === undefined) return true
+  // A record with no comparable text (a block-only or hand-written one) says
+  // nothing about WHICH turn it opens: taking the first such record is how a
+  // stale backlog gets relayed as the prompt's answer, the bug this relay
+  // exists to prevent. Skip it with the rest of the backlog — the prompt's own
+  // mark carries its text and identifies itself. The cost, when a box really
+  // writes its own turn-start without text, is a turn that relays nothing and
+  // is retried, which is the failure we prefer over answering with someone
+  // else's work.
+  if (recorded === undefined) return false
   const want = normalizePromptText(promptText)
   const got = normalizePromptText(recorded)
   if (got === want || got === normalizePromptText(escapeHumanPrompt(promptText))) return true
   // The two sides legitimately differ around the ask: the host prepends the
   // spawn system preamble and appends the inbox digest, a fused batch embeds
   // the ask inside a composed header, and a typed-message turn carries the
-  // sentinel wrapping. Containment covers all of them; the threshold keeps a
-  // short prompt ("go", "ok") from matching by accident.
-  if (want.length < PROMPT_TEXT_MATCH_MIN_CHARS && got.length < PROMPT_TEXT_MATCH_MIN_CHARS) {
+  // sentinel wrapping. Containment covers all of them, but only when BOTH
+  // sides carry enough text to be evidence: "go" is contained in almost any
+  // sentence — and contains almost any short word — so a short side proves
+  // nothing and must match by equality alone (above).
+  if (want.length < PROMPT_TEXT_MATCH_MIN_CHARS || got.length < PROMPT_TEXT_MATCH_MIN_CHARS) {
     return false
   }
-  return (
-    (got.length >= PROMPT_TEXT_MATCH_MIN_CHARS && got.includes(want)) ||
-    (want.length >= PROMPT_TEXT_MATCH_MIN_CHARS && want.includes(got))
-  )
+  return got.includes(want) || want.includes(got)
 }
 
