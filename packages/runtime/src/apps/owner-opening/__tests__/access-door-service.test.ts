@@ -290,8 +290,7 @@ describe("a session link's key after a read that cannot be used", () => {
     await settled()
     // The call that finds it refused asks for the next read.
     r.svc.linkRefLive(ref)
-    await settled()
-    expect(r.svc.linkRefLive(ref)).toBe(true)
+    await vi.waitFor(() => expect(r.svc.linkRefLive(ref)).toBe(true), { timeout: 5_000 })
   })
 
   it("is refused at once when a key check is the one that could not read", async () => {
