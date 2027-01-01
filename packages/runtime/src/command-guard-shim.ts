@@ -202,15 +202,22 @@ export function opensChromeBundle(args: readonly string[]): boolean {
   }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
+    if (arg === undefined) continue
     if (arg === "--args") return false
+    const value = args[i + 1]
     if (arg === "-a") {
-      if (i + 1 < args.length && chrome(args[i + 1])) return true
-      i++
+      // A flag's own value is never a bundle path on its own.
+      if (value !== undefined) {
+        if (chrome(value)) return true
+        i++
+      }
       continue
     }
     if (arg === "-b") {
-      if (i + 1 < args.length && bundleIds.test(args[i + 1].trim())) return true
-      i++
+      if (value !== undefined) {
+        if (bundleIds.test(value.trim())) return true
+        i++
+      }
       continue
     }
     if (arg.startsWith("-")) continue
