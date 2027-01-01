@@ -1,6 +1,13 @@
 import type { OwnerAsk } from "./card.js"
 import type { DenialCandidate } from "./watcher.js"
 
+const OWNER_LINE: Readonly<Record<OwnerAsk, readonly string[]>> = {
+  asked: ["The owner has been asked."],
+  approved: ["The owner already approved this one and System Settings was opened: still refused means the switch was not turned on."],
+  refused: ["The owner already refused this one."],
+  none: [],
+}
+
 /**
  * What the blocked agent is told. English, short, and every value comes from
  * a fixed table or was reduced to a safe file name (`safeProgramName`).
@@ -12,7 +19,7 @@ export function denialMessageText(c: Pick<DenialCandidate, "program" | "serviceI
     `macOS refused "${c.serviceInfo.label}" to the program "${c.program}"${times} while it tried to ${c.serviceInfo.wants}.`,
     "This is the system's privacy protection, not a fault in your command. Only the owner can change it, on the Mac itself:",
     "do not try to grant it yourself, to change macOS privacy settings, or to bypass it.",
-    ...(owner === "asked" ? ["The owner has been asked."] : owner === "refused" ? ["The owner already refused this one."] : []),
+    ...OWNER_LINE[owner],
     "Carry on another way, or stop cleanly and say what you were not able to do.",
   ].join(" ")
 }

@@ -3,15 +3,17 @@
  * kind `os-permission`, delivered by whatever surfaces the host has enabled
  * for approvals. Nothing here knows a channel or a vendor.
  *
- *  - The daemon writes the whole card from its own tables, the reduced program
- *    name and the names it attests for a session. No agent text reaches it.
+ *  - The daemon writes the whole card from its own tables and the identity the
+ *    operator gave a session. A program or adapter name is printed only when a
+ *    closed list holds it; otherwise a fixed label stands for it.
  *  - The request is personal: only the owner, on a channel that verifies who
  *    answers, can decide it. Without such a channel no card is opened. The
  *    requester is the daemon, so no session can consume or cancel it as its own.
  *  - One card per (program, service), however many agents are blocked: the
  *    others are added to the sessions waiting on it.
  *  - Approve opens the matching System Settings pane and tells the waiting
- *    agents. Refuse tells them to find another way. Neither grants anything.
+ *    agents. Refuse tells them to find another way, and so does a card that
+ *    lapses or is cancelled with no answer. Nothing grants anything.
  *  - Once answered, the same couple is not asked again for a day; refused
  *    twice, not for thirty days (`memory.ts`).
  */
@@ -26,10 +28,11 @@ import type { SessionEventBus } from "../../sessions/event-bus.js"
 import type { SessionDescriptor } from "../../sessions/types.js"
 import type { DenialMemory } from "./memory.js"
 import { SETTINGS_PANES } from "./settings-pane.js"
+import { KNOWN_PROGRAMS } from "./triage.js"
 import type { DenialCandidate } from "./watcher.js"
 
-/** `asked`: the owner has (or had, today) the question. `refused`: they said no. `none`: nobody was asked. */
-export type OwnerAsk = "asked" | "refused" | "none"
+/** `asked`: the owner has the question. `approved` / `refused`: already answered. `none`: nobody was asked. */
+export type OwnerAsk = "asked" | "approved" | "refused" | "none"
 
 export type OwnerCardApprovals = Pick<
   ApprovalsEngine,
@@ -62,8 +65,14 @@ interface CardPayload {
 }
 
 const STATE_KEY = "os-permission"
+const UNKNOWN_PROGRAM = "an unrecognised program"
+const KNOWN_ADAPTERS: ReadonlySet<string> = new Set(["claude-code", "claude-sdk", "codex", "opencode", "hermes", "mistral-vibe", "gemini"])
+const SESSION_ID_RE = /^sess_[a-z0-9]{1,16}$/
 const ASK_AGAIN_MS = 24 * 3600_000
 const MAX_WAITING = 100
+
+const shownProgram = (name: string): string => (KNOWN_PROGRAMS.has(name) ? name : UNKNOWN_PROGRAM)
+const quoted = (program: string): string => (program === UNKNOWN_PROGRAM ? program : `"${program}"`)
 
 /** A name the daemon attests, made safe to print: short, one line, no markup. */
 const plain = (raw: string): string => raw.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 40)
@@ -75,8 +84,9 @@ const plain = (raw: string): string => raw.replace(/[^\p{L}\p{N} ._-]/gu, "").tr
  */
 export function describeBlockedAgent(sessionId: string, get: (id: string) => SessionDescriptor | undefined): string {
   const self = get(sessionId)
+  const id = SESSION_ID_RE.test(sessionId) ? `session ${sessionId}` : "an unidentified session"
   const own = plain(agentIdentityOf(self) ?? "")
-  if (own) return `${own} (session ${sessionId})`
+  if (own) return `${own} (${id})`
   const seen = new Set([sessionId])
   let row = self
   while (row?.parentSessionId && !seen.has(row.parentSessionId)) {
@@ -84,9 +94,9 @@ export function describeBlockedAgent(sessionId: string, get: (id: string) => Ses
     row = get(row.parentSessionId)
   }
   const root = row === self ? "" : plain(agentIdentityOf(row) ?? "")
-  if (root) return `a sub-agent of ${root} (session ${sessionId})`
-  const adapter = plain(self?.adapterSlug ?? "")
-  return `session ${sessionId}${adapter ? ` (${adapter})` : ""}`
+  if (root) return `a sub-agent of ${root} (${id})`
+  const adapter = self?.adapterSlug ?? ""
+  return `${id}${KNOWN_ADAPTERS.has(adapter) ? ` (${adapter})` : ""}`
 }
 
 const payloadOf = (approvals: OwnerCardApprovals, id: string): CardPayload | undefined => {
@@ -117,8 +127,9 @@ export function createOwnerCard(deps: OwnerCardDeps): OwnerCard {
   const ask = (c: DenialCandidate): OwnerAsk => {
     const pane = Object.hasOwn(SETTINGS_PANES, c.service) ? SETTINGS_PANES[c.service] : undefined
     if (!pane) return "none"
-    // The program the right would go to: that is the couple the owner answers about.
-    const couple: CardPayload = { service: c.service, program: c.grantee ?? c.program }
+    // The program the right would go to: that is the couple the owner answers about. Unlisted ones
+    // share one card per service, so that renaming a file never raises a new one.
+    const couple: CardPayload = { service: c.service, program: shownProgram(c.grantee ?? c.program) }
     const same = approvals
       .list()
       .filter(r => r.kind === OS_PERMISSION_KIND)
@@ -136,7 +147,7 @@ export function createOwnerCard(deps: OwnerCardDeps): OwnerCard {
     const last: ApprovalRecord | undefined = same.at(-1)
     if (last && now() - Date.parse(last.decision?.decidedAt ?? last.requestedAt) < ASK_AGAIN_MS) {
       if (last.status === "denied") return "refused"
-      return last.status === "approved" || last.status === "consumed" ? "asked" : "none"
+      return last.status === "approved" || last.status === "consumed" ? "approved" : "none"
     }
     const who = describeBlockedAgent(c.sessionId, id => registry.get(id))
     try {
@@ -157,8 +168,10 @@ export function createOwnerCard(deps: OwnerCardDeps): OwnerCard {
           preview: {
             summary: [
               `Who: ${who}`,
-              `Blocked: macOS refused "${c.serviceInfo.label}" to "${c.program}".`,
-              `To allow it: on the Mac, Privacy & Security > ${pane.name}, switch on "${couple.program}". That covers every agent running under it.`,
+              `Blocked: macOS refused "${c.serviceInfo.label}" to ${quoted(shownProgram(c.program))}.`,
+              couple.program === UNKNOWN_PROGRAM
+                ? `To allow it: on the Mac, Privacy & Security > ${pane.name}. This daemon does not recognise the program: check on the Mac what it is before switching anything on.`
+                : `To allow it: on the Mac, Privacy & Security > ${pane.name}, switch on "${couple.program}". That covers every agent running under it.`,
               "Approve only opens that pane on the Mac, nothing is granted from here. Refuse: the agent finds another way.",
             ].join("\n"),
           },
@@ -190,15 +203,19 @@ export function createOwnerCard(deps: OwnerCardDeps): OwnerCard {
 
   const carryOut = async (id: string): Promise<void> => {
     const record = approvals.get(id)
-    const decision = record?.decision
-    if (!record || record.kind !== OS_PERMISSION_KIND || !decision) return
-    // The request is personal, so nothing else can have decided it. Read again here: this is where the host acts.
-    if (!approvals.isOwnerDecision(decision.channel, decision.actorId)) return
+    if (!record || record.kind !== OS_PERMISSION_KIND) return
     const couple = payloadOf(approvals, id)
     const pane = couple && Object.hasOwn(SETTINGS_PANES, couple.service) ? SETTINGS_PANES[couple.service] : undefined
     if (!couple || !pane) return
-    const what = `"${pane.name}" for the program "${couple.program}"`
+    const what = `"${pane.name}" for ${quoted(couple.program)}`
     const sessions = waitingOn(approvals, id)
+    if (record.status === "expired" || record.status === "cancelled") {
+      await tell(sessions, `The request to the owner about macOS access (${what}) ended with no answer. Nothing was granted. Take another way that does not need it, or stop cleanly and say what you were not able to do.`)
+      return
+    }
+    const decision = record.decision
+    // The request is personal, so nothing else can have decided it. Read again here: this is where the host acts.
+    if (!decision || !approvals.isOwnerDecision(decision.channel, decision.actorId)) return
     if (record.status === "denied") {
       memory.recordRefusal(keyOf(couple))
       await tell(sessions, `The owner refused macOS access (${what}). Take another way that does not need it, or stop cleanly and say what you were not able to do.`)
@@ -225,18 +242,23 @@ export function createOwnerCard(deps: OwnerCardDeps): OwnerCard {
     )
   }
 
-  const off = deps.sessionEvents.on("approval:decided", ev => {
+  const onEnded = (ev: { approvalId: string }): void => {
     const task = carryOut(ev.approvalId)
       .catch(err => deps.log(`[os-denials] ${ev.approvalId}: ${err instanceof Error ? err.message : String(err)}`))
       .finally(() => void running.delete(task))
     running.add(task)
-  })
+  }
+  const offs = [
+    deps.sessionEvents.on("approval:decided", onEnded),
+    deps.sessionEvents.on("approval:expired", onEnded),
+    deps.sessionEvents.on("approval:cancelled", onEnded),
+  ]
 
   return {
     request: async c => ask(c),
     idle: async () => {
       while (running.size > 0) await Promise.all([...running])
     },
-    dispose: off,
+    dispose: () => offs.forEach(off => off()),
   }
 }

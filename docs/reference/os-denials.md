@@ -48,7 +48,9 @@ A refusal that reaches an agent also opens an approval request of the kind
 
 - The daemon writes it. It shows who is blocked (the operator-assigned identity
   of the session or of the session that spawned it, else the session id, never
-  a session label), the service, and the program file names reduced as above.
+  a session label), the service and the program. A program or adapter name is
+  printed only when it is on a closed list in the code; any other program reads
+  "an unrecognised program", and unrecognised ones share one card per service.
   The kind is reserved: the approval tools and `POST /approvals` cannot open it.
 - It is `personal`: only the owner, on a channel that verifies who answers, can
   decide it. Without such a channel (see `approvals.humanTelegramIds` and
@@ -59,8 +61,10 @@ A refusal that reaches an agent also opens an approval request of the kind
   hears the answer.
 - **Approve** opens the matching System Settings pane on the Mac and tells the
   waiting agents. Nothing is ticked: the switch is turned on by hand.
-- **Refuse** tells them to find another way.
-- Once answered, the same couple is not asked again for 24 hours. Refused
+- **Refuse** tells them to find another way. So does a card that expires or is
+  cancelled with no answer.
+- Once answered, the same couple is not asked again for 24 hours; an agent
+  blocked meanwhile is told the answer. Refused
   twice, not for 30 days. Both survive a restart.
 - The pane anchors are Apple's and undocumented; an unknown one opens Privacy &
   Security at its top.

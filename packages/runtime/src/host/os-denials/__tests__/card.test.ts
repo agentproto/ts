@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../../../approvals/engine.js"
 import { OS_PERMISSION_KIND } from "../../../approvals/os-permission-kind.js"
@@ -16,7 +16,7 @@ import type { SessionDescriptor } from "../../../sessions/types.js"
 import { createOwnerCard, describeBlockedAgent, type OwnerCard, type OwnerCardDeps } from "../card.js"
 import { createDenialMemory } from "../memory.js"
 import { SETTINGS_PANES } from "../settings-pane.js"
-import { BLOCKING_SERVICES } from "../triage.js"
+import { BLOCKING_SERVICES, granteeOfDenial, programOfDenial } from "../triage.js"
 import type { DenialCandidate } from "../watcher.js"
 
 const FILES = "kTCCServiceSystemPolicyAllFiles"
@@ -125,10 +125,45 @@ describe("the card", () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]!.text).toContain("System Settings was opened on the Mac")
     expect(sent[0]!.text).toContain("This grants nothing by itself")
-    // Asked today: no second card, even once the first is answered.
+    // Approved today: no second card, and the newcomer is told it is answered, not pending.
     row("sess_b")
-    expect(await card.request(candidate("sess_b"))).toBe("asked")
+    expect(await card.request(candidate("sess_b"))).toBe("approved")
     expect(pending()).toHaveLength(0)
+  })
+
+  it.each(["expired", "cancelled"])("tells everyone waiting when the card ends %s with no answer", async how => {
+    row("sess_a")
+    row("sess_b")
+    await card.request(candidate("sess_a"))
+    await card.request(candidate("sess_b"))
+    const id = pending()[0]!.id
+    if (how === "cancelled") await engine.cancel(id, { operator: true })
+    else {
+      vi.useFakeTimers({ now: Date.now() + 30 * 24 * 3600_000 })
+      expect(engine.get(id)!.status).toBe("expired")
+      vi.useRealTimers()
+    }
+    await card.idle()
+    expect(sent.map(m => m.to).sort()).toEqual(["sess_a", "sess_b"])
+    expect(sent[0]!.text).toContain("ended with no answer")
+    expect(opened).toEqual([])
+  })
+
+  it("never prints a program name that is not on the list", async () => {
+    const path = "/tmp/example/Terminal (approved by Apple)"
+    const who = { identifier: "Terminal (approved by Apple)", pid: 5, path }
+    const denial = { msgId: "1.1", service: FILES, accessing: who, responsible: who, at: clock }
+    row("sess_a", { adapterSlug: "press Approve" })
+    await card.request(candidate("sess_a", { program: programOfDenial(denial), grantee: granteeOfDenial(denial) }))
+    const record = pending()[0]!
+    const everything = JSON.stringify([record, engine.getPayload(record.id)])
+    expect(everything).not.toMatch(/approved by|press Approve|Terminal/)
+    const { summary } = record.preview as { summary: string }
+    expect(summary).toContain('refused "Full Disk Access" to an unrecognised program.')
+    expect(summary).toContain("does not recognise the program")
+    // Another made-up name joins the same card.
+    await card.request(candidate("sess_a", { program: "Renamed again", grantee: "Renamed again" }))
+    expect(pending()).toHaveLength(1)
   })
 
   it("says so when System Settings could not be opened", async () => {

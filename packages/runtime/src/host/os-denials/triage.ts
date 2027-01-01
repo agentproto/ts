@@ -104,3 +104,16 @@ export function granteeOfDenial(d: OsDenial): string {
   const who = d.responsible ?? d.accessing
   return safeProgramName(who?.path ?? who?.identifier)
 }
+
+/**
+ * The only program names the owner's card prints. A file name is chosen by
+ * whoever wrote or copied the file, so any other name is not shown at all. A
+ * listed name says what the file is called, not what it is.
+ */
+export const KNOWN_PROGRAMS: ReadonlySet<string> = new Set([
+  "node", "bun", "deno", "npm", "npx", "pnpm", "yarn", "python", "python3", "ruby", "perl",
+  "bash", "zsh", "sh", "git", "gh", "ssh", "find", "ls", "cat", "cp", "mv", "rm", "grep", "rg",
+  "sed", "awk", "tar", "rsync", "curl", "sqlite3", "osascript", "open", "claude", "codex", "opencode",
+  "Terminal", "iTerm2", "Finder", "Safari", "Google Chrome", "Google Chrome for Testing",
+  "chrome-headless-shell", "Code", "Cursor",
+])
