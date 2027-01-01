@@ -299,6 +299,7 @@ export {
   applyAgentEnvFilter,
   countUnneededKeys,
   filterAgentEnv,
+  isAgentEnvFilterForced,
   looksLikeSecretName,
   resolveAgentEnvFilterMode,
   routeKeyNames,

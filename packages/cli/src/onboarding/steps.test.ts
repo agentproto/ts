@@ -3,6 +3,9 @@
  * failure branch.
  */
 
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, it, expect } from "vitest"
 import { preflightStep } from "./steps/preflight.js"
 import { workspaceStep } from "./steps/workspace.js"
@@ -462,6 +465,67 @@ describe("globalNodeModulesDir", () => {
 })
 
 describe("agents", () => {
+  async function withDaemonAgentEnv(
+    agentEnv: Record<string, unknown>,
+    run: (fetchImpl: typeof fetch, homeEnv: Record<string, string>) => Promise<void>,
+  ): Promise<void> {
+    const prevHome = process.env.HOME
+    const prevProtoHome = process.env.AGENTPROTO_HOME
+    const prevDaemonPort = process.env.AGENTPROTO_DAEMON_PORT
+    const dir = await mkdtemp(join(tmpdir(), "agp-agent-env-"))
+    process.env.HOME = dir
+    delete process.env.AGENTPROTO_HOME
+    delete process.env.AGENTPROTO_DAEMON_PORT
+    try {
+      const registryDir = join(dir, ".agentproto", "daemons")
+      await mkdir(registryDir, { recursive: true })
+      await writeFile(join(registryDir, "18790.json"), JSON.stringify({
+        workspace: dir,
+        port: 18790,
+        bind: "127.0.0.1",
+        pid: process.pid,
+        startedAt: "2026-01-01T00:00:00.000Z",
+        name: "agentproto-runtime",
+        registered: [],
+        token: "tok",
+      }))
+      const fetchImpl = (async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith("/health")) return Response.json({ version: "1.0.0", pid: process.pid })
+        if (url.endsWith("/daemon/env-status")) return Response.json({ applied: [], stale: [], agentEnv })
+        return new Response("", { status: 404 })
+      }) as typeof fetch
+      await run(fetchImpl, { AGENTPROTO_HOME: "/h" })
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME
+      else process.env.HOME = prevHome
+      if (prevProtoHome === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prevProtoHome
+      if (prevDaemonPort === undefined) delete process.env.AGENTPROTO_DAEMON_PORT
+      else process.env.AGENTPROTO_DAEMON_PORT = prevDaemonPort
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
+  it("uses the daemon's own forced flag for the fix, not the doctor shell's variable", async () => {
+    await withDaemonAgentEnv({ mode: "observe", forced: false, count: 1, names: ["NPM_TOKEN"] }, async (fetchImpl, homeEnv) => {
+      const check = byId(await agentsStep.detect(createFakeContext({
+        env: { NPM_TOKEN: "x", PATH: "/usr/bin", ...homeEnv, AGENTPROTO_AGENT_ENV_FILTER: "on" },
+        fetch: fetchImpl,
+      })), "agents.env-keys")
+      expect(check).toMatchObject({ status: "warn", data: { count: 1, mode: "observe", names: ["NPM_TOKEN"] } })
+      expect(check.fix).toContain("/h/agent-env-filter.json")
+      expect(check.fix).not.toContain("unset")
+    })
+    await withDaemonAgentEnv({ mode: "observe", forced: true, count: 1, names: ["NPM_TOKEN"] }, async (fetchImpl, homeEnv) => {
+      const check = byId(await agentsStep.detect(createFakeContext({
+        env: { NPM_TOKEN: "x", PATH: "/usr/bin", ...homeEnv },
+        fetch: fetchImpl,
+      })), "agents.env-keys")
+      expect(check.fix).toContain("unset AGENTPROTO_AGENT_ENV_FILTER in the daemon's environment")
+    })
+  })
+
   it("reports the secret-looking variables by name, per filter mode, without writing anything", async () => {
     const env = { NPM_TOKEN: "x", E2B_API_KEY: "y", PATH: "/usr/bin" }
     const observe = byId(await agentsStep.detect(createFakeContext({ env: { ...env, AGENTPROTO_AGENT_ENV_FILTER: "observe" } })), "agents.env-keys")

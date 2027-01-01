@@ -121,7 +121,7 @@ export async function fetchDaemonAgentEnv(
   url: string,
   findToken = registryTokenFor,
   doFetch: typeof fetch = fetch,
-): Promise<{ mode: string; count: number; names: string[] } | undefined> {
+): Promise<{ mode: "on" | "observe" | "off"; forced: boolean; count: number; names: string[] } | undefined> {
   try {
     const token = await findToken(url)
     if (!token) return undefined
@@ -131,13 +131,20 @@ export async function fetchDaemonAgentEnv(
       signal: AbortSignal.timeout(800),
     })
     if (!response.ok) return undefined
-    const { agentEnv } = (await response.json()) as { agentEnv?: { mode?: unknown; count?: unknown; names?: unknown } }
+    const { agentEnv } = (await response.json()) as {
+      agentEnv?: { mode?: unknown; forced?: unknown; count?: unknown; names?: unknown }
+    }
     const isName = (name: unknown): name is string => typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+    const mode = agentEnv?.mode
+    const count = agentEnv?.count
+    const names = agentEnv?.names
     if (
-      agentEnv && typeof agentEnv.mode === "string" && typeof agentEnv.count === "number" &&
-      Array.isArray(agentEnv.names) && agentEnv.names.every(isName)
+      agentEnv && (mode === "on" || mode === "observe" || mode === "off") &&
+      typeof count === "number" && Number.isInteger(count) && count >= 0 &&
+      Array.isArray(names) && names.every(isName) && count === names.length &&
+      (agentEnv.forced === undefined || typeof agentEnv.forced === "boolean")
     ) {
-      return { mode: agentEnv.mode, count: agentEnv.count, names: agentEnv.names }
+      return { mode, forced: agentEnv.forced === true, count, names }
     }
   } catch {
     // Best effort, like the health probe.

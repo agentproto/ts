@@ -218,7 +218,7 @@ async function envKeysCheck(ctx: StepContext): Promise<StepCheck> {
     .catch(() => undefined)
   const mode: string = fromDaemon?.mode ?? forcedMode ?? marker ?? "undecided"
   const where = fromDaemon ? "the daemon's environment" : "this environment (the daemon is not running or does not report)"
-  const forced = forcedMode !== undefined
+  const forced = fromDaemon ? fromDaemon.forced : forcedMode !== undefined
   const detail =
     count === 0
       ? `no secret-looking variable in ${where} (filter: ${mode})`
@@ -235,7 +235,9 @@ async function envKeysCheck(ctx: StepContext): Promise<StepCheck> {
     ...(count > 0 && mode !== "on"
       ? {
           fix: forced
-            ? "unset AGENTPROTO_AGENT_ENV_FILTER or set it to on, then restart the daemon"
+            ? fromDaemon
+              ? "unset AGENTPROTO_AGENT_ENV_FILTER in the daemon's environment or set it to on, then restart the daemon"
+              : "unset AGENTPROTO_AGENT_ENV_FILTER or set it to on, then restart the daemon"
             : `write {"mode":"on"} to ${markerPath}, then restart the daemon`,
         }
       : {}),

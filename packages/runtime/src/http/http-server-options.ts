@@ -82,7 +82,7 @@ export interface RuntimeHttpServerOptions {
     applied: string[]
     stale: string[]
     /** The secret-looking variables of the daemon's own environment, by name (never values), and the agent env filter's mode. */
-    agentEnv?: { mode: string; count: number; names: string[] }
+    agentEnv?: { mode: "on" | "observe" | "off"; forced: boolean; count: number; names: string[] }
   }>
   /**
    * Heap diagnostics (E99), behind the operator-only `GET /debug/heap` and

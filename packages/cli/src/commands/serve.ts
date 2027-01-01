@@ -159,6 +159,7 @@ import {
   agentCliSupportsHostContextIsolation,
   countUnneededKeys,
   createAgentCliRuntime,
+  isAgentEnvFilterForced,
   resolveAgentEnvFilterMode,
   RuntimeConfigError,
   nativeToolsOffProblem,
@@ -1029,7 +1030,12 @@ export async function runServe(args: readonly string[]): Promise<number> {
       const { count, names } = countUnneededKeys(process.env)
       return {
         ...compareDaemonEnv({ daemon: resolveServeDaemonConfig(current, values.profile) }, process.env),
-        agentEnv: { mode: resolveAgentEnvFilterMode(process.env, Date.now(), { persist: false }), count, names },
+        agentEnv: {
+          mode: resolveAgentEnvFilterMode(process.env, Date.now(), { persist: false }),
+          forced: isAgentEnvFilterForced(process.env),
+          count,
+          names,
+        },
       }
     },
   }

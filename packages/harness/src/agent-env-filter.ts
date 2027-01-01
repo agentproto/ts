@@ -114,6 +114,11 @@ function isExistingInstall(home: string, now: number): boolean {
   return false
 }
 
+/** True when `AGENTPROTO_AGENT_ENV_FILTER` names a valid mode and overrides the marker. */
+export function isAgentEnvFilterForced(env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseMode(env[AGENT_ENV_FILTER_ENV]) !== undefined
+}
+
 /**
  * The mode for this daemon: `AGENTPROTO_AGENT_ENV_FILTER`, else the operator's
  * `<home>/agent-env-filter.json`, else decided once (`on` fresh, `observe`
