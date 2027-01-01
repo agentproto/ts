@@ -32,6 +32,31 @@ function entryFor(alias: string, url: string, over: Partial<ImportedMcpEntry> = 
   }
 }
 
+/** Mimics loadImportedMcps' normalize(): canonical key order and dropped empty auth scope. */
+function canonicalReload(list: readonly ImportedMcpEntry[]): ImportedMcpEntry[] {
+  return list.map(e => {
+    const auth =
+      e.auth?.type === "oauth"
+        ? {
+            type: "oauth" as const,
+            ...(e.auth.scope ? { scope: e.auth.scope } : {}),
+            ...(e.auth.authorizationParams ? { authorizationParams: e.auth.authorizationParams } : {}),
+          }
+        : undefined
+    return {
+      id: e.id,
+      alias: e.alias,
+      addedAt: e.addedAt,
+      snapshot: e.snapshot,
+      ...(e.origin ? { origin: e.origin } : {}),
+      ...(e.resolve ? { resolve: e.resolve } : {}),
+      ...(auth ? { auth } : {}),
+      ...(e.forwardCaller ? { forwardCaller: true } : {}),
+      ...(e.allowTools !== undefined ? { allowTools: e.allowTools } : {}),
+    }
+  })
+}
+
 const errorOf = async (p: Promise<unknown>): Promise<McpLoginError> => {
   try {
     await p
@@ -442,6 +467,171 @@ describe("McpLoginSessions", () => {
     expect(b.status).toBe("pending")
     expect(entries.map(e => e.alias)).toContain("alpha")
     expect(entries.map(e => e.alias)).toContain("beta")
+  })
+
+  it("rolls back only the fields this start changed, preserving concurrent edits", async () => {
+    let started = false
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => {
+        entries = config.imports
+        if (!started) {
+          started = true
+          // A concurrent writer updates unrelated fields while OAuth discovery is in flight.
+          entries = entries.map(e =>
+            e.alias === "shop"
+              ? { ...e, forwardCaller: true, auth: { type: "oauth" as const, scope: "other.scope" } }
+              : e
+          )
+        }
+      },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      login: async () => { throw new Error("discovery failed") },
+    })
+    const err = await errorOf(sessions.start({ alias: "shop", authorizationParams: { prompt: "consent" }, allowTools: ["search_*"] }))
+    expect(err).toMatchObject({ code: "start_failed" })
+    const restored = entries.find(e => e.alias === "shop")!
+    expect(restored.forwardCaller).toBe(true)
+    expect(restored.auth).toEqual({ type: "oauth", scope: "other.scope" })
+    expect(restored.allowTools).toBeUndefined()
+  })
+
+  it("keeps a created import that another writer edited during a failed start", async () => {
+    let started = false
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => {
+        entries = config.imports
+        if (!started) {
+          started = true
+          entries = entries.map(e => (e.alias === "newshop" ? { ...e, forwardCaller: true } : e))
+        }
+      },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      login: async () => { throw new Error("discovery failed") },
+    })
+    const err = await errorOf(sessions.start({ alias: "newshop", url: "https://shop.example.com/mcp" }))
+    expect(err).toMatchObject({ code: "start_failed" })
+    expect(entries.find(e => e.alias === "newshop")?.forwardCaller).toBe(true)
+  })
+
+  it("checks input before the secret store, so missing keychain does not mask 400/404/422", async () => {
+    const noStore = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => { entries = config.imports },
+      io: () => undefined,
+    })
+    expect((await errorOf(noStore.start({ alias: "" }))).code).toBe("invalid_input")
+    expect((await errorOf(noStore.start({ alias: "nope" }))).code).toBe("unknown_import")
+    entries.push(entryFor("local", "x", { snapshot: { id: "l", source: "workspace", scope: "m", name: "l", type: "stdio", command: "x" } }))
+    expect((await errorOf(noStore.start({ alias: "local" }))).code).toBe("not_remote")
+    expect((await errorOf(noStore.start({ alias: "shop" }))).code).toBe("no_secret_store")
+    expect((await errorOf(noStore.start({ alias: "newshop", url: "https://shop.example.com/mcp" }))).code).toBe("no_secret_store")
+    expect(entries.find(e => e.alias === "newshop")).toBeUndefined()
+  })
+
+  it("removes a created import on failure after a normalized reload, regardless of key order or empty scope", async () => {
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: canonicalReload(entries) }) as ImportedMcpsConfig,
+      save: async config => { entries = config.imports },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      login: async () => { throw new Error("discovery failed") },
+    })
+    const err = await errorOf(sessions.start({
+      alias: "newshop",
+      url: "https://shop.example.com/mcp",
+      scope: "",
+      authorizationParams: { prompt: "consent" },
+      allowTools: ["search_*"],
+    }))
+    expect(err).toMatchObject({ code: "start_failed" })
+    expect(entries.find(e => e.alias === "newshop")).toBeUndefined()
+  })
+
+  it("leaves concurrently edited login fields intact on rollback", async () => {
+    entries[0] = {
+      ...entries[0]!,
+      allowTools: ["before_*"],
+      auth: { type: "oauth", scope: "old.scope", authorizationParams: { prompt: "login" } },
+    }
+    let started = false
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => {
+        entries = config.imports
+        if (!started) {
+          started = true
+          entries = entries.map(e =>
+            e.alias === "shop"
+              ? {
+                  ...e,
+                  allowTools: ["concurrent_*"],
+                  auth: {
+                    type: "oauth" as const,
+                    scope: "concurrent.scope",
+                    authorizationParams: { prompt: "concurrent" },
+                  },
+                }
+              : e
+          )
+        }
+      },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      login: async () => { throw new Error("discovery failed") },
+    })
+    const err = await errorOf(sessions.start({
+      alias: "shop",
+      scope: "attempted.scope",
+      authorizationParams: { prompt: "attempted" },
+      allowTools: ["attempted_*"],
+    }))
+    expect(err).toMatchObject({ code: "start_failed" })
+    expect(entries.find(e => e.alias === "shop")).toMatchObject({
+      allowTools: ["concurrent_*"],
+      auth: { scope: "concurrent.scope", authorizationParams: { prompt: "concurrent" } },
+    })
+  })
+
+  it("still reverts untouched login fields when only one field was concurrently edited", async () => {
+    entries[0] = {
+      ...entries[0]!,
+      allowTools: ["before_*"],
+      auth: { type: "oauth", scope: "old.scope", authorizationParams: { prompt: "login" } },
+    }
+    let started = false
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => {
+        entries = config.imports
+        if (!started) {
+          started = true
+          entries = entries.map(e => (e.alias === "shop" ? { ...e, allowTools: ["concurrent_*"] } : e))
+        }
+      },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      login: async () => { throw new Error("discovery failed") },
+    })
+    const err = await errorOf(sessions.start({
+      alias: "shop",
+      scope: "attempted.scope",
+      authorizationParams: { prompt: "attempted" },
+      allowTools: ["attempted_*"],
+    }))
+    expect(err).toMatchObject({ code: "start_failed" })
+    expect(entries.find(e => e.alias === "shop")).toMatchObject({
+      allowTools: ["concurrent_*"],
+      auth: { scope: "old.scope", authorizationParams: { prompt: "login" } },
+    })
   })
 
   it("does not mutate an existing import when another login is already in progress", async () => {
