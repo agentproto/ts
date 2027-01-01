@@ -16,18 +16,65 @@
  * tools, and no secret is accepted by MCP setup tools.
  */
 
+import { createHash, randomUUID } from "node:crypto"
+import { createReadStream, promises as fs } from "node:fs"
+import { extname } from "node:path"
+
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { makeBillingRegistry, type BillingRegistry } from "@agentproto/billing"
 import { makeVoiceRegistry, type VoiceRegistry } from "@agentproto/voice"
 import { z } from "zod"
 
 import { importProviderModule } from "./first-party-modules.js"
+import { resolveAllowedLocalPath, type LocalFileFingerprint } from "./mcp/local-file-transfer.js"
+
+
+type TranscribeJobState = "queued" | "running" | "done" | "failed" | "cancelled"
+type CostStatus = "measured" | "estimated" | "unknown"
+
+interface TranscribeCost {
+  amount: number | null
+  currency: "USD"
+  status: CostStatus
+}
+
+export interface TranscribeJob {
+  id: string
+  owner: string
+  state: TranscribeJobState
+  progress: { phase: "queued" | "reading" | "transcribing" | "done" | "failed" | "cancelled"; bytesRead: number; totalBytes: number }
+  createdAt: string
+  updatedAt: string
+  provider?: string
+  model?: string
+  durationSeconds?: number
+  cost?: TranscribeCost
+  text?: string
+  error?: string
+  /** Internal: aborts the in-flight provider request on cancellation. */
+  abort?: AbortController
+}
+
+export interface VoiceTranscribeJobStore {
+  jobs: Map<string, TranscribeJob>
+  byKey: Map<string, string>
+}
+
+export function createVoiceTranscribeJobStore(): VoiceTranscribeJobStore {
+  return { jobs: new Map(), byKey: new Map() }
+}
 
 export interface RegisterVoiceBillingToolsOptions {
   /** Override the voice registry (tests, a host that bundles providers). */
   voiceRegistry?: VoiceRegistry
   /** Override the billing registry (tests, a host that bundles providers). */
   billingRegistry?: BillingRegistry
+  /** The calling session id (undefined for a direct human/root call). */
+  callerSessionId?: string
+  /** Allowed local roots for file-path transcription. Empty/undefined disables file mode. */
+  getAllowedRoots?: () => readonly string[]
+  /** Shared tracked-job store (file mode). Defaults to a fresh store. */
+  transcribeJobs?: VoiceTranscribeJobStore
 }
 
 export async function registerVoiceBillingTools(
@@ -110,7 +157,11 @@ export async function registerVoiceBillingTools(
     },
   )
 
-  registerVoiceTranscribeTool(server, voice)
+  registerVoiceTranscribeTool(server, voice, {
+    ...(opts.callerSessionId ? { callerSessionId: opts.callerSessionId } : {}),
+    ...(opts.getAllowedRoots ? { getAllowedRoots: opts.getAllowedRoots } : {}),
+    ...(opts.transcribeJobs ? { store: opts.transcribeJobs } : {}),
+  })
 
   const billing =
     opts.billingRegistry ?? makeBillingRegistry({ importPackage: importProviderModule })
@@ -135,12 +186,115 @@ export async function registerVoiceBillingTools(
   })
 }
 
+
 /** Providers tried, in order, when the caller names none: file STT only. */
 export const TRANSCRIBE_PROVIDER_ORDER = ["groq", "openai", "elevenlabs", "assemblyai", "mistral"] as const
-/** ~25 MB of audio once decoded; the common vendor upload ceiling. */
 /** Ceiling on one vendor transcription request. */
 export const TRANSCRIBE_TIMEOUT_MS = 120_000
+/** Maximum base64-encoded audio accepted in extract mode (~25 MB decoded). */
 const MAX_AUDIO_BASE64_CHARS = 34_000_000
+/** Maximum audio file size accepted in file mode (25 MB). */
+export const MAX_TRANSCRIBE_FILE_BYTES = 25 * 1024 * 1024
+
+function costFromResult(costUsd: unknown): TranscribeCost {
+  if (typeof costUsd === "number" && Number.isFinite(costUsd) && costUsd >= 0) {
+    return { amount: costUsd, currency: "USD", status: "measured" }
+  }
+  return { amount: null, currency: "USD", status: "unknown" }
+}
+
+function jobView(job: TranscribeJob) {
+  return {
+    jobId: job.id,
+    state: job.state,
+    progress: job.progress,
+    provider: job.provider ?? null,
+    model: job.model ?? null,
+    durationSeconds: job.durationSeconds ?? null,
+    cost: job.cost ?? { amount: null, currency: "USD", status: "unknown" as const },
+    ...(job.text !== undefined ? { text: job.text } : {}),
+    ...(job.error ? { error: job.error } : {}),
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+  }
+}
+
+function mimeFromPath(filePath: string): string | undefined {
+  const ext = extname(filePath).toLowerCase()
+  switch (ext) {
+    case ".wav": return "audio/wav"
+    case ".mp3": return "audio/mpeg"
+    case ".m4a": return "audio/mp4"
+    case ".mp4": return "audio/mp4"
+    case ".webm": return "audio/webm"
+    case ".ogg": return "audio/ogg"
+    case ".oga": return "audio/ogg"
+    case ".flac": return "audio/flac"
+    case ".aac": return "audio/aac"
+    case ".opus": return "audio/ogg"
+    default: return undefined
+  }
+}
+
+async function readBoundedAudioFile(
+  filePath: string,
+  maxBytes: number,
+): Promise<{ bytes: Uint8Array; fingerprint: LocalFileFingerprint }> {
+  const st = await fs.stat(filePath)
+  if (!st.isFile()) throw new Error("local file is not a regular file")
+  if (st.size > maxBytes) throw new Error(`local file is too large (max ${maxBytes} bytes)`)
+  // Check read permission before reading content.
+  await fs.access(filePath, fs.constants.R_OK)
+  const hash = createHash("sha256")
+  const chunks: Buffer[] = []
+  let sizeBytes = 0
+  await new Promise<void>((resolve, reject) => {
+    const stream = createReadStream(filePath)
+    stream.on("data", (chunk: Buffer | string) => {
+      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk
+      sizeBytes += buf.byteLength
+      if (sizeBytes > maxBytes) {
+        stream.destroy(new Error(`local file is too large (max ${maxBytes} bytes)`))
+        return
+      }
+      hash.update(buf)
+      chunks.push(buf)
+    })
+    stream.on("error", reject)
+    stream.on("end", () => resolve())
+  })
+  return { bytes: Buffer.concat(chunks, sizeBytes), fingerprint: { sizeBytes, sha256: hash.digest("hex") } }
+}
+
+function normalizeLanguage(language: string | undefined): string | undefined {
+  return language?.split("-")[0]?.toLowerCase() || undefined
+}
+
+async function pickReadyFileStt(
+  voice: VoiceRegistry,
+  provider: string | undefined,
+): Promise<{ slug: string; stt: NonNullable<Awaited<ReturnType<VoiceRegistry["stt"]>>> } | { error: string }> {
+  const slugs = provider ? [provider] : [...TRANSCRIBE_PROVIDER_ORDER]
+  const listed = await voice.family.list()
+  const ready = new Set(listed.filter(e => e.status === "ready").map(e => e.slug))
+  for (const slug of slugs) {
+    const p = await voice.provider(slug)
+    if (!p?.stt || !p.stt.capabilities.file || !ready.has(p.slug)) continue
+    return { slug: p.slug, stt: p.stt }
+  }
+  if (provider) {
+    const p = await voice.provider(provider).catch(() => undefined)
+    if (!p) return { error: `voice provider "${provider}" is not available` }
+    if (!p.stt || !p.stt.capabilities.file) return { error: `voice provider "${provider}" does not support file transcription` }
+    if (!ready.has(p.slug)) {
+      return { error: `voice provider "${provider}" is not ready for file transcription (configure it with \`agentproto voice setup ${provider}\` or set its API key on the host)` }
+    }
+    return { error: `voice provider "${provider}" is not ready for file transcription` }
+  }
+  return {
+    error: "no voice provider with file STT is ready; run `agentproto voice setup <provider>` or set GROQ_API_KEY (or OPENAI_API_KEY, MISTRAL_API_KEY) on the daemon host",
+  }
+}
 
 /**
  * `voice_transcribe`: audio in, text out, through the host's own STT provider
@@ -148,54 +302,203 @@ const MAX_AUDIO_BASE64_CHARS = 34_000_000
  * Lets a UI dictate without the browser's Web Speech API, which needs the
  * vendor's cloud and fails with a "network" error in Electron or any browser
  * build without that service.
+ *
+ * Supports two modes:
+ * - extract mode (existing): pass `audioBase64` + `mimeType` for a synchronous transcription
+ * - file mode: pass `filePath` (authorized local path) to create a tracked job
+ *   (status/progress/result/cancel/resume by `jobId`)
  */
-export function registerVoiceTranscribeTool(server: McpServer, voice: VoiceRegistry): void {
+export function registerVoiceTranscribeTool(
+  server: McpServer,
+  voice: VoiceRegistry,
+  opts: { callerSessionId?: string; getAllowedRoots?: () => readonly string[]; store?: VoiceTranscribeJobStore } = {},
+): void {
+  const owner = opts.callerSessionId ?? "root"
+  const store: VoiceTranscribeJobStore = opts.store ?? createVoiceTranscribeJobStore()
+
   server.tool(
     "voice_transcribe",
-    "Transcribe one audio clip to text with a configured voice provider " +
-      "(file STT). Pass the clip base64-encoded with its MIME type. Without " +
-      "`provider`, the first ready one of groq, openai, elevenlabs, " +
-      "assemblyai, mistral is used. Credentials come from the configured " +
-      "voice profile or the host environment (transition fallback).",
+    "Transcribe audio to text with a configured voice provider (file STT). " +
+      "Extract mode (synchronous): pass `audioBase64` and `mimeType`. " +
+      "File mode (tracked job): pass `filePath` to transcribe an authorized local file; returns a job with `jobId` (resume/status). " +
+      "Pass `jobId` to read job status/result, or `jobId` + `action: \"cancel\"` to cancel. " +
+      "Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. " +
+      "Credentials come from the configured voice profile or the host environment (transition fallback).",
     {
-      audioBase64: z.string().min(1).describe("The audio clip, base64-encoded (no data: prefix)."),
-      mimeType: z.string().min(1).describe("Container type, e.g. audio/webm, audio/mp4, audio/wav."),
+      audioBase64: z.string().min(1).optional().describe("Extract mode: the audio clip, base64-encoded (no data: prefix)."),
+      mimeType: z.string().min(1).optional().describe("Container type, e.g. audio/webm, audio/mp4, audio/wav. Required for extract mode; inferred from file extension in file mode when possible."),
       language: z.string().optional().describe("BCP-47 or ISO-639 hint, e.g. fr or fr-FR."),
       provider: z.string().optional().describe("Voice provider slug; default: first ready file-STT provider."),
+      filePath: z.string().min(1).optional().describe("File mode: absolute path to an authorized local audio file. Creates a tracked transcription job."),
+      jobId: z.string().min(1).optional().describe("Tracked job id returned by file mode. Use to read status/result or to cancel."),
+      action: z.enum(["start", "status", "cancel"]).optional().describe("Job action. Default: start when filePath is given, status when jobId is given."),
     },
     async args => {
-      const fail = (message: string) => ({
+      const fail = (message: string, extra?: Record<string, unknown>) => ({
         isError: true as const,
-        content: [{ type: "text" as const, text: JSON.stringify({ ok: false, error: message }) }],
+        content: [{ type: "text" as const, text: JSON.stringify({ ok: false, error: message, ...(extra ?? {}) }) }],
       })
-      if (args.audioBase64.length > MAX_AUDIO_BASE64_CHARS) return fail("audio clip is too large")
+      const ok = (body: Record<string, unknown>) => ({
+        content: [{ type: "text" as const, text: JSON.stringify({ ok: true, ...body }) }],
+      })
+
+      const hasAudio = typeof args.audioBase64 === "string"
+      const hasFile = typeof args.filePath === "string"
+      const hasJob = typeof args.jobId === "string"
+      const action = args.action ?? (hasFile ? "start" : hasJob ? "status" : "start")
+
+      // Job status/cancel.
+      if (hasJob && (action === "status" || action === "cancel" || (!hasAudio && !hasFile))) {
+        const job = store.jobs.get(args.jobId!)
+        if (!job || job.owner !== owner) return fail("transcription job not found", { jobId: args.jobId })
+        if (action === "cancel") {
+          if (job.state === "running" || job.state === "queued") {
+            job.state = "cancelled"
+            job.updatedAt = new Date().toISOString()
+            job.progress = { ...job.progress, phase: "cancelled" }
+            job.error = "cancelled"
+            job.abort?.abort()
+          }
+          return ok(jobView(job))
+        }
+        return ok(jobView(job))
+      }
+
+      // File mode start.
+      if (hasFile && action === "start") {
+        const allowedRoots = opts.getAllowedRoots?.() ?? []
+        const resolved = await resolveAllowedLocalPath(args.filePath!, allowedRoots, { mustExist: true })
+        if (!resolved.ok) return fail(resolved.error)
+        const filePath = resolved.path
+
+        let st: Awaited<ReturnType<typeof fs.stat>>
+        try {
+          st = await fs.stat(filePath)
+        } catch {
+          return fail("local file could not be read")
+        }
+        if (!st.isFile()) return fail("local file is not a regular file")
+        if (st.size > MAX_TRANSCRIBE_FILE_BYTES) return fail(`local file is too large (max ${MAX_TRANSCRIBE_FILE_BYTES} bytes)`)
+        try {
+          await fs.access(filePath, fs.constants.R_OK)
+        } catch {
+          return fail("local file is not readable")
+        }
+
+        const mimeType = args.mimeType ?? mimeFromPath(filePath)
+        if (!mimeType) return fail("mimeType is required for this file type")
+        if (/^audio\/(x-)?pcm/i.test(mimeType)) {
+          return fail("raw audio/pcm is not supported; send a container such as audio/webm or audio/wav")
+        }
+
+        // Provider selection happens before reading content so a missing capability
+        // is reported explicitly and no file bytes are sent anywhere.
+        const chosen = await pickReadyFileStt(voice, args.provider)
+        if ("error" in chosen) return fail(chosen.error)
+
+        const language = normalizeLanguage(args.language)
+
+        // Read once (streaming, bounded) to fingerprint + collect bytes.
+        let read: { bytes: Uint8Array; fingerprint: LocalFileFingerprint }
+        try {
+          read = await readBoundedAudioFile(filePath, MAX_TRANSCRIBE_FILE_BYTES)
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "local file could not be read"
+          if (msg.includes("too large") || msg.includes("not a regular file")) return fail(msg)
+          return fail("local file could not be read")
+        }
+
+        const idKey = createHash("sha256").update(JSON.stringify({
+          owner,
+          path: filePath,
+          sha256: read.fingerprint.sha256,
+          size: read.fingerprint.sizeBytes,
+          provider: chosen.slug,
+          language: language ?? null,
+          mimeType,
+        })).digest("hex")
+
+        const existingId = store.byKey.get(idKey)
+        if (existingId) {
+          const existing = store.jobs.get(existingId)
+          if (existing && existing.owner === owner) {
+            return ok(jobView(existing))
+          }
+        }
+
+        const now = new Date().toISOString()
+        const job: TranscribeJob = {
+          id: randomUUID(),
+          owner,
+          state: "queued",
+          progress: { phase: "queued", bytesRead: read.fingerprint.sizeBytes, totalBytes: read.fingerprint.sizeBytes },
+          createdAt: now,
+          updatedAt: now,
+          provider: chosen.slug,
+        }
+        store.jobs.set(job.id, job)
+        store.byKey.set(idKey, job.id)
+
+        // Run asynchronously; the caller polls by jobId. No paid retry on relaunch.
+        void (async () => {
+          if ((job.state as TranscribeJobState) === "cancelled") return
+          job.state = "running"
+          job.updatedAt = new Date().toISOString()
+          job.progress = { phase: "transcribing", bytesRead: read.fingerprint.sizeBytes, totalBytes: read.fingerprint.sizeBytes }
+          const abort = new AbortController()
+          job.abort = abort
+          const timeout = setTimeout(() => abort.abort(new Error("transcription timed out")), TRANSCRIBE_TIMEOUT_MS)
+          try {
+            const res = await chosen.stt.transcribe(
+              { bytes: read.bytes, mimeType },
+              { signal: abort.signal, ...(language ? { language } : {}) },
+            )
+            if ((job.state as TranscribeJobState) === "cancelled") return
+            job.state = "done"
+            job.updatedAt = new Date().toISOString()
+            job.progress = { phase: "done", bytesRead: read.fingerprint.sizeBytes, totalBytes: read.fingerprint.sizeBytes }
+            job.provider = chosen.slug
+            job.model = res.model
+            job.durationSeconds = res.durationSeconds
+            job.cost = costFromResult(res.costUsd)
+            job.text = res.text.trim()
+          } catch (err) {
+            if ((job.state as TranscribeJobState) === "cancelled") return
+            job.state = "failed"
+            job.updatedAt = new Date().toISOString()
+            job.progress = { phase: "failed", bytesRead: read.fingerprint.sizeBytes, totalBytes: read.fingerprint.sizeBytes }
+            job.provider = chosen.slug
+            job.cost = { amount: null, currency: "USD", status: "unknown" }
+            job.error = err instanceof Error ? err.message : "transcription failed"
+          } finally {
+            clearTimeout(timeout)
+            job.abort = undefined
+          }
+        })()
+
+        return ok(jobView(job))
+      }
+
+      // Extract mode (existing, unchanged behavior).
+      if (!hasAudio) {
+        if (hasJob) return fail("transcription job not found", { jobId: args.jobId })
+        return fail("audioBase64 is required for extract mode, or pass filePath for file mode")
+      }
+      const mimeType = args.mimeType
+      if (!mimeType) return fail("mimeType is required")
+      if (args.audioBase64!.length > MAX_AUDIO_BASE64_CHARS) return fail("audio clip is too large")
       // Raw PCM needs a sample rate this tool does not take: send a container.
-      if (/^audio\/(x-)?pcm/i.test(args.mimeType)) {
+      if (/^audio\/(x-)?pcm/i.test(mimeType)) {
         return fail("raw audio/pcm is not supported; send a container such as audio/webm or audio/wav")
       }
       try {
-        const slugs = args.provider ? [args.provider] : [...TRANSCRIBE_PROVIDER_ORDER]
-        const listed = await voice.family.list()
-        const ready = new Set(listed.filter(e => e.status === "ready").map(e => e.slug))
-        let chosen: { slug: string; stt: Awaited<ReturnType<VoiceRegistry["stt"]>> } | undefined
-        for (const slug of slugs) {
-          const p = await voice.provider(slug)
-          if (!p?.stt || !p.stt.capabilities.file || !ready.has(p.slug)) continue
-          chosen = { slug: p.slug, stt: p.stt }
-          break
-        }
-        if (!chosen) {
-          return fail(
-            args.provider
-              ? `voice provider "${args.provider}" has no ready file STT (configure it with \`agentproto voice setup ${args.provider}\` or set its API key on the host)`
-              : "no voice provider with file STT is ready; run `agentproto voice setup <provider>` or set GROQ_API_KEY (or OPENAI_API_KEY, MISTRAL_API_KEY) on the daemon host",
-          )
-        }
-        const bytes = Buffer.from(args.audioBase64, "base64")
-        const language = args.language?.split("-")[0]?.toLowerCase()
+        const chosen = await pickReadyFileStt(voice, args.provider)
+        if ("error" in chosen) return fail(chosen.error)
+        const bytes = Buffer.from(args.audioBase64!, "base64")
+        const language = normalizeLanguage(args.language)
         // Bound a hung vendor request instead of holding the tool open.
         const res = await chosen.stt.transcribe(
-          { bytes, mimeType: args.mimeType },
+          { bytes, mimeType },
           { signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS), ...(language ? { language } : {}) },
         )
         return {

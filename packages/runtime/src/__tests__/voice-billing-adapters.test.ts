@@ -4,7 +4,15 @@ import { makeBillingRegistry } from "@agentproto/billing"
 import { FakeSettlementProvider } from "@agentproto/billing/testing"
 import { defineVoiceProvider, makeVoiceRegistry, VOICE_CATALOG } from "@agentproto/voice"
 import { makeFakeStt, makeFakeTts } from "@agentproto/voice/testing"
-import { registerVoiceBillingTools, TRANSCRIBE_PROVIDER_ORDER } from "../voice-billing-adapters.js"
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import {
+  MAX_TRANSCRIBE_FILE_BYTES,
+  createVoiceTranscribeJobStore,
+  registerVoiceBillingTools,
+  TRANSCRIBE_PROVIDER_ORDER,
+} from "../voice-billing-adapters.js"
 
 type Handler = (args: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>
 
@@ -145,5 +153,187 @@ describe("voice_transcribe", () => {
     const res = await call({ audioBase64: audio, mimeType: "audio/pcm" })
     expect(res.isError).toBe(true)
     expect(JSON.parse(res.content[0]!.text).error).toMatch(/pcm/)
+  })
+})
+
+describe("voice_transcribe file jobs", () => {
+  const make = async (opts: {
+    callerSessionId?: string
+    getAllowedRoots?: () => readonly string[]
+    store?: ReturnType<typeof createVoiceTranscribeJobStore>
+    stt?: ReturnType<typeof makeFakeStt>
+    env?: Record<string, string>
+  } = {}) => {
+    const { server, tools } = fakeServer()
+    const stt = opts.stt ?? makeFakeStt({ slug: "groq" })
+    const groq = defineVoiceProvider({ slug: "groq", name: "Groq", env: { apiKey: "GROQ_API_KEY" }, stt })
+    await registerVoiceBillingTools(server, {
+      voiceRegistry: makeVoiceRegistry({ providers: [groq], env: opts.env ?? { GROQ_API_KEY: "k" }, importPackage: async () => ({}) }),
+      billingRegistry: makeBillingRegistry({ env: {}, importPackage: async () => ({}) }),
+      ...(opts.callerSessionId ? { callerSessionId: opts.callerSessionId } : {}),
+      ...(opts.getAllowedRoots ? { getAllowedRoots: opts.getAllowedRoots } : {}),
+      ...(opts.store ? { transcribeJobs: opts.store } : {}),
+    })
+    return { call: tools.get("voice_transcribe")!, stt }
+  }
+
+  it("refuses a file larger than 25 MB without base64", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vt-"))
+    try {
+      const big = join(dir, "big.wav")
+      await writeFile(big, Buffer.alloc(MAX_TRANSCRIBE_FILE_BYTES + 1))
+      const { call } = await make({ getAllowedRoots: () => [dir] })
+      const res = await call({ filePath: big })
+      expect(res.isError).toBe(true)
+      const body = JSON.parse(res.content[0]!.text)
+      expect(body.error).toMatch(/too large/)
+      expect(body.error).not.toMatch(/base64/i)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses a path outside the allowed perimeter and a symlink that escapes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vt-root-"))
+    const outside = await mkdtemp(join(tmpdir(), "vt-out-"))
+    try {
+      const secret = join(outside, "secret.wav")
+      await writeFile(secret, "audio")
+      const { call } = await make({ getAllowedRoots: () => [root] })
+
+      const outsideRes = await call({ filePath: secret })
+      expect(outsideRes.isError).toBe(true)
+      expect(JSON.parse(outsideRes.content[0]!.text).error).toMatch(/outside the allowed directories/)
+
+      const link = join(root, "link.wav")
+      await symlink(secret, link)
+      const linkRes = await call({ filePath: link })
+      expect(linkRes.isError).toBe(true)
+      expect(JSON.parse(linkRes.content[0]!.text).error).toMatch(/outside the allowed directories/)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it("resumes by job id without a second paid send", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vt-"))
+    try {
+      const file = join(dir, "clip.webm")
+      await writeFile(file, "fake-audio")
+      const stt = makeFakeStt({ slug: "groq", finals: ["hello world"] })
+      const store = createVoiceTranscribeJobStore()
+      const { call } = await make({ getAllowedRoots: () => [dir], stt, store })
+
+      const started = await call({ filePath: file, mimeType: "audio/webm", language: "en" })
+      expect(started.isError).toBeFalsy()
+      const first = JSON.parse(started.content[0]!.text)
+      expect(first.ok).toBe(true)
+      expect(first.jobId).toBeTruthy()
+      expect(["queued", "running", "done"]).toContain(first.state)
+
+      // Poll until done (the fake resolves immediately).
+      let job = first
+      for (let i = 0; i < 20 && job.state !== "done"; i++) {
+        const r = await call({ jobId: first.jobId, action: "status" })
+        job = JSON.parse(r.content[0]!.text)
+      }
+      expect(job.state).toBe("done")
+      expect(job.text).toBe("hello world")
+      expect(job.provider).toBe("groq")
+
+      // Resume by jobId: same result, no second provider send.
+      const resumed = await call({ jobId: first.jobId })
+      const resumedBody = JSON.parse(resumed.content[0]!.text)
+      expect(resumedBody.jobId).toBe(first.jobId)
+      expect(resumedBody.state).toBe("done")
+      expect(stt.transcribed).toHaveLength(1)
+
+      // Starting the same file again returns the same job (idempotent, no second send).
+      const again = await call({ filePath: file, mimeType: "audio/webm", language: "en" })
+      const againBody = JSON.parse(again.content[0]!.text)
+      expect(againBody.jobId).toBe(first.jobId)
+      expect(stt.transcribed).toHaveLength(1)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("cancels a tracked job", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vt-"))
+    try {
+      const file = join(dir, "clip.webm")
+      await writeFile(file, "fake-audio")
+      // Slow STT so we can cancel while running.
+      const stt = {
+        ...makeFakeStt({ slug: "groq", finals: ["late"] }),
+      } as ReturnType<typeof makeFakeStt>
+      stt.transcribe = async (input) => {
+        stt.transcribed.push({ bytes: input.bytes.byteLength, sampleRate: input.sampleRate })
+        await new Promise((_, reject) => setTimeout(() => reject(new Error("aborted")), 50))
+        return { text: "late" }
+      }
+      const store = createVoiceTranscribeJobStore()
+      const { call } = await make({ getAllowedRoots: () => [dir], stt, store })
+      const started = await call({ filePath: file, mimeType: "audio/webm" })
+      const first = JSON.parse(started.content[0]!.text)
+      const cancelled = await call({ jobId: first.jobId, action: "cancel" })
+      const body = JSON.parse(cancelled.content[0]!.text)
+      expect(body.state).toBe("cancelled")
+      expect(body.jobId).toBe(first.jobId)
+
+      // Status stays cancelled.
+      const status = await call({ jobId: first.jobId, action: "status" })
+      expect(JSON.parse(status.content[0]!.text).state).toBe("cancelled")
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("isolates jobs between two callers", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vt-"))
+    try {
+      const file = join(dir, "clip.webm")
+      await writeFile(file, "fake-audio")
+      const store = createVoiceTranscribeJobStore()
+      const a = await make({ callerSessionId: "sess_a", getAllowedRoots: () => [dir], store })
+      const b = await make({ callerSessionId: "sess_b", getAllowedRoots: () => [dir], store })
+
+      const started = await a.call({ filePath: file, mimeType: "audio/webm" })
+      const job = JSON.parse(started.content[0]!.text)
+      expect(job.jobId).toBeTruthy()
+
+      const other = await b.call({ jobId: job.jobId, action: "status" })
+      expect(other.isError).toBe(true)
+      expect(JSON.parse(other.content[0]!.text).error).toMatch(/not found/)
+
+      const cancelByOther = await b.call({ jobId: job.jobId, action: "cancel" })
+      expect(cancelByOther.isError).toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("reports unknown cost as not zero when the provider does not report cost", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vt-"))
+    try {
+      const file = join(dir, "clip.webm")
+      await writeFile(file, "fake-audio")
+      const stt = makeFakeStt({ slug: "groq", finals: ["ok"] }) // no costUsd in fake result
+      const store = createVoiceTranscribeJobStore()
+      const { call } = await make({ getAllowedRoots: () => [dir], stt, store })
+      const started = await call({ filePath: file, mimeType: "audio/webm" })
+      let job = JSON.parse(started.content[0]!.text)
+      for (let i = 0; i < 20 && job.state !== "done"; i++) {
+        job = JSON.parse((await call({ jobId: job.jobId })).content[0]!.text)
+      }
+      expect(job.state).toBe("done")
+      expect(job.cost.status).toBe("unknown")
+      expect(job.cost.amount).toBeNull()
+      expect(job.cost.currency).toBe("USD")
+      expect(job.cost.amount).not.toBe(0)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
