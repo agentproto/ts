@@ -167,7 +167,7 @@ export class FakeGaara {
       const line = box.files.get(path)?.split("\n").find(l => l.startsWith("AGENTPROTO_AUTH_TOKEN="))
       return ok(line ? `${line}\n` : "")
     }
-    const read = /^test -f '([^']+)'.* skip=(\d+) /.exec(script)
+    X
     if (read) {
       const content = box.files.get(read[1] ?? "")
       if (content === undefined) return { stdout: "", stderr: "", exit_code: 1 }

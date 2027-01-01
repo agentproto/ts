@@ -113,6 +113,11 @@ const GAARA_CAPABILITIES: SandboxProviderCapabilities = {
   lifecyclePause: true,
   exec: true,
   maxTimeoutMs: 86_400_000,
+  // `connect()` wakes a paused VM and starts a stopped one.
+  wake: "api-call",
+  timeoutAction: "kill",
+  // Upper clamp of `config.timeoutSeconds`.
+  maxSessionMs: 7 * 24 * 60 * 60_000,
 }
 
 /** Built-in sandbox providers keyed by canonical slug — resolve without any import. */

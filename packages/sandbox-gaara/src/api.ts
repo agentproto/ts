@@ -208,7 +208,8 @@ export class GaaraClient {
     return reply.sandboxes ?? []
   }
 
-  /** Idempotent: deleting a deleted box answers ok. */
+  /** The service answers ok for an already deleted box; an id it does not know
+   *  is a 404 `not_found`, which callers handle. */
   async deleteSandbox(id: string): Promise<void> {
     await this.request("DELETE", this.box(id))
   }

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GaaraClient } from "../api.js"
 import { runCommand } from "../commands.js"
@@ -90,6 +91,15 @@ describe("gaara lifecycle", () => {
     expect(created()?.at_stop).toBe("keep")
   })
 
+  it("stops a cancelled reconnect before waking the box", async () => {
+    const booted = await boot()
+    await booted.pause?.()
+    await expect(
+      gaaraSandboxProvider.connect?.("box-1", makeSpec(), { ...makeBootOpts(), signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ name: "SandboxBootCancelledError" })
+    expect(api.boxes.get("box-1")?.state).toBe("paused")
+  })
+
   it("re-arms auto-stop from now", async () => {
     const booted = await boot()
     await booted.extendTimeout?.(7_200_000)
@@ -125,6 +135,16 @@ describe("gaara commands and files", () => {
     await boot()
     await runCommand(client(), "box-1", `echo ${"x".repeat(40_000)}`, { timeoutMs: 5_000 })
     expect(api.scripts.at(-1)).toMatch(/^sh \/tmp\/agentproto-cmd-.*\.sh; rc=/)
+  })
+
+  it("fails a read whose dd fails instead of returning an empty file", async () => {
+    const booted = await boot()
+    await booted.writeFile?.("/workspace/a.txt", new Uint8Array([1]))
+    await booted.readFile?.("/workspace/a.txt")
+    const script = (api.scripts.at(-1) ?? "").replaceAll("/workspace/a.txt", "/etc/hosts")
+    // Run the real script in a shell whose `dd` fails.
+    const status = spawnSync("sh", ["-c", `dd() { return 1; }\n${script}`]).status
+    expect(status).not.toBe(0)
   })
 
   it("round-trips binary data larger than one read slice", async () => {

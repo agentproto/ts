@@ -120,10 +120,11 @@ export async function readBoxFile(client: GaaraClient, boxId: string, path: stri
     const result = await runCommand(
       client,
       boxId,
-      // A pipeline exits with base64's status, so `test` guards it: an
-      // unreadable file must fail, not read back as empty.
-      `test -f ${shellQuote(path)} && test -r ${shellQuote(path)} && ` +
-        `dd if=${shellQuote(path)} ibs=${READ_CHUNK_BYTES} skip=${index} count=1 2>/dev/null | base64 -w0`,
+      // No pipe: it would report base64's status, and a failed `dd` would read
+      // back as an empty file. The slice goes through a private temp file.
+      `test -f ${shellQuote(path)} && test -r ${shellQuote(path)} && slice=$(mktemp) || exit 1\n` +
+        `dd if=${shellQuote(path)} of="$slice" ibs=${READ_CHUNK_BYTES} skip=${index} count=1 2>/dev/null && ` +
+        `base64 -w0 "$slice"; rc=$?; rm -f "$slice"; exit $rc`,
       { timeoutMs: SHORT_EXEC_MAX_SECONDS * 1000 },
     )
     if (result.exitCode !== 0) {

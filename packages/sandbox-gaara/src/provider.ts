@@ -471,15 +471,20 @@ export function createGaaraSandboxProvider(baseConfig: GaaraSandboxSpecConfig = 
     async connect(sandboxId: string, spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
       const config = resolve(spec)
       const client = clientFor(config)
+      throwIfCancelled(opts, sandboxId)
       const box = await existingBox(client, sandboxId)
       const atStop: GaaraAtStop = box.at_stop ?? "delete"
+      throwIfCancelled(opts, sandboxId)
       try {
         await revive(client, box)
       } catch (err) {
         throw asProviderError(err)
       }
+      throwIfCancelled(opts, sandboxId)
       await client.setAutoStop(sandboxId, config.timeoutSeconds, atStop)
       const daemon = await provision(client, sandboxId, config, opts, true)
+      // A cancelled reconnect leaves the box alone: it did not create it.
+      throwIfCancelled(opts, sandboxId)
       return toBootedSandbox(client, sandboxId, daemon, config, atStop, spec)
     },
 
