@@ -206,7 +206,7 @@ import { createCheckpointSources } from "./lifecycle/checkpoint-extract.js"
 import { sweepAppRuns } from "./apps/run-liveness.js"
 import { deliverToFeedWatchers, wireDeliverySupervision } from "./messaging/delivery-supervision-wiring.js"
 import { allowAutomaticAccess, classifyAutomaticAccess } from "./lifecycle/automatic-access.js"
-import { defaultApprovalsHomeDir } from "./approvals/store.js"
+import { defaultApprovalsHomeDir } from "./approvals/store.js"; import { filePermissionCardStore } from "./approvals/permission-cards.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./messaging/session-message.js"; import { startMemoryGuard } from "./host/memory-guard-wiring.js"; import { startOsDenials } from "./host/os-denials/start.js"
@@ -5878,7 +5878,7 @@ export async function createGateway(
             )
             return { ok: result.ok }
           },
-          ...(reachOn ? { announceOnRequested: false } : {}),
+          ...(reachOn ? { announceOnRequested: false } : {}), cards: filePermissionCardStore(),
         })
       : undefined
   permissionTelegram?.start()

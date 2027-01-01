@@ -24,7 +24,10 @@
  * Same trust rules as `permission-bridge.ts`: callback data carries an
  * opaque random token (never the approval id), and taps from another user or
  * another chat are refused. When the approval is decided or expires through any
- * other channel, the buttons are stripped and the outcome is appended.
+ * other channel, the buttons are stripped and the outcome is appended. A sweep
+ * (`reconcileMs`, 30 s by default) closes any card whose request is no longer
+ * pending even when its event never reached the bridge; a tap on a card that is
+ * no longer answerable says so and decides nothing.
  *
  * Each open card is persisted next to its approval (the engine's generic
  * adapter state, `<id>/adapter-state.json` under this adapter's id; a card
@@ -110,6 +113,9 @@ const MAX_FORMATTING_ENTITIES = 100
 const ANSWER_WHERE_OPENED =
   "<b>Answer it where it was opened.</b>\nThis request is shown here in full, and is not decided from Telegram: answer it in the window that asked for it, on this machine."
 
+/** How often the open cards are checked against the engine, unless overridden. */
+const DEFAULT_RECONCILE_MS = 30_000
+
 function withPreface(text: string, preface?: string): string {
   return preface ? `${escapeHtml(visiblePreviewText(preface, false, true))}\n\n${text}` : text
 }
@@ -159,6 +165,11 @@ export interface ApprovalTelegramBridgeOptions {
   /** Default true: every `approval:requested` is announced by the bridge
    *  itself. False: only `announce()` posts (the REACH router decides). */
   announceOnRequested?: boolean
+  /** How often the open cards are checked against the engine, so a card whose
+   *  request ended without its event reaching the bridge (a lost emit, a close
+   *  that failed on the network, an approval that expired while the daemon was
+   *  down) is closed anyway. Default 30 s; 0 turns the check off. */
+  reconcileMs?: number
   /** Re-presentation answers that are not decisions: `snooze:<id>` ("later")
    *  and `drop`. Absent: cards carry only Approve / Refuse. */
   waitActions?: {
@@ -261,6 +272,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
   const doFetch = opts.fetchImpl ?? fetch
   const reportError = opts.onError ?? (() => {})
   const announceOnRequested = opts.announceOnRequested !== false
+  const reconcileMs = opts.reconcileMs ?? DEFAULT_RECONCILE_MS
 
   const byToken = new Map<string, Tracked>()
   const tokenByApproval = new Map<string, string>()
@@ -268,6 +280,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
   const replaced = new Map<string, string>()
   const replacedByApproval = new Map<string, string[]>()
   let unsubscribe: (() => void) | undefined
+  let timer: ReturnType<typeof setInterval> | undefined
 
   /** A `FormData` body is a file upload (multipart), anything else is JSON. */
   async function call(method: string, body: Record<string, unknown> | FormData): Promise<Record<string, unknown>> {
@@ -715,6 +728,28 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     }
   }
 
+  /** Close every open card whose request is no longer pending, whatever the
+   *  reason and whether or not its event arrived: the engine is the authority.
+   *  Run by the sweep at `reconcileMs`, and by nothing else — a card is always
+   *  closed on its own event first, so this only catches what was missed. */
+  async function reconcile(): Promise<void> {
+    for (const approvalId of [...tokenByApproval.keys()]) {
+      let record: BridgeApprovalRecord | undefined
+      try {
+        record = opts.engine.get(approvalId)
+      } catch (err) {
+        reportError(err)
+        continue
+      }
+      if (record && record.status === "pending") continue
+      try {
+        await finish(approvalId, record ? outcomeLine(record) : "No longer pending.")
+      } catch (err) {
+        reportError(err)
+      }
+    }
+  }
+
   async function answer(queryId: string, text: string): Promise<void> {
     try {
       await call("answerCallbackQuery", { callback_query_id: queryId, text })
@@ -750,6 +785,12 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         }
       })
       restoreCards().catch(reportError)
+      // A card whose request ended without its event reaching the bridge is
+      // closed by the sweep, never left with its buttons.
+      if (reconcileMs > 0) {
+        timer = setInterval(() => void reconcile().catch(reportError), reconcileMs)
+        timer.unref?.()
+      }
     },
 
     async announce(approvalId, present) {
@@ -769,6 +810,8 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     stop() {
       unsubscribe?.()
       unsubscribe = undefined
+      if (timer) clearInterval(timer)
+      timer = undefined
       byToken.clear()
       tokenByApproval.clear()
       replaced.clear()

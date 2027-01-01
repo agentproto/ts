@@ -10,6 +10,23 @@
  * working, and when the permission is resolved from there the buttons are
  * stripped. A Telegram outage never blocks anything beyond the permission's
  * own timeout, which fails closed.
+ *
+ * A card that can no longer be answered must stop looking answerable. It is
+ * closed — buttons stripped, one line appended, `Expired or cancelled: nothing
+ * was launched.` — on `session:permission-resolved` (answered elsewhere, or
+ * cancelled with its session) and by the sweep: every `reconcileMs` (30 s by
+ * default) the open cards are checked against the inbox, so a request that
+ * went away without an event still closes its card. A tap on a closed card
+ * answers `No longer pending: nothing was launched.` and decides nothing.
+ *
+ * With `cards` (the daemon passes a file store, `permission-cards.ts` in the
+ * runtime), the open cards are written beside the daemon's state and read back
+ * at `start()`: a request decided or gone while the daemon was down is closed
+ * once on the next start, and a card still pending is tracked again, so a tap
+ * on a message sent before the restart still answers. Without it the cards live
+ * in memory only and a restart orphans every one of them — a dead card that
+ * nothing can close. A card whose message is gone (deleted in the chat) is
+ * dropped rather than retried for ever.
  */
 
 import { randomBytes } from "node:crypto"
@@ -28,6 +45,27 @@ const CALLBACK_PREFIX = "perm:"
 // Telegram rejects text over 4096 characters. This cap is for the whole card and
 // leaves room for the "... (truncated)" suffix and the outcome line added on close.
 const MAX_BODY_CHARS = 3800
+/** Appended to a card that can no longer be answered. */
+const CLOSED_LINE = "Expired or cancelled: nothing was launched."
+/** What a tap on a closed card is told: the same fact, and that it did nothing. */
+export const DEAD_CARD_ANSWER = "No longer pending: nothing was launched."
+/** How often the open cards are checked against the inbox, unless overridden. */
+const DEFAULT_RECONCILE_MS = 30_000
+
+/** One open card, as it is remembered between runs. */
+export interface StoredPermissionCard {
+  permissionId: string
+  token: string
+  messageId: number
+  text: string
+}
+
+/** Where the open cards are remembered. Absent: memory only, and a daemon
+ *  restart orphans every card (it keeps its buttons for ever). */
+export interface PermissionCardStore {
+  load(): Promise<readonly StoredPermissionCard[]>
+  save(cards: readonly StoredPermissionCard[]): Promise<void>
+}
 
 export interface PermissionTelegramBridgeOptions {
   events: BridgePermissionEvents
@@ -51,6 +89,13 @@ export interface PermissionTelegramBridgeOptions {
    *  (`applyReachAnswer`); absent, the tap resolves the inbox directly. The
    *  bridge never decides on its own: it hands over who tapped and what. */
   answer?: (permissionId: string, input: PermissionTapAnswer) => Promise<{ ok: boolean }>
+  /** Where the open cards are remembered, so a restart can still close a card
+   *  whose request is gone. Absent: memory only. */
+  cards?: PermissionCardStore
+  /** How often the open cards are checked against the inbox, so a request that
+   *  lapsed without an event still closes its card. Default 30 s; 0 turns the
+   *  check off. */
+  reconcileMs?: number
 }
 
 /** A verified tap, as handed to the host. */
@@ -72,6 +117,9 @@ export interface PermissionTelegramBridge {
    *  text (REACH preview); without it the bridge renders its own. Does not
    *  filter by tool: choosing what to announce is the caller's. */
   announce(permissionId: string, content?: { text: string }): Promise<PermissionTelegramAnnounceResult>
+  /** Close every open card whose request is no longer parked. Run on `start()`
+   *  and by the sweep; exposed so a host can force it (tests, a manual tick). */
+  reconcile(): Promise<void>
   /** Feed a raw Telegram update. `handled: true` means it was a permission
    *  tap (answered or refused) and must not be processed any further. */
   handleUpdate(update: unknown): Promise<{ handled: boolean }>
@@ -89,6 +137,10 @@ interface CallbackQuery {
   message?: { message_id?: number; chat?: { id?: number | string } }
   data?: string
 }
+
+/** A card whose message Telegram no longer has: nothing left to edit, so the
+ *  record is dropped instead of retried on every tick. */
+const MESSAGE_GONE_RE = /message to edit not found|message can't be edited|MESSAGE_ID_INVALID|message is not modified/i
 
 function describe(p: BridgePendingPermission): string {
   const raw = p.rawInput as { alias?: unknown; args?: unknown } | undefined
@@ -112,6 +164,18 @@ function describe(p: BridgePendingPermission): string {
   return lines.join("\n")
 }
 
+/** A remembered card, validated: the store is a file on disk, so a damaged or
+ *  hand-edited entry is skipped rather than trusted. */
+function cardOf(value: unknown): StoredPermissionCard | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined
+  const c = value as Record<string, unknown>
+  if (typeof c.permissionId !== "string" || c.permissionId === "") return undefined
+  if (typeof c.token !== "string" || c.token === "") return undefined
+  if (typeof c.messageId !== "number" || !Number.isFinite(c.messageId)) return undefined
+  if (typeof c.text !== "string" || c.text === "") return undefined
+  return { permissionId: c.permissionId, token: c.token, messageId: c.messageId, text: c.text }
+}
+
 export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOptions): PermissionTelegramBridge {
   if (opts.allowedUserIds.length === 0) {
     throw new Error("permission-telegram-bridge: allowedUserIds must list at least one Telegram user id")
@@ -121,10 +185,14 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
   const chatId = String(opts.chatId)
   const doFetch = opts.fetchImpl ?? fetch
   const reportError = opts.onError ?? (() => {})
+  const reconcileMs = opts.reconcileMs ?? DEFAULT_RECONCILE_MS
 
   const byToken = new Map<string, Tracked>()
   const tokenByPermission = new Map<string, string>()
   let unsubscribe: (() => void) | undefined
+  let timer: ReturnType<typeof setInterval> | undefined
+  /** Writes are queued so two closes in flight cannot interleave their file. */
+  let writing: Promise<unknown> = Promise.resolve()
 
   async function call(method: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const creds = await opts.telegramCreds.read(opts.alias)
@@ -141,6 +209,27 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     return json.result ?? {}
   }
 
+  /** The open cards, as the store keeps them. */
+  function remembered(): StoredPermissionCard[] {
+    return [...byToken.entries()].map(([token, t]) => ({ token, ...t }))
+  }
+
+  /** Persist the open cards. Best-effort: a store that fails to write costs the
+   *  next restart's replay, never the running bridge. */
+  function persist(): Promise<void> {
+    const store = opts.cards
+    if (!store) return Promise.resolve()
+    const snapshot = remembered()
+    const next = writing.then(() => store.save(snapshot)).then(() => {}, err => reportError(err))
+    writing = next
+    return next
+  }
+
+  function track(token: string, t: Tracked): void {
+    byToken.set(token, t)
+    tokenByPermission.set(t.permissionId, token)
+  }
+
   function forget(token: string): Tracked | undefined {
     const t = byToken.get(token)
     if (!t) return undefined
@@ -149,13 +238,19 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     return t
   }
 
+  /** Strip the buttons and append the closing line. A message Telegram no
+   *  longer has is not an error worth keeping: it is gone either way. */
   async function closeMessage(t: Tracked, status: string): Promise<void> {
-    await call("editMessageText", {
-      chat_id: chatId,
-      message_id: t.messageId,
-      text: `${t.text}\n\n${status}`,
-      reply_markup: { inline_keyboard: [] },
-    })
+    try {
+      await call("editMessageText", {
+        chat_id: chatId,
+        message_id: t.messageId,
+        text: `${t.text}\n\n${status}`,
+        reply_markup: { inline_keyboard: [] },
+      })
+    } catch (err) {
+      if (!MESSAGE_GONE_RE.test(err instanceof Error ? err.message : String(err))) throw err
+    }
   }
 
   async function announce(permissionId: string, content?: { text: string }): Promise<PermissionTelegramAnnounceResult> {
@@ -177,8 +272,8 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       },
     })
     const messageId = Number(result.message_id)
-    byToken.set(token, { permissionId, messageId, text })
-    tokenByPermission.set(permissionId, token)
+    track(token, { permissionId, messageId, text })
+    await persist()
     return { posted: true }
   }
 
@@ -187,7 +282,78 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     if (!token) return
     const t = forget(token)
     if (!t) return
-    await closeMessage(t, decision === "cancelled" ? "Expired or cancelled: nothing was sent." : `Resolved elsewhere: ${decision}.`)
+    try {
+      await closeMessage(t, decision === "cancelled" ? CLOSED_LINE : `Resolved elsewhere: ${decision}.`)
+    } finally {
+      await persist()
+    }
+  }
+
+  /** Close every open card the inbox no longer lists. The inbox is the
+   *  authority: a request answered elsewhere, cancelled with its session, or
+   *  dropped for any other reason closes its card here, whether or not the
+   *  event that should have done it arrived. */
+  async function reconcile(): Promise<void> {
+    if (byToken.size === 0) return
+    let parked: Set<string>
+    try {
+      parked = new Set(opts.registry.listPendingPermissions().map(p => p.id))
+    } catch (err) {
+      reportError(err)
+      return
+    }
+    const dead = [...byToken.entries()].filter(([, t]) => !parked.has(t.permissionId))
+    if (dead.length === 0) return
+    for (const [token, t] of dead) {
+      forget(token)
+      try {
+        await closeMessage(t, CLOSED_LINE)
+      } catch (err) {
+        reportError(err)
+      }
+    }
+    await persist()
+  }
+
+  /** Cards written by an earlier run: one still pending is tracked again, one
+   *  whose request is gone is closed once. */
+  async function restore(): Promise<void> {
+    const store = opts.cards
+    if (!store) return
+    let stored: readonly StoredPermissionCard[]
+    try {
+      stored = (await store.load()).flatMap(entry => {
+        const card = cardOf(entry)
+        return card ? [card] : []
+      })
+    } catch (err) {
+      reportError(err)
+      return
+    }
+    if (stored.length === 0) return
+    let parked: Set<string>
+    try {
+      parked = new Set(opts.registry.listPendingPermissions().map(p => p.id))
+    } catch (err) {
+      // The inbox cannot be read: keep the cards where they are, never close a
+      // card on a guess.
+      reportError(err)
+      return
+    }
+    for (const card of stored) {
+      if (parked.has(card.permissionId)) {
+        if (!tokenByPermission.has(card.permissionId)) {
+          track(card.token, { permissionId: card.permissionId, messageId: card.messageId, text: card.text })
+        }
+        continue
+      }
+      try {
+        await closeMessage({ permissionId: card.permissionId, messageId: card.messageId, text: card.text }, CLOSED_LINE)
+      } catch (err) {
+        reportError(err)
+      }
+    }
+    await persist()
   }
 
   async function answer(queryId: string, text: string): Promise<void> {
@@ -215,16 +381,29 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
           onResolved(ev.permissionId, ev.decision).catch(reportError)
         }
       })
+      // Replay first: a card whose request is gone is closed once here, before
+      // the sweep and before any tap can reach it.
+      restore().catch(reportError)
+      if (reconcileMs > 0) {
+        timer = setInterval(() => void reconcile().catch(reportError), reconcileMs)
+        timer.unref?.()
+      }
     },
 
     stop() {
       unsubscribe?.()
       unsubscribe = undefined
+      if (timer) clearInterval(timer)
+      timer = undefined
       byToken.clear()
       tokenByPermission.clear()
+      // The store is left as it is: the cards are still in the chat, and the
+      // next start reconciles them.
     },
 
     announce,
+
+    reconcile,
 
     async handleUpdate(update) {
       const cq = (update as { callback_query?: CallbackQuery } | null)?.callback_query
@@ -240,7 +419,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       const [token, choice] = cq.data.slice(CALLBACK_PREFIX.length).split(":")
       const t = token ? forget(token) : undefined
       if (!t || (choice !== "a" && choice !== "r")) {
-        await answer(cq.id, "Already handled or expired.")
+        await answer(cq.id, DEAD_CARD_ANSWER)
         return { handled: true }
       }
 
@@ -272,7 +451,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
         await answer(cq.id, "Could not apply: still pending.")
         return { handled: true }
       }
-      await answer(cq.id, ok ? (approve ? "Allowed" : "Rejected") : "Could not apply (already resolved?)")
+      await answer(cq.id, ok ? (approve ? "Allowed" : "Rejected") : DEAD_CARD_ANSWER)
       try {
         await closeMessage(
           t,
@@ -281,6 +460,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       } catch (err) {
         reportError(err)
       }
+      await persist()
       return { handled: true }
     },
   }
