@@ -138,7 +138,7 @@ describe("/mcps/login", () => {
       expect(entries[0].auth).toMatchObject({ type: "oauth", scope: "catalog.read", authorizationParams: { prompt: "consent" } })
       const pasted = await browserApproves(authorizationUrl)
       const done = await post(`${base2}/${login.loginId}/complete`, { callbackUrl: pasted, waitMs: 10_000 })
-      expect((await done.json()).login).toMatchObject({ alias: "newshop", status: "connected" })
+      expect(((await done.json()) as { login: unknown }).login).toMatchObject({ alias: "newshop", status: "connected" })
     } finally {
       await new Promise(r => server2.close(r))
     }
