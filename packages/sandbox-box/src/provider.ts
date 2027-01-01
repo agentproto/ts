@@ -395,7 +395,6 @@ async function ensureDaemonHealthy(
     }
     throw err
   }
-  return token
 }
 
 /** Cookie name ascii.dev's private-hosting edge gates the port on — the
