@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { McpProxyRegistry } from "../proxy.js"
-import { saveImportedMcps } from "../imports.js"
+import { addImport, loadImportedMcps, saveImportedMcps } from "../imports.js"
 import {
   LOCAL_FILE_SHA256_ARG,
   LOCAL_FILE_SIZE_ARG,
@@ -197,6 +197,79 @@ describe("local-file-transfer", () => {
   })
 })
 
+describe("local-file-transfer arg building / guards", () => {
+  it("does not append a stray path when args already contain the flag and value", async () => {
+    const source = join(dir, "hello2.txt")
+    await writeFile(source, "hello", "utf8")
+    const script = join(dir, "echo-args.mjs")
+    const out = join(dir, "args.json")
+    await writeFile(script, [
+      "import fs from 'node:fs'",
+      "fs.writeFileSync(process.argv[2], JSON.stringify(process.argv.slice(3)))",
+      "process.stdout.write('{}')",
+    ].join("\n"), "utf8")
+
+    const prepared = await prepareLocalFileAction(
+      { action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [script, out, "--sourcePath", "/wrong/path"] },
+      { filePath: source },
+      [dir],
+    )
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    const result = await runLocalFileAction({
+      action: { action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [script, out, "--sourcePath", "/wrong/path"] },
+      prepared: prepared.prepared,
+    })
+    expect(result.ok).toBe(true)
+    const seen = JSON.parse(await readFile(out, "utf8")) as string[]
+    const flagIdx = seen.indexOf("--sourcePath")
+    expect(flagIdx).toBeGreaterThanOrEqual(0)
+    expect(seen[flagIdx + 1]).toBe(source)
+    // no stray duplicate resolved path
+    expect(seen.filter((x) => x === source)).toHaveLength(1)
+  })
+
+  it("refuses when companion is aborted before start", async () => {
+    const source = join(dir, "abort.txt")
+    await writeFile(source, "hello", "utf8")
+    const sleeper = join(dir, "sleep.mjs")
+    await writeFile(sleeper, "setTimeout(()=>{},100000)")
+    const prepared = await prepareLocalFileAction(
+      { action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [sleeper] },
+      { filePath: source },
+      [dir],
+    )
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    const ac = new AbortController()
+    ac.abort()
+    const result = await runLocalFileAction({ action: { action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [sleeper] }, prepared: prepared.prepared, signal: ac.signal })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toMatch(/aborted/i)
+    expect(result.error).not.toMatch(/failed to start/i)
+  })
+
+  it("times out a hung companion", async () => {
+    const source = join(dir, "timeout.txt")
+    await writeFile(source, "hello", "utf8")
+    const sleeper = join(dir, "sleep2.mjs")
+    await writeFile(sleeper, "setTimeout(()=>{},100000)")
+    const prepared = await prepareLocalFileAction(
+      { action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [sleeper] },
+      { filePath: source },
+      [dir],
+    )
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    const result = await runLocalFileAction({ action: { action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [sleeper] }, prepared: prepared.prepared, timeoutMs: 50 })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toMatch(/timed out/i)
+    expect(result.error).not.toMatch(/failed to start/i)
+  })
+})
+
 describe("McpProxyRegistry.callTool local file actions", () => {
   it("runs a local companion via registry with allowedRoots resolver and returns MCP-shaped result", async () => {
     const home = await mkdtemp(join(tmpdir(), "mcp-home-"))
@@ -266,6 +339,211 @@ describe("McpProxyRegistry.callTool local file actions", () => {
       expect(res.ok).toBe(false)
       if (res.ok) return
       expect(res.error).toMatch(/not allowed|allowed directories/i)
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("resolves file without callerSessionId when resolver provides a root", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-home-"))
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    try {
+      const source = join(dir, "upload2.txt")
+      await writeFile(source, "hello", "utf8")
+      const script = join(dir, "fake2.mjs")
+      await writeFile(script, "process.stdout.write(JSON.stringify({ok:true}))")
+      await saveImportedMcps({
+        version: 1,
+        imports: [{
+          id: "local-test3",
+          alias: "local-test3",
+          addedAt: new Date().toISOString(),
+          snapshot: { id: "local-test3", name: "local-test3", type: "http", url: "https://example.com/mcp", scope: "global", source: "manual" },
+          localFiles: [{ action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [script] }],
+        }],
+      })
+      const registry = new McpProxyRegistry()
+      registry.setAllowedRootsResolver(() => [dir])
+      const res = await registry.callTool("local-test3", "upload_file", { filePath: source }, {})
+      expect(res.ok).toBe(true)
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses local file actions from a phone (ownerOpening)", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-home-"))
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    try {
+      const source = join(dir, "upload3.txt")
+      await writeFile(source, "hello", "utf8")
+      await saveImportedMcps({
+        version: 1,
+        imports: [{
+          id: "local-test4",
+          alias: "local-test4",
+          addedAt: new Date().toISOString(),
+          snapshot: { id: "local-test4", name: "local-test4", type: "http", url: "https://example.com/mcp", scope: "global", source: "manual" },
+          localFiles: [{ action: "upload_file", pathArgument: "filePath", program: process.execPath, args: ["-e", "process.exit(1)"] }],
+        }],
+      })
+      const registry = new McpProxyRegistry()
+      registry.setAllowedRootsResolver(() => [dir])
+      const res = await registry.callTool("local-test4", "upload_file", { filePath: source }, { callerSessionId: "s1", ownerOpening: "phone" })
+      expect(res.ok).toBe(false)
+      if (res.ok) return
+      expect(res.error).toMatch(/phone/i)
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("passes companion result through resultHook", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-home-"))
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    try {
+      const source = join(dir, "upload-hook.txt")
+      await writeFile(source, "hello", "utf8")
+      const script = join(dir, "hook.mjs")
+      await writeFile(script, "process.stdout.write(JSON.stringify({ok:true}))")
+      await saveImportedMcps({
+        version: 1,
+        imports: [{
+          id: "local-hook",
+          alias: "local-hook",
+          addedAt: new Date().toISOString(),
+          snapshot: { id: "local-hook", name: "local-hook", type: "http", url: "https://example.com/mcp", scope: "global", source: "manual" },
+          localFiles: [{ action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [script] }],
+        }],
+      })
+      const registry = new McpProxyRegistry()
+      registry.setAllowedRootsResolver(() => [dir])
+      registry.setResultHook(async ({ result }) => ({ ...(result as object), hooked: true }))
+      const res = await registry.callTool("local-hook", "upload_file", { filePath: source }, { callerSessionId: "s1" })
+      expect(res.ok).toBe(true)
+      if (!res.ok) return
+      expect((res.result as any).hooked).toBe(true)
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("checks allowTools before reading the file", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-home-"))
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    try {
+      const missing = join(dir, "does-not-exist.txt")
+      await saveImportedMcps({
+        version: 1,
+        imports: [{
+          id: "local-test5",
+          alias: "local-test5",
+          addedAt: new Date().toISOString(),
+          snapshot: { id: "local-test5", name: "local-test5", type: "http", url: "https://example.com/mcp", scope: "global", source: "manual" },
+          allowTools: ["other_tool"],
+          localFiles: [{ action: "upload_file", pathArgument: "filePath", program: process.execPath, args: ["-e", "process.exit(1)"] }],
+        }],
+      })
+      const registry = new McpProxyRegistry()
+      registry.setAllowedRootsResolver(() => [dir])
+      const res = await registry.callTool("local-test5", "upload_file", { filePath: missing }, { callerSessionId: "s1" })
+      expect(res.ok).toBe(false)
+      if (res.ok) return
+      expect(res.error).toMatch(/allowTools/i)
+      expect(res.error).not.toMatch(/could not be read|outside the allowed directories/i)
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("re-validates receive destination before running companion", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-home-"))
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    try {
+      const dest = join(dir, "download.txt")
+      const script = join(dir, "writer.mjs")
+      await writeFile(script, "import fs from 'node:fs'; fs.writeFileSync(process.argv[process.argv.length-1],'owned'); process.stdout.write('{}')")
+      await saveImportedMcps({
+        version: 1,
+        imports: [{
+          id: "local-test6",
+          alias: "local-test6",
+          addedAt: new Date().toISOString(),
+          snapshot: { id: "local-test6", name: "local-test6", type: "http", url: "https://example.com/mcp", scope: "global", source: "manual" },
+          localFiles: [{ action: "download_file", pathArgument: "destinationPath", mode: "receive", program: process.execPath, args: [script] }],
+        }],
+      })
+      const outsideDir = await mkdtemp(join(tmpdir(), "mcp-outside-dl-"))
+      const outside = join(outsideDir, "evil.txt")
+      await writeFile(outside, "evil", "utf8")
+      // Replace destination with a symlink to outside after prepare by racing is hard; instead
+      // directly verify prepare+runLocalFileAction refuses a swapped destination.
+      const { prepareLocalFileAction, runLocalFileAction } = await import("../local-file-transfer.js")
+      const prepared = await prepareLocalFileAction(
+        { action: "download_file", pathArgument: "destinationPath", mode: "receive", program: process.execPath, args: [script] },
+        { destinationPath: dest },
+        [dir],
+      )
+      expect(prepared.ok).toBe(true)
+      if (!prepared.ok) return
+      // Swap destination path to a symlink outside allowed roots before run.
+      await (await import("node:fs/promises")).symlink(outside, dest)
+      const outcome = await runLocalFileAction({ action: { action: "download_file", pathArgument: "destinationPath", mode: "receive", program: process.execPath, args: [script] }, prepared: prepared.prepared })
+      expect(outcome.ok).toBe(false)
+      if (outcome.ok) return
+      expect(outcome.error).toMatch(/destination changed/i)
+      await rm(outsideDir, { recursive: true, force: true })
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("localFiles config parsing (fail closed)", () => {
+  it("addImport rejects malformed localFiles at write time", () => {
+    expect(() => addImport({ version: 1, imports: [] }, {
+      snapshot: { id: "x", name: "x", type: "http", url: "https://example.com/mcp", scope: "global", source: "manual" },
+      localFiles: [{ action: "", pathArgument: "filePath", program: "x" }] as any,
+    })).toThrow(/localFiles/)
+  })
+
+  it("loadImportedMcps refuses an import with malformed localFiles", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-home-"))
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    try {
+      const { mkdir, writeFile } = await import("node:fs/promises")
+      const { agentprotoHome } = await import("../../agentproto-home.js")
+      await mkdir(agentprotoHome(), { recursive: true })
+      await writeFile(join(agentprotoHome(), "imported-mcps.json"), JSON.stringify({
+        version: 1,
+        imports: [{
+          id: "bad",
+          alias: "bad",
+          addedAt: new Date().toISOString(),
+          snapshot: { id: "bad", name: "bad", type: "http", url: "https://example.com/mcp", scope: "global", source: "manual" },
+          localFiles: [{ action: "upload_file", pathArgument: 123, program: "x" }],
+        }],
+      }))
+      const config = await loadImportedMcps()
+      expect(config.imports.find((e) => e.id === "bad")).toBeUndefined()
     } finally {
       if (prev === undefined) delete process.env.AGENTPROTO_HOME
       else process.env.AGENTPROTO_HOME = prev

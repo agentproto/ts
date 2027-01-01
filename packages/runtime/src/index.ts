@@ -4254,7 +4254,7 @@ export async function createGateway(
   // to every imported MCP server. The per-request mcpServerFactory
   // captures it so each /mcp request reuses the same upstream
   // sessions instead of re-spawning stdio children.
-  const mcpProxy = new McpProxyRegistry(); mcpProxy.setAllowedRootsResolver((ctx) => [ctx?.callerSessionId ? sessions.get(ctx.callerSessionId)?.cwd : undefined, (workspace as { root?: string } | undefined)?.root].filter((v): v is string => typeof v === "string"))
+  const mcpProxy = new McpProxyRegistry(); mcpProxy.setAllowedRootsResolver((ctx) => [ctx?.callerSessionId ? sessions.get(ctx.callerSessionId)?.cwd : undefined, workspace].filter((v): v is string => typeof v === "string"))
   // AIP-59 section 8: imports that opt in with `subsession: "aip-59"` get a
   // per-session token minted from the device credential they already carry,
   // instead of the spoofable `x-agentproto-caller-session` header. Built once

@@ -244,15 +244,14 @@ export interface RunLocalFileActionOptions {
 function buildProgramArgs(action: ImportedMcpLocalFileAction, prepared: PreparedLocalFileAction): string[] {
   const args = [...(action.args ?? [])]
   const mode = action.mode ?? "send"
-  if (mode === "receive") {
-    // For downloads the destination is passed as --destinationPath unless args already carry it.
-    if (!args.includes("--destinationPath")) args.push("--destinationPath")
-    args.push(prepared.filePath)
-  } else {
-    // For uploads pass the (real) source path.
-    if (!args.includes("--sourcePath")) args.push("--sourcePath")
-    args.push(prepared.filePath)
+  const flag = mode === "receive" ? "--destinationPath" : "--sourcePath"
+  // Always pass the resolved/validated path ourselves; strip any preconfigured
+  // flag+value so we don't append a stray duplicate positional argument.
+  const idx = args.indexOf(flag)
+  if (idx !== -1) {
+    args.splice(idx, (idx + 1 < args.length && !args[idx + 1]!.startsWith("--")) ? 2 : 1)
   }
+  args.push(flag, prepared.filePath)
   return args
 }
 
@@ -272,27 +271,47 @@ async function runProgram(
     let stdout = ""
     let stderr = ""
     let settled = false
-    const finish = (fn: () => void): void => { if (settled) return; settled = true; fn() }
+    let abortReason: string | undefined
+    const finishResolve = (value: { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer as NodeJS.Timeout)
+      opts.signal?.removeEventListener("abort", onAbort)
+      resolvePromise(value)
+    }
+    const finishReject = (err: Error): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer as NodeJS.Timeout)
+      opts.signal?.removeEventListener("abort", onAbort)
+      reject(err)
+    }
     const kill = (reason: string): void => {
+      if (abortReason) return
+      abortReason = reason
       try { child.kill("SIGTERM") } catch {}
       setTimeout(() => { try { child.kill("SIGKILL") } catch {} }, 1000).unref?.()
-      finish(() => reject(new Error(reason)))
     }
     const timer = opts.timeoutMs && opts.timeoutMs > 0
       ? setTimeout(() => kill(`local file companion timed out after ${opts.timeoutMs}ms`), opts.timeoutMs)
       : undefined
     if (timer) (timer as NodeJS.Timeout).unref?.()
     const onAbort = (): void => kill("local file companion aborted")
-    if (opts.signal) {
-      if (opts.signal.aborted) { clearTimeout(timer as NodeJS.Timeout); kill("local file companion aborted"); return }
-      opts.signal.addEventListener("abort", onAbort, { once: true })
-    }
+
     child.stdout?.setEncoding("utf8")
     child.stderr?.setEncoding("utf8")
     child.stdout?.on("data", (chunk: string) => { if (stdout.length < 64_000) stdout += chunk })
     child.stderr?.on("data", (chunk: string) => { if (stderr.length < 64_000) stderr += chunk })
-    child.on("error", (err) => { clearTimeout(timer as NodeJS.Timeout); opts.signal?.removeEventListener("abort", onAbort); finish(() => reject(err)) })
-    child.on("close", (code, signal) => { clearTimeout(timer as NodeJS.Timeout); opts.signal?.removeEventListener("abort", onAbort); finish(() => resolvePromise({ code, signal, stdout, stderr })) })
+    child.on("error", (err) => finishReject(err))
+    child.on("close", (code, signal) => {
+      if (abortReason) finishReject(new Error(abortReason))
+      else finishResolve({ code, signal, stdout, stderr })
+    })
+
+    if (opts.signal) {
+      if (opts.signal.aborted) onAbort()
+      else opts.signal.addEventListener("abort", onAbort, { once: true })
+    }
   })
 }
 
@@ -344,6 +363,9 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
       ran = await runProgram(action.program, args, env, spawnImpl, { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 120_000 })
     } catch (err) {
       const msg = redact(err instanceof Error ? err.message : String(err), secret)
+      if (msg.startsWith("local file companion timed out") || msg.startsWith("local file companion aborted")) {
+        return { ok: false, error: msg, answered: true }
+      }
       return { ok: false, error: `local file companion failed to start: ${msg}`, answered: true }
     }
 

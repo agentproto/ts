@@ -47,7 +47,13 @@ import {
   shouldForwardCallerHeaders,
   withCallHeaders,
 } from "./client-pool.js"
-import { isMcpOAuthUnavailableError, isMcpOAuthTokensRefusedError } from "./oauth.js"
+import {
+  fromCredentialDeps,
+  getFreshMcpOAuthAccessToken,
+  isMcpOAuthUnavailableError,
+  isMcpOAuthTokensRefusedError,
+  mcpOAuthRef,
+} from "./oauth.js"
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { liveSourcePaths, resolveImportConnection, sameDecidedServer } from "./import-resolve.js"
 import {
@@ -57,7 +63,6 @@ import {
   type ImportedMcpEntry,
 } from "./imports.js"
 import { discoverMcps, type DiscoveredMcp } from "./discovery.js"
-import { mcpOAuthRef } from "./oauth.js"
 import {
   authRequiredHint,
   describeMcpFailure,
@@ -68,14 +73,12 @@ import {
 } from "./auth-required.js"
 import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
 export { describeMcpError } from "./auth-required.js"
-
-import { getFreshMcpOAuthAccessToken, fromCredentialDeps } from "./oauth.js"
 import {
   localFileActionFor,
   prepareLocalFileAction,
   runLocalFileAction,
   type PreparedLocalFileAction,
-} from "./local-file-transfer.js" 
+} from "./local-file-transfer.js"
 
 interface ProxyClient {
   entry: ImportedMcpEntry
