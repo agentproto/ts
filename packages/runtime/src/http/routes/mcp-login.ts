@@ -78,19 +78,40 @@ export async function handleMcpLoginRoutes(
             "body must be { alias: string, url?: string, scope?: string, allowTools?: string[], authorizationParams?: Record<string,string>, client?: { clientId?: string, clientSecret?: string, clientMetadataUrl?: string } }",
         })
       }
-      if (authorizationParamsRaw !== undefined && Object.values(authorizationParamsRaw as Record<string, unknown>).some(v => typeof v !== "string")) {
+      const authorizationParamsObj =
+        authorizationParamsRaw !== undefined && typeof authorizationParamsRaw === "object" && authorizationParamsRaw !== null && !Array.isArray(authorizationParamsRaw)
+          ? (authorizationParamsRaw as Record<string, unknown>)
+          : undefined
+      if (authorizationParamsRaw !== undefined && !authorizationParamsObj) {
+        return json(400, { error: "invalid_body", message: "authorizationParams must be an object" })
+      }
+      if (authorizationParamsObj && Object.values(authorizationParamsObj).some(v => typeof v !== "string")) {
         return json(400, { error: "invalid_body", message: "authorizationParams values must be strings" })
       }
-      if (clientRaw !== undefined) {
-        const c = clientRaw as Record<string, unknown>
-        const ok = ["clientId", "clientSecret", "clientMetadataUrl"].every(k => c[k] === undefined || typeof c[k] === "string")
+      const clientObj =
+        clientRaw !== undefined && typeof clientRaw === "object" && clientRaw !== null && !Array.isArray(clientRaw)
+          ? (clientRaw as Record<string, unknown>)
+          : undefined
+      if (clientRaw !== undefined && !clientObj) {
+        return json(400, { error: "invalid_body", message: "client must be an object" })
+      }
+      if (clientObj) {
+        const ok = ["clientId", "clientSecret", "clientMetadataUrl"].every(k => clientObj[k] === undefined || typeof clientObj[k] === "string")
         if (!ok) return json(400, { error: "invalid_body", message: "client fields must be strings when present" })
       }
       const scope = typeof scopeRaw === "string" ? scopeRaw : undefined
       const url = typeof urlRaw === "string" ? urlRaw : undefined
       const allowTools = Array.isArray(allowToolsRaw) ? allowToolsRaw.filter((v): v is string => typeof v === "string") : undefined
-      const authorizationParams = authorizationParamsRaw !== undefined ? (authorizationParamsRaw as Record<string, string>) : undefined
-      const client = clientRaw !== undefined ? (clientRaw as { clientId?: string; clientSecret?: string; clientMetadataUrl?: string }) : undefined
+      const authorizationParams = authorizationParamsObj
+        ? Object.fromEntries(Object.entries(authorizationParamsObj).map(([k, v]) => [k, String(v)]))
+        : undefined
+      const client = clientObj
+        ? {
+            ...(typeof clientObj.clientId === "string" ? { clientId: clientObj.clientId } : {}),
+            ...(typeof clientObj.clientSecret === "string" ? { clientSecret: clientObj.clientSecret } : {}),
+            ...(typeof clientObj.clientMetadataUrl === "string" ? { clientMetadataUrl: clientObj.clientMetadataUrl } : {}),
+          }
+        : undefined
       const { authorizationUrl, instruction, ...login } = await sessions.start(
         {
           alias: aliasRaw,
