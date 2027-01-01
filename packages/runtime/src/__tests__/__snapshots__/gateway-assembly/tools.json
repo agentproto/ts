@@ -10929,7 +10929,7 @@
           "maximum": 200
         },
         "full": {
-          "description": "Accepted for compatibility; the compact event shape is always returned.",
+          "description": "Ignored; events are always compact.",
           "type": "boolean"
         }
       },

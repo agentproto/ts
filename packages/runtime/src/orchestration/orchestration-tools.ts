@@ -759,7 +759,7 @@ export function registerOrchestrationTools(
         .boolean()
         .optional()
         .describe(
-          "Accepted for compatibility; the compact event shape is always returned.",
+          "Ignored; events are always compact.",
         ),
     },
     async input => {
