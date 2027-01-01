@@ -92,9 +92,11 @@ describe("daytonaSandboxProvider", () => {
       const commands = sandbox.exec.mock.calls.map(c => c[0] as string)
       expect(commands.some(c => c.startsWith("npm i -g '@agentproto/cli@latest'"))).toBe(true)
       const [serve, serveOpts] = sandbox.process.start.mock.calls[0] as unknown as [string, Record<string, any>]
-      expect(serve).toContain("agentproto serve --port 18790 --bind 0.0.0.0 --workspace '/work/home'")
+      // The shared bootstrap helper single-quotes every serve argv value (including bind).
+      expect(serve).toContain("agentproto serve --port 18790 --bind '0.0.0.0' --workspace '/work/home'")
       expect(serve).toContain("--allow-origin 'https://18790-sbx_1.daytona.example'")
       expect(serveOpts.env).toEqual({ OPENROUTER_API_KEY: "k" })
+      expect(commands.some(c => c.includes("OPENROUTER_API_KEY"))).toBe(false)
       expect(booted.mcpUrl).toBe("https://18790-sbx_1.daytona.example/mcp")
       expect(booted.sandboxId).toBe("sbx_1")
       expect(booted.token).toBeUndefined()
