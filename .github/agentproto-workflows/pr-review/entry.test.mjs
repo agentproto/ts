@@ -621,6 +621,7 @@ test('agentic-review.json: the top-level subscription lane never uses the paid o
 })
 
 const TRANSIENT = ['rate-limit', 'upstream-5xx', 'no-output-stall']
+const FREE_GO = 'opencode-go/iceman-contributor-free'
 const FREE_ROTATION = [
   { model: 'opencode/deepseek-v4.1-flash-free' },
   { model: 'opencode-go/glm-5.3-flash' },
@@ -630,11 +631,12 @@ const FULL_RETRY = {
   maxRetries: 6,
   rotate: FREE_ROTATION,
   rotateOn: TRANSIENT,
-  fallback: [{ model: FLASH }],
+  fallback: [{ model: FREE_GO }, { model: FLASH }],
 }
 const { fallback: _paid, ...RETRY_NO_FALLBACK } = FULL_RETRY
+const RETRY_FREE_GO_ONLY = { ...RETRY_NO_FALLBACK, fallback: [{ model: FREE_GO }] }
 
-test('agentic-review.json: reviewerTurnRetry keeps the box defaults and adds usage-limit with the FLASH fallback', () => {
+test('agentic-review.json: reviewerTurnRetry keeps the box defaults and adds usage-limit with Go fallbacks (free then metered)', () => {
   assert.deepEqual(opencodeConfig.reviewerTurnRetry, FULL_RETRY)
   for (const cls of TRANSIENT) assert.equal(opencodeConfig.reviewerTurnRetry.on.includes(cls), true, `${cls} kept`)
   assert.equal(opencodeConfig.reviewerTurnRetry.maxRetries, 6)
@@ -643,11 +645,11 @@ test('agentic-review.json: reviewerTurnRetry keeps the box defaults and adds usa
   assert.equal(reviewConfig.agentPresets['claude-cloud'].reviewerTurnRetry, null)
 })
 
-test('agentic-review.json: every opencode preset with a ladder also keeps the transient classes and the FLASH fallback', () => {
+test('agentic-review.json: every opencode preset with a ladder also keeps the transient classes and Go fallbacks (free then metered)', () => {
   for (const [name] of ladderPresets) {
     const tr = mergedPreset(name).reviewerTurnRetry
     for (const cls of [...TRANSIENT, 'usage-limit']) assert.equal(tr.on.includes(cls), true, `${name}: ${cls}`)
-    assert.deepEqual(tr.fallback, [{ model: FLASH }], name)
+    assert.deepEqual(tr.fallback, [{ model: FREE_GO }, { model: FLASH }], name)
     assert.equal(tr.maxRetries, 6, name)
   }
 })
@@ -725,21 +727,25 @@ test('AGENT_REVIEW_PLACEMENT never adds a rung: a provider the config has no run
   })
 })
 
-test('ladder with a fleet URL but no allowlist entry: the paid rung and the paid fallback are dropped', () => {
+test('ladder with a fleet URL but no allowlist entry: the paid rung and the paid fallback are dropped, the free Go fallback stays', () => {
   withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', OPENCODE_GO_API_KEY: 'go-key' }, () => {
+    const { ladder } = reviewerPlacementFor(opencodeConfig, 'review')
+    assert.deepEqual(ladder.map(r => r.sandbox.provider), ['computer', 'e2b'])
+    const goPassthrough = ['OPENCODE_API_KEY', 'GITHUB_TOKEN', 'OPENCODE_GO_API_KEY', 'OPENCODE_CONFIG_CONTENT']
+    for (const rung of ladder) assert.deepEqual(rung.sandbox.env.passthrough, goPassthrough)
+    assert.deepEqual(reviewerTurnRetryFor(opencodeConfig, 'review'), RETRY_FREE_GO_ONLY)
+    const cfg = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT)
+    assert.equal(cfg.provider['opencode-go'].options.apiKey, '{env:OPENCODE_GO_API_KEY}')
+  })
+})
+
+test('without OPENCODE_GO_API_KEY, both Go fallbacks are dropped (the free one also needs the key)', () => {
+  withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', AGENT_ALLOWED_METERED_MODELS: FLASH }, () => {
     const { ladder } = reviewerPlacementFor(opencodeConfig, 'review')
     assert.deepEqual(ladder.map(r => r.sandbox.provider), ['computer', 'e2b'])
     for (const rung of ladder) assert.deepEqual(rung.sandbox.env.passthrough, ['OPENCODE_API_KEY', 'GITHUB_TOKEN'])
     assert.deepEqual(reviewerTurnRetryFor(opencodeConfig, 'review'), RETRY_NO_FALLBACK)
     assert.equal(process.env.OPENCODE_CONFIG_CONTENT, undefined)
-  })
-})
-
-test('the paid rung also needs the Go key, an allowlisted id alone is not enough', () => {
-  withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', AGENT_ALLOWED_METERED_MODELS: FLASH }, () => {
-    const { ladder } = reviewerPlacementFor(opencodeConfig, 'review')
-    assert.deepEqual(ladder.map(r => r.sandbox.provider), ['computer', 'e2b'])
-    assert.deepEqual(reviewerTurnRetryFor(opencodeConfig, 'review'), RETRY_NO_FALLBACK)
   })
 })
 
