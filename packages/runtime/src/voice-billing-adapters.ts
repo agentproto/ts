@@ -5,14 +5,15 @@
  * `makeProviderFamily()`), so this module holds no provider and no catalog:
  * it only registers the tools their families produce.
  *
- *   - `list_voice_providers` / `setup_voice_provider`
+ *   - `list_voice_providers` / `setup_voice_provider` (diagnostic)
  *   - `list_billing_providers` / `setup_billing_provider`
  *
- * Credentials for these families come from the host environment
- * (`<SLUG>_API_KEY`, `<RAIL>_SECRET_KEY`, ...). The registries read them
- * through the kit's read-only environment store, so a `setup_*` call answers
- * `ok: false` with a hint to set the variables on the host rather than
- * writing a secret to disk. No credential value is ever returned by `list_*`.
+ * Voice credentials are read from the owner's local voice credential store
+ * (`~/.agentproto/voice-creds/`) with `<SLUG>_API_KEY` host-environment
+ * transition fallback. Billing credentials are read from the host environment
+ * (`<RAIL>_SECRET_KEY`, `<RAIL>_WEBHOOK_SECRET`, ...) through the kit's
+ * read-only environment store. No credential value is ever returned by list
+ * tools, and no secret is accepted by MCP setup tools.
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -43,17 +44,71 @@ export async function registerVoiceBillingTools(
         "List known voice providers with their status (supported/available/" +
         "ready), version, the stages each implements (stt, tts, realtime) and " +
         "the API key variable it reads. Credentials are never returned. Use " +
-        "`setup_voice_provider` for how a provider is configured.",
-    },
-    setup: {
-      name: "setup_voice_provider",
-      description:
-        "Configure a voice provider. Voice credentials are read from the " +
-        "host environment (`<SLUG>_API_KEY`); when the family's store is " +
-        "read-only this answers ok:false and names what to set on the host. " +
-        "Field values are never echoed back.",
+        "`setup_voice_provider` for configuration guidance.",
     },
   })
+
+  // Owner-only diagnostic: secrets are never accepted or written through MCP.
+  server.tool(
+    "setup_voice_provider",
+    "Diagnose voice provider configuration. Returns the owner-side command to " +
+      "configure the provider and its current status. Does not accept or store " +
+      "secrets (credential entry is owner-only: `agentproto voice setup <slug>`).",
+    { slug: z.string().describe("Voice provider slug to diagnose") },
+    async args => {
+      const slug = args.slug
+      const entries = await voice.family.list()
+      const entry = entries.find(e => e.slug === slug)
+      if (!entry) {
+        return {
+          isError: true,
+          content: [{
+            type: "text" as const,
+            text: JSON.stringify({
+              ok: false,
+              slug,
+              error: `unknown voice provider "${slug}"`,
+              validSlugs: entries.map(e => e.slug),
+            }),
+          }],
+        }
+      }
+      const info = entry.info as { apiKeyVariable?: string; stages?: string[] } | undefined
+      const keyVar = info?.apiKeyVariable ?? `${slug.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`
+      if (slug === "local") {
+        return {
+          content: [{
+            type: "text" as const,
+            text: JSON.stringify({
+              ok: true,
+              slug,
+              status: entry.status,
+              stages: info?.stages ?? [],
+              configuredBy: "none",
+              note: "Local voice runs on-device and needs no API key or setup command.",
+            }, null, 2),
+          }],
+        }
+      }
+      return {
+        content: [{
+          type: "text" as const,
+          text: JSON.stringify({
+            ok: true,
+            slug,
+            status: entry.status,
+            stages: info?.stages ?? [],
+            configuredBy: "owner",
+            command: `agentproto voice setup ${slug}`,
+            envFallback: keyVar,
+            note:
+              "Credential writes are owner-only. Run the command above on the host, " +
+              "or set the environment variable as a transition fallback. Secrets are never accepted here.",
+          }, null, 2),
+        }],
+      }
+    },
+  )
 
   registerVoiceTranscribeTool(server, voice)
 
@@ -100,7 +155,8 @@ export function registerVoiceTranscribeTool(server: McpServer, voice: VoiceRegis
     "Transcribe one audio clip to text with a configured voice provider " +
       "(file STT). Pass the clip base64-encoded with its MIME type. Without " +
       "`provider`, the first ready one of groq, openai, elevenlabs, " +
-      "assemblyai, mistral is used. Credentials come from the host environment.",
+      "assemblyai, mistral is used. Credentials come from the configured " +
+      "voice profile or the host environment (transition fallback).",
     {
       audioBase64: z.string().min(1).describe("The audio clip, base64-encoded (no data: prefix)."),
       mimeType: z.string().min(1).describe("Container type, e.g. audio/webm, audio/mp4, audio/wav."),
@@ -119,18 +175,20 @@ export function registerVoiceTranscribeTool(server: McpServer, voice: VoiceRegis
       }
       try {
         const slugs = args.provider ? [args.provider] : [...TRANSCRIBE_PROVIDER_ORDER]
+        const listed = await voice.family.list()
+        const ready = new Set(listed.filter(e => e.status === "ready").map(e => e.slug))
         let chosen: { slug: string; stt: Awaited<ReturnType<VoiceRegistry["stt"]>> } | undefined
         for (const slug of slugs) {
           const p = await voice.provider(slug)
-          if (!p?.stt || !p.stt.capabilities.file || !voice.apiKey(p)) continue
+          if (!p?.stt || !p.stt.capabilities.file || !ready.has(p.slug)) continue
           chosen = { slug: p.slug, stt: p.stt }
           break
         }
         if (!chosen) {
           return fail(
             args.provider
-              ? `voice provider "${args.provider}" has no ready file STT (check its API key on the host)`
-              : "no voice provider with file STT is ready; set GROQ_API_KEY (or OPENAI_API_KEY, MISTRAL_API_KEY) on the daemon host",
+              ? `voice provider "${args.provider}" has no ready file STT (configure it with \`agentproto voice setup ${args.provider}\` or set its API key on the host)`
+              : "no voice provider with file STT is ready; run `agentproto voice setup <provider>` or set GROQ_API_KEY (or OPENAI_API_KEY, MISTRAL_API_KEY) on the daemon host",
           )
         }
         const bytes = Buffer.from(args.audioBase64, "base64")

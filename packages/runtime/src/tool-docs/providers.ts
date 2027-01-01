@@ -11,16 +11,16 @@ export const providersToolDoc = defineToolFamilyDoc({
   family: "providers",
   title: "Provider families: voice, billing, sandbox, tunnel, eval reporters, gateway presets",
   summary:
-    "List the known providers of each family with their readiness, and store the credentials a provider needs, without any tool ever returning a secret.",
+    "List the known providers of each family with their readiness, and return configuration guidance without ever returning a secret.",
   whenToUse: [
     "See which voice, billing, sandbox, tunnel or eval-reporter providers exist and which are ready to use.",
-    "Configure one provider's credentials so it becomes ready.",
+    "Get the owner-side command or environment variable that makes a provider ready.",
     "Find the API key variable that makes an LLM gateway preset ready.",
   ],
   workflow: [
     "Call the family's `list_*` tool and read each entry's `slug` and `status` (`supported`, `available` or `ready`).",
-    "For a provider that is not ready, call the family's `setup_*` tool with its `slug` and the fields it declares.",
-    "Call `list_*` again: the entry should now be `ready`. A refusal comes back as `ok: false` with a `hint`, not as a tool error.",
+    "For a provider that is not ready, call the family's `setup_*` tool with its `slug` for configuration guidance (billing/sandbox/tunnel store env-backed credentials when writable; `setup_voice_provider` is diagnostic-only and never stores secrets — the owner runs `agentproto voice setup <slug>`).",
+    "Call `list_*` again after the owner configures it: the entry should become `ready`. A refusal comes back as `ok: false` with a `hint`, not as a tool error.",
   ],
   cliCommands: [
     {
@@ -40,27 +40,27 @@ export const providersToolDoc = defineToolFamilyDoc({
       effect: "read",
       examples: [{ label: "All voice providers", args: {}, outcome: "Returns an array of entries with `slug`, `name`, `status`, `version`, the stages each implements (`stt`, `tts`, `realtime`) and the API key variable it reads." }],
       returns: "`slug` and `status` per provider.",
-      pitfalls: ["Credentials are never returned. Voice providers read `<SLUG>_API_KEY` from the host environment."],
+      pitfalls: ["Credentials are never returned. Credentials come from the owner's local voice credential store; host environment variables (`<SLUG>_API_KEY`) are read as a transition fallback."],
     },
     voice_transcribe: {
       effect: "read",
       examples: [{ label: "Transcribe a dictated clip", args: { audioBase64: "<base64>", mimeType: "audio/webm", language: "fr" }, outcome: "Returns `{ ok: true, provider, text }`, or `{ ok: false, error }` with `isError`." }],
       returns: "`ok`, the `provider` that ran and the transcribed `text`.",
-      pitfalls: ["Needs a file-STT provider key on the daemon host (`GROQ_API_KEY`, `OPENAI_API_KEY`, ...); without one it answers an error naming the variable.", "Clips are capped at about 25 MB."],
+      pitfalls: ["Needs a ready file-STT provider (configured with `agentproto voice setup <slug>` or via a host `<SLUG>_API_KEY` transition fallback); without one it answers an error naming the setup command.", "Clips are capped at about 25 MB."],
     },
     setup_voice_provider: {
-      effect: "write",
+      effect: "read",
       examples: [
         {
-          label: "Try to configure a provider",
-          args: { slug: "openai", value: "sk-placeholder" },
-          outcome: "Returns `{ ok, slug, hint }`. When the host's store is read-only, `ok` is false and `hint` names the environment variable to set on the host.",
+          label: "Diagnose a provider",
+          args: { slug: "openai" },
+          outcome: "Returns `{ ok, slug, status, stages, configuredBy, command, envFallback, note }` with the owner-side setup command. No secret is accepted or written.",
         },
       ],
-      returns: "`ok`, `slug` and `hint`; the value is never echoed.",
+      returns: "`ok`, `slug`, `status`, `stages`, and the owner-side `command` to configure credentials.",
       pitfalls: [
-        "Voice credentials live in the host environment, so this tool usually refuses and tells you what to export: setting it is a host operator's job.",
-        "An unknown or non-configurable slug is rejected with the list of valid ones.",
+        "Diagnostic only: this tool never accepts or stores secrets. Credential writes are owner-only (`agentproto voice setup <slug>` on the host).",
+        "An unknown slug is rejected with the list of valid ones.",
       ],
     },
     list_billing_providers: {

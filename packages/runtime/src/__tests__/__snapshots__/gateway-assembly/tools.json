@@ -15753,7 +15753,7 @@
   },
   {
     "name": "list_voice_providers",
-    "description": "List known voice providers with their status (supported/available/ready), version, the stages each implements (stt, tts, realtime) and the API key variable it reads. Credentials are never returned. Use `setup_voice_provider` for how a provider is configured.",
+    "description": "List known voice providers with their status (supported/available/ready), version, the stages each implements (stt, tts, realtime) and the API key variable it reads. Credentials are never returned. Use `setup_voice_provider` for configuration guidance.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -15762,29 +15762,24 @@
   },
   {
     "name": "setup_voice_provider",
-    "description": "Configure a voice provider. Voice credentials are read from the host environment (`<SLUG>_API_KEY`); when the family's store is read-only this answers ok:false and names what to set on the host. Field values are never echoed back.",
+    "description": "Diagnose voice provider configuration. Returns the owner-side command to configure the provider and its current status. Does not accept or store secrets (credential entry is owner-only: `agentproto voice setup <slug>`).",
     "inputSchema": {
       "type": "object",
       "properties": {
         "slug": {
           "type": "string",
-          "description": "Adapter slug to configure"
-        },
-        "value": {
-          "type": "string",
-          "description": "Credential value (API key, token, …). SENSITIVE — never logged and never echoed back in tool results."
+          "description": "Voice provider slug to diagnose"
         }
       },
       "required": [
-        "slug",
-        "value"
+        "slug"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },
   {
     "name": "voice_transcribe",
-    "description": "Transcribe one audio clip to text with a configured voice provider (file STT). Pass the clip base64-encoded with its MIME type. Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. Credentials come from the host environment.",
+    "description": "Transcribe one audio clip to text with a configured voice provider (file STT). Pass the clip base64-encoded with its MIME type. Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. Credentials come from the configured voice profile or the host environment (transition fallback).",
     "inputSchema": {
       "type": "object",
       "properties": {

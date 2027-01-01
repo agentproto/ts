@@ -1867,6 +1867,9 @@ importers:
       '@agentproto/usage-presets':
         specifier: workspace:*
         version: link:../usage-presets
+      '@agentproto/voice':
+        specifier: workspace:*
+        version: link:../voice
       '@agentproto/workflow-loader':
         specifier: workspace:*
         version: link:../workflow-loader
