@@ -23,7 +23,8 @@ gh variable delete AGENT_REVIEW_LANES -R agentproto/ts   # back to the file
 
 A billed or malformed entry fails the step and names the entry
 (`scripts/review-lanes.mjs`), and so does a billed model in the review presets,
-the sandbox placement or a `commands.*.reviewerModel` override. The footer of an
+the sandbox placement or a `commands.*.reviewerModel` override, and a harness other than
+OpenCode on a review preset or a `commands.*` override (`reviewerAdapter`, `cloud`). The footer of an
 automatic review shows the model, the secret name and `free`; the manual review
 does not stamp a footer, and its `claude-cloud` backend is a separate opt-in
 smoke test outside this list. Until the base branch has `reviewLanes`, the

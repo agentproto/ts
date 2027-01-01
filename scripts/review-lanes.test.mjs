@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 
 import { parseCredentialLadder, resolveCredentialRungs } from "../.github/actions/agentproto-run/credential-rotation.mjs"
-import { billedReviewModels, isFreeModel, ladderOf, resolveLanes } from "./review-lanes.mjs"
+import { PROVIDERS, billedReviewModels, isFreeModel, ladderOf, resolveLanes } from "./review-lanes.mjs"
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8")
 const config = () => JSON.parse(read(".github/agentic-review.json"))
@@ -24,6 +24,32 @@ test("the review presets and placement of the config name no billed model", () =
   override.commands.review.reviewerModel = "opencode/deepseek-v4.1-flash"
   assert.match(billedReviewModels(override)[0], /commands\.review\.reviewerModel/)
   assert.throws(() => resolveLanes({ variable: "opencode/big-pickle@OPENCODE_API_KEY_WS02" }), /cannot fund/)
+})
+
+test("a billed harness on a verb or a review preset is refused, whatever the model says", () => {
+  for (const verb of ["review", "fix"]) {
+    for (const [key, value] of [["reviewerAdapter", "claude-sdk"], ["cloud", "anthropic"]]) {
+      const bad = config()
+      bad.commands[verb][key] = value
+      assert.deepEqual(billedReviewModels(bad), [`commands.${verb}.${key} = ${value}`])
+    }
+  }
+  const preset = config()
+  delete preset.agentPresets["opencode-deepseek-free"].reviewerAdapter
+  assert.match(billedReviewModels(preset)[0], /agentPresets\.opencode-deepseek-free\.reviewerAdapter = claude-sdk/)
+  const cloud = config()
+  cloud.agentActions.review.presets.push("claude-cloud")
+  assert.match(billedReviewModels(cloud).join(), /agentPresets\.claude-cloud\.reviewerAdapter/)
+})
+
+test("every secret name an entry may use is passed to each review step", () => {
+  const names = Object.values(PROVIDERS).flatMap(re => {
+    const [, base, suffixes] = /^\^([A-Z_]+)\(([A-Z0-9_|]+)\)\?\$$/.exec(re.source)
+    return [base, ...suffixes.split("|").map(s => base + s)]
+  })
+  for (const path of WORKFLOWS) {
+    for (const name of names) assert.ok(read(path).includes(`${name}: \${{ secrets.${name} }}`), `${path}: ${name}`)
+  }
 })
 
 test("review and auto-fix steps name no billed model and no Claude credential", () => {

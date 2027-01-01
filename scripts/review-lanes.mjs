@@ -17,7 +17,7 @@ import { pathToFileURL } from "node:url"
 
 export const LANES_VARIABLE = "AGENT_REVIEW_LANES"
 
-const PROVIDERS = {
+export const PROVIDERS = {
   // Only the secrets the workflows pass to the steps: anything else would resolve to no rung.
   opencode: /^OPENCODE_API_KEY(_HODL|_WS001|_WS03)?$/,
   "opencode-go": /^OPENCODE_GO_API_KEY(_HODL|_WS01)?$/,
@@ -53,9 +53,11 @@ export function resolveLanes({ variable = "", config = {} } = {}) {
 export const ladderOf = lanes =>
   lanes.map(l => `${l.keyName} ${l.model}${l.model.startsWith("opencode-go/") ? " OPENCODE_GO_API_KEY" : ""}`).join("\n")
 
-/** Every model id the review lanes of the config file can reach (presets of the `review`
- *  action, their turn-retry targets, the sandbox placement rungs and every per-command
- *  `reviewerModel` override, which wins over the rung's model) that is billed. */
+/** Everything in the config file that would make a review lane pay: a billed model id (presets
+ *  of the `review` action, their turn-retry targets, the sandbox placement rungs and every
+ *  per-command `reviewerModel` override, which wins over the rung's model), or a harness other
+ *  than OpenCode (a preset or a per-command `reviewerAdapter`/`cloud` override bills a Claude or
+ *  vendor account whatever the model says). */
 export function billedReviewModels(config) {
   const found = []
   const walk = (value, path) => {
@@ -70,13 +72,26 @@ export function billedReviewModels(config) {
   for (const name of config?.agentActions?.review?.presets ?? []) walk(config.agentPresets?.[name], `agentPresets.${name}`)
   walk(config?.reviewerPlacement, "reviewerPlacement")
   walk(config?.commands, "commands")
+
+  const harness = (layer, path) => {
+    if (layer.reviewerAdapter !== undefined && layer.reviewerAdapter !== "opencode") {
+      found.push(`${path}.reviewerAdapter = ${layer.reviewerAdapter}`)
+    }
+    if (layer.cloud !== undefined) found.push(`${path}.cloud = ${layer.cloud}`)
+  }
+  // A preset that names no harness inherits the top-level one, so check what it resolves to.
+  for (const name of config?.agentActions?.review?.presets ?? []) {
+    const preset = config.agentPresets?.[name]
+    harness({ reviewerAdapter: config.reviewerAdapter, ...preset }, `agentPresets.${name}`)
+  }
+  for (const [verb, command] of Object.entries(config?.commands ?? {})) harness(command ?? {}, `commands.${verb}`)
   return found
 }
 
 function main() {
   const head = JSON.parse(readFileSync(".github/agentic-review.json", "utf8"))
   const billed = billedReviewModels(head)
-  if (billed.length) throw new Error(`.github/agentic-review.json: billed model in a review lane: ${billed.join("; ")}`)
+  if (billed.length) throw new Error(`.github/agentic-review.json: billed model or harness in a review lane: ${billed.join("; ")}`)
   let base = {}
   try {
     base = JSON.parse(process.env.BASE_CONFIG || "{}")
