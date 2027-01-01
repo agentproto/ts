@@ -13,11 +13,11 @@
 
 import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
-import { promises as fs } from "node:fs"
+import { createReadStream, promises as fs } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, isAbsolute, relative, resolve as resolvePath } from "node:path"
-import type { ImportedMcpLocalFileAction } from "./imports.js"
+import type { ImportedMcpLocalFileAction } from "./imports.js" 
 
 export interface LocalFileFingerprint {
   sizeBytes: number
@@ -31,6 +31,8 @@ export interface PreparedLocalFileAction {
   filePath: string
   /** Fingerprint computed before the guard/card. */
   fingerprint: LocalFileFingerprint
+  /** Roots used for containment validation. */
+  allowedRoots: readonly string[]
 }
 
 export interface LocalFileRunResult {
@@ -117,10 +119,29 @@ export async function resolveAllowedLocalPath(
   return { ok: false, error: "local file path is outside the allowed directories" }
 }
 
-export async function fingerprintFile(filePath: string): Promise<LocalFileFingerprint> {
-  const bytes = await fs.readFile(filePath)
-  const sha256 = createHash("sha256").update(bytes).digest("hex")
-  return { sizeBytes: bytes.byteLength, sha256 }
+export const MAX_LOCAL_FILE_BYTES = 256 * 1024 * 1024
+
+export async function fingerprintFile(filePath: string, maxBytes = MAX_LOCAL_FILE_BYTES): Promise<LocalFileFingerprint> {
+  const st = await fs.stat(filePath)
+  if (!st.isFile()) throw new Error("local file is not a regular file")
+  if (st.size > maxBytes) throw new Error(`local file is too large (max ${maxBytes} bytes)`)
+  const hash = createHash("sha256")
+  let sizeBytes = 0
+  await new Promise<void>((resolve, reject) => {
+    const stream = createReadStream(filePath)
+    stream.on("data", (chunk: Buffer | string) => {
+      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk
+      sizeBytes += buf.byteLength
+      if (sizeBytes > maxBytes) {
+        stream.destroy(new Error(`local file is too large (max ${maxBytes} bytes)`))
+        return
+      }
+      hash.update(buf)
+    })
+    stream.on("error", reject)
+    stream.on("end", () => resolve())
+  })
+  return { sizeBytes, sha256: hash.digest("hex") }
 }
 
 export function localFileActionFor(
@@ -156,6 +177,7 @@ export async function prepareLocalFileAction(
         args: { ...obj, [action.pathArgument]: resolved.path },
         filePath: resolved.path,
         fingerprint: { sizeBytes: 0, sha256: "" },
+        allowedRoots,
       },
     }
   }
@@ -163,7 +185,10 @@ export async function prepareLocalFileAction(
   let fingerprint: LocalFileFingerprint
   try {
     fingerprint = await fingerprintFile(resolved.path)
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : ""
+    if (msg.includes("too large")) return { ok: false, error: msg }
+    if (msg.includes("not a regular file")) return { ok: false, error: "local file is not a regular file" }
     return { ok: false, error: "local file could not be read" }
   }
   return {
@@ -177,6 +202,7 @@ export async function prepareLocalFileAction(
       },
       filePath: resolved.path,
       fingerprint,
+      allowedRoots,
     },
   }
 }
@@ -205,6 +231,10 @@ export interface RunLocalFileActionOptions {
   accessToken?: string
   /** Extra environment variables (already safe). */
   env?: Record<string, string>
+  /** Abort signal for the companion process. */
+  signal?: AbortSignal
+  /** Timeout for the companion process. */
+  timeoutMs?: number
   /** Test seam: override spawn. */
   spawnImpl?: typeof spawn
   /** Test seam: override temp home creation. */
@@ -231,6 +261,7 @@ async function runProgram(
   args: readonly string[],
   env: Record<string, string>,
   spawnImpl: typeof spawn,
+  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }> {
   return await new Promise((resolvePromise, reject) => {
     const child = spawnImpl(program, [...args], {
@@ -240,16 +271,28 @@ async function runProgram(
     })
     let stdout = ""
     let stderr = ""
+    let settled = false
+    const finish = (fn: () => void): void => { if (settled) return; settled = true; fn() }
+    const kill = (reason: string): void => {
+      try { child.kill("SIGTERM") } catch {}
+      setTimeout(() => { try { child.kill("SIGKILL") } catch {} }, 1000).unref?.()
+      finish(() => reject(new Error(reason)))
+    }
+    const timer = opts.timeoutMs && opts.timeoutMs > 0
+      ? setTimeout(() => kill(`local file companion timed out after ${opts.timeoutMs}ms`), opts.timeoutMs)
+      : undefined
+    if (timer) (timer as NodeJS.Timeout).unref?.()
+    const onAbort = (): void => kill("local file companion aborted")
+    if (opts.signal) {
+      if (opts.signal.aborted) { clearTimeout(timer as NodeJS.Timeout); kill("local file companion aborted"); return }
+      opts.signal.addEventListener("abort", onAbort, { once: true })
+    }
     child.stdout?.setEncoding("utf8")
     child.stderr?.setEncoding("utf8")
-    child.stdout?.on("data", (chunk: string) => {
-      if (stdout.length < 64_000) stdout += chunk
-    })
-    child.stderr?.on("data", (chunk: string) => {
-      if (stderr.length < 64_000) stderr += chunk
-    })
-    child.on("error", reject)
-    child.on("close", (code, signal) => resolvePromise({ code, signal, stdout, stderr }))
+    child.stdout?.on("data", (chunk: string) => { if (stdout.length < 64_000) stdout += chunk })
+    child.stderr?.on("data", (chunk: string) => { if (stderr.length < 64_000) stderr += chunk })
+    child.on("error", (err) => { clearTimeout(timer as NodeJS.Timeout); opts.signal?.removeEventListener("abort", onAbort); finish(() => reject(err)) })
+    child.on("close", (code, signal) => { clearTimeout(timer as NodeJS.Timeout); opts.signal?.removeEventListener("abort", onAbort); finish(() => resolvePromise({ code, signal, stdout, stderr })) })
   })
 }
 
@@ -272,6 +315,11 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
     if (current.sizeBytes !== prepared.fingerprint.sizeBytes || current.sha256 !== prepared.fingerprint.sha256) {
       return { ok: false, error: "local file changed after the agreement; refusing to send", answered: true }
     }
+  } else {
+    const rechecked = await resolveAllowedLocalPath(prepared.filePath, prepared.allowedRoots, { mustExist: false })
+    if (!rechecked.ok || rechecked.path !== prepared.filePath) {
+      return { ok: false, error: "local destination changed after the agreement; refusing to write", answered: true }
+    }
   }
 
   const mkdtempFn = opts.mkdtempImpl ?? mkdtemp
@@ -293,7 +341,7 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
     const spawnImpl = opts.spawnImpl ?? spawn
     let ran: { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }
     try {
-      ran = await runProgram(action.program, args, env, spawnImpl)
+      ran = await runProgram(action.program, args, env, spawnImpl, { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 120_000 })
     } catch (err) {
       const msg = redact(err instanceof Error ? err.message : String(err), secret)
       return { ok: false, error: `local file companion failed to start: ${msg}`, answered: true }
@@ -312,7 +360,11 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
     } else {
       parsed = { ok: true }
     }
-    return { ok: true, result: sanitizeResult(parsed, secret) }
+    const sanitized = sanitizeResult(parsed, secret)
+    const result = (sanitized && typeof sanitized === "object" && !Array.isArray(sanitized) && "content" in (sanitized as Record<string, unknown>))
+      ? sanitized
+      : { content: [{ type: "text", text: typeof sanitized === "string" ? sanitized : JSON.stringify(sanitized) }] }
+    return { ok: true, result }
   } finally {
     await rm(tempHome, { recursive: true, force: true }).catch(() => {})
   }

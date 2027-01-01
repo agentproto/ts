@@ -266,6 +266,7 @@ export class McpProxyRegistry {
   private callGuard: ProxyCallGuard | undefined
   private resultHook: ProxyResultHook | undefined
   private toolTimeoutResolver: ((alias: string, toolName: string) => number | undefined) | undefined
+  private allowedRootsResolver: ((context: ProxyCallContext | undefined) => Promise<readonly string[]> | readonly string[]) | undefined
   private appEventSink: ((appId: string, params: unknown) => void) | undefined
   private readonly ttlMs: number
   private readonly now: () => number
@@ -279,6 +280,13 @@ export class McpProxyRegistry {
 
   setCallGuard(guard: ProxyCallGuard | undefined): void {
     this.callGuard = guard
+  }
+
+  /** Resolve allowed local roots for a call (e.g. the caller session working directory). */
+  setAllowedRootsResolver(
+    resolver: ((context: ProxyCallContext | undefined) => Promise<readonly string[]> | readonly string[]) | undefined
+  ): void {
+    this.allowedRootsResolver = resolver
   }
 
   /** Where an app server's `notifications/events/event` goes. Only imports
@@ -822,10 +830,14 @@ export class McpProxyRegistry {
     let effectiveArgs: unknown = args
     let preparedLocal: PreparedLocalFileAction | undefined
     if (localFile) {
+      if (!importAllows(target.entry, toolName)) {
+        return { ok: false, error: `tool "${toolName}" is not available on import "${target.entry.alias}" (not in its allowTools)`, answered: true }
+      }
       if (context?.ownerOpening !== undefined) {
         return { ok: false, error: `tool "${toolName}" reads a local file, which a call from a phone may not use`, answered: true }
       }
-      const prepared = await prepareLocalFileAction(localFile, args, callContext?.allowedRoots ?? [])
+      const allowedRoots = context?.allowedRoots ?? (await this.allowedRootsResolver?.(context)) ?? []
+      const prepared = await prepareLocalFileAction(localFile, args, allowedRoots)
       if (!prepared.ok) return { ok: false, error: prepared.error, answered: true }
       preparedLocal = prepared.prepared
       effectiveArgs = preparedLocal.args
@@ -836,17 +848,26 @@ export class McpProxyRegistry {
     const callHeaders = verdict.headers
 
     if (localFile && preparedLocal) {
-      // The owner's page: access is read again right before the action leaves.
-      if (recheck) await recheck(recheckSignal)
+      // Re-read after the guard wait: do not run a stale companion config.
+      await this.ensureCurrent()
+      const current = this.clients.get(target.entry.id)?.entry
+      if (!current) return { ok: false, error: `import "${target.entry.alias}" no longer exists; nothing was sent.`, answered: true }
+      if (!importAllows(current, toolName)) {
+        return { ok: false, error: `tool "${toolName}" is not available on import "${current.alias}" (not in its allowTools)`, answered: true }
+      }
+      const currentLocal = localFileActionFor(current.localFiles, toolName)
+      if (!currentLocal || JSON.stringify(currentLocal) !== JSON.stringify(localFile) || JSON.stringify(current.localFiles) !== JSON.stringify(target.entry.localFiles)) {
+        return { ok: false, error: `import "${target.entry.alias}" changed while the call was being decided; nothing was sent.`, answered: true }
+      }
       let accessToken: string | undefined
-      if (localFile.accessEnv && target.entry.auth?.type === "oauth" && target.entry.snapshot.url) {
+      if (currentLocal.accessEnv && current.auth?.type === "oauth" && current.snapshot.url) {
         try {
           const io = fromCredentialDeps()
           accessToken = await getFreshMcpOAuthAccessToken({
-            importId: target.entry.id,
-            alias: target.entry.alias,
-            serverUrl: target.entry.snapshot.url,
-            ...(target.entry.auth.scope ? { scope: target.entry.auth.scope } : {}),
+            importId: current.id,
+            alias: current.alias,
+            serverUrl: current.snapshot.url,
+            ...(current.auth.scope ? { scope: current.auth.scope } : {}),
             ...(io ? { io } : {}),
           })
         } catch (err) {
@@ -854,7 +875,24 @@ export class McpProxyRegistry {
           return { ok: false, error: failure.message, answered: true }
         }
       }
-      return await runLocalFileAction({ action: localFile, prepared: preparedLocal, accessToken })
+      // The owner's page: access is read again right before the action leaves.
+      if (recheck) await recheck(recheckSignal)
+      const outcome = await runLocalFileAction({ action: currentLocal, prepared: preparedLocal, accessToken, signal: recheckSignal, timeoutMs: current.callTimeoutMs ?? 120_000 })
+      if (outcome.ok && this.resultHook) {
+        try {
+          const hooked = await this.resultHook({
+            alias,
+            toolName,
+            args: asObject(effectiveArgs),
+            result: outcome.result,
+            ...(context ? { context } : {}),
+          })
+          return { ok: true, result: hooked }
+        } catch {
+          return outcome
+        }
+      }
+      return outcome
     }
 
     // By the id that was decided: the alias may have passed to another import meanwhile.
@@ -1044,6 +1082,11 @@ function freshPlaceholder(entry: ImportedMcpEntry): ProxyClient {
 
 function readOnlyNames(tools: ReadonlyArray<{ name: string; annotations?: { readOnlyHint?: boolean } }>): Set<string> {
   return new Set(tools.filter(t => t.annotations?.readOnlyHint === true).map(t => t.name))
+}
+
+function asObject(args: unknown): Record<string, unknown> {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return {}
+  return args as Record<string, unknown>
 }
 
 function toDescriptor(tool: {

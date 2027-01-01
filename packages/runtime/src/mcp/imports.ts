@@ -362,7 +362,7 @@ export async function saveImportedMcps(
  */
 export function addImport(
   config: ImportedMcpsConfig,
-  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string }
+  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string; localFiles?: ImportedMcpLocalFileAction[] | null }
 ): ImportedMcpsConfig {
   const alias = (input.alias ?? input.snapshot.name).trim()
   if (!alias) {
@@ -395,7 +395,10 @@ export function addImport(
       ? undefined
       : clampCallTimeoutMs(input.callTimeoutMs ?? config.imports.find(e => e.id === input.snapshot.id)?.callTimeoutMs)
   if (callTimeoutMs !== undefined) next.callTimeoutMs = callTimeoutMs
-  const localFiles = config.imports.find(e => e.id === input.snapshot.id)?.localFiles
+  const localFiles =
+    input.localFiles === null
+      ? undefined
+      : input.localFiles ?? config.imports.find(e => e.id === input.snapshot.id)?.localFiles
   if (localFiles) next.localFiles = localFiles.map(f => ({ ...f, ...(f.args ? { args: [...f.args] } : {}) }))
   const others = config.imports.filter(e => e.id !== input.snapshot.id)
   return { ...config, imports: [...others, next] }
@@ -413,7 +416,7 @@ export function importPreview(snapshot: DiscoveredMcp, alias?: string): Imported
  */
 export async function addImportWithSecrets(
   config: ImportedMcpsConfig,
-  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string },
+  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string; localFiles?: ImportedMcpLocalFileAction[] | null },
   hooks: {
     storeMcpSecret?: (ref: string, value: string) => Promise<void>
     resolveMcpSecret?: (ref: string) => Promise<string | undefined>
@@ -562,17 +565,21 @@ function parseSecretRefs(v: unknown): ImportedMcpSecretRefs | undefined {
 }
 
 function parseLocalFiles(v: unknown): ImportedMcpLocalFileAction[] | undefined {
-  if (!Array.isArray(v)) return undefined
+  if (v === undefined) return undefined
+  if (!Array.isArray(v)) return []
   const out: ImportedMcpLocalFileAction[] = []
   for (const item of v) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue
+    if (!item || typeof item !== "object" || Array.isArray(item)) return []
     const o = item as Record<string, unknown>
-    if (typeof o.action !== "string" || o.action.trim() === "") continue
-    if (typeof o.pathArgument !== "string" || o.pathArgument.trim() === "") continue
-    if (typeof o.program !== "string" || o.program.trim() === "") continue
+    if (typeof o.action !== "string" || o.action.trim() === "") return []
+    if (typeof o.pathArgument !== "string" || o.pathArgument.trim() === "") return []
+    if (typeof o.program !== "string" || o.program.trim() === "") return []
     const mode = o.mode === "receive" ? "receive" : o.mode === "send" ? "send" : undefined
+    if (o.mode !== undefined && mode === undefined) return []
     const accessEnv = typeof o.accessEnv === "string" && o.accessEnv.trim() !== "" ? o.accessEnv : undefined
+    if (o.accessEnv !== undefined && typeof o.accessEnv !== "string") return []
     const args = Array.isArray(o.args) ? o.args.filter((a): a is string => typeof a === "string") : undefined
+    if (o.args !== undefined && !Array.isArray(o.args)) return []
     out.push({
       action: o.action,
       pathArgument: o.pathArgument,
@@ -582,7 +589,7 @@ function parseLocalFiles(v: unknown): ImportedMcpLocalFileAction[] | undefined {
       ...(args && args.length > 0 ? { args } : {}),
     })
   }
-  return out.length > 0 ? out : undefined
+  return out
 }
 
 /** KEY names only (never refs' targets or values) — for status surfaces. */
