@@ -3,7 +3,13 @@
  *
  * Each attempt (connect/discover, tools/list, start, resume) gets its own guard.
  * The guard allows at most one POST to be engaged. Any further POST attempt by
- * the SDK is rejected locally. `initialize` is always refused.
+ * the SDK is rejected locally. `initialize` is always refused, and so is any
+ * payload the guard cannot read as a JSON string (a Request object, a stream, a
+ * non-string body): uninspectable means refused, never sent.
+ *
+ * Safety contract: before the engagement point a refusal is "not-sent"; from the
+ * engagement point on, every outcome is "unknown" at worst, because the request
+ * may have left.
  */
 
 export interface OnePostOptions {
@@ -17,19 +23,29 @@ export interface OnePostOptions {
   maxBytes?: number
 }
 
+export type OnePostOutcome =
+  | { readonly kind: "not-sent"; readonly code: string }
+  | { readonly kind: "unknown"; readonly code: string }
+
 export interface OnePostGuard {
   fetch: typeof fetch
   /** True once the underlying fetch was invoked. */
   readonly engaged: boolean
   /** The terminal classification when the guard itself stopped the attempt. */
-  failure(): { kind: "not-sent" | "unknown"; code: string } | undefined
+  failure(): OnePostOutcome | undefined
+  /**
+   * Safety contract: an outcome produced after the single POST was engaged may
+   * never claim "not-sent" — the request may have left. Such an outcome is
+   * widened to "unknown"; every other outcome is returned unchanged.
+   */
+  classify(outcome: OnePostOutcome): OnePostOutcome
 }
 
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 
 export class OnePostError extends Error {
   constructor(
-    readonly outcome: { kind: "not-sent" | "unknown"; code: string },
+    readonly outcome: OnePostOutcome,
     message: string,
   ) {
     super(message)
@@ -37,8 +53,7 @@ export class OnePostError extends Error {
   }
 }
 
-function isInitializeBody(body: unknown): boolean {
-  if (typeof body !== "string") return false
+function isInitializeBody(body: string): boolean {
   try {
     const parsed = JSON.parse(body) as unknown
     return containsInitialize(parsed)
@@ -48,12 +63,32 @@ function isInitializeBody(body: unknown): boolean {
   }
 }
 
+type FetchInput = Parameters<typeof fetch>[0]
+type FetchInit = Parameters<typeof fetch>[1]
+
 function containsInitialize(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(containsInitialize)
   if (!value || typeof value !== "object") return false
   const rec = value as Record<string, unknown>
   if (rec.method === "initialize") return true
   return false
+}
+
+/**
+ * Reads the payload the way the guard can actually see it: as a JSON string.
+ * The transport this adapter drives only posts JSON strings, and a Request
+ * object or any other body shape cannot be read synchronously here — an
+ * `initialize` could ride in it unseen, so it is refused instead of sent.
+ */
+function inspectPayload(
+  input: FetchInput,
+  init: FetchInit,
+): { kind: "inspected"; isInitialize: boolean } | { kind: "refused"; code: string } {
+  if (input instanceof Request) return { kind: "refused", code: "request_object_refused" }
+  const body = init?.body
+  if (body === undefined || body === null) return { kind: "inspected", isInitialize: false }
+  if (typeof body !== "string") return { kind: "refused", code: "uninspectable_body" }
+  return { kind: "inspected", isInitialize: isInitializeBody(body) }
 }
 
 function abortReason(signal: AbortSignal): string {
@@ -65,41 +100,59 @@ function abortReason(signal: AbortSignal): string {
 
 export function createOnePostFetch(opts: OnePostOptions): OnePostGuard {
   let engaged = false
-  let terminal: { kind: "not-sent" | "unknown"; code: string } | undefined
+  let terminal: OnePostOutcome | undefined
   const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES
+
+  const classify = (outcome: OnePostOutcome): OnePostOutcome =>
+    engaged && outcome.kind === "not-sent" ? { kind: "unknown", code: outcome.code } : outcome
+
+  const setTerminal = (outcome: OnePostOutcome): OnePostOutcome => {
+    const classified = classify(outcome)
+    terminal = classified
+    return classified
+  }
 
   const guarded: typeof fetch = async (input, init) => {
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
-    const body = init?.body ?? null
 
-    // Refuse initialize on this adapter regardless of method.
-    if (isInitializeBody(body)) {
-      terminal = { kind: "not-sent", code: "legacy_initialize_refused" }
-      throw new OnePostError(terminal, "legacy initialize is not allowed on this adapter")
+    // Refuse a payload that cannot be read as a JSON string, then `initialize` on
+    // this adapter regardless of method.
+    const payload = inspectPayload(input, init)
+    if (payload.kind === "refused") {
+      throw new OnePostError(
+        setTerminal({ kind: "not-sent", code: payload.code }),
+        `${payload.code}: refusing to send a payload this guard cannot inspect`,
+      )
+    }
+    if (payload.isInitialize) {
+      throw new OnePostError(
+        setTerminal({ kind: "not-sent", code: "legacy_initialize_refused" }),
+        "legacy initialize is not allowed on this adapter",
+      )
     }
 
     // Only one POST business request per attempt.
     if (method === "POST") {
       if (engaged) {
-        terminal = engaged
-          ? { kind: "unknown", code: "extra_post_after_engagement" }
-          : { kind: "not-sent", code: "extra_post" }
-        // If a POST was already engaged, a second POST is unsafe.
         throw new OnePostError(
-          { kind: "unknown", code: "extra_post_after_engagement" },
+          setTerminal({ kind: "unknown", code: "extra_post_after_engagement" }),
           "a second POST was attempted for this attempt",
         )
       }
 
       // Last-moment checks before engagement.
       if (opts.signal.aborted) {
-        terminal = { kind: "not-sent", code: "aborted_before_post" }
-        throw new OnePostError(terminal, `attempt aborted before POST: ${abortReason(opts.signal)}`)
+        throw new OnePostError(
+          setTerminal({ kind: "not-sent", code: "aborted_before_post" }),
+          `attempt aborted before POST: ${abortReason(opts.signal)}`,
+        )
       }
       if (Date.now() >= opts.deadline) {
-        terminal = { kind: "not-sent", code: "deadline_before_post" }
-        throw new OnePostError(terminal, "deadline exceeded before POST")
+        throw new OnePostError(
+          setTerminal({ kind: "not-sent", code: "deadline_before_post" }),
+          "deadline exceeded before POST",
+        )
       }
 
       // Engagement point: beforePost() then underlying fetch(), no await between.
@@ -108,8 +161,11 @@ export function createOnePostFetch(opts: OnePostOptions): OnePostGuard {
 
       const remaining = opts.deadline - Date.now()
       if (remaining <= 0) {
-        terminal = { kind: "not-sent", code: "deadline_before_post" }
-        throw new OnePostError(terminal, "deadline exceeded before POST")
+        // Past the engagement point, so the attempt is no longer "not-sent".
+        throw new OnePostError(
+          setTerminal({ kind: "unknown", code: "deadline_after_engagement" }),
+          "deadline exceeded after the POST was engaged",
+        )
       }
       const timeout = new AbortController()
       const onAbort = () => timeout.abort(opts.signal.reason)
@@ -128,8 +184,10 @@ export function createOnePostFetch(opts: OnePostOptions): OnePostGuard {
       } catch (err) {
         if (err instanceof OnePostError) throw err
         // After engagement, any transport/read/redirect error is unknown.
-        terminal = { kind: "unknown", code: classifyEngagedError(err) }
-        throw new OnePostError(terminal, `POST failed after engagement: ${messageOf(err)}`)
+        throw new OnePostError(
+          setTerminal({ kind: "unknown", code: classifyEngagedError(err) }),
+          `POST failed after engagement: ${messageOf(err)}`,
+        )
       } finally {
         clearTimeout(timer)
         opts.signal.removeEventListener("abort", onAbort)
@@ -142,8 +200,10 @@ export function createOnePostFetch(opts: OnePostOptions): OnePostGuard {
     }
 
     // Non-POST: block to prevent silent side channels. The adapter only needs POST.
-    terminal = { kind: "not-sent", code: `method_${method.toLowerCase()}_blocked` }
-    throw new OnePostError(terminal, `${method} ${url} is not allowed on this adapter`)
+    throw new OnePostError(
+      setTerminal({ kind: "not-sent", code: `method_${method.toLowerCase()}_blocked` }),
+      `${method} ${url} is not allowed on this adapter`,
+    )
   }
 
   return {
@@ -154,6 +214,7 @@ export function createOnePostFetch(opts: OnePostOptions): OnePostGuard {
     failure() {
       return terminal
     },
+    classify,
   }
 }
 

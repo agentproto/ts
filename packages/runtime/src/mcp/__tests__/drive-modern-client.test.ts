@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createDriveModernClient } from "../modern/drive-client.js"
@@ -134,6 +134,26 @@ function defaultHandler(rec: Recorded, _req: IncomingMessage, res: ServerRespons
 
 async function closeServer(server: Server): Promise<void> {
   await new Promise<void>((resolve) => server.close(() => resolve()))
+}
+
+/**
+ * Shifts Date.now() forward on demand, so a test can push the clock past a
+ * deadline at an exact point of the attempt without faking timers (the fake
+ * servers below need real ones).
+ */
+function installClockOffset() {
+  let offset = 0
+  const realNow = Date.now.bind(Date)
+  const spy = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset)
+  return {
+    jump: (ms: number) => {
+      offset += ms
+    },
+    restore: () => {
+      offset = 0
+      spy.mockRestore()
+    },
+  }
 }
 
 describe("drive modern client", () => {
@@ -516,6 +536,115 @@ describe("drive modern client", () => {
     })).rejects.toMatchObject({ name: "OnePostError" })
     expect(calls).toEqual(["POST"])
   })
+  it("refuses payloads it cannot inspect instead of sending them", async () => {
+    const { createOnePostFetch } = await import("../modern/one-post.js")
+    const sent: string[] = []
+    const baseFetch: typeof fetch = async (_input, init) => {
+      sent.push(String(init?.method ?? "GET"))
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
+    }
+    const freshGuard = () => createOnePostFetch({
+      baseFetch,
+      beforePost: () => {},
+      signal: new AbortController().signal,
+      deadline: Date.now() + 5000,
+    })
+
+    // initialize riding in a Request object: its body cannot be read here.
+    const viaRequest = freshGuard()
+    await expect(viaRequest.fetch(new Request("http://x.test/mcp", {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    }))).rejects.toMatchObject({
+      name: "OnePostError",
+      outcome: { kind: "not-sent", code: "request_object_refused" },
+    })
+    expect(viaRequest.engaged).toBe(false)
+
+    // A Request object is refused whatever it claims to carry.
+    const plainRequest = freshGuard()
+    await expect(plainRequest.fetch(new Request("http://x.test/mcp"), {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+    })).rejects.toMatchObject({
+      name: "OnePostError",
+      outcome: { kind: "not-sent", code: "request_object_refused" },
+    })
+
+    // initialize in a non-string body: un-inspectable, so refused.
+    const asBytes = freshGuard()
+    await expect(asBytes.fetch("http://x.test/mcp", {
+      method: "POST",
+      body: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "initialize", params: {} })),
+    })).rejects.toMatchObject({
+      name: "OnePostError",
+      outcome: { kind: "not-sent", code: "uninspectable_body" },
+    })
+
+    // Any non-string body is refused, not only one that carries initialize.
+    const asForm = freshGuard()
+    await expect(asForm.fetch("http://x.test/mcp", {
+      method: "POST",
+      body: new URLSearchParams({ jsonrpc: "2.0", id: "4", method: "tools/list" }),
+    })).rejects.toMatchObject({
+      name: "OnePostError",
+      outcome: { kind: "not-sent", code: "uninspectable_body" },
+    })
+
+    // None of the refusals reached the wire.
+    expect(sent).toHaveLength(0)
+  })
+
+  it("never claims not-sent for a refusal raised after the engagement point", async () => {
+    const { createOnePostFetch } = await import("../modern/one-post.js")
+    const sent: string[] = []
+    const clock = installClockOffset()
+    try {
+      const guard = createOnePostFetch({
+        baseFetch: async () => {
+          sent.push("POST")
+          return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
+        },
+        // beforePost is the engagement point: once it ran, the attempt may have left.
+        beforePost: () => clock.jump(600_000),
+        signal: new AbortController().signal,
+        deadline: Date.now() + 5000,
+      })
+      const failure = await guard.fetch("http://x.test/mcp", {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+      }).catch((err: unknown) => err)
+      expect(failure).toMatchObject({
+        name: "OnePostError",
+        outcome: { kind: "unknown", code: "deadline_after_engagement" },
+      })
+      expect(guard.engaged).toBe(true)
+      expect(guard.failure()?.kind).toBe("unknown")
+      expect(sent).toHaveLength(0)
+    } finally {
+      clock.restore()
+    }
+  })
+
+  it("reports unknown, not not-sent, when a tool call is refused after engagement", async () => {
+    const { url, requests } = await setup()
+    const clock = installClockOffset()
+    const client = createDriveModernClient({ url, prepareHeaders: async () => ({ authorization: "Bearer t" }) })
+    try {
+      await client.connect(new AbortController().signal)
+      const out = await client.start(
+        { fileId: "f1", emailAddress: "a@example.com", role: "reader" },
+        { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => clock.jump(600_000) },
+      )
+      // The engagement point ran, so the call may have left: never "not-sent".
+      expect(out.kind).toBe("unknown")
+      expect(requests.filter(r => isJsonRpcMethod(r, "tools/call"))).toHaveLength(0)
+    } finally {
+      clock.restore()
+      await client.close()
+    }
+  })
+
   it("distinguishes abort before post from an unreadable outcome after post", async () => {
     // preparation fails => not-sent, no POST
     {

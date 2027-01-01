@@ -166,7 +166,9 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
       return { ok: true, value }
     } catch (err) {
       if (err instanceof OnePostError) {
-        return { ok: false, outcome: err.outcome }
+        // Route the outcome through the guard's own engagement rule: a failure
+        // raised after the POST was engaged is never "not-sent".
+        return { ok: false, outcome: guard.classify(err.outcome) }
       }
       const failure = guard.failure()
       if (failure) return { ok: false, outcome: failure }
@@ -182,19 +184,25 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
   }
 
   function assertModern(): void {
-    // The SDK must have observed a modern era via discover (pin mode enforces this
-    // at connect time, but we keep a local assertion as defense in depth).
+    // This runs after client.connect() engaged the single discovery POST, so a
+    // failure here is "unknown": the request may have left.
+    //
+    // Defense in depth over the pin: pin mode already makes the SDK refuse a
+    // server that does not offer PINNED_PROTOCOL. The pinned SDK's DiscoverResult
+    // exposes the revisions the server announced in `supportedVersions` — it has
+    // no negotiated `protocolVersion` field — so that is what we check.
     const discover = client.getDiscoverResult()
     if (!discover) {
-      throw new OnePostError({ kind: "not-sent", code: "missing_discover_result" }, "missing discover result")
+      throw new OnePostError(
+        { kind: "unknown", code: "missing_discover_result" },
+        "no discover result on a pinned modern connection",
+      )
     }
-    const rec: Record<string, unknown> = { ...discover }
-    // Check the announced revision is the pinned one when present.
-    const meta = rec["_meta"]
-    const metaRec = meta && typeof meta === "object" ? (meta as Record<string, unknown>) : undefined
-    const version = rec["protocolVersion"] ?? rec["version"] ?? metaRec?.["protocolVersion"]
-    if (version !== undefined && version !== PINNED_PROTOCOL) {
-      throw new OnePostError({ kind: "not-sent", code: "unexpected_protocol_version" }, "unexpected protocol version")
+    if (!discover.supportedVersions.includes(PINNED_PROTOCOL)) {
+      throw new OnePostError(
+        { kind: "unknown", code: "unexpected_protocol_version" },
+        `server does not announce ${PINNED_PROTOCOL} (announced: ${discover.supportedVersions.join(", ")})`,
+      )
     }
   }
 
@@ -252,7 +260,12 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
         // Confirm modern era observed.
         assertModern()
       } catch (err) {
-        if (err instanceof OnePostError) throw err
+        // Safety contract: once the discovery POST was engaged the outcome is at
+        // worst "unknown". The guard decides that, not the error's own kind —
+        // assertModern() below runs after client.connect() sent the request.
+        if (err instanceof OnePostError) {
+          throw new OnePostError(guard.classify(err.outcome), err.message)
+        }
         const failure = guard.failure()
         if (failure) throw new OnePostError(failure, failure.code)
         if (guard.engaged) throw new OnePostError({ kind: "unknown", code: "error_after_engagement" }, messageOf(err))
