@@ -26,6 +26,7 @@ export default createTsupConfig({
     "picker/index": "src/picker/index.ts",
     "overlay/index": "src/overlay/index.ts",
     "route-identity/index": "src/route-identity/index.ts",
+    "data-policy/index": "src/data-policy/index.ts",
   },
   format: ["esm"],
   splitting: true,

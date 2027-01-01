@@ -126,6 +126,11 @@
       "types": "./dist/route-identity/index.d.ts",
       "import": "./dist/route-identity/index.mjs",
       "default": "./dist/route-identity/index.mjs"
+    },
+    "./data-policy": {
+      "types": "./dist/data-policy/index.d.ts",
+      "import": "./dist/data-policy/index.mjs",
+      "default": "./dist/data-policy/index.mjs"
     }
   },
   "scripts": {
