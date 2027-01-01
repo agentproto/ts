@@ -1,5 +1,5 @@
 ---
-"@agentproto/voice": minor
+"@agentproto/voice": major
 "@agentproto/runtime": major
 "@agentproto/cli": minor
 "@agentproto/skill-pack-agentproto": patch

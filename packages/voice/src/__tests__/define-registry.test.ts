@@ -139,10 +139,12 @@ describe("makeVoiceRegistry", () => {
     const { join } = await import("node:path")
     const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
     try {
-    const acme = both("elevenlabs")
-    const reg = makeVoiceRegistry({ home, importPackage: async () => ({ default: acme }) })
-    expect((await reg.provider("elevenlabs"))?.slug).toBe("elevenlabs")
-    } finally { rmSync(home, { recursive: true, force: true }) }
+      const acme = both("elevenlabs")
+      const reg = makeVoiceRegistry({ home, importPackage: async () => ({ default: acme }) })
+      expect((await reg.provider("elevenlabs"))?.slug).toBe("elevenlabs")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   it("leaves a slug outside the catalog unresolved without touching the import seam (no ctx.entry)", async () => {
@@ -151,17 +153,17 @@ describe("makeVoiceRegistry", () => {
     const { join } = await import("node:path")
     const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
     try {
-    const imports: string[] = []
-    const reg = makeVoiceRegistry({
-      home,
-      importPackage: async name => {
-        imports.push(name)
-        throw new Error(`unexpected import of ${name}`)
-      },
-    })
-    expect(await reg.provider("not-a-catalog-slug")).toBeNull()
-    expect(imports).toEqual([])
-    expect((await reg.family.list()).map(e => e.slug)).not.toContain("not-a-catalog-slug")
+      const imports: string[] = []
+      const reg = makeVoiceRegistry({
+        home,
+        importPackage: async name => {
+          imports.push(name)
+          throw new Error(`unexpected import of ${name}`)
+        },
+      })
+      expect(await reg.provider("not-a-catalog-slug")).toBeNull()
+      expect(imports).toEqual([])
+      expect((await reg.family.list()).map(e => e.slug)).not.toContain("not-a-catalog-slug")
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
@@ -185,6 +187,52 @@ describe("makeVoiceRegistry", () => {
       })
       const entry = (await reg.family.list()).find(e => e.slug === "groq")
       expect(entry?.status).not.toBe("ready")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("apiKey resolves profile over env fallback", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
+    try {
+      const p = both("acme")
+      const reg = makeVoiceRegistry({ providers: [p], home, env: { ACME_API_KEY: "env-key" } })
+      expect(await reg.apiKey(p)).toBe("env-key")
+      await reg.family.credsStore.write("acme", { ACME_API_KEY: "profile-key" })
+      expect(await reg.apiKey(p)).toBe("profile-key")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("injects the profile key into a provider factory (profile wins over env)", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
+    try {
+      const seen: string[] = []
+      const mod = {
+        createGroqProvider: (cfg: { apiKey: string }) => {
+          seen.push(cfg.apiKey)
+          return both("groq")
+        },
+      }
+      const reg = makeVoiceRegistry({
+        home,
+        env: { GROQ_API_KEY: "env-key" },
+        importPackage: async () => mod,
+      })
+      // profile wins over env when both present
+      await reg.family.credsStore.write("groq", { GROQ_API_KEY: "profile-key" })
+      const provider = await reg.provider("groq")
+      expect(provider?.slug).toBe("groq")
+      // factory is probed once with __probe__ by pickFactory, then called with the resolved key
+      expect(seen).toContain("profile-key")
+      expect(seen).not.toContain("env-key")
     } finally {
       rmSync(home, { recursive: true, force: true })
     }

@@ -75,6 +75,21 @@ export async function registerVoiceBillingTools(
       }
       const info = entry.info as { apiKeyVariable?: string; stages?: string[] } | undefined
       const keyVar = info?.apiKeyVariable ?? `${slug.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`
+      if (slug === "local") {
+        return {
+          content: [{
+            type: "text" as const,
+            text: JSON.stringify({
+              ok: true,
+              slug,
+              status: entry.status,
+              stages: info?.stages ?? [],
+              configuredBy: "none",
+              note: "Local voice runs on-device and needs no API key or setup command.",
+            }, null, 2),
+          }],
+        }
+      }
       return {
         content: [{
           type: "text" as const,

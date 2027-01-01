@@ -40,12 +40,50 @@ export function voicePreferencesPath(home?: string): string {
   return join(resolveHome(home), "voice-preferences.json")
 }
 
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v)
+}
+
+const VOICE_USES = ["dictation", "synthesis", "realtime", "transcription"] as const
+
+function sanitizeUsePreference(v: unknown): VoiceUsePreference | undefined {
+  if (!isRecord(v)) return undefined
+  const out: VoiceUsePreference = {}
+  if (typeof v.provider === "string") out.provider = v.provider
+  if (typeof v.model === "string") out.model = v.model
+  if (typeof v.language === "string") out.language = v.language
+  if (typeof v.voice === "string") out.voice = v.voice
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function sanitizePreferences(v: unknown): VoicePreferences {
+  if (!isRecord(v)) return {}
+  const out: VoicePreferences = {}
+  if (typeof v.language === "string") out.language = v.language
+  if (typeof v.defaultVoice === "string") out.defaultVoice = v.defaultVoice
+  if (isRecord(v.defaults)) {
+    const defaults: Partial<Record<VoiceUse, string>> = {}
+    for (const use of VOICE_USES) {
+      const val = v.defaults[use]
+      if (typeof val === "string") defaults[use] = val
+    }
+    if (Object.keys(defaults).length > 0) out.defaults = defaults
+  }
+  if (isRecord(v.uses)) {
+    const uses: Partial<Record<VoiceUse, VoiceUsePreference>> = {}
+    for (const use of VOICE_USES) {
+      const pref = sanitizeUsePreference(v.uses[use])
+      if (pref) uses[use] = pref
+    }
+    if (Object.keys(uses).length > 0) out.uses = uses
+  }
+  return out
+}
+
 export async function readVoicePreferences(home?: string): Promise<VoicePreferences> {
   try {
     const raw = await readFile(voicePreferencesPath(home), "utf8")
-    const v = JSON.parse(raw) as unknown
-    if (!v || typeof v !== "object" || Array.isArray(v)) return {}
-    return v as VoicePreferences
+    return sanitizePreferences(JSON.parse(raw) as unknown)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return {}
     if (err instanceof SyntaxError) return {}

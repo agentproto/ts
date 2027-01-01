@@ -133,8 +133,9 @@ async function boundedAccessCheck(slug: string, apiKey: string): Promise<CheckRe
       return { ok: true, detail: `access verified (HTTP ${res.status})` }
     }
     if (res.status === 404 || res.status === 405) {
-      // Endpoint path may differ by provider/account; not an auth rejection.
-      return { ok: true, detail: `key not rejected (HTTP ${res.status}; endpoint inconclusive)` }
+      // Endpoint path/method mismatch is not an auth rejection, but it is not
+      // verification either. Do not store the key as verified.
+      return { ok: false, detail: `inconclusive response (HTTP ${res.status}); endpoint not found or method not allowed` }
     }
     return { ok: false, detail: `unexpected response (HTTP ${res.status})` }
   } catch (err) {
@@ -154,7 +155,8 @@ function statusLabel(entry: { status: string; error?: string }): string {
 }
 
 async function listStatus(slug?: string, json = false): Promise<number> {
-  const registry = makeVoiceRegistry()
+  const home = process.env.AGENTPROTO_HOME
+  const registry = makeVoiceRegistry({ ...(home ? { home } : {}) })
   const entries = await registry.family.list()
   const filtered = slug ? entries.filter(e => e.slug === slug) : entries
   if (slug && filtered.length === 0) {
