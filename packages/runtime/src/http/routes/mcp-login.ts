@@ -20,9 +20,13 @@ const STATUS: Readonly<Record<McpLoginErrorCode, number>> = {
  * Connect an imported OAuth MCP server without a terminal. Returns `true`
  * when it handled the request.
  *
- *   POST   /mcps/login                { alias, scope? }              → 202 { login, authorizationUrl, instruction }
+ *   POST   /mcps/login                { alias, url?, scope?, allowTools?, authorizationParams?, client? } → 202 { login, authorizationUrl, instruction }
  *   POST   /mcps/login/:id/complete   { callbackUrl?, waitMs? }      → { login }  (waits for the outcome)
  *   DELETE /mcps/login/:id                                           → { login }  (cancel)
+ *
+ * When `url` is provided, the route creates (or updates) that HTTPS remote
+ * import before starting the login. `allowTools`, `authorizationParams`,
+ * `scope` and `client` can also be provided for an existing import.
  *
  * Same rules as `/auth/logins`: the call needs the daemon token itself (an
  * allowed browser `Origin` is not enough), a session is refused, and every
@@ -79,31 +83,25 @@ export async function handleMcpLoginRoutes(
         })
       }
       const authorizationParamsObj =
-        authorizationParamsRaw !== undefined && typeof authorizationParamsRaw === "object" && authorizationParamsRaw !== null && !Array.isArray(authorizationParamsRaw)
+        authorizationParamsRaw !== undefined && !Array.isArray(authorizationParamsRaw) && typeof authorizationParamsRaw === "object"
           ? (authorizationParamsRaw as Record<string, unknown>)
           : undefined
-      if (authorizationParamsRaw !== undefined && !authorizationParamsObj) {
-        return json(400, { error: "invalid_body", message: "authorizationParams must be an object" })
-      }
       if (authorizationParamsObj && Object.values(authorizationParamsObj).some(v => typeof v !== "string")) {
         return json(400, { error: "invalid_body", message: "authorizationParams values must be strings" })
       }
       const clientObj =
-        clientRaw !== undefined && typeof clientRaw === "object" && clientRaw !== null && !Array.isArray(clientRaw)
+        clientRaw !== undefined && !Array.isArray(clientRaw) && typeof clientRaw === "object"
           ? (clientRaw as Record<string, unknown>)
           : undefined
-      if (clientRaw !== undefined && !clientObj) {
-        return json(400, { error: "invalid_body", message: "client must be an object" })
-      }
       if (clientObj) {
         const ok = ["clientId", "clientSecret", "clientMetadataUrl"].every(k => clientObj[k] === undefined || typeof clientObj[k] === "string")
         if (!ok) return json(400, { error: "invalid_body", message: "client fields must be strings when present" })
       }
       const scope = typeof scopeRaw === "string" ? scopeRaw : undefined
       const url = typeof urlRaw === "string" ? urlRaw : undefined
-      const allowTools = Array.isArray(allowToolsRaw) ? allowToolsRaw.filter((v): v is string => typeof v === "string") : undefined
+      const allowTools = Array.isArray(allowToolsRaw) ? (allowToolsRaw as string[]) : undefined
       const authorizationParams = authorizationParamsObj
-        ? Object.fromEntries(Object.entries(authorizationParamsObj).map(([k, v]) => [k, String(v)]))
+        ? Object.fromEntries(Object.entries(authorizationParamsObj).map(([k, v]) => [k, v as string]))
         : undefined
       const client = clientObj
         ? {

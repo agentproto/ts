@@ -7,6 +7,7 @@ import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { httpReservedActOf } from "../../../operator-proof/http-routes.js"
+import type { ImportedMcpEntry, ImportedMcpsConfig } from "../../../mcp/imports.js"
 import { McpLoginSessions } from "../../../mcp/login-session.js"
 import { browserApproves, startFakeOAuthServer, type FakeOAuthServer } from "../../../mcp/__tests__/fake-oauth-server.js"
 import { handleMcpLoginRoutes } from "../mcp-login.js"
@@ -109,15 +110,14 @@ describe("/mcps/login", () => {
   it("creates and connects a new https import in one call (no terminal flow)", async () => {
     // build a fresh server where the import does not exist yet
     const store2 = new Map<string, string>()
-    const entries: any[] = []
-    const { McpLoginSessions } = await import("../../../mcp/login-session.js")
+    const entries: ImportedMcpEntry[] = []
     const sessions = new McpLoginSessions({
-      load: async () => ({ version: 1, imports: entries }),
-      save: async (config: any) => { entries.splice(0, entries.length, ...config.imports) },
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async (config: ImportedMcpsConfig) => { entries.splice(0, entries.length, ...config.imports) },
       markOAuth: async () => {},
       io: () => ({ read: async (ref: string) => store2.get(ref), write: async (ref: string, v: string) => void store2.set(ref, v) }),
       callbackPort: 40_000 + Math.floor(Math.random() * 20_000),
-      login: async (opts: any) => {
+      login: async opts => {
         const { loginMcpOAuth } = await import("../../../mcp/oauth.js")
         return loginMcpOAuth({ ...opts, serverUrl: oauth.url })
       },
@@ -135,7 +135,7 @@ describe("/mcps/login", () => {
       const { login, authorizationUrl } = (await started.json()) as { login: { loginId: string; status: string }; authorizationUrl: string }
       expect(login.status).toBe("pending")
       expect(entries[0]).toMatchObject({ alias: "newshop", snapshot: { url: "https://shop.example.com/mcp", type: "http" }, allowTools: ["search_*"] })
-      expect(entries[0].auth).toMatchObject({ type: "oauth", scope: "catalog.read", authorizationParams: { prompt: "consent" } })
+      expect(entries[0]?.auth).toMatchObject({ type: "oauth", scope: "catalog.read", authorizationParams: { prompt: "consent" } })
       const pasted = await browserApproves(authorizationUrl)
       const done = await post(`${base2}/${login.loginId}/complete`, { callbackUrl: pasted, waitMs: 10_000 })
       expect(((await done.json()) as { login: unknown }).login).toMatchObject({ alias: "newshop", status: "connected" })
