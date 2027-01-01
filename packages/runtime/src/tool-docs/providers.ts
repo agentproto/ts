@@ -91,9 +91,12 @@ export const providersToolDoc = defineToolFamilyDoc({
     },
     list_sandbox_providers: {
       effect: "read",
-      examples: [{ label: "All sandbox providers", args: {}, outcome: "Returns entries with `slug`, `status`, `version` and capabilities (`networkEgress`, `mounts`, `lifecyclePause`, `readOnly`)." }],
+      examples: [{ label: "All sandbox providers", args: {}, outcome: "Returns entries with `slug`, `status`, `version` and capabilities (`networkEgress`, `mounts`, `lifecyclePause`, `readOnly`, `wake`, `timeoutAction`, `maxSessionMs`)." }],
       returns: "`slug` and `status` per provider.",
-      pitfalls: ["Credentials are never returned."],
+      pitfalls: [
+        "Credentials are never returned.",
+        "Capabilities are declared, not probed. `wake` is the strongest mode the provider supports: e2b wakes on inbound HTTP only when `config.autoResume` is set.",
+      ],
     },
     setup_sandbox_provider: {
       effect: "write",
@@ -104,7 +107,7 @@ export const providersToolDoc = defineToolFamilyDoc({
           outcome: "Returns `{ ok: true, slug, hint }` and writes the credential 0600 under the daemon's home; the value is never echoed.",
         },
       ],
-      returns: "`ok`, `slug` and `hint`.",
+      returns: "`ok`, `slug` and `hint`; the hint states the provider's declared `wake`, `timeoutAction` and `maxSessionMs`.",
       pitfalls: [
         "The fields it accepts are built when the daemon starts from the configurable providers it can load: with none declared it takes `slug` and `value`, otherwise one string per declared field. Read the live schema.",
         "Re-running setup keeps stored optional fields you do not resend.",

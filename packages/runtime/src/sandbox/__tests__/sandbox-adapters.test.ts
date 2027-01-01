@@ -14,7 +14,7 @@ import {
   toSandboxInfo,
   type SandboxAdapterInfo,
 } from "../adapters.js"
-import { resolveSandboxProvider } from "../providers/registry.js"
+import { describeSandboxLifecycle, resolveSandboxProvider } from "../providers/registry.js"
 import { localSandboxProvider } from "../providers/local.js"
 
 // ── fake McpServer that captures registered tools ──────────────────────────
@@ -167,7 +167,12 @@ describe("resolveSandboxProvider", () => {
       expect(handle?.slug).toBe("daytona")
       expect(handle?.requiresSetup).toBe(true)
       expect(handle?.setupFields?.map((f) => f.name)).toEqual(["apiKey"])
-      expect(handle?.capabilities).toMatchObject({ lifecyclePause: true, exec: true })
+      expect(handle?.capabilities).toMatchObject({
+        lifecyclePause: true,
+        exec: true,
+        wake: "api-call",
+        timeoutAction: "pause",
+      })
       expect(process.env.DAYTONA_API_KEY).toBe("dtn_test_key")
     } finally {
       if (saved === undefined) delete process.env.DAYTONA_API_KEY
@@ -304,6 +309,22 @@ describe("sandbox lister", () => {
     const entries = await makeSandboxLister({ credsStore, ledger, resolver })()
     const blob = JSON.stringify(entries)
     expect(blob).not.toContain(E2B_CREDS.apiKey)
+  })
+
+  it("describes the declared lifecycle per slug, and nothing for an unknown one", () => {
+    expect(describeSandboxLifecycle("e2b")).toBe(
+      "wake: http-inbound, timeoutAction: pause, maxSessionMs: 3600000",
+    )
+    expect(describeSandboxLifecycle("local")).toBe(
+      "wake: none, timeoutAction: none declared, maxSessionMs: none declared",
+    )
+    expect(describeSandboxLifecycle("nope")).toBeNull()
+  })
+
+  it("every provider the registry knows declares how it wakes", () => {
+    for (const { slug } of SANDBOX_CATALOG) {
+      expect(describeSandboxLifecycle(slug), slug).not.toContain("wake: none declared")
+    }
   })
 
   it("toSandboxInfo carries only the capability set", async () => {

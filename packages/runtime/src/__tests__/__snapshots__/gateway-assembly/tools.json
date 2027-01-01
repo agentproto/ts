@@ -16282,7 +16282,7 @@
   },
   {
     "name": "list_sandbox_providers",
-    "description": "List known sandbox providers with their status (supported/available/ready), version, and declared capabilities (networkEgress, mounts, lifecyclePause, readOnly). Credentials are never returned. Use `setup_sandbox_provider` to configure a provider that needs creds.",
+    "description": "List known sandbox providers with their status (supported/available/ready), version, and declared capabilities (networkEgress, mounts, lifecyclePause, readOnly, wake, timeoutAction, maxSessionMs). Credentials are never returned. Use `setup_sandbox_provider` to configure a provider that needs creds.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -16291,7 +16291,7 @@
   },
   {
     "name": "setup_sandbox_provider",
-    "description": "Configure a sandbox provider that requires credentials (e.g. e2b). Each field is SENSITIVE — stored 0600 and never echoed back in tool results. Only the fields a given provider declares are stored.",
+    "description": "Configure a sandbox provider that requires credentials (e.g. e2b). Each field is SENSITIVE — stored 0600 and never echoed back in tool results. Only the fields a given provider declares are stored. The returned hint states the provider's wake, timeoutAction and maxSessionMs.",
     "inputSchema": {
       "type": "object",
       "properties": {
