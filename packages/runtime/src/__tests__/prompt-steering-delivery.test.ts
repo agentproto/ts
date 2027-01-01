@@ -27,6 +27,7 @@ import {
   type SessionsRegistry,
 } from "../sessions/sessions.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
+import { createSessionMessage } from "../messaging/session-message.js"
 
 type SteerOutcome = "steered" | "promptRequired" | "unsupported"
 type SteerFn = (content: unknown) => Promise<SteerOutcome>
@@ -87,8 +88,12 @@ describe("enqueuePrompt: mid-turn steering + delivery result", () => {
     })
     return { a, desc }
   }
-  const startTurn = async (id: string, a: ReturnType<typeof fakeAgent>) => {
-    const first = await registry.enqueuePrompt(id, "work", { queue: true, steer: true })
+  const startTurn = async (id: string, a: ReturnType<typeof fakeAgent>, source?: string) => {
+    const first = await registry.enqueuePrompt(id, "work", {
+      queue: true,
+      steer: true,
+      ...(source ? { source } : {}),
+    })
     expect(first).toMatchObject({ delivery: "delivered", pending: false, queued: false })
     await until(() => a.sent.length === 1)
   }
@@ -182,7 +187,7 @@ describe("enqueuePrompt: mid-turn steering + delivery result", () => {
   it("steering target mid-turn: injected into the running turn, never queued, turn undisturbed", async () => {
     const steer = vi.fn<SteerFn>(async () => "steered")
     const { a, desc } = spawn(steer)
-    await startTurn(desc.id, a)
+    await startTurn(desc.id, a, "agent:boss")
 
     const r = await registry.enqueuePrompt(desc.id, "change course", { queue: true, steer: true, source: "agent:boss" })
     expect(r).toMatchObject({ queued: false, delivery: "steered", pending: false })
@@ -381,6 +386,190 @@ describe("enqueuePrompt: mid-turn steering + delivery result", () => {
       expect(steer).not.toHaveBeenCalled()
       await until(() => a.sent.length === 2)
       expect(a.sent[1]).toContain("cut")
+    })
+  })
+
+  describe("a human's in-flight turn keeps agent traffic in the queue", () => {
+    const agentMessage = (to: string, text: string, urgency: "steer" | "interrupt" = "steer") =>
+      createSessionMessage({
+        to,
+        from: { sessionId: "sess_kid", label: "kid", relation: "child" },
+        kind: "report",
+        urgency,
+        text,
+      })
+
+    it("a typed message from another session does not steer into the human's turn; it runs next", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      const msg = agentMessage(desc.id, "rapport")
+      const r = await registry.sendMessage(msg)
+      expect(r).toMatchObject({ queued: true, delivered: null, urgencyApplied: "next-turn" })
+      expect(steer).not.toHaveBeenCalled()
+      expect(a.sent).toEqual(["work"])
+      expect(registry.get(desc.id)?.promptQueue?.map(p => p.envelope?.id)).toEqual([msg.id])
+      a.finishTurn()
+      await until(() => a.sent.length === 2)
+      expect(a.sent[1]).toContain("rapport")
+    })
+
+    it("a plain prompt from another session (agent_prompt shape) stays queued mid-turn", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      const r = await registry.enqueuePrompt(desc.id, "rapport", { queue: true, steer: true, source: "agent:boss" })
+      expect(r).toMatchObject({ queued: true, delivery: "queued-mid-turn", pending: true })
+      expect(steer).not.toHaveBeenCalled()
+      expect(a.sent).toEqual(["work"])
+      a.finishTurn()
+      await until(() => a.sent.length === 2)
+      expect(a.sent[1]).toContain("rapport")
+    })
+
+    it("an explicit agent interrupt still cancels the human's turn", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      const r = await registry.sendMessage(agentMessage(desc.id, "stop now", "interrupt"), { allowInterrupt: true })
+      expect(r).toMatchObject({ delivered: { via: "interrupt" }, queued: false, urgencyApplied: "interrupt" })
+      expect(steer).not.toHaveBeenCalled()
+      await until(() => a.sent.length === 2)
+      expect(a.sent[1]).toContain("stop now")
+    })
+
+    it("an explicit agent enqueuePrompt interrupt still runs its own turn", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      const r = await registry.enqueuePrompt(desc.id, "now", {
+        queue: true,
+        steer: true,
+        interrupt: true,
+        source: "agent:boss",
+      })
+      expect(r).toMatchObject({ queued: false, delivery: "delivered", pending: false })
+      expect(steer).not.toHaveBeenCalled()
+      await until(() => a.sent.length === 2)
+      expect(a.sent[1]).toContain("now")
+    })
+
+    it("a human follow-up still steers into the human's turn (no source)", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      const r = await registry.enqueuePrompt(desc.id, "relance", { queue: true, steer: true })
+      expect(r).toMatchObject({ queued: false, delivery: "steered", pending: false })
+      expect(steer).toHaveBeenCalledWith("relance")
+      expect(a.sent).toEqual(["work"])
+    })
+
+    it("a human follow-up behind a queued agent message still steers in", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      const agent = await registry.enqueuePrompt(desc.id, "rapport", { queue: true, steer: true, source: "agent:boss" })
+      expect(agent).toMatchObject({ queued: true, delivery: "queued-mid-turn" })
+      const human = await registry.enqueuePrompt(desc.id, "relance", { queue: true, steer: true })
+      expect(human).toMatchObject({ queued: false, delivery: "steered", pending: false })
+      expect(steer).toHaveBeenCalledTimes(1)
+      expect(steer).toHaveBeenCalledWith("relance")
+      expect(registry.get(desc.id)?.promptQueue?.map(p => p.message)).toEqual(["rapport"])
+      a.finishTurn()
+      await until(() => a.sent.length === 2)
+      expect(a.sent[1]).toContain("rapport")
+    })
+
+    it("a typed message from a human still steers into the human's turn", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      const msg = createSessionMessage({
+        to: desc.id,
+        from: { relation: "human", via: "operator" },
+        kind: "notice",
+        urgency: "steer",
+        text: "relance",
+      })
+      const r = await registry.sendMessage(msg)
+      expect(r).toMatchObject({ delivered: { via: "steer" }, queued: false, urgencyApplied: "steer" })
+      expect(steer).toHaveBeenCalledTimes(1)
+    })
+
+    it("an agent's deliverWithin in auto does not steer and does not interrupt the human's turn", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      const r = await registry.enqueuePrompt(desc.id, "deadline", {
+        queue: true,
+        steer: true,
+        source: "agent:boss",
+        deliverWithinMs: 1,
+        deliverVia: "auto",
+      })
+      expect(r).toMatchObject({ queued: true, delivery: "queued-mid-turn", pending: true })
+      expect(await registry.sweepPendingPrompts({ now: Date.now() + 2_000 })).toMatchObject({ forced: 0 })
+      expect(steer).not.toHaveBeenCalled()
+      expect(registry.get(desc.id)?.busy).toBe(true)
+      expect(registry.get(desc.id)?.promptQueue?.map(p => p.message)).toEqual(["deadline"])
+      expect(a.sent).toEqual(["work"])
+    })
+
+    it("an agent's deliverWithin in steer stays queued and never interrupts the human's turn", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      await registry.enqueuePrompt(desc.id, "gentle", {
+        queue: true,
+        steer: true,
+        source: "agent:boss",
+        deliverWithinMs: 1,
+        deliverVia: "steer",
+      })
+      expect(await registry.sweepPendingPrompts({ now: Date.now() + 2_000 })).toMatchObject({ forced: 0 })
+      expect(steer).not.toHaveBeenCalled()
+      expect(registry.get(desc.id)?.promptQueue?.map(p => p.message)).toEqual(["gentle"])
+      expect(a.sent).toEqual(["work"])
+    })
+
+    it("an agent's deliverWithin in interrupt still interrupts the human's turn", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      await registry.enqueuePrompt(desc.id, "cut", {
+        queue: true,
+        steer: true,
+        source: "agent:boss",
+        deliverWithinMs: 1,
+        deliverVia: "interrupt",
+      })
+      expect(await registry.sweepPendingPrompts({ now: Date.now() + 2_000 })).toMatchObject({ forced: 1 })
+      expect(steer).not.toHaveBeenCalled()
+      await until(() => a.sent.length === 2)
+      expect(a.sent[1]).toContain("cut")
+    })
+
+    it("a typed message kept for the human's turn stays visible to inbox_wait and is delivered once", async () => {
+      const steer = vi.fn<SteerFn>(async () => "steered")
+      const { a, desc } = spawn(steer)
+      await startTurn(desc.id, a)
+      const msg = agentMessage(desc.id, "rapport")
+      const r = await registry.sendMessage(msg)
+      expect(r).toMatchObject({ queued: true, delivered: null })
+
+      expect((registry.listInbox(desc.id) ?? []).map(m => m.id)).toEqual([msg.id])
+      const waited = await registry.waitForMessages(desc.id, {}, { timeoutMs: 200 })
+      expect(waited.timedOut).toBe(false)
+      expect(waited.messages.map(m => m.id)).toEqual([msg.id])
+      expect(waited.messages[0]!.delivered?.via).toBe("wait")
+
+      a.finishTurn()
+      await until(() => registry.get(desc.id)?.busy === false)
+      await new Promise(r => setTimeout(r, 50))
+      expect(a.sent).toEqual(["work"])
+      expect(registry.get(desc.id)?.promptQueue ?? []).toEqual([])
+      expect(registry.listInbox(desc.id) ?? []).toEqual([])
+      expect(steer).not.toHaveBeenCalled()
     })
   })
 })

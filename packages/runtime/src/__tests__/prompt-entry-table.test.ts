@@ -90,10 +90,10 @@ const job = (principal: "operator" | "session"): Row["run"] => ids => async fn =
   return out as never
 }
 
-const rows: Row[] = [
-  { name: "operator", via: "operator", run: () => proof({ kind: "operator" }) },
-  { name: "paired device", run: () => proof({ kind: "paired", origin: "paired:01234567" }), via: "paired" },
-  { name: "owner link", run: () => fn => proof({ kind: "anonymous" })(() => runWithLinkSender({ ownerKeyBound: "1", telegramUserId: "42" }, fn)), via: "telegram" },
+const rows: (Row & { human?: boolean })[] = [
+  { name: "operator", via: "operator", run: () => proof({ kind: "operator" }), human: true },
+  { name: "paired device", run: () => proof({ kind: "paired", origin: "paired:01234567" }), via: "paired", human: true },
+  { name: "owner link", run: () => fn => proof({ kind: "anonymous" })(() => runWithLinkSender({ ownerKeyBound: "1", telegramUserId: "42" }, fn)), via: "telegram", human: true },
   { name: "session token", run: ids => proof({ kind: "session", sessionId: ids.other }), source: ids => `agent:${ids.other}` },
   { name: "session token, itself", run: ids => proof({ kind: "session", sessionId: ids.self }), source: ids => `agent:${ids.self}` },
   { name: "bare callerSessionId claim", run: ids => proof({ kind: "claim", claimedSessionId: ids.other }), claimedId: ids => ids.other, source: ids => `agent:${ids.other}` },
@@ -136,7 +136,10 @@ describe.each(["at once", "queued", "steered"] as const)("agent_prompt, %s", del
     await row.run(ids)(() =>
       tools.call("agent_prompt", { sessionId: target.id, prompt: "the ask", steer: delivery === "steered" }),
     )
-    if (delivery === "queued") target.release()
+    // A non-human sender cannot steer into a human-opened turn: it stays
+    // queued until that turn ends (the "queued" case). Release so it drains.
+    const steeredIntoHumanTurn = delivery === "steered" && !!row.human
+    if (delivery === "queued" || (delivery === "steered" && !row.human)) target.release()
     await vi.waitFor(() => expect(promptRecords(target.id).some(r => r.text === "the ask")).toBe(true))
     const record = promptRecords(target.id).find(r => r.text === "the ask")!
     expect({ source: record.source, via: record.via }).toEqual({ source: row.source?.(ids), via: row.via })

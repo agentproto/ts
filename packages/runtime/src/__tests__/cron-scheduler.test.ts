@@ -1988,7 +1988,7 @@ describe("CronScheduler — run health", () => {
       const recent = s.get("cron_recent")!
       expect(recent.active).toBe(true)
       expect(recent.nextRunAt).toBe(yesterday)
-      expect(new Date(recent.nextRunAt!).getFullYear()).toBe(new Date().getFullYear())
+      expect(new Date(recent.nextRunAt!).getTime()).toBeLessThan(Date.now())
 
       const stale = s.get("cron_stale")!
       expect(stale.active).toBe(false)

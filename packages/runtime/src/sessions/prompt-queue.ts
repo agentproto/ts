@@ -97,14 +97,17 @@ export interface QueuedPrompt {
   /** Opt-in (`enqueuePrompt` `opts.steer`): this item may be injected into
    *  the target's RUNNING turn at the next safe point instead of waiting for
    *  the turn to end — only when the agent advertises steering. Plain
-   *  (non-envelope), non-child prompts only. */
+   *  (non-envelope), non-child prompts only, and never into a turn a human
+   *  opened (a session's item then waits for the next turn). */
   steer?: boolean
   /** ISO 8601 deadline (`deliverWithin`): past it, the pending-prompt sweep
    *  force-delivers this item per {@link deliverVia}. */
   deliverBy?: string
   /** How the sweep forces delivery at {@link deliverBy}: `steer` (inject,
    *  else stay queued), `interrupt` (cancel the turn and run it now), or
-   *  `auto` (steer when the agent can, else interrupt). Default `auto`. */
+   *  `auto` (steer when the agent can, else interrupt). Default `auto`.
+   *  A session's `auto` or `steer` item never forces a turn a human opened:
+   *  it stays queued until that turn ends. */
   deliverVia?: "auto" | "steer" | "interrupt"
   /** ISO 8601 — when the staleness notice for this item was sent (once). */
   staleNotifiedAt?: string

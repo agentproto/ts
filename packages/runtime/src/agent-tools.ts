@@ -1019,7 +1019,7 @@ export function registerAgentTools(
   server.tool(
     "agent_prompt",
     "Send a follow-up prompt to a live session (multi-turn, no respawn) and return immediately. " +
-      "Mid-turn it steers when supported, else queues; `interrupt` redirects the same session. " +
+      "Mid-turn it steers when supported, else queues (a session never steers into a turn a human opened); `interrupt` redirects the same session. " +
       "Details: tool_help {name:\"agent_prompt\"}.",
     {
       sessionId: driveSessionIdField,
@@ -1038,12 +1038,12 @@ export function registerAgentTools(
       steer: z
         .boolean()
         .optional()
-        .describe("Steer into a running turn when supported (default true); false = queue."),
+        .describe("Steer into a running turn when supported (default true); false = queue. Never into a turn a human opened."),
       deliverWithin: z
         .number()
         .positive()
         .optional()
-        .describe("Seconds; force a still-queued prompt through after this long."),
+        .describe("Seconds; force a still-queued prompt through after this long (never into a turn a human opened, unless via interrupt)."),
       deliverWithinVia: z
         .enum(["auto", "steer", "interrupt"])
         .optional()

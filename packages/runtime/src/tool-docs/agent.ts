@@ -140,7 +140,7 @@ export const agentToolDoc = defineToolFamilyDoc({
           label: "Send the next turn (queued behind a running turn)",
           args: { sessionId: "sess_0196a1b2", prompt: "Now add a regression test for that fix." },
           outcome:
-            "Returns `{ ok, pending, delivery, sessionId, queued }` at once. When the session is mid-turn the prompt is steered in if the harness supports it, else queued FIFO.",
+            "Returns `{ ok, pending, delivery, sessionId, queued }` at once. When the session is mid-turn the prompt is steered in if the harness supports it, else queued FIFO (never into a turn a human opened: then queued).",
         },
         {
           label: "Cancel the running turn and redirect the same session",
@@ -163,10 +163,10 @@ export const agentToolDoc = defineToolFamilyDoc({
         "`delivery` (`delivered`, `queued-mid-turn`, `duplicate`, ...), `pending`, `queueId`, and a `hint` when the prompt is parked behind a running turn. A prompt sent by another session reaches the target wrapped in the daemon-attested `<agentproto-message>` envelope (sender session id, label, relation — the same envelope `message_send` uses), while an operator-proof prompt stays raw text. A paired-device or owner-key link prompt arrives wrapped with `from=\"human\"` and `via`. A request or job that proves neither a session nor the human arrives wrapped with `from=\"unknown\"`. A slash command the harness advertises is sent verbatim with its leading `/`; other text starting with `/` is wrapped, as is a session prompting itself.",
       pitfalls: [
         "Compaction holds prompts until it finishes, even with `interrupt: true` or an expired `deliverWithin`.",
+        "A prompt from a session never steers into a turn a human opened, and `deliverWithin` with `auto` or `steer` does not force it through: it stays queued until that turn ends. An explicit `interrupt: true`, when allowed, still cancels the human's turn; leaving `interrupt` unset uses `defaults.agentPromptInterrupt` (false unless configured).",
         "Stale operator and parent prompts move ahead of child wakes. The daemon retries opted-in steering on long turns.",
         "A call from another agent session is refused unless the caller owns the target (spawned it), is an ancestor, or is listed in its `allowPromptFrom`.",
         "An unread `fyi` inbox notice is delivered after the prompt in its own block (and as a `system-prompt` slice), never ahead of the prompt where it could read as the prompt's sender.",
-        "Leaving `interrupt` unset uses the daemon default (`defaults.agentPromptInterrupt`, false unless configured).",
       ],
     },
     agent_output: {
