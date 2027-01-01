@@ -166,6 +166,65 @@ To add or refresh an entry: read the operator's own page, add or update the
 source in `src/data-policy/sources.ts` with the day it was read, then the entry
 in `src/data-policy/entries/`, and bump `DATA_POLICY_VERSION`.
 
+### Hosts: the other axis
+
+An entry describes an ACCESS. The hosting provider behind a router is a different
+axis — chosen per call, published only as a machine-readable list, and moving
+weekly. Two pieces cover it.
+
+**Normalized regions.** A hop carries `inferenceRegions` and `storageRegions`
+(the free-text `inferenceRegion` / `storageRegion` stay beside them as the
+published wording). A region requirement is an **inclusion**: every published
+code, processing and storage, must sit inside the permitted list. A host
+published as `["eu", "us"]` is refused by `["eu"]` — it may still process in the
+United States — and `global` is a code, not a wildcard. An unpublished
+geography is `unknown`, which never satisfies a requirement.
+
+**The zero-retention list.** `scripts/catalog-sync/sync-zdr.mjs` reads
+OpenRouter's public, key-less `https://openrouter.ai/api/v1/endpoints/zdr` into
+`src/data-policy/zdr.generated.ts`:
+
+```ts
+export const ZDR_FETCHED_AT = "2027-01-01"     // the list is trusted 7 days
+export const ZDR_HOSTS: Record<string, string> // tag -> operator name
+export const ZDR_MODELS: Record<string, Record<string, boolean>> // model -> tag -> safety_retention
+```
+
+The key is the endpoint **tag** — the same key `LLMPricing.endpoint.tag` uses, so
+prices and data facts meet without a second vocabulary. A tag is not an operator:
+it folds quantization, variant and region (`doubleword/fp8/us`,
+`google-vertex/global`), which is why `operatorSlugOf` and `zdrTagsForOperator`
+exist. `safety_retention` is per **(model, tag)**, not per tag, because the
+source says so for `azure` and `google-vertex/global`; a listed endpoint that may
+copy safety traffic is refused by a zero-retention requirement. Absence from the
+list is `unknown`, never a duration, and past `ZDR_MAX_AGE_DAYS` the whole layer
+answers `unknown` again. The script runs by hand or from the scheduled catalog
+sync (this directory is discovered by glob); the committed file is the only thing
+the package reads, so tests stay offline.
+
+### Judging a host
+
+```ts
+import { evaluateHosts, zdrHostsForModel } from "@agentproto/model-catalog/data-policy"
+
+const evaluation = evaluateHosts({
+  model: "deepseek/deepseek-v4.1-flash-1017",
+  hosts: [{ operator: "modelrun" }, { operator: "baidu" }],
+  requirement: { maxRetentionDays: 0, regions: ["eu"], training: "deny" },
+  entry: openrouterEntry,
+})
+// evaluation.admitted            → ["modelrun"]
+// evaluation.refusedByReason     → { retention_unknown: 1, … }
+// evaluation.hosts[i].unmet      → why, per host, field by field
+// evaluation.hosts[i].retention  → { kind: "zero", source: { url, readAt } }
+```
+
+`satisfiesRequirement(facts, requirement)` is the single-value form. Only the
+fields a requirement names are judged: a caller that asks nothing about training
+gets `training: unknown` on the host rather than a refusal, and prints it as
+such with its source and date. A router's own setting is reported apart, as
+`accessTraining` — it says nothing about the host the router picks.
+
 ## License
 
 MIT

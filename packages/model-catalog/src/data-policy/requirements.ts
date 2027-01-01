@@ -1,0 +1,367 @@
+/**
+ * Evaluating a data requirement against hosts — "may THIS host serve THIS model
+ * under the rule I set", answered per host, with the reason for every refusal.
+ *
+ * The rule the whole module obeys: an unknown never satisfies. A missing
+ * duration, a stale sheet, a `per-setting` toggle nobody attested, a router host
+ * whose own training rule is unpublished — each of those is `unknown`, and an
+ * `unknown` is a refusal when the requirement touches that field, not a pass.
+ * Without a requirement on a field, the unknown stays admissible and is reported
+ * as `unknown` so a surface can print it as such beside its source and date.
+ *
+ * This is the pure half that the routing engine calls. It reads no network, no
+ * clock (a `today` is always passed in) and no configuration: it turns facts and
+ * a requirement into a verdict.
+ */
+
+import {
+  daysBetween,
+  type DataPolicyEntry,
+  type DataPolicyHop,
+  type RegionCode,
+  type RetentionKind,
+  type TrainingKind,
+} from "./schema.js"
+import { DATA_POLICY_SOURCES } from "./sources.js"
+import { zdrHostsForModel, type ZdrHostFact, type ZdrLayer, type ZdrLookup } from "./zdr.js"
+
+/** Why a host was refused. One per requirement field the facts could not meet. */
+export type UnmetReason =
+  | "retention_unknown"
+  | "retention_above_cap"
+  | "training_unknown"
+  | "training_not_denied"
+  | "region_unknown"
+  | "region_not_permitted"
+  | "zdr_not_listed"
+  | "zdr_safety_retention"
+
+/** What a caller demands of a host. Absent field = demands nothing. */
+export interface DataRequirement {
+  /** Longest retention of the request content this caller accepts. `0` = none. */
+  maxRetentionDays?: number
+  /** `deny` is the only value: content may not be used for training. */
+  training?: "deny"
+  /**
+   * Permitted geography. EVERY published region of a hop, inference AND
+   * storage, must be inside this list: a host published as `eu` + `us` is
+   * refused by `["eu"]`, because it may still process in the United States.
+   */
+  regions?: readonly RegionCode[]
+  /** Require a zero-retention endpoint (the router's own `zdr` flag). */
+  zdr?: boolean
+}
+
+/** Where a fact came from, so a surface can cite it. */
+export interface FactSource {
+  url: string
+  /** The day the source was read. */
+  readAt: string
+  /** The page section, when the source names one. */
+  section?: string
+}
+
+/** One requirement's problem, for a loader to refuse it. */
+export function validateDataRequirement(requirement: DataRequirement): string[] {
+  const problems: string[] = []
+  if (requirement.regions !== undefined && requirement.regions.length === 0) {
+    problems.push("`regions` is present but empty: omit it to demand nothing")
+  }
+  if (
+    requirement.maxRetentionDays !== undefined &&
+    (!Number.isInteger(requirement.maxRetentionDays) || requirement.maxRetentionDays < 0)
+  ) {
+    problems.push("`maxRetentionDays` must be a non-negative integer")
+  }
+  return problems
+}
+
+/** {@link validateDataRequirement}, but throws — for a loader or a test. */
+export function assertDataRequirement(requirement: DataRequirement): DataRequirement {
+  const problems = validateDataRequirement(requirement)
+  if (problems.length > 0) throw new Error(`invalid data requirement: ${problems.join("; ")}`)
+  return requirement
+}
+
+/** A host a caller is considering. */
+export interface HostCandidate {
+  /** Operator slug the policy names (`modelrun`, `fireworks`, `cerebras`). */
+  operator: string
+  /** The hosting endpoint's own id, for a router that publishes one. */
+  tag?: string
+}
+
+/** What is known about one hosting endpoint, field by field. */
+export interface HostFacts {
+  operator: string
+  tag?: string
+  retention: {
+    kind: RetentionKind
+    days?: number
+    source: FactSource | null
+  }
+  training: {
+    kind: TrainingKind
+    source: FactSource | null
+  }
+  regions: {
+    inference?: readonly RegionCode[]
+    storage?: readonly RegionCode[]
+    source: FactSource | null
+  }
+  zdr?: {
+    listed: boolean
+    safetyRetention: boolean
+    source: FactSource | null
+  }
+}
+
+/** One host's verdict. */
+export interface EvaluatedHost extends HostFacts {
+  allowed: boolean
+  unmet: readonly UnmetReason[]
+}
+
+/** The whole answer, shaped so a caller can render or log it. */
+export interface HostEvaluation {
+  model: string
+  /** The entry that described the access, when one matched. */
+  entryId?: string
+  /**
+   * The ACCESS-level training rule (the relay's or the direct provider's own
+   * setting). Kept apart from a host's rule on purpose: a router's setting says
+   * nothing about the host it picks.
+   */
+  accessTraining?: TrainingKind
+  hosts: readonly EvaluatedHost[]
+  admitted: readonly string[]
+  /** Refusals per reason, so a 422 can count them (§4 of the spec). */
+  refusedByReason: Readonly<Partial<Record<UnmetReason, number>>>
+}
+
+function slug(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, "-")
+}
+
+/** The hop of an entry that describes this operator, if any. */
+function hopFor(entry: DataPolicyEntry, operator: string): DataPolicyHop | undefined {
+  const wanted = slug(operator)
+  return entry.hops.find((hop) => slug(hop.operator) === wanted)
+}
+
+/**
+ * Build a candidate's facts.
+ *
+ * Retention comes from the zero-retention list (a fact about the ENDPOINT), and
+ * training/region come from the entry only when the entry is ABOUT this host —
+ * pinned to it, or a single-operator access whose hop names it. A router entry
+ * therefore contributes its access-level rule to {@link HostEvaluation.accessTraining}
+ * and leaves the host's own training unknown, which is what the sources support.
+ */
+export function hostFactsFor(
+  model: string,
+  candidate: HostCandidate,
+  opts: {
+    entry?: DataPolicyEntry
+    registrySources?: RegistrySources
+    zdr?: ZdrLookup
+    today?: string
+  } = {},
+): HostFacts {
+  const lookup = opts.zdr ?? zdrHostsForModel(model, { today: opts.today })
+  const entry = opts.entry
+
+  const listed: ZdrHostFact | undefined = lookup.hosts.find((host) =>
+    candidate.tag !== undefined
+      ? host.tag === candidate.tag
+      : host.operatorSlug === slug(candidate.operator),
+  )
+
+  const zdrSource: FactSource | null =
+    lookup.fresh && listed !== undefined
+      ? { url: lookup.sourceUrl, readAt: lookup.fetchedAt }
+      : null
+
+  const retention: HostFacts["retention"] =
+    zdrSource !== null && listed !== undefined && !listed.safetyRetention
+      ? { kind: "zero", source: zdrSource }
+      : // Listed with safety retention, or not listed at all: nothing is attested
+        // about a duration, so the honest answer is unknown.
+        { kind: "unknown", source: null }
+
+  const zdr =
+    listed === undefined
+      ? { listed: false, safetyRetention: false, source: zdrSource }
+      : { listed: zdrSource !== null, safetyRetention: listed.safetyRetention, source: zdrSource }
+
+  const hop = entry !== undefined ? hopFor(entry, candidate.operator) : undefined
+  const entryIsAboutThisHost =
+    hop !== undefined &&
+    (entry?.match.inferenceProvider !== undefined || entry?.hops.length === 1)
+
+  const sources = opts.registrySources ?? DATA_POLICY_SOURCES
+  const trainingSource: FactSource | null =
+    entryIsAboutThisHost && entry !== undefined ? entrySourceOf(entry, "training", sources) : null
+  const regionSource: FactSource | null =
+    entryIsAboutThisHost && entry !== undefined ? entrySourceOf(entry, "region", sources) : null
+
+  return {
+    operator: candidate.operator,
+    ...(candidate.tag !== undefined ? { tag: candidate.tag } : {}),
+    retention,
+    training: entryIsAboutThisHost && entry !== undefined
+      ? { kind: entry.training.kind, source: trainingSource }
+      : { kind: "unknown", source: null },
+    regions: entryIsAboutThisHost && hop !== undefined
+      ? {
+          ...(hop.inferenceRegions !== undefined ? { inference: hop.inferenceRegions } : {}),
+          ...(hop.storageRegions !== undefined ? { storage: hop.storageRegions } : {}),
+          source: regionSource,
+        }
+      : { source: null },
+    zdr,
+  }
+}
+
+/** Where the entry's cited sources live, keyed by the ids its evidence names. */
+export type RegistrySources = Readonly<Record<string, { url: string; section: string; readAt: string }>>
+
+/**
+ * The source an entry cites FOR A FACT, so a surface prints the page that
+ * actually carries the training rule beside the training value (and the region
+ * page beside the region) instead of whichever citation happens to come first.
+ */
+function entrySourceOf(
+  entry: DataPolicyEntry,
+  fact: "training" | "region",
+  sources: RegistrySources,
+): FactSource | null {
+  for (const evidence of entry.evidence) {
+    if (!evidence.covers.includes(fact)) continue
+    const source = sources[evidence.source]
+    if (source !== undefined) {
+      return { url: source.url, readAt: source.readAt, section: source.section }
+    }
+  }
+  return null
+}
+
+/** Whether a set of published codes is entirely inside the permitted list. */
+function withinRegions(
+  published: readonly RegionCode[] | undefined,
+  permitted: readonly RegionCode[],
+): boolean {
+  if (published === undefined || published.length === 0) return false
+  return published.every((code) => permitted.includes(code))
+}
+
+/**
+ * Judge one host's facts against a requirement.
+ *
+ * Field by field, and only for the fields the requirement names: a caller that
+ * asks nothing about training does not get a refusal for an unpublished training
+ * rule — it gets `training: unknown`, which is what it prints.
+ */
+export function satisfiesRequirement(
+  facts: HostFacts,
+  requirement: DataRequirement,
+): { ok: boolean; unmet: UnmetReason[] } {
+  const unmet: UnmetReason[] = []
+
+  if (requirement.maxRetentionDays !== undefined) {
+    const cap = requirement.maxRetentionDays
+    if (facts.retention.kind === "unknown" || facts.retention.kind === "per-setting") {
+      unmet.push("retention_unknown")
+    } else if (facts.retention.kind === "until-deletion") {
+      // A record that lives until deletion is kept today, cap or no cap.
+      unmet.push(facts.retention.days !== undefined && facts.retention.days <= cap
+        ? "retention_unknown"
+        : "retention_above_cap")
+    } else {
+      const days = facts.retention.kind === "zero" ? 0 : facts.retention.days
+      if (days === undefined) unmet.push("retention_unknown")
+      else if (days > cap) unmet.push("retention_above_cap")
+    }
+  }
+
+  if (requirement.training !== undefined) {
+    if (facts.training.kind === "unknown" || facts.training.kind === "configurable") {
+      unmet.push("training_unknown")
+    } else if (facts.training.kind !== "no") {
+      unmet.push("training_not_denied")
+    }
+  }
+
+  if (requirement.regions !== undefined) {
+    const permitted = requirement.regions
+    if (facts.regions.source === null) {
+      unmet.push("region_unknown")
+    } else if (
+      !withinRegions(facts.regions.inference, permitted) ||
+      !withinRegions(facts.regions.storage, permitted)
+    ) {
+      unmet.push("region_not_permitted")
+    }
+  }
+
+  if (requirement.zdr === true) {
+    if (facts.zdr === undefined || !facts.zdr.listed) unmet.push("zdr_not_listed")
+    else if (facts.zdr.safetyRetention) unmet.push("zdr_safety_retention")
+  }
+
+  return { ok: unmet.length === 0, unmet }
+}
+
+/**
+ * Evaluate a requirement over the hosts a caller is considering.
+ *
+ * Every host comes back, admitted or refused, with the facts and sources behind
+ * the verdict — the §4 answer is built from {@link HostEvaluation.refusedByReason}.
+ */
+export function evaluateHosts(input: {
+  model: string
+  hosts: readonly HostCandidate[]
+  requirement?: DataRequirement
+  entry?: DataPolicyEntry
+  registrySources?: RegistrySources
+  zdr?: ZdrLayer
+  today?: string
+}): HostEvaluation {
+  const requirement = input.requirement === undefined ? {} : assertDataRequirement(input.requirement)
+  const lookup = zdrHostsForModel(input.model, {
+    ...(input.zdr !== undefined ? { layer: input.zdr } : {}),
+    ...(input.today !== undefined ? { today: input.today } : {}),
+  })
+
+  const hosts: EvaluatedHost[] = input.hosts.map((candidate) => {
+    const facts = hostFactsFor(input.model, candidate, {
+      ...(input.entry !== undefined ? { entry: input.entry } : {}),
+      ...(input.registrySources !== undefined ? { registrySources: input.registrySources } : {}),
+      zdr: lookup,
+      ...(input.today !== undefined ? { today: input.today } : {}),
+    })
+    const verdict = satisfiesRequirement(facts, requirement)
+    return { ...facts, allowed: verdict.ok, unmet: verdict.unmet }
+  })
+
+  const refusedByReason: Partial<Record<UnmetReason, number>> = {}
+  for (const host of hosts) {
+    for (const reason of host.unmet) {
+      refusedByReason[reason] = (refusedByReason[reason] ?? 0) + 1
+    }
+  }
+
+  return {
+    model: input.model,
+    ...(input.entry !== undefined ? { entryId: input.entry.id } : {}),
+    ...(input.entry !== undefined ? { accessTraining: input.entry.training.kind } : {}),
+    hosts,
+    admitted: hosts.filter((host) => host.allowed).map((host) => host.tag ?? host.operator),
+    refusedByReason,
+  }
+}
+
+/** Days left before a sheet must be re-read, for a surface that shows its age. */
+export function daysUntilExpiry(expiresAt: string, today: string): number {
+  return daysBetween(today, expiresAt)
+}

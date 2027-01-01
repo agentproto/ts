@@ -15,6 +15,7 @@ const ZEN_FREE_HOPS = [
     role: "relay" as const,
     hostChosenAtCall: true,
     inferenceRegion: "Europe and the United States under the general statement; exact country not published",
+    inferenceRegions: ["eu", "us"],
     scope: "free variant served through the console's hosting providers",
   },
 ]
@@ -267,6 +268,7 @@ export const OPENCODE_ENTRIES: readonly DataPolicyEntry[] = [
         role: "relay",
         hostChosenAtCall: true,
         inferenceRegion: "the endpoint requires the global region inside Go; exact country not published",
+        inferenceRegions: ["global"],
         scope: "DeepSeek endpoint reached through the Go subscription",
       },
     ],
@@ -299,6 +301,7 @@ export const OPENCODE_ENTRIES: readonly DataPolicyEntry[] = [
         role: "relay",
         hostChosenAtCall: true,
         inferenceRegion: "the endpoint requires the global region inside Go; exact country not published",
+        inferenceRegions: ["global"],
         scope: "DeepSeek endpoint reached through the Go subscription",
       },
     ],
