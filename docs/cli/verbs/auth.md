@@ -255,7 +255,7 @@ and spawn resolution — effectively suspended without deleting it.
 Replaces a profile's stored secret **in place**:
 
 ```bash
-agentproto auth profile rotate entree-pygmalion --endpoint opencode-go \
+agentproto auth profile rotate router-entry --endpoint opencode-go \
   --credential-file /home/user/entree/cle
 ```
 

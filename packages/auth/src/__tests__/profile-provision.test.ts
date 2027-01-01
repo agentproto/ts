@@ -928,34 +928,34 @@ describe("rotateAuthProfileCredential", () => {
     registerSubaccountProvider(orgProvider)
     await createAuthProfile(
       {
-        id: "entree-pygmalion",
+        id: "router-entry",
         endpoint: "opencode-go",
         method: "api-key",
         credential: KEY,
-        label: "Entree Pygmalion",
+        label: "Router entry",
         routes: ["opencode"],
         subaccount: { kind: "org", id: "org_01ABC", name: "Essai" },
       },
       made.deps,
     )
-    await setAuthProfileModels("entree-pygmalion", { mode: "allow", ids: ["deepseek-v4.1-flash"] }, made.deps)
-    await setAuthProfileEnabled("entree-pygmalion", false, made.deps)
+    await setAuthProfileModels("router-entry", { mode: "allow", ids: ["deepseek-v4.1-flash"] }, made.deps)
+    await setAuthProfileEnabled("router-entry", false, made.deps)
     return made
   }
 
   it("replaces the secret and keeps label, models, routes, subaccount and disabled state", async () => {
     const { deps, profiles, store } = await seeded()
-    const before = profiles.get("entree-pygmalion")!
+    const before = profiles.get("router-entry")!
 
-    const rotated = await rotateAuthProfileCredential({ id: "entree-pygmalion", credential: NEW }, deps)
+    const rotated = await rotateAuthProfileCredential({ id: "router-entry", credential: NEW }, deps)
 
-    const after = profiles.get("entree-pygmalion")!
+    const after = profiles.get("router-entry")!
     // The secret really changed, and only that.
     expect(await store.read({ path: before.credentialRef! })).toEqual({ value: NEW, kind: "pat" })
     expect(after).toEqual(before)
     expect(rotated).toEqual(credentialIdentity(NEW))
     // No id churn: the profile is still the same row, not a new one.
-    expect([...profiles.keys()]).toEqual(["entree-pygmalion"])
+    expect([...profiles.keys()]).toEqual(["router-entry"])
   })
 
   it("refuses an unknown id instead of creating one", async () => {
@@ -968,9 +968,9 @@ describe("rotateAuthProfileCredential", () => {
 
   it("refuses an endpoint that is not the profile's, and changes nothing", async () => {
     const { deps, store, profiles } = await seeded()
-    const ref = profiles.get("entree-pygmalion")!.credentialRef!
+    const ref = profiles.get("router-entry")!.credentialRef!
     await expect(
-      rotateAuthProfileCredential({ id: "entree-pygmalion", credential: NEW, endpoint: "anthropic" }, deps),
+      rotateAuthProfileCredential({ id: "router-entry", credential: NEW, endpoint: "anthropic" }, deps),
     ).rejects.toThrow(/serves "opencode-go", "opencode", not "anthropic"/)
     expect(await store.read({ path: ref })).toEqual({ value: KEY, kind: "pat" })
   })
@@ -1004,10 +1004,10 @@ describe("rotateAuthProfileCredential", () => {
 
   it("accepts an --endpoint the profile declares as a ROUTE", async () => {
     const { deps, store, profiles } = await seeded()
-    const ref = profiles.get("entree-pygmalion")!.credentialRef!
+    const ref = profiles.get("router-entry")!.credentialRef!
     // The profile bills opencode-go but also declares the opencode route.
     const rotated = await rotateAuthProfileCredential(
-      { id: "entree-pygmalion", credential: NEW, endpoint: "opencode" },
+      { id: "router-entry", credential: NEW, endpoint: "opencode" },
       deps,
     )
     expect(rotated).toEqual(credentialIdentity(NEW))
@@ -1027,7 +1027,7 @@ describe("rotateAuthProfileCredential", () => {
 
   it("refuses a credential slot another profile shares, and writes nothing", async () => {
     const { deps, store, profiles } = await seeded()
-    const ref = profiles.get("entree-pygmalion")!.credentialRef!
+    const ref = profiles.get("router-entry")!.credentialRef!
     await deps.addProfile({
       id: "clone",
       endpoint: "opencode-go",
@@ -1035,7 +1035,7 @@ describe("rotateAuthProfileCredential", () => {
       credentialRef: ref,
     })
     await expect(
-      rotateAuthProfileCredential({ id: "entree-pygmalion", credential: NEW }, deps),
+      rotateAuthProfileCredential({ id: "router-entry", credential: NEW }, deps),
     ).rejects.toThrow(/profiles "clone" share the credential slot/)
     expect(await store.read({ path: ref })).toEqual({ value: KEY, kind: "pat" })
   })
@@ -1058,11 +1058,11 @@ describe("rotateAuthProfileCredential", () => {
 
   it("trims a pasted secret, as create does, and refuses a blank one", async () => {
     const { deps, store, profiles } = await seeded()
-    const ref = profiles.get("entree-pygmalion")!.credentialRef!
-    await rotateAuthProfileCredential({ id: "entree-pygmalion", credential: `  ${NEW}\n` }, deps)
+    const ref = profiles.get("router-entry")!.credentialRef!
+    await rotateAuthProfileCredential({ id: "router-entry", credential: `  ${NEW}\n` }, deps)
     expect(await store.read({ path: ref })).toEqual({ value: NEW, kind: "pat" })
     await expect(
-      rotateAuthProfileCredential({ id: "entree-pygmalion", credential: "   " }, deps),
+      rotateAuthProfileCredential({ id: "router-entry", credential: "   " }, deps),
     ).rejects.toThrow(/credential is required/)
   })
 })

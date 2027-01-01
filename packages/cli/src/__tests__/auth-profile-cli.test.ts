@@ -718,7 +718,7 @@ describe("agentproto auth profile rotate", () => {
    *  and returns its slot. */
   async function seeded(
     writes: Array<{ path: string; value: string }>,
-    id = "entree-pygmalion",
+    id = "router-entry",
     endpoint = "opencode-go",
   ): Promise<string> {
     await withStdin(SECRET + "\n", () =>
@@ -731,19 +731,19 @@ describe("agentproto auth profile rotate", () => {
   it("replaces the secret from a piped stdin and keeps the profile's metadata", async () => {
     const { writes } = spyOnKeychain()
     const slot = await seeded(writes)
-    await runAuth(["profile", "set-models", "entree-pygmalion", "allow", "deepseek-v4.1-flash"])
-    await runAuth(["profile", "set-enabled", "entree-pygmalion", "false"])
-    const before = await getAuthProfile("entree-pygmalion")
+    await runAuth(["profile", "set-models", "router-entry", "allow", "deepseek-v4.1-flash"])
+    await runAuth(["profile", "set-enabled", "router-entry", "false"])
+    const before = await getAuthProfile("router-entry")
 
     const { out, restore } = capture()
     const code = await withStdin(NEW_SECRET + "\n", () =>
-      runAuth(["profile", "rotate", "entree-pygmalion", "--endpoint", "opencode-go"]),
+      runAuth(["profile", "rotate", "router-entry", "--endpoint", "opencode-go"]),
     )
     restore()
 
     expect(code).toBe(0)
     expect(writes).toEqual([{ path: slot, value: NEW_SECRET }])
-    expect(await getAuthProfile("entree-pygmalion")).toEqual(before)
+    expect(await getAuthProfile("router-entry")).toEqual(before)
     expect(out.join("")).toContain("rotated the secret")
     expect(process.argv.join(" ")).not.toContain(NEW_SECRET)
     expect(out.join("")).not.toContain(NEW_SECRET)
@@ -754,7 +754,7 @@ describe("agentproto auth profile rotate", () => {
     const slot = await seeded(writes)
     const { err, restore } = capture()
     const code = await withStdin(NEW_SECRET, () =>
-      runAuth(["profile", "rotate", "entree-pygmalion", NEW_SECRET]),
+      runAuth(["profile", "rotate", "router-entry", NEW_SECRET]),
     )
     restore()
 
@@ -762,7 +762,7 @@ describe("agentproto auth profile rotate", () => {
     expect(writes).toHaveLength(0)
     expect(err.join("")).toMatch(/credential must NEVER be a command-line argument/)
     // Nothing was re-keyed: the profile still points at the slot seeded above.
-    const after = (await listAuthProfiles()).find(p => p.id === "entree-pygmalion")
+    const after = (await listAuthProfiles()).find(p => p.id === "router-entry")
     expect(after?.credentialRef).toBe(slot)
   })
 
@@ -771,7 +771,7 @@ describe("agentproto auth profile rotate", () => {
     await seeded(writes)
     const { err, restore } = capture()
     const code = await withStdin(NEW_SECRET + "\n", () =>
-      runAuth(["profile", "rotate", "entree-pygmalion", "--endpoint", "anthropic"]),
+      runAuth(["profile", "rotate", "router-entry", "--endpoint", "anthropic"]),
     )
     restore()
 
@@ -798,7 +798,7 @@ describe("agentproto auth profile rotate", () => {
     await seeded(writes)
     const { err, restore } = capture()
     const code = await runAuth([
-      "profile", "rotate", "entree-pygmalion", "--credential-file", join(home, "absent"),
+      "profile", "rotate", "router-entry", "--credential-file", join(home, "absent"),
     ])
     restore()
     expect(code).toBe(2)
