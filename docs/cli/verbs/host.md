@@ -324,8 +324,8 @@ session it starts, of every worktree `depsCmd` / `setup` hook it runs, of
 `command_execute` and cron `command` jobs, and of the `ui.build` of an app (also
 under `agentproto app serve`, when the shims are installed). The terminals the
 daemon opens (`terminal_start`, the terminal panel, a restart into a terminal)
-get them too, observed only, once the shims are installed: the first agent
-session or hook installs them. A Claude Desktop session gets them through the opt-in
+get them too, once the shims are installed (the first agent session or hook
+installs them). A Claude Desktop session gets them through the opt-in
 [`hook command-guard`](hook.md#hook-command-guard). The shims cover `pnpm`, `npm`, `yarn`, `npx`, `turbo`, `tsup`, `tsc` and `vitest`.
 Each call is classified; only a **heavy** one is ever held:
 
@@ -424,16 +424,21 @@ write under `~/.agentproto`: a saturated host and a broad command are still
 refused, but the command takes no slot and is not journaled. With full access it
 behaves like any other session.
 
-**Terminals.** A terminal of the daemon runs in `observe` unless its caller or
-the daemon's own env sets `AGENTPROTO_COMMAND_GUARD`, so a host in `active` mode
-never holds or refuses a command typed there. This includes an agent CLI started
-in a terminal (`claude`, `codex`...): a person is at the keyboard. `gh` stays the
-plain `gh`.
+**Terminals.** A terminal of the daemon gets the shims like any other session and
+follows the host command-guard mode (`~/.agentproto/command-guard/mode`). The
+session environment cannot disable or redirect the guard; only the operator can
+grant a pid-bound, time-limited exception (`agentproto host guard-exception`).
+This includes an agent CLI started in a terminal (`claude`, `codex`...). `gh`
+stays the plain `gh`.
 
-**Wait of a daemon feature.** `ui.build` waits at most 60 s of its 180 s, and
-may queue even when it is broad. A `command_execute` or cron command waits at
-most half its `timeoutMs`, so a wait ends in exit 75 rather than in a timeout.
-Neither ever raises a shorter max wait set on the host.
+**Wait of a daemon feature.** `ui.build` waits at most 60 s of its 180 s. A
+`command_execute` or cron command waits at most half its `timeoutMs`, so a wait
+ends in exit 75 rather than in a timeout. Both are SHORTER ceilings: neither
+ever raises the max wait set on the host, and the guard takes whichever is
+smaller. Broad policy is not a per-command setting — an app whose build spans
+the workspace is queued when the host's `broad` file says `queue`, refused when
+it says `deny`, because a command that could ask for `queue` would lift that
+refusal for every session.
 
 **Exception.** Only the operator lets a session past the guard, from their own
 terminal (not from a daemon session):
@@ -458,9 +463,10 @@ saturated-host check: it still queues for its slot. Commands with no daemon
 session (a Claude Desktop session, a plain shell) have no per-session exception.
 
 **What this does not protect.** The guard is a regulation aid, not a security
-boundary, and the other settings below are still read from the environment of the
-command. A session with an unconfined shell runs as the same user as the
-daemon: it can write in the daemon's home, or
+boundary. Mode, home, policy (slots, broad policy, heavy packages, waits) and
+load/memory facts are read from the host-owned configuration and the system only;
+the session environment cannot change them. A session with an unconfined shell
+still runs as the same user as the daemon: it can write in the daemon's home, or
 not go through the shim at all. Only a confined session (no write access to the
 agentproto home) cannot create an exception for itself, and confinement is what
 to use when a command must really be impossible.
@@ -468,26 +474,31 @@ to use when a command must really be impossible.
 **Slots.** At most N heavy commands run at once, machine-wide (default 2). A
 slot is a lock directory holding its owner's pid: a killed command never leaks
 one, the next waiter takes it over. A command started under an admitted one
-(say the `pnpm` calls of a `turbo run build`) passes without a slot: the shim
-marks its child env with `AGENTPROTO_COMMAND_GUARD_ADMITTED`, and also
-recognises a slot holder among its parent processes (when `ps` fails and it
-cannot tell, the command passes, journaled). A repo with turbo
-`"envMode": "strict"` should still add `AGENTPROTO_COMMAND_GUARD_ADMITTED` (and
-`AGENTPROTO_SESSION_ID` for the journal) to `globalPassThroughEnv`.
+(say the `pnpm` calls of a `turbo run build`) passes without a slot. The shim
+sets `AGENTPROTO_COMMAND_GUARD_ADMITTED` in its child env for compatibility, but
+does not trust that marker as proof (a session can forge it). Nested admission
+is proven host-side: a live slot/overflow holder or a shim-written admission
+record under the daemon home whose pid is an ancestor. When ancestry cannot be
+proven, the command is not treated as nested (fail closed). A repo with turbo
+`"envMode": "strict"` should still add `AGENTPROTO_SESSION_ID` to
+`globalPassThroughEnv` for the journal.
 
-**Settings.** Each is read on every call, env first, then a one-line file in
-`~/.agentproto/command-guard/`, then the default, so a file edit applies to
-running sessions:
+**Settings.** Each is read on every call from a one-line host config file in
+`~/.agentproto/command-guard/` (or the built-in default). Session environment
+variables are not read for policy or load/memory facts, and the three wait
+variables are read only as a shorter ceiling:
 
-| Setting | Env | File | Default |
-|---------|-----|------|---------|
-| mode (`off`, `observe`, `active`) | `AGENTPROTO_COMMAND_GUARD` | `mode` | `observe` |
-| slots | `AGENTPROTO_COMMAND_GUARD_SLOTS` | `slots` | `2` |
-| max wait, seconds (`0` refuses at once) | `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` | `max-wait` | `480` |
-| max wait of a session's own command, seconds (never raises the max wait) | `AGENTPROTO_COMMAND_GUARD_TOP_WAIT` | none | `90` in agent sessions, else unset |
-| wait on a saturated host, seconds (never raises the max wait) | `AGENTPROTO_COMMAND_GUARD_HOST_WAIT` | `host-wait` | `20` |
-| broad commands (`deny` refuses at once, `queue` holds them like any heavy one) | `AGENTPROTO_COMMAND_GUARD_BROAD` | `broad` | `deny` |
-| packages whose type check is heavy even under a `--filter` (names, `none` for no package) | `AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES` | `heavy-packages` | `@agentproto/runtime` |
+| Setting | File | Default |
+|---------|------|---------|
+| mode (`off`, `observe`, `active`) | `mode` | `observe` |
+| slots | `slots` | `2` |
+| max wait, seconds (`0` refuses at once) | `max-wait` | `480` |
+| max wait of a session's own command, seconds (never raises the max wait) | `top-wait` | `90` in agent sessions, else unset |
+| wait on a saturated host, seconds (never raises the max wait) | `host-wait` | `20` |
+| broad commands (`deny` refuses at once, `queue` holds them like any heavy one) | `broad` | `deny` |
+| packages whose type check is heavy even under a `--filter` (names, `none` for no package) | `heavy-packages` | `@agentproto/runtime` |
+| load and memory facts, replacing the measured ones (tests, pinning a threshold) | `load` (`<load1>,<cores>`), `memory` (`<swap%>,<available%>`) | measured from the OS |
+| which `ps` the guard runs, as an absolute path (`none`: this host has none, so process ancestry comes from `/proc` where it exists) | `ps-path` | `/bin/ps`, else `/usr/bin/ps` |
 
 ```sh
 echo active > ~/.agentproto/command-guard/mode     # switch every session to active

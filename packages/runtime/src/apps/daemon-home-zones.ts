@@ -20,7 +20,7 @@ import { agentprotoHome, agentprotoHomeFor } from "../agentproto-home.js"
 /** Program files and settings an agent or its shell reads to start: the installed Node and agent programs, the shims, and the settings of the command guard. */
 const REOPENED: readonly string[] = [
   "node/bin", "node/lib/node_modules", "npm/bin", "npm/lib/node_modules", "shims",
-  ...["mode", "slots", "host-wait", "max-wait", "broad", "heavy-packages", "slot-locks"].map(name => `command-guard/${name}`),
+  ...["mode", "slots", "host-wait", "max-wait", "broad", "heavy-packages", "slot-locks", "admissions"].map(name => `command-guard/${name}`),
 ]
 /** Entries that hold installed programs: as a link of its own, one leads to a program directory of this machine, not to the daemon's data. */
 const PROGRAMS: ReadonlySet<string> = new Set(["node", "npm"])

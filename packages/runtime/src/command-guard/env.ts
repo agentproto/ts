@@ -13,13 +13,18 @@ import { agentprotoHome } from "../agentproto-home.js"
 import { GH_PROVENANCE_ENABLE_ENV } from "../config-constants/gh-provenance.js"
 import { assembleShimPath, defaultGhShimBaseDir } from "../git/shim-path.js"
 
-/** Env override of the mode (session or daemon level). */
+/** Env name for the guard mode. The shim reads mode from the host config file
+ * in the baked home only (it ignores this env), so session env cannot disable it. */
 export const COMMAND_GUARD_MODE_ENV = "AGENTPROTO_COMMAND_GUARD"
-/** Env override of the agentproto home the shim reads/writes (tests, sandboxes). */
+/** Env name for the guard home. The shim uses its baked home only (it ignores
+ * this env), so session env cannot redirect it to a forged config. */
 export const COMMAND_GUARD_HOME_ENV = "AGENTPROTO_COMMAND_GUARD_HOME"
-/** Max seconds a heavy command waits before it is refused (env; file `max-wait`). */
+/** A SHORTER ceiling on the wait of the command a caller runs, in seconds: the shim keeps
+ *  the smaller of this and the host's `max-wait` file. It can never lengthen a wait, so a
+ *  session cannot use it to keep its command waiting past what the host allows. */
 export const COMMAND_GUARD_MAX_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_WAIT"
-/** Max seconds the command an agent session runs itself waits (env only; see `command-guard-shim.ts`). */
+/** A SHORTER ceiling, in seconds, on the command an agent session runs itself (env only; the
+ *  shim keeps the smaller of this and the host's `top-wait`). */
 export const COMMAND_GUARD_TOP_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_TOP_WAIT"
 /** Below the 120 s after which an agent CLI's shell tool commonly gives up. */
 export const COMMAND_GUARD_SESSION_TOP_WAIT_SEC = 90
@@ -33,9 +38,10 @@ export const COMMAND_GUARD_DESKTOP_CALLER = "desktop"
 export const COMMAND_GUARD_TERMINAL_CALLER = "terminal"
 /** Exit code of a refusal: "busy, not run", the meaning `pnpm gate` gives 75. */
 export const COMMAND_GUARD_REFUSED_EXIT_CODE = 75
-/** Policy for broad (workspace-wide) heavy commands: `deny` or `queue` (env; file `broad`). */
+/** Former knob, IGNORED: broad (workspace-wide) heavy commands take their policy from the
+ *  host's `broad` file only. A command that could ask for `queue` would lift the refusal. */
 export const COMMAND_GUARD_BROAD_ENV = "AGENTPROTO_COMMAND_GUARD_BROAD"
-/** Package names whose filtered type checks take a heavy slot, comma or space separated (env; file `heavy-packages`; `none` for no package). */
+/** Former knob, IGNORED: the shim reads `heavy-packages` from the host config dir only. */
 export const COMMAND_GUARD_HEAVY_PACKAGES_ENV = "AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES"
 export { GH_PROVENANCE_ENABLE_ENV }
 
@@ -77,8 +83,9 @@ export function commandGuardInstalled(env: NodeJS.ProcessEnv = process.env): boo
 
 /**
  * `limitSec`, or the max wait already set for this host (env, then the
- * `max-wait` file) when that one is shorter. The env wins over the file inside
- * the shim, so a caller that sets the variable must not lengthen the file's.
+ * `max-wait` file) when that one is shorter. The shim keeps the smaller of the
+ * env value and the host file, so a caller that sets the variable must not
+ * lengthen the file's — it can only ask for less.
  */
 export function boundedMaxWaitSec(limitSec: number, env: NodeJS.ProcessEnv = process.env): number {
   const fromFile = (): string => {
@@ -144,16 +151,17 @@ export function installedCommandGuardEnv(
 
 /**
  * `env` for a terminal the daemon opens, whatever runs in it (a shell or an
- * agent's own TUI): the installed shims first on its PATH, in `observe` unless
- * the env already carries a mode, so a person is never held or refused by a
- * mode set for agents. Returned as is when the guard is off or not installed.
+ * agent's own TUI): the installed shims first on its PATH. The guard mode is
+ * read from the host config file (not the session env), so the host config
+ * applies to terminals the same as other callers. Returned as is when the
+ * guard is off or not installed.
  */
 export function terminalCommandGuardEnv(env: Record<string, string>, shimDir?: string): Record<string, string> {
   const guarded = installedCommandGuardEnv({ caller: COMMAND_GUARD_TERMINAL_CALLER, env, ...(shimDir ? { shimDir } : {}) })
   if (!guarded) return env
   // The bound of an agent session's own command, inherited when the daemon was started from one.
-  const { [COMMAND_GUARD_TOP_WAIT_ENV]: _sessionBound, ...rest } = guarded as Record<string, string>
-  return parseCommandGuardMode(env[COMMAND_GUARD_MODE_ENV]) ? rest : { ...rest, [COMMAND_GUARD_MODE_ENV]: "observe" }
+  const { [COMMAND_GUARD_TOP_WAIT_ENV]: _sessionBound, [COMMAND_GUARD_MODE_ENV]: _mode, ...rest } = guarded as Record<string, string>
+  return rest
 }
 
 /**

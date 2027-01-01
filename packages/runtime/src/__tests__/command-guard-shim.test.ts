@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
@@ -47,16 +47,47 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
+function writeGuardFile(name: string, value: string): void {
+  mkdirSync(join(home, "command-guard"), { recursive: true })
+  writeFileSync(join(home, "command-guard", name), value + "\n")
+}
+
+function writeMode(mode: string): void {
+  writeGuardFile("mode", mode)
+}
+
+const GUARD_FILE_BY_ENV: Record<string, string> = {
+  AGENTPROTO_COMMAND_GUARD: "mode",
+  AGENTPROTO_COMMAND_GUARD_SLOTS: "slots",
+  AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "max-wait",
+  AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "host-wait",
+  AGENTPROTO_COMMAND_GUARD_TOP_WAIT: "top-wait",
+  AGENTPROTO_COMMAND_GUARD_POLL_MS: "poll-ms",
+  AGENTPROTO_COMMAND_GUARD_BROAD: "broad",
+  AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES: "heavy-packages",
+  AGENTPROTO_COMMAND_GUARD_LOAD: "load",
+  AGENTPROTO_COMMAND_GUARD_MEMORY: "memory",
+}
+
 function baseEnv(env: Record<string, string>): Record<string, string> {
+  // Policy/waits/facts are read from host config files only (never session env).
+  // Lift legacy env-style test inputs into host config files.
+  const e = { ...env }
+  if (e.AGENTPROTO_COMMAND_GUARD_MEMORY === undefined) writeGuardFile("memory", "10,60")
+  if (e.AGENTPROTO_COMMAND_GUARD_POLL_MS === undefined) writeGuardFile("poll-ms", "50")
+  for (const [envName, file] of Object.entries(GUARD_FILE_BY_ENV)) {
+    const v = e[envName]
+    if (v !== undefined) {
+      writeGuardFile(file, v)
+      delete e[envName]
+    }
+  }
   return {
     PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
     HOME: home,
     AGENTPROTO_COMMAND_GUARD_HOME: home,
     AGENTPROTO_SESSION_ID: "sess_test",
-    // Deterministic memory: healthy unless a test says otherwise.
-    AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
-    AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
-    ...env,
+    ...e,
   }
 }
 
@@ -99,6 +130,26 @@ function grant(reason: string, opts: { pid?: number; ttlMs?: number; home?: stri
   mkdirSync(dir, { recursive: true })
   const expiresAt = new Date(Date.now() + (opts.ttlMs ?? 60_000)).toISOString()
   writeFileSync(join(dir, "sess_test.json"), JSON.stringify({ sessionId: "sess_test", pid: opts.pid ?? process.pid, reason, expiresAt }))
+}
+
+/**
+ * The process-identity token the shim records in an admission (`/proc/<pid>/stat`
+ * field 22 on Linux, `ps -o lstart=` elsewhere), computed the same way so a
+ * hand-written record can look like a real one — or deliberately not.
+ */
+function procStartToken(pid: number): string | null {
+  try {
+    if (existsSync(`/proc/${pid}/stat`)) {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+      const started = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)[19]
+      return started ? `proc:${started}` : null
+    }
+  } catch { return null }
+  const ps = ["/bin/ps", "/usr/bin/ps"].find(p => existsSync(p))
+  if (!ps) return null
+  const r = spawnSync(ps, ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" })
+  const v = String(r.stdout ?? "").trim()
+  return r.status === 0 && v ? `ps:${v}` : null
 }
 
 /** A pid that is guaranteed dead: a child that already exited. */
@@ -302,9 +353,160 @@ describe("active mode", () => {
   })
 
   it("does not refuse a nested call made under an admitted command", () => {
+    // The proof is host-side: a live slot holder whose pid is an ancestor.
+    // The ADMITTED env marker is ignored (a session could forge it).
+    plantSlot(0, process.pid)
     const r = run("pnpm", ["build"], { ...ACTIVE, ...BUSY, AGENTPROTO_COMMAND_GUARD_ADMITTED: "1" })
     expect(r.status).toBe(0)
     expect(journal()[0]).toMatchObject({ decision: "nested" })
+  })
+
+  it("treats a shim-written admission record as host-side nested proof", () => {
+    // No slot holder, only a host-owned admission record for an ancestor pid.
+    const dir = join(home, "command-guard", "admissions")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, process.pid + "-test.json"), JSON.stringify({ pid: process.pid, command: "pnpm build", session: "sess_test", startedAt: new Date().toISOString(), procStarted: procStartToken(process.pid), attempt: "test" }) + "\n")
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...BUSY })
+    expect(r.status).toBe(0)
+    expect(r.ran).toBe(true)
+    expect(journal()[0]).toMatchObject({ decision: "nested" })
+  })
+
+  it("refuses a record whose process start token is not this pid's (recycled pid)", () => {
+    // Same live pid, but the recorded start time belongs to another process:
+    // a record must not survive a pid being reused inside its 24h window.
+    const dir = join(home, "command-guard", "admissions")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, process.pid + "-forged.json"), JSON.stringify({ pid: process.pid, command: "pnpm build", session: "sess_test", startedAt: new Date().toISOString(), procStarted: "proc:1", attempt: "forged" }) + "\n")
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...BUSY })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+    // The record proves nothing: it is collected, not retried forever.
+    expect(existsSync(join(dir, process.pid + "-forged.json"))).toBe(false)
+  })
+
+  it("collects a stale .tmp sibling left by a killed admission writer", () => {
+    const dir = join(home, "command-guard", "admissions")
+    mkdirSync(dir, { recursive: true })
+    const stale = join(dir, "4242-1.json.4242.tmp")
+    writeFileSync(stale, "{")
+    const old = new Date(Date.now() - 60 * 60 * 1000)
+    utimesSync(stale, old, old)
+    run("pnpm", ["build"], { ...ACTIVE, ...BUSY })
+    expect(existsSync(stale)).toBe(false)
+  })
+
+  it("proves ancestry from /proc on a host that has no ps", () => {
+    // `ps-path: none` is the documented opt-out for such a host (NixOS, minimal
+    // containers): the kernel's parent links answer. Where /proc does not exist
+    // the ancestry stays unknown. A configured ps that is BROKEN is a different
+    // case and stays fail-closed — see the two tests further down.
+    plantSlot(0, process.pid)
+    writeGuardFile("ps-path", "none")
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...BUSY })
+    if (process.platform === "linux") {
+      expect(r.status).toBe(0)
+      expect(journal()[0]).toMatchObject({ decision: "nested" })
+    } else {
+      expect(r.status).toBe(75)
+      expect(r.ran).toBe(false)
+    }
+  })
+
+  it("writes an admission record while an admitted command runs and removes it on exit", () => {
+    const admissionsDir = join(home, "command-guard", "admissions")
+    const marker = join(root, "admissions-during.txt")
+    const realPnpm = join(realDir, "pnpm")
+    writeFileSync(realPnpm, `#!/bin/sh
+if [ "$1" = "build" ] && [ -n "$INNER_CHECK" ]; then
+  echo "inner-ran" >> "${join(root, "calls.log")}"
+  exit 0
+fi
+ls "${admissionsDir}"/*.json >/dev/null 2>&1 && echo present > "${marker}" || echo missing > "${marker}"
+INNER_CHECK=1 "${join(shimDir, "pnpm")}" build
+echo "nested=$?" >> "${marker}"
+`)
+    chmodSync(realPnpm, 0o755)
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "5" })
+    expect(r.status).toBe(0)
+    expect(readFileSync(marker, "utf8")).toContain("present")
+    expect(readFileSync(marker, "utf8")).toContain("nested=0")
+    const files = existsSync(admissionsDir) ? readdirSync(admissionsDir).filter((f) => f.endsWith(".json")) : []
+    expect(files).toEqual([])
+  })
+
+  it("ignores a session-supplied install-owner pid (no nested-install bypass)", () => {
+    // A session could set INSTALL_OWNER_PID to its own ancestor to skip install
+    // admission. The shim must ignore it and enforce admission host-side.
+    const r = run("pnpm", ["install"], {
+      ...ACTIVE,
+      ...BUSY,
+      AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+      AGENTPROTO_INSTALL_OWNER_PID: String(process.pid),
+    })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+  })
+
+  it("does not let a forged ps on PATH bypass install admission", () => {
+    // ancestorPids() must use an absolute ps path; a fake ps on PATH must not
+    // make install nesting fail-open.
+    const fakePs = join(realDir, "ps")
+    writeFileSync(fakePs, "#!/bin/sh\nexit 1\n")
+    chmodSync(fakePs, 0o755)
+    const r = run("pnpm", ["install"], {
+      ...ACTIVE,
+      ...BUSY,
+      AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+    })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+  })
+
+  it("does not let a forged ps on PATH free a slot whose process group is running", () => {
+    // Slot liveness of a process-group holder goes through ps. A fake ps that
+    // reports "no members" would make a live holder's slot look stale, get it
+    // reclaimed, and let one heavy command too many run. The shim must ask an
+    // absolute ps (or /proc), never the first one on PATH.
+    const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { detached: true, stdio: "ignore" })
+    const holderPid = holder.pid!
+    const sleepSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+    const groupReady = (): boolean => { try { process.kill(-holderPid, 0); return true } catch { return false } }
+    const fakeBin = join(root, "fakebin")
+    mkdirSync(fakeBin, { recursive: true })
+    writeFileSync(join(fakeBin, "ps"), "#!/bin/sh\nexit 0\n")
+    chmodSync(join(fakeBin, "ps"), 0o755)
+    try {
+      for (let i = 0; i < 100 && !groupReady(); i++) sleepSync(20)
+      expect(groupReady()).toBe(true)
+      const dir = SLOT_BASE()
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, "info.json"), JSON.stringify({ pid: holderPid, processGroup: holderPid, startedAt: new Date().toISOString(), token: "t", command: "pnpm build" }))
+      const PATH_ENV = { PATH: [fakeBin, shimDir, realDir, "/usr/bin", "/bin"].join(delimiter) }
+      const forged = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_SLOTS: "1", ...PATH_ENV })
+      expect(forged.status).toBe(75)
+      expect(forged.ran).toBe(false)
+      // The slot is still the holder's: nothing was reclaimed.
+      expect(existsSync(join(dir, "info.json"))).toBe(true)
+      expect(journal()[0]).toMatchObject({ decision: "deny" })
+    } finally {
+      try { process.kill(-holderPid, "SIGKILL") } catch { /* already gone */ }
+    }
+  })
+
+  it("does not treat an admitted non-install build as nested install proof", () => {
+    // A heavy build's slot/admission must not let a descendant install skip
+    // install admission/quota.
+    const dir = join(home, "command-guard", "admissions")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, process.pid + "-build.json"), JSON.stringify({ pid: process.pid, command: "pnpm build", session: "sess_test", startedAt: new Date().toISOString(), procStarted: procStartToken(process.pid), attempt: "build", kind: "build" }) + "\n")
+    const r = run("pnpm", ["install"], {
+      ...ACTIVE,
+      ...BUSY,
+      AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+    })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
   })
 
   it("marks an admitted heavy command's env, and leaves a light one's alone", () => {
@@ -327,18 +529,134 @@ describe("active mode", () => {
 })
 
 describe("mode sources", () => {
-  it("reads the mode file when the env has none, and env wins over it", () => {
+  it("reads the mode from the host config file, not from the session env", () => {
     mkdirSync(join(home, "command-guard"), { recursive: true })
     writeFileSync(join(home, "command-guard", "mode"), "active\n")
     writeFileSync(join(home, "command-guard", "max-wait"), "0\n")
     expect(run("pnpm", ["build"], BUSY).status).toBe(75)
-    expect(run("pnpm", ["build"], { ...BUSY, AGENTPROTO_COMMAND_GUARD: "observe" }).status).toBe(0)
+    // A session cannot turn the guard off via env; the host file still applies.
+    const calls = join(root, "calls.log")
+    if (existsSync(calls)) rmSync(calls)
+    writeGuardFile("memory", "10,60")
+    writeGuardFile("load", "80,8")
+    writeGuardFile("poll-ms", "50")
+    const r = spawnSync(join(shimDir, "pnpm"), ["build"], {
+      encoding: "utf8",
+      env: {
+        PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+        HOME: home,
+        AGENTPROTO_SESSION_ID: "sess_test",
+        // Session tries to disable/weaken via env; shim must ignore these.
+        AGENTPROTO_COMMAND_GUARD: "off",
+        AGENTPROTO_COMMAND_GUARD_MEMORY: "0,100",
+        AGENTPROTO_COMMAND_GUARD_LOAD: "0,1",
+        AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
+        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "999",
+      },
+    })
+    expect(r.status).toBe(75)
+    expect(existsSync(calls)).toBe(false)
+  })
+
+  it("ignores session-exported policy/load/memory env vars (host config only)", () => {
+    writeGuardFile("mode", "active")
+    writeGuardFile("max-wait", "0")
+    writeGuardFile("load", "80,8")
+    writeGuardFile("memory", "10,60")
+    writeGuardFile("poll-ms", "50")
+    const base: Record<string, string> = {
+      PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+      HOME: home,
+      AGENTPROTO_SESSION_ID: "sess_test",
+    }
+    const denied = spawnSync(join(shimDir, "pnpm"), ["build"], { encoding: "utf8", env: base })
+    expect(denied.status).toBe(75)
+
+    const forged = {
+      ...base,
+      AGENTPROTO_COMMAND_GUARD: "off",
+      AGENTPROTO_COMMAND_GUARD_SLOTS: "1000",
+      AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "999",
+      AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "999",
+      AGENTPROTO_COMMAND_GUARD_TOP_WAIT: "999",
+      AGENTPROTO_COMMAND_GUARD_BROAD: "queue",
+      AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES: "none",
+      AGENTPROTO_COMMAND_GUARD_LOAD: "0,1",
+      AGENTPROTO_COMMAND_GUARD_MEMORY: "0,100",
+      AGENTPROTO_COMMAND_GUARD_POLL_MS: "10",
+    }
+    const stillDenied = spawnSync(join(shimDir, "pnpm"), ["build"], { encoding: "utf8", env: forged })
+    expect(stillDenied.status).toBe(75)
   })
 
   it("off passes through with no journal", () => {
-    const r = run("pnpm", ["build"], { ...BUSY, AGENTPROTO_COMMAND_GUARD: "off" })
+    mkdirSync(join(home, "command-guard"), { recursive: true })
+    writeFileSync(join(home, "command-guard", "mode"), "off\n")
+    const calls = join(root, "calls.log")
+    if (existsSync(calls)) rmSync(calls)
+    const r = spawnSync(join(shimDir, "pnpm"), ["build"], {
+      encoding: "utf8",
+      env: {
+        PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+        HOME: home,
+        AGENTPROTO_SESSION_ID: "sess_test",
+        AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
+        AGENTPROTO_COMMAND_GUARD_LOAD: "80,8",
+      },
+    })
     expect(r.status).toBe(0)
+    expect(existsSync(calls)).toBe(true)
     expect(journal()).toHaveLength(0)
+  })
+
+  it("a session cannot disable the guard by setting AGENTPROTO_COMMAND_GUARD=off in its env", () => {
+    // Host config says active; the session tries to turn it off via env.
+    mkdirSync(join(home, "command-guard"), { recursive: true })
+    writeFileSync(join(home, "command-guard", "mode"), "active\n")
+    writeFileSync(join(home, "command-guard", "max-wait"), "0\n")
+    const calls = join(root, "calls.log")
+    if (existsSync(calls)) rmSync(calls)
+    writeGuardFile("memory", "10,60")
+    writeGuardFile("load", "80,8")
+    writeGuardFile("poll-ms", "50")
+    const r = spawnSync(join(shimDir, "pnpm"), ["build"], {
+      encoding: "utf8",
+      env: {
+        PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+        HOME: home,
+        AGENTPROTO_SESSION_ID: "sess_test",
+        // Session tries to disable via env; shim must ignore it.
+        AGENTPROTO_COMMAND_GUARD: "off",
+      },
+    })
+    expect(r.status).toBe(75)
+    expect(existsSync(calls)).toBe(false)
+  })
+
+  it("a session cannot redirect the guard home via env to a forged off config", () => {
+    mkdirSync(join(home, "command-guard"), { recursive: true })
+    writeFileSync(join(home, "command-guard", "mode"), "active\n")
+    writeFileSync(join(home, "command-guard", "max-wait"), "0\n")
+    const forged = join(root, "forged")
+    mkdirSync(join(forged, "command-guard"), { recursive: true })
+    writeFileSync(join(forged, "command-guard", "mode"), "off\n")
+    const calls = join(root, "calls.log")
+    if (existsSync(calls)) rmSync(calls)
+    writeGuardFile("memory", "10,60")
+    writeGuardFile("load", "80,8")
+    writeGuardFile("poll-ms", "50")
+    const r = spawnSync(join(shimDir, "pnpm"), ["build"], {
+      encoding: "utf8",
+      env: {
+        PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+        HOME: home,
+        AGENTPROTO_SESSION_ID: "sess_test",
+        // Session tries to redirect guard home to forged config; shim must ignore it.
+        AGENTPROTO_COMMAND_GUARD_HOME: forged,
+      },
+    })
+    expect(r.status).toBe(75)
+    expect(existsSync(calls)).toBe(false)
   })
 
   it("fails open on an unreadable host-guard marker", () => {
@@ -440,6 +758,34 @@ describe("memory pressure", () => {
 
 describe("queue", () => {
   const QUEUE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "30", AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "30", ...CALM }
+
+  it("takes a caller's wait variable as a CEILING: shorter applies, longer never does", () => {
+    // The wait variables are the one thing a caller (the daemon, for a command it
+    // launches) may still say something about. They are caps: a shorter one is
+    // honoured, a longer one is ignored, so a session cannot keep its command
+    // waiting past what the host file allows.
+    writeGuardFile("mode", "active")
+    writeGuardFile("max-wait", "480")
+    writeGuardFile("host-wait", "30")
+    writeGuardFile("slots", "1")
+    writeGuardFile("poll-ms", "50")
+    writeGuardFile("load", "0,8")
+    writeGuardFile("memory", "10,60")
+    // One heavy command holds the only slot: the next one must queue.
+    plantSlot(0, 1)
+    const env: Record<string, string> = {
+      PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+      HOME: home,
+      AGENTPROTO_SESSION_ID: "sess_test",
+    }
+    // Shorter than the host's 480 s: refused at once instead of queued.
+    const short = spawnSync(join(shimDir, "pnpm"), ["build"], { encoding: "utf8", env: { ...env, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" } })
+    expect(short.status).toBe(75)
+    // Longer than the host's 480 s: ignored, so it is still queued when we give up.
+    const long = spawnSync(join(shimDir, "pnpm"), ["build"], { encoding: "utf8", env: { ...env, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "100000" }, timeout: 700 })
+    expect(long.signal).toBe("SIGTERM")
+    expect(long.status).toBe(null)
+  })
 
   it("refuses a saturated host after the short host wait, not the long max wait, with the cause and the bypass", () => {
     armHostGuard("CRIT")
@@ -592,16 +938,30 @@ describe("queue", () => {
         pid = Number(readFileSync(pidFile, "utf8"))
         expect(pid).toBeGreaterThan(0)
       }, { timeout: 5000 })
-      const denied = run("npm", ["install"], {
-        ...QUEUE,
-        AGENTPROTO_COMMAND_GUARD_HOME: join(root, "other-guard"),
-        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+      const otherHome = join(root, "other-guard")
+      mkdirSync(join(otherHome, "command-guard"), { recursive: true })
+      writeFileSync(join(otherHome, "command-guard", "mode"), "active\n")
+      writeFileSync(join(otherHome, "command-guard", "load"), "1,8\n")
+      writeFileSync(join(otherHome, "command-guard", "memory"), "10,60\n")
+      writeFileSync(join(otherHome, "command-guard", "poll-ms"), "50\n")
+      writeFileSync(join(otherHome, "command-guard", "max-wait"), "0\n")
+      const otherShim = await ensureCommandGuardShims({ baseDir: join(root, "shims-other"), nodePath: process.execPath, home: otherHome })
+      const calls = join(root, "calls.log")
+      if (existsSync(calls)) rmSync(calls)
+      const denied = spawnSync(join(otherShim, "npm"), ["install"], {
+        encoding: "utf8",
+        env: {
+          PATH: [otherShim, realDir, "/usr/bin", "/bin"].join(delimiter),
+          HOME: home,
+          AGENTPROTO_SESSION_ID: "sess_test",
+        },
       })
-      expect(denied.status).toBe(75)
-      expect(denied.ran).toBe(false)
-      expect(denied.stderr).toContain("une installation est déjà en cours")
+      const deniedRes = { status: denied.status, stderr: denied.stderr }
+      expect(deniedRes.status).toBe(75)
+      expect(deniedRes.stderr).toContain("une installation est déjà en cours")
+      expect(existsSync(calls)).toBe(false)
     } finally {
-      if (pid) process.kill(pid, "SIGKILL")
+      if (pid) { try { process.kill(pid, "SIGKILL") } catch { /* already exited */ } }
     }
     expect((await first).status).toBe(0)
     expect(run("npm", ["install"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "3" }).status).toBe(0)
@@ -633,10 +993,25 @@ describe("queue", () => {
       }, { timeout: 5000 })
       outer.kill("SIGKILL")
       expect(await exited).toBe("SIGKILL")
-      const followup = await runAsync("npm", ["install"], {
-        ...QUEUE,
-        AGENTPROTO_COMMAND_GUARD_HOME: join(root, "other-guard"),
-        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "8",
+      const otherHome2 = join(root, "other-guard2")
+      mkdirSync(join(otherHome2, "command-guard"), { recursive: true })
+      writeFileSync(join(otherHome2, "command-guard", "mode"), "active\n")
+      writeFileSync(join(otherHome2, "command-guard", "load"), "1,8\n")
+      writeFileSync(join(otherHome2, "command-guard", "memory"), "10,60\n")
+      writeFileSync(join(otherHome2, "command-guard", "poll-ms"), "50\n")
+      writeFileSync(join(otherHome2, "command-guard", "max-wait"), "8\n")
+      const otherShim2 = await ensureCommandGuardShims({ baseDir: join(root, "shims-other2"), nodePath: process.execPath, home: otherHome2 })
+      const followup: { status: number | null; stderr: string } = await new Promise(resolvePromise => {
+        const child = spawn(join(otherShim2, "npm"), ["install"], {
+          env: {
+            PATH: [otherShim2, realDir, "/usr/bin", "/bin"].join(delimiter),
+            HOME: home,
+            AGENTPROTO_SESSION_ID: "sess_test",
+          },
+        })
+        let stderr = ""
+        child.stderr.on("data", d => (stderr += String(d)))
+        child.on("close", status => resolvePromise({ status, stderr }))
       })
       expect(followup.status).toBe(0)
       const state = spawnSync("ps", ["-o", "stat=", "-p", String(installPid)], { encoding: "utf8" })
@@ -651,22 +1026,39 @@ describe("queue", () => {
   }, 16_000)
 
   it("serializes installs across guard homes with distinct heavy slot pools", async () => {
-    const env = { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "2" }
-    const installs = Array.from({ length: 4 }, (_, index) =>
-      runAsync("pnpm", ["install"], {
-        ...env,
-        AGENTPROTO_COMMAND_GUARD_HOME: join(root, "guard-" + index),
-        FAKE_SLEEP: "0.2",
-      }),
-    )
-    expect((await Promise.all(installs)).map(result => result.status)).toEqual([0, 0, 0, 0])
-    const records = installs.flatMap((_, index) =>
+    const installs = await Promise.all(Array.from({ length: 4 }, async (_, index) => {
+      const h = join(root, "guard-" + index)
+      mkdirSync(join(h, "command-guard"), { recursive: true })
+      writeFileSync(join(h, "command-guard", "mode"), "active\n")
+      writeFileSync(join(h, "command-guard", "slots"), "2\n")
+      writeFileSync(join(h, "command-guard", "memory"), "10,60\n")
+      writeFileSync(join(h, "command-guard", "poll-ms"), "50\n")
+      writeFileSync(join(h, "command-guard", "max-wait"), "30\n")
+      writeFileSync(join(h, "command-guard", "host-wait"), "30\n")
+      writeFileSync(join(h, "command-guard", "load"), "1,8\n")
+      const dir = await ensureCommandGuardShims({ baseDir: join(root, "shims-g" + index), nodePath: process.execPath, home: h })
+      return new Promise<{ status: number | null; stderr: string }>(resolvePromise => {
+        const child = spawn(join(dir, "pnpm"), ["install"], {
+          env: {
+            PATH: [dir, realDir, "/usr/bin", "/bin"].join(delimiter),
+            HOME: home,
+            AGENTPROTO_SESSION_ID: "sess_test",
+            FAKE_SLEEP: "0.2",
+          },
+        })
+        let stderr = ""
+        child.stderr.on("data", d => (stderr += String(d)))
+        child.on("close", status => resolvePromise({ status, stderr }))
+      })
+    }))
+    expect(installs.map(result => result.status)).toEqual([0, 0, 0, 0])
+    const records = [0, 1, 2, 3].flatMap(index =>
       readFileSync(join(root, "guard-" + index, "command-guard", "journal.jsonl"), "utf8")
         .trim().split("\n").map(line => JSON.parse(line)),
     )
     expect(records.some(record => record.decision === "queued")).toBe(true)
     expect(records.filter(record => record.phase === "finished")).toHaveLength(4)
-  })
+  }, 30_000)
 
   it("runs N heavy commands at once and queues the next", async () => {
     const env = { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "1", FAKE_SLEEP: "1" }
@@ -924,25 +1316,29 @@ describe("journal", () => {
 })
 
 describe("ancestor lookup failure", () => {
-  // No `ps` on this PATH, and no env marker: the guard cannot tell whether the
-  // command runs under the slot holder (here it does: this process).
-  const NO_PS = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0", ...CALM }
+  // No absolute ps / ps fails: ancestry is unknown, so nested bypass is not
+  // granted (fail closed). The command goes through normal admission.
+  const BASE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0", ...CALM }
 
-  it("lets the command through at once, journaled", () => {
+  it("fails closed when no absolute ps is available", () => {
+    mkdirSync(join(home, "command-guard"), { recursive: true })
+    writeFileSync(join(home, "command-guard", "ps-path"), "/no/such/ps\n")
     plantSlot(0, process.pid)
-    const r = run("pnpm", ["build"], { ...NO_PS, PATH: [shimDir, realDir].join(delimiter) })
-    expect(r.status).toBe(0)
-    expect(r.ran).toBe(true)
-    expect(r.stderr).not.toContain("en attente")
-    expect(journal()[0]).toMatchObject({ decision: "pass", reasonCode: "ps_failed", slot: null })
+    const r = run("pnpm", ["build"], BASE)
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
   })
 
-  it("also when ps runs but fails", () => {
-    writeFileSync(join(realDir, "ps"), "#!/bin/sh\nexit 1\n")
-    chmodSync(join(realDir, "ps"), 0o755)
+  it("fails closed when the configured ps fails", () => {
+    const ps = join(realDir, "ps-fail")
+    writeFileSync(ps, "#!/bin/sh\nexit 1\n")
+    chmodSync(ps, 0o755)
+    mkdirSync(join(home, "command-guard"), { recursive: true })
+    writeFileSync(join(home, "command-guard", "ps-path"), ps + "\n")
     plantSlot(0, process.pid)
-    expect(run("pnpm", ["build"], NO_PS).status).toBe(0)
-    expect(journal()[0]).toMatchObject({ decision: "pass", reasonCode: "ps_failed" })
+    const r = run("pnpm", ["build"], BASE)
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
   })
 })
 
@@ -1122,6 +1518,8 @@ describe("broad (workspace-wide) commands", () => {
   })
 
   it("a broad command nested under an admitted one is not refused", () => {
+    // Host-side proof: a live slot holder owned by this process (an ancestor of the shim).
+    plantSlot(0, process.pid)
     const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_ADMITTED: "1" }, ws)
     expect(r.status).toBe(0)
     expect(r.ran).toBe(true)
@@ -1195,12 +1593,13 @@ describe("recursion through another PATH wrapper", () => {
 })
 
 describe("commandGuardHookEnv (worktree setup hooks)", () => {
-  it("puts the shim dir first on PATH and carries the session id", async () => {
+  it("puts the shim dir first on PATH, carries the session id, and sets no policy", async () => {
     const env = await commandGuardHookEnv("sess_1", { shimDir: "/shims", processEnv: { PATH: "/p" } })
-    // The bootstrap build is workspace wide: it queues, it is never refused.
+    // No broad-policy override: the shim reads that from the host config only, so
+    // a bootstrap build that spans the workspace queues when the host says
+    // `broad: queue` and is refused when it says `deny` (the default).
     expect(env).toEqual({
       AGENTPROTO_SESSION_ID: "sess_1",
-      AGENTPROTO_COMMAND_GUARD_BROAD: "queue",
       PATH: ["/shims", "/p"].join(delimiter),
     })
   })
@@ -1297,6 +1696,7 @@ describe("session-supplied overrides are ignored", () => {
   it("reads exceptions from the daemon's home only, not one named by the environment", () => {
     const forged = join(root, "forged")
     grant("forged", { home: forged })
+    // The env cannot redirect the guard to the forged home; the baked home is used.
     expect(shell("pnpm build", { AGENTPROTO_COMMAND_GUARD_HOME: forged }).status).toBe(75)
   })
 

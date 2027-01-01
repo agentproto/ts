@@ -8213,7 +8213,7 @@ export function createSessionsRegistry(opts?: {
         command: bin,
         args,
         cwd: input.cwd,
-        env: terminalCommandGuardEnv(env), // the guard's shims first on PATH, observed only
+        env: terminalCommandGuardEnv(env), // the guard's shims first on PATH; mode from host config
         cols: input.cols,
         rows: input.rows,
       })

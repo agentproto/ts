@@ -26,18 +26,23 @@ import {
 } from "@agentproto/runtime/command-guard-env"
 
 export const COMMAND_GUARD_HOOK_COMMAND = "agentproto hook command-guard"
-/** `observe` pins the trial mode; `configured` leaves it to the guard's own settings. */
+/** Accepted so hooks already installed keep working; both values write the same
+ * block. The shim reads its mode from the host config file only, so the hook has
+ * no mode to set — and no mode export to leave behind. */
 export const COMMAND_GUARD_HOOK_MODES = ["observe", "configured"] as const
 export type CommandGuardHookMode = (typeof COMMAND_GUARD_HOOK_MODES)[number]
 
 const BEGIN = "# >>> agentproto command guard >>>"
 const END = "# <<< agentproto command guard <<<"
-const OBSERVE_LINE = `export ${COMMAND_GUARD_MODE_ENV}=observe`
+/** What every block written before this one appended. It never controlled the
+ * shim (mode comes from the host config file), so a block written today removes
+ * it instead of setting it: the variable is dead, not a knob. */
+const LEGACY_MODE_LINE = `export ${COMMAND_GUARD_MODE_ENV}=observe`
 
 const shellQuote = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`
 
-/** The lines to run before each Bash command. `pinned`: an earlier block of the same file set the mode. Pure. */
-export function commandGuardEnvBlock(shimDir: string, mode: CommandGuardHookMode, pinned = false): string {
+/** The lines to run before each Bash command. `legacyModeLine`: an earlier block of the same file set the mode variable, so this one unsets it. Pure. */
+export function commandGuardEnvBlock(shimDir: string, legacyModeLine = false): string {
   const dir = shellQuote(shimDir)
   return [
     BEGIN,
@@ -47,7 +52,7 @@ export function commandGuardEnvBlock(shimDir: string, mode: CommandGuardHookMode
     `export ${COMMAND_GUARD_TOP_WAIT_ENV}=${COMMAND_GUARD_SESSION_TOP_WAIT_SEC}`,
     // The folder also holds the daemon's \`gh\` shim: 0 makes it pass everything through.
     `export ${GH_PROVENANCE_ENABLE_ENV}=0`,
-    ...(mode === "observe" ? [OBSERVE_LINE] : pinned ? [`unset ${COMMAND_GUARD_MODE_ENV}`] : []),
+    ...(legacyModeLine ? [`unset ${COMMAND_GUARD_MODE_ENV}`] : []),
     END,
     "",
   ].join("\n")
@@ -72,7 +77,7 @@ export function runHookCommandGuard(args: readonly string[], env: Record<string,
     } catch {
       /* not created yet */
     }
-    const block = commandGuardEnvBlock(shimDir, mode, existing.includes(OBSERVE_LINE))
+    const block = commandGuardEnvBlock(shimDir, existing.includes(LEGACY_MODE_LINE))
     // Fires again on resume, clear and compact. The last block of the file wins.
     const last = existing.lastIndexOf(BEGIN)
     if (last >= 0 && existing.startsWith(block, last)) return 0
