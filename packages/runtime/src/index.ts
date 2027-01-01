@@ -93,7 +93,6 @@ export {
   type ResolvedModelRole,
 } from "./model-roles.js"
 export { createWorkspaceOfCwd } from "./workspace-binding.js"
-export { isLoopbackBindAddress, nonLoopbackBindAuthError } from "./http/bind-address.js"
 export {
   firstPartyModuleNames,
   guardedLoader,
@@ -542,7 +541,7 @@ export {
   signPublicBase,
 } from "./public-origins.js"
 export type { PublicBase, PublicBaseSource } from "./public-origins.js"
-export { startHttpServer } from "./http/http-server.js"
+export { startHttpServer, isLoopbackBindAddress, nonLoopbackBindAuthError } from "./http/http-server.js"
 export { createSessionsRegistry } from "./sessions/sessions.js"
 export {
   answerTerminalQuery,

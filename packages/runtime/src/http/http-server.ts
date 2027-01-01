@@ -472,10 +472,8 @@ function messageOutcome(result: { queued: boolean; delivered?: { via: string } |
   return result.delivered?.via === "inbox" ? "inbox" : "delivered"
 }
 
-import { bearerFromHeader, bearerTokenMatches, type AuthOptions, type AuthSource } from "./http-auth.js"
-export { bearerFromHeader, bearerTokenMatches, type AuthOptions, type AuthSource } from "./http-auth.js"
-import { isLoopbackBindAddress, nonLoopbackBindAuthError } from "./bind-address.js"
-export { isLoopbackBindAddress, nonLoopbackBindAuthError } from "./bind-address.js"
+import { bearerFromHeader, bearerTokenMatches, guardedAuthReader, type AuthOptions } from "./http-auth.js"
+export { bearerFromHeader, bearerTokenMatches, isLoopbackBindAddress, nonLoopbackBindAuthError, type AuthOptions, type AuthSource } from "./http-auth.js"
 
 import type { RuntimeHttpServerOptions } from "./http-server-options.js"
 export type { RuntimeHttpServerOptions } from "./http-server-options.js"
@@ -487,22 +485,7 @@ export interface RuntimeHttpServerHandle {
 export async function startHttpServer(
   opts: RuntimeHttpServerOptions,
 ): Promise<RuntimeHttpServerHandle> {
-  const bindHost = opts.bind ?? "127.0.0.1"
-  const authSource: AuthSource = opts.auth ?? { mode: "none" }
-  const readAuth = (): AuthOptions =>
-    typeof authSource === "function" ? authSource() : authSource
-  const authAtStart = readAuth()
-  const bindAuthErr = nonLoopbackBindAuthError({
-    bind: bindHost,
-    authConfigured:
-      authAtStart.mode === "bearer" &&
-      ((typeof authAtStart.token === "string" && authAtStart.token.length > 0) ||
-        (typeof authAtStart.tokenHash === "string" && authAtStart.tokenHash.length > 0)),
-    fixCommand: "agentproto serve --auth-token <token>",
-    fixConfigKey: "daemon.authToken (or pass auth token to startHttpServer)",
-  })
-  if (bindAuthErr) throw new Error(bindAuthErr)
-
+  const readAuth = guardedAuthReader(opts.bind, opts.auth)
   const launcher = await prepareOwnerLauncher(opts, req => isLoopback(req) && validateHost(req))
   const startedAt = opts.meta.startedAt ?? Date.now()
   const requestTiming = createRequestTiming({ slowRequests: true })

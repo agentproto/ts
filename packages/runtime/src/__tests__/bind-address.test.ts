@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { isLoopbackBindAddress, nonLoopbackBindAuthError } from "../http/bind-address.js"
+import { guardedAuthReader, type AuthOptions } from "../http/http-auth.js"
 
 describe("isLoopbackBindAddress", () => {
   it("treats loopback names and addresses as loopback", () => {
@@ -96,3 +97,30 @@ describe("nonLoopbackBindAuthError", () => {
   })
 })
 
+describe("guardedAuthReader (startHttpServer's startup guard)", () => {
+  it("throws on a non-loopback bind without an effective bearer credential", () => {
+    for (const auth of [
+      undefined,
+      { mode: "none" as const, token: "t" },
+      { mode: "bearer" as const },
+      { mode: "bearer" as const, token: "" },
+      () => ({ mode: "none" as const }),
+    ]) {
+      expect(() => guardedAuthReader("0.0.0.0", auth)).toThrow(/without authentication/)
+    }
+  })
+
+  it("accepts a token or token hash, and loopback or default binds without one", () => {
+    expect(() => guardedAuthReader("0.0.0.0", { mode: "bearer", token: "t" })).not.toThrow()
+    expect(() => guardedAuthReader("0.0.0.0", { mode: "bearer", tokenHash: "h" })).not.toThrow()
+    expect(() => guardedAuthReader("127.0.0.1")).not.toThrow()
+    expect(guardedAuthReader(undefined)()).toEqual({ mode: "none" })
+  })
+
+  it("re-reads a getter source on every call", () => {
+    let current: AuthOptions = { mode: "bearer", token: "first" }
+    const read = guardedAuthReader("0.0.0.0", () => current)
+    current = { mode: "bearer", token: "second" }
+    expect(read().token).toBe("second")
+  })
+})
