@@ -35,6 +35,11 @@
       "import": "./dist/manifest/index.mjs",
       "default": "./dist/manifest/index.mjs"
     },
+    "./conformance": {
+      "types": "./dist/conformance.d.ts",
+      "import": "./dist/conformance.mjs",
+      "default": "./dist/conformance.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
