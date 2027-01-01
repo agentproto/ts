@@ -65,6 +65,8 @@ export function makeOpenAIStt(cfg: OpenAISttConfig = {}): SttProvider {
       manualCommit: false,
       languages: [],
       sampleRates: [],
+      // https://platform.openai.com/docs/guides/speech-to-text ("Files can be up to 25 MB.")
+      maxFileBytes: 25 * 1024 * 1024,
     },
 
     async openStream(): Promise<never> {

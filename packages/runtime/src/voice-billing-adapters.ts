@@ -454,7 +454,17 @@ export function registerVoiceTranscribeTool(
 
         const providerLimit = (chosen.stt.capabilities as { maxFileBytes?: number }).maxFileBytes
         if (typeof providerLimit === "number" && st.size > providerLimit) {
-          return fail(`local file is too large for provider "${chosen.slug}" (provider limit ${providerLimit} bytes)`)
+          const listed = await voice.family.list()
+          const ready = new Set(listed.filter(e => e.status === "ready").map(e => e.slug))
+          const can: string[] = []
+          for (const slug of [...TRANSCRIBE_PROVIDER_ORDER]) {
+            const p = await voice.provider(slug)
+            if (!p?.stt || !p.stt.capabilities.file || !ready.has(p.slug)) continue
+            const lim = (p.stt.capabilities as { maxFileBytes?: number }).maxFileBytes
+            if (typeof lim !== "number" || st.size <= lim) can.push(p.slug)
+          }
+          const hint = can.length > 0 ? ` Configured providers that can accept this file: ${can.join(", ")}.` : " No configured provider declares a limit large enough for this file."
+          return fail(`local file is too large for provider "${chosen.slug}" (provider limit ${providerLimit} bytes).${hint}`)
         }
 
         const language = normalizeLanguage(args.language)

@@ -66,6 +66,8 @@ export function makeGroqStt(cfg: GroqSttConfig = {}): SttProvider {
       manualCommit: false,
       languages: [],
       sampleRates: [],
+      // https://console.groq.com/docs/speech-to-text ("Max File Size 25 MB (free tier), 100MB (dev tier)")
+      maxFileBytes: 25 * 1024 * 1024,
     },
 
     async openStream(): Promise<never> {
