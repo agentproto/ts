@@ -763,10 +763,14 @@ function liveAdmissions() {
 function writeAdmission(pid, facts) {
   const dir = admissionsDir()
   const file = path.join(dir, pid + "-" + facts.attempt + ".json")
+  const payload = JSON.stringify({ pid: pid, command: facts.command, session: facts.session, startedAt: facts.t, attempt: facts.attempt, kind: facts.class || null }) + "\n"
   try {
     fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(file, JSON.stringify({ pid: pid, command: facts.command, session: facts.session, startedAt: facts.t, attempt: facts.attempt }) + "\n")
+    const tmp = file + "." + process.pid + ".tmp"
+    fs.writeFileSync(tmp, payload)
+    fs.renameSync(tmp, file)
   } catch {
+    try { fs.unlinkSync(file + "." + process.pid + ".tmp") } catch { /* ignore */ }
     return function () {}
   }
   return function () { try { fs.unlinkSync(file) } catch { /* already gone */ } }
@@ -872,22 +876,20 @@ async function admitAndRun() {
 
       // An install started by an install that already holds the quota is
       // re-entrant: it runs inside that quota instead of waiting on it. Proof is
-      // host-side only (a live admission record / slot holder owned by an
-      // ancestor). AGENTPROTO_INSTALL_OWNER_PID is session-controlled and ignored.
+      // host-side only (a live install-quota lease or an admission record tagged
+      // as install, owned by an ancestor). AGENTPROTO_INSTALL_OWNER_PID is
+      // session-controlled and ignored.
       let nestedInstall = false
       if (enforcingInstall && !installWorker) {
-        const up = ancestorPids()
+        const psPath = ["/bin/ps", "/usr/bin/ps"].find(function (p) { return fs.existsSync(p) })
+        const up = ancestorPids(psPath)
         if (up) {
-          const owners = slotKit.liveHolders(paths, Date.now())
-            .concat(slotKit.liveHolders(overflowPaths, Date.now()))
-            .concat(slotKit.liveHolders(installPaths, Date.now()))
-          nestedInstall = owners.some(x => up.has(x.pid)) || liveAdmissions().some(a => up.has(a.pid))
-        } else {
-          // Unknown ancestry: cannot prove nesting, but also cannot safely start
-          // a competing worker under a possible admitted install. Pass as nested
-          // (fail-open for liveness, never grants a bypass to a forged env pid).
-          nestedInstall = true
+          const installOwners = slotKit.liveHolders(installPaths, Date.now())
+          nestedInstall = installOwners.some(function (x) { return up.has(x.pid) }) ||
+            liveAdmissions().some(function (a) { return a.kind === "install" && up.has(a.pid) })
         }
+        // Unknown ancestry (ps missing/broken): fail closed (do not skip install
+        // admission). A forged `ps` on PATH must not grant nested-install bypass.
       }
       if (enforcingInstall && !installWorker && !nestedInstall) {
         startInstallWorker()
@@ -916,7 +918,8 @@ async function admitAndRun() {
         const owners = holders.concat(slotKit.liveHolders(overflowPaths, Date.now()))
         const admissions = liveAdmissions()
         if (owners.length > 0 || admissions.length > 0) {
-          const up = ancestorPids()
+          const psPath = ["/bin/ps", "/usr/bin/ps"].find(function (p) { return fs.existsSync(p) })
+          const up = ancestorPids(psPath)
           // Unknown ancestry: a nested command that waited could block the very
           // holder it runs under, so it passes.
           if (!up) { decision = "pass"; reasonCode = "ps_failed" }

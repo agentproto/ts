@@ -370,6 +370,36 @@ echo "nested=$?" >> "${marker}"
     expect(r.ran).toBe(false)
   })
 
+  it("does not let a forged ps on PATH bypass install admission", () => {
+    // ancestorPids() must use an absolute ps path; a fake ps on PATH must not
+    // make install nesting fail-open.
+    const fakePs = join(realDir, "ps")
+    writeFileSync(fakePs, "#!/bin/sh\nexit 1\n")
+    chmodSync(fakePs, 0o755)
+    const r = run("pnpm", ["install"], {
+      ...ACTIVE,
+      ...BUSY,
+      AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+    })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+  })
+
+  it("does not treat an admitted non-install build as nested install proof", () => {
+    // A heavy build's slot/admission must not let a descendant install skip
+    // install admission/quota.
+    const dir = join(home, "command-guard", "admissions")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, process.pid + "-build.json"), JSON.stringify({ pid: process.pid, command: "pnpm build", session: "sess_test", startedAt: new Date().toISOString(), attempt: "build", kind: "build" }) + "\n")
+    const r = run("pnpm", ["install"], {
+      ...ACTIVE,
+      ...BUSY,
+      AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+    })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+  })
+
   it("marks an admitted heavy command's env, and leaves a light one's alone", () => {
     run("pnpm", ["build"], { ...ACTIVE, ...CALM })
     expect(readFileSync(join(root, "calls.log"), "utf8")).toContain("admitted=1")
