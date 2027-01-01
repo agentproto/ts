@@ -1,0 +1,434 @@
+{
+  "Amazon-FMR/Ergo": {
+    "hash": "df5964fc7cb010b50e221413c28cfc3b94ebc609930b118d01af05c2221d9892",
+    "fetchedAt": "2027-01-01"
+  },
+  "ByteDance-Seed/UI-TARS-1.5-7B": {
+    "hash": "52a54e34f6e91764619c5163960d5722b14727a140ebc520438824c0c6420522",
+    "fetchedAt": "2027-01-01"
+  },
+  "CohereLabs/c4ai-command-a-03-2025": {
+    "hash": "6af8eeb2c820d05535bb905e4aacd695fc3b4da479814d6856715ea2f082bd6e",
+    "fetchedAt": "2027-01-01"
+  },
+  "CohereLabs/c4ai-command-r-plus-08-2024": {
+    "hash": "996b60dbce0a890f26fc399706aa5727092e0371e9f70fbebc604c67f73d8e06",
+    "fetchedAt": "2027-01-01"
+  },
+  "CohereLabs/c4ai-command-r7b-12-2024": {
+    "hash": "0bb5f800d08b6ad96fcae64d066c63e7b815744c5f749c5514163470c0c5db49",
+    "fetchedAt": "2027-01-01"
+  },
+  "CohereLabs/command-a-plus-05-2026-bf16": {
+    "hash": "83c6139b2ba93ff587ddd3970be122114bf72b57982db1108f126c6ef293e669",
+    "fetchedAt": "2027-01-01"
+  },
+  "Gryphe/MythoMax-L2-13b": {
+    "hash": "9685cee051e140ba791c9e84ef3fb9b626f6d574a8bb479523aea8c1b4a682e1",
+    "fetchedAt": "2027-01-01"
+  },
+  "LiquidAI/LFM2.5-24B-A2B": {
+    "hash": "442ff33bd8b13b093f82fc685d559a1bd52d96907bc5ed4e6f710b43183e0757",
+    "fetchedAt": "2027-01-01"
+  },
+  "LiquidAI/LFM3-1.7B": {
+    "hash": "545a9a53442b308dfbf6299e005e48284249dccdd281882753f99e635dc20b8c",
+    "fetchedAt": "2027-01-01"
+  },
+  "MiniMaxAI/MiniMax-M2.5": {
+    "hash": "116b3b2d723e0ab6b2aa8db7216c2095a926527fde73e0b2cacd9a5b222b5f55",
+    "fetchedAt": "2027-01-01"
+  },
+  "MiniMaxAI/MiniMax-M2.7": {
+    "hash": "8eeb226dc2505ff71057f8b8a9b2b3a9ce1e0158479392926a4268780149efd2",
+    "fetchedAt": "2027-01-01"
+  },
+  "MiniMaxAI/MiniMax-M3": {
+    "hash": "dff7b35d1859d0e24717e7370914fa0804cf8d37aa7d9dc470d3734a279c5322",
+    "fetchedAt": "2027-01-01"
+  },
+  "MiniMaxAI/MiniMax-M3.1-Flash": {
+    "hash": "3041fac52000a66358eb2203592bdc6e607b3f32cf92d53dd3aa0081b5892027",
+    "fetchedAt": "2027-01-01"
+  },
+  "Motif-Technologies/Motif-3": {
+    "hash": "c5c8d3c8dcfb124a1f447560e03af1f0f08787fdc65abca06ca2302e20b7e9f6",
+    "fetchedAt": "2027-01-01"
+  },
+  "PrimeIntellect/INTELLECT-4": {
+    "hash": "d3192a0f85e4a5d5e3cf9bd298766a41e8197e06537b392651c7f25dcdabaec8",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen2.5-72B-Instruct": {
+    "hash": "4e1c2cf8f4200099508b3e8938dad15cd242e9a8deffabff9f1590594bd4dd03",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen2.5-Coder-32B-Instruct": {
+    "hash": "0287eef9ac7959afcf1a6f588dd79283fc7bf52edee17df11db2ea7a7cd32fb6",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen2.5-VL-72B-Instruct": {
+    "hash": "1300f765f9ea585238aceacffc0d1657e5525d548466f8d8e55f1bdf3f75a7cd",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-14B": {
+    "hash": "29593ec34b504b0a36684abeacd960807f3332d7e8a3cc5c82a1c7ea01d120c2",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-235B-A22B-Instruct-2507": {
+    "hash": "562b151db421241970b8cb5553ae62d39421c6d4150670c9ceca6ccf9ea169a7",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-30B-A3B": {
+    "hash": "a6f018ae6380d87f7df833a7448b5f641db587f3464f4d9c99cd1303037f4857",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-32B": {
+    "hash": "183d5d202c38214ce189e977f0532f5a398a159e087bb403f1a3528c121db949",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-Coder-30B-A3B-Instruct": {
+    "hash": "bc2b66fc3bee7a927802ea1ab9f35f6ae263d94804d188c9217c0d3b1f21245b",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-Coder-480B-A35B-Instruct": {
+    "hash": "1499287cf4baff366cb7e3c4581e1946544ae9a605474124e7c6c506534599cb",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-Coder-Next": {
+    "hash": "1d21235bf11c415b2e93a21a5df3de693554cab4cfaf86e2c66d84736a3450b1",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-Next-80B-A3B-Instruct": {
+    "hash": "92c25bae2754861f11a6d560ab62d2cffad096ce0771cdde9c443995a10670f4",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-VL-235B-A22B-Instruct": {
+    "hash": "d3ac51369d7975d399d8574a2f0f13e4d48dd473466857629845574f9be79a20",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-VL-30B-A3B-Instruct": {
+    "hash": "84e2b26df893dbb718d27c7d4a9af8e7bacf722682b8f3136d5ee8668b042cca",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3-VL-8B-Instruct": {
+    "hash": "14acda737f63de8e048985100f3d9502bc461168a03c6d9102dd21c72c24adc8",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3.5-27B": {
+    "hash": "624f40014c522a876ff859c953f425d164ca5a919346e7a7dfb32d765bae7204",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3.5-35B-A3B": {
+    "hash": "def0cfb3a460bb9cc7144f7c00db572251651b08d4bbc8d3ea3c354a7d0104e5",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3.5-397B-A17B": {
+    "hash": "6f5fb8fae6104ce9fd0dd87961269cc05df908ce357073c12cbe3cb1556ce611",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3.5-9B": {
+    "hash": "84296eaad9de03fa72d16a79c648ac06cfc67d4cd780df62d2e1ad455ba5bb4f",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3.6-27B": {
+    "hash": "298f066e18b13b3498990920d2b6bdb220b59e0069dc0ce73ca2693d65be0aec",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3.6-35B-A3B": {
+    "hash": "ca32bdad7b5a987b131d9431ab69445794807e5a2bc6f4154900a252a9813a0e",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3.8-2.4T-A95B": {
+    "hash": "18c294f2e0d7d9bcb3a39e116dfac912feeec8a40fc7579fd9039aada479e18d",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen3.8-27B": {
+    "hash": "279cc8083c98f0907a1db0e831ec78647ebcfed728526f29ff5ae81895fa10d1",
+    "fetchedAt": "2027-01-01"
+  },
+  "Qwen/Qwen4-35B-A3B": {
+    "hash": "2cbfdab0edff86afc55e1a821e1e3c6c34bde2d0c74c792112daddf49bf8aa15",
+    "fetchedAt": "2027-01-01"
+  },
+  "RadixArk/DaisyRose-27B": {
+    "hash": "02abfbbe382fdb62cea7a8525b626b4cc05e6c8d5a7191f80fe7cf698b4c30b2",
+    "fetchedAt": "2027-01-01"
+  },
+  "RekaAI/reka-edge-2603": {
+    "hash": "4478ee266d8742759cfaff8aaaecf3e25232db26c31140daa0c84ff5c9e99406",
+    "fetchedAt": "2027-01-01"
+  },
+  "Sao10K/L3-8B-Lunaris-v1": {
+    "hash": "4c2dbf35c19bd9d2b955cfe40dacf54b13616e32c9df041a1c996ee74f8172c2",
+    "fetchedAt": "2027-01-01"
+  },
+  "XiaomiMiMo/MiMo-V2.6-Flash-MOPD": {
+    "hash": "aebe57f781f8b3409c817ceba1b592eff8b84165c9ee8ea8680a19133b4f8d44",
+    "fetchedAt": "2027-01-01"
+  },
+  "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
+    "hash": "2f94788c8405d116061503b049343302dc96ccc1113ae05a98c02b54f9e41c92",
+    "fetchedAt": "2027-01-01"
+  },
+  "XiaomiMiMo/MiMo-V2.6-Pro-RL": {
+    "hash": "feabd8dcd4c1622b02b51ceb82b2510f427145dcd2a97c4562933b98ada66487",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-R1-0528": {
+    "hash": "d9f88ea2159ae20ad8e9eed54f2b67e916d87ac5dcf821bab04a14386f976d36",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V3": {
+    "hash": "2d0af78b3a8e797cbd8777db8401538c05de088847ade9024b20a59aec159c3a",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V3-0324": {
+    "hash": "d038f4de60935c7cd7967e2b0304a9efcb52b00ea35a6c4ffd1530eb168301a5",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V3.1": {
+    "hash": "d5263baaac80a2c26d538d7721b3a24945f45a0327590ec47ebcbd38704c22d2",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V3.2": {
+    "hash": "565b0564fe6158a76f7b195f2b00233f597064e44b2c5039d8a6c53856961f18",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V4-Flash": {
+    "hash": "4a98be8001d94016f1176652aa69ce2fc62cfdf1caba93e2560c848e71774583",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V4-Flash-0731": {
+    "hash": "317e6829a4fb5b94b6b1430e5514f54ce85643b68d57c3877903c3b39523e2d0",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp": {
+    "hash": "e137de936cc080e9bf47bbf411d3d46094b90315cd4999c5a8f6d21e1b44dac1",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V4-Pro": {
+    "hash": "5ddc55c0701d1165173feedc48cca69a4cc6f02308ce2e56d4654524accc8ccf",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V4-Pro-0813": {
+    "hash": "4bdaf629f4baa339bef85e10cfad05363d400a9df84a37270c142aacc22b6d98",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V4.1-Flash": {
+    "hash": "ca18a31be8e235b4a3b0c915a0ef355947dac61e3ed5f9495d3861570089b91b",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+    "hash": "d2474142711a8aa3d3c52af2ed2e549169e21bdd85c4256777881f64adda6839",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+    "hash": "52bd1e7a883a8579f8838c3ed544d29d56d764f9e5243824e03ee0db5a946bee",
+    "fetchedAt": "2027-01-01"
+  },
+  "dphn/Dolphin-Mistral-24B-Venice-Edition": {
+    "hash": "4ba4ba3a4cb53a0f779c6bee81dfa39f9488586b745b32338dda3587822669f0",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-2-27b-it": {
+    "hash": "15f76b6bc8903e4ab25b2c0dc8cc4a823ac7d0c704aa15fe4107bed2022613fd",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-3-12b-it": {
+    "hash": "a360c7a9a06bf9b4b710a2df55fb64f75a552c06365b6cb695637e046397d6d3",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-3-27b-it": {
+    "hash": "2016c8798e0fd92b49180398410fa5dd67d4615e13b1e992680799f59979b76e",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-3-4b-it": {
+    "hash": "790af4a19b7d2468246ce256e3bed9297a7a5398b14b399438ae33729ec4b8c4",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-4-26B-A4B-it": {
+    "hash": "60fa99ec32a9639eff997005eb0e19c46c62b564b31ca35a33318e8bec01417c",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-4-31B-it": {
+    "hash": "bc0d2444dad0322fd5176616287a82238880c9b481510a917b07d108347be254",
+    "fetchedAt": "2027-01-01"
+  },
+  "ibm-granite/granite-4.2-8b": {
+    "hash": "15f5baebefebd3813da973939f4d8e4fabdc69ad44c006edf9cb2a929502ed60",
+    "fetchedAt": "2027-01-01"
+  },
+  "inclusionAI/LingSante-3.1-air-VL": {
+    "hash": "224e8516f3c5b6eb09a3d29deb299752712121b649c1f8f1aa8bb809d98477d4",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/Llama-3.1-70B-Instruct": {
+    "hash": "a9c692d053d318069a7598cbbc9f0a0af17bb183708f101ea27f7d6889fa72ec",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/Llama-3.1-8B-Instruct": {
+    "hash": "c91a73811616f2a1c154551afe11dd67d44a7cd58375ef46e4138fd1d787f968",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/Llama-3.2-3B-Instruct": {
+    "hash": "55b4a711e42024318d9f88717c0a8a75beabb349fd5754caea02977e47d33376",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/Llama-3.3-70B-Instruct": {
+    "hash": "2ea7dd54273940466430e821e973303d222be335f72eb62543db2f932634e81b",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/Llama-4-Maverick-17B-128E-Instruct": {
+    "hash": "bdb0b247a61714ba3a66ef7b3eda4f2ba87711fd67e84fa97f380ebfa1192ce2",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/Llama-4-Scout-17B-16E-Instruct": {
+    "hash": "36b4e445534b02543debca239a4980b5e1981fb213559bc4483ee8cd8dbf2045",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/Llama-Guard-4-12B": {
+    "hash": "f5f15c7a41cc26a33693199a441d0284da31128ff7511fb1d48c717e00bb4b49",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-models/Muse-Glimmer-1.5-30B": {
+    "hash": "fa3f9b35111f805edc6efdad4c91f6670e7afe469b3270ef8bc7c9fec3f4e520",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-models/Muse-Glimmer-30B": {
+    "hash": "a921f1f7b8ad50b910bffb10972cb139472c0bb453bd0c53ad3526427f347539",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-models/Muse-Spark-Open-816B-A42B": {
+    "hash": "58a5fc681916fe3d88e5d7f0e98095f7920ba3501962bcd964378ad4efadc252",
+    "fetchedAt": "2027-01-01"
+  },
+  "microsoft/phi-4": {
+    "hash": "0251c24e3de563e6833a7457e1f603d015b7cc691cc1c42ea2fb1d81b301e465",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/Mistral-Large-4-1T-A52B": {
+    "hash": "8bcabfe56016c3b07d68dc3ba7e12c727012c8904765176d335cf29a2804468f",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/NemoChonk-Flash-422B-A24B-Preview": {
+    "hash": "93f03ae266937e179ea70ad5cda849c68d4f11dbfe60d3bfc6a55f83b548893f",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/NemoChonk-Nano-95B-A7B-Preview": {
+    "hash": "cc6f2e490e6e41eb6deb703d6a04c14170e391d13b1532505b9c374bd55a53d5",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/Kimi-K2.5": {
+    "hash": "f0db480af9a7e449c60e796218d1209f302e5c0a9a16fa295203d4d0b919c0c2",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/Kimi-K2.6": {
+    "hash": "00dc4a4b2b41ecca4035a4d174c945eba44ccd85123227c1bb4800cd6c95f805",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/Kimi-K2.7-Code": {
+    "hash": "c93b61e97f14a4f70ef3f64bf8273bb61c147c29ba429de4450ae6e98ab1a624",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/Kimi-K3": {
+    "hash": "6d27e730f358885120c290fafdf4cfb22e145b53e08c7105fc1cef55474a94be",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/Kimi-K3.1-Pro": {
+    "hash": "e9535f6d1866e72a97132529edd5be4f89f59f007e0dec4fbe9fddba0203df6e",
+    "fetchedAt": "2027-01-01"
+  },
+  "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8": {
+    "hash": "55340d62720761f067676da28e3327f2adbd153f3ddabe3ab27485ca4081d204",
+    "fetchedAt": "2027-01-01"
+  },
+  "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
+    "hash": "1f6702686f1345decc9cdcc0dec669d3d9ecf84783d786687a22d04ce3d28373",
+    "fetchedAt": "2027-01-01"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": {
+    "hash": "56928f0fe41419a53e9bae7b82df2f0c8e53999b869f18a0514422bc90b7396a",
+    "fetchedAt": "2027-01-01"
+  },
+  "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": {
+    "hash": "0094e33be001f8fa00e7d98830859b33391fb3743b6cce0b458c24f155a81742",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-oss-120b": {
+    "hash": "9023d6c105e2635da2575f5a433d757f4d6594f9a795584369e2df1ef61166ee",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-oss-20b": {
+    "hash": "031f88abb25029339248132080024273ae815e80c1456a870fe84ea837c81244",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-oss-safeguard-20b": {
+    "hash": "22904d053f3d90fc9161f1d67b2ee746bce2f5c226ae2f58ad0bbe98050abda4",
+    "fetchedAt": "2027-01-01"
+  },
+  "reflection/Beam-1.0-501B-A23B": {
+    "hash": "4862cfb966edc467317874d995311b818c823a37ec250ea0c756209c8cbb0662",
+    "fetchedAt": "2027-01-01"
+  },
+  "tencent/Hy4": {
+    "hash": "a58219e123939a852f063a24b8159f7681a06e62beb2574387e005c127353b39",
+    "fetchedAt": "2027-01-01"
+  },
+  "tencent/Hy4-flash": {
+    "hash": "0e1c49dadef8b9a0c8579bfc0e0c19be8afe65a7815b21380d657f2077edc0d8",
+    "fetchedAt": "2027-01-01"
+  },
+  "tencent/Hy4.1-flash": {
+    "hash": "012d4b3e5fd6553761b0594812c679c13542f24c344311da40b8e6b67f05d517",
+    "fetchedAt": "2027-01-01"
+  },
+  "thinkingmachines/Inkling": {
+    "hash": "46be8a7facdf6e8db8c56900c17d480c91afe228429deb32ec1d4d08471e0ec6",
+    "fetchedAt": "2027-01-01"
+  },
+  "thinkingmachines/Inkling-2-Mini": {
+    "hash": "0eff28a990a8a3df5717f59e0975d98e56c87982f7eb980c1e0729485e4775b3",
+    "fetchedAt": "2027-01-01"
+  },
+  "thinkingmachines/Inkling-2-Small": {
+    "hash": "4a804aaf2b17c3a0505550697ac7fb8cd225c59b57dabb0d8d02b3755c573235",
+    "fetchedAt": "2027-01-01"
+  },
+  "tngtech/DeepSeek-TNG-R1T2-Chimera": {
+    "hash": "cc4fbdcd228492fe188b561a9276948c3be9359e217dea20b69eed1ab277a7da",
+    "fetchedAt": "2027-01-01"
+  },
+  "zai-org/GLM-4.6": {
+    "hash": "5897620e73796f5dbcaaced44e51fe242e476e9c87a83424f1be7d2b66292bb1",
+    "fetchedAt": "2027-01-01"
+  },
+  "zai-org/GLM-4.7": {
+    "hash": "3265860742cdc8742bf9d65199470935b1fba3feb83d56be0f854285f458686b",
+    "fetchedAt": "2027-01-01"
+  },
+  "zai-org/GLM-4.7-Flash": {
+    "hash": "9bb99c3d96fbf1eb63788590a9d5718e5a19e25fe065aaff64756bfe8637cab5",
+    "fetchedAt": "2027-01-01"
+  },
+  "zai-org/GLM-5": {
+    "hash": "01a978113454fe851b1a9b0780cfc907dafe3da706ae90f7440ecb06068a6d0c",
+    "fetchedAt": "2027-01-01"
+  },
+  "zai-org/GLM-5.2": {
+    "hash": "64e387a0e60015fb149e2a1328f147eb25fbf3b86838df099c015d76ca7efb58",
+    "fetchedAt": "2027-01-01"
+  },
+  "zai-org/GLM-5.3": {
+    "hash": "63517135db503d70ab9927874b1e197690769369f44b7888ff2519d8b4107376",
+    "fetchedAt": "2027-01-01"
+  },
+  "zai-org/GLM-5.3-Flash": {
+    "hash": "7836594bf614854ef77728e3be5ffa4c3570c5552f19f16ab391049ab1a2e021",
+    "fetchedAt": "2027-01-01"
+  },
+  "zai-org/GLM-5.4": {
+    "hash": "7faebd3aac1183e8f1ead59400c5e5b4a019cb180818007eb7ca90c34a85df1e",
+    "fetchedAt": "2027-01-01"
+  }
+}

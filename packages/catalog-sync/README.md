@@ -185,6 +185,46 @@ Source: `https://router.requesty.ai/v1/models` (pinned snapshot:
   reuses the committed snapshot.
 - `addedAt` (ISO date, first-seen, never mutated) is stamped per id via the
   `ledger/llm-requesty.json` ledger — see "`addedAt` convention" above.
+- **No per-hosting-provider rates.** Requesty's public `GET /v1/models`
+  publishes ONE price per route and names no hosting provider for it: the
+  payload has no `providers[]` (its per-model keys are `input_price`,
+  `output_price`, `caching_price`, `cached_price`, `context_window`,
+  `max_output_tokens`, `quantization`, `data_retention*`,
+  `data_used_for_training`, `geolocation`, …), and the per-model routes
+  (`/v1/models/{id}`, `/v1/models/{id}/endpoints`, `/v1/endpoints`) answer 404
+  — checked 2027-01-01 with no key. So this generator emits no `endpoints[]`
+  rows, and nothing is inferred to fill the gap. What it does publish
+  (`data_retention`, `data_used_for_training`, `geolocation`) is per ROUTE, not
+  per host, and belongs to the data-policy registry rather than to prices.
+
+### `llm:huggingface`
+
+Source: `https://router.huggingface.co/v1/models` (pinned snapshot:
+`snapshots/llm-huggingface.json`), public and keyless. Emits
+`packages/model-catalog/src/llm/huggingface-routes.generated.ts` — one entry per
+HF model, keyed by its case-sensitive wire id, each carrying the **live
+inference providers** that serve it.
+
+- `providers[]` is Hugging Face's own per-host panel: `provider` (the slug you
+  pin with `:slug@huggingface`, e.g. `cerebras`), `providerName` (human name,
+  e.g. `Cerebras`), `contextLength`, `inputPer1M` / `outputPer1M` (already USD
+  per 1M tokens in the source), `cacheReadMultiplier` (the host's cache-read
+  rate as a ratio of its own input), `quantization`, and the source's tool /
+  structured-output flags. Only `status === "live"` hosts are kept, so a row
+  present here is available by construction.
+- The route-level price `route-identity` resolves for
+  `<vendor>/<product>@huggingface` is the pinned host's rate when the ref
+  carries `:slug`, else the cheapest live host's.
+- `route-identity` also projects those rows onto `LLMPricing.endpoints[]`, so
+  the catalog's per-host view (tool and CLI) answers for a Hugging Face route
+  exactly as it does for an OpenRouter one. `tag` carries the pin (the slug),
+  `providerName` the human name.
+- `fetchedAt` (ISO date) is stamped per wire id through the `fetched-at` ledger
+  (`ledger/llm-huggingface.json`), hashed over the rows themselves: it is the
+  date those host prices last CHANGED, not the date of the sync run.
+- A `--refresh` that fails (non-2xx) keeps the previously committed snapshot
+  and warns, like every other pinned source — a router outage cannot erase the
+  table. No key is required, so the missing-env fallback never applies here.
 
 ### `llm:context-windows`
 

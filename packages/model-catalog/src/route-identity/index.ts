@@ -45,7 +45,7 @@
  *     resolver today.
  */
 
-import type { LLMPricing } from "../llm/catalog.js"
+import type { LLMPricing, LLMPricingEndpoint } from "../llm/catalog.js"
 import type { LlmBatchFacet } from "../schema/llm.js"
 import {
   resolvePricing,
@@ -671,6 +671,27 @@ export function resolveLlmModelRoute(
     }, undefined)
     const selected = pinnedProvider ?? cheapest
 
+    // Every live host that quotes both prices becomes one `endpoints` row, the
+    // same shape the OpenRouter generator fills — so a caller asking the catalog
+    // for per-host rates gets HuggingFace's panel without a second mechanism.
+    // `tag` carries the provider SLUG (`cerebras`), the exact pin
+    // `:cerebras@huggingface` accepts and the identity the data-policy registry
+    // matches on; `providerName` keeps the human name (`Cerebras`).
+    const endpoints: LLMPricingEndpoint[] = priced.map(p => ({
+      providerName: p.providerName ?? p.provider,
+      tag: p.provider,
+      inputPer1M: p.inputPer1M,
+      outputPer1M: p.outputPer1M,
+      ...(p.cacheReadMultiplier === undefined
+        ? {}
+        : { cacheReadMultiplier: p.cacheReadMultiplier }),
+      ...(p.quantization === undefined ? {} : { quantization: p.quantization }),
+      // The generated table keeps only hosts the source reports as `live`, so
+      // every row here is available by construction. It is stated rather than
+      // omitted: an absent `available` would read as "unknown".
+      available: true,
+    }))
+
     const pricing: LLMPricing = {
       inputPer1M: selected?.inputPer1M ?? DEFAULT_PRICING.inputPer1M,
       outputPer1M: selected?.outputPer1M ?? DEFAULT_PRICING.outputPer1M,
@@ -681,6 +702,9 @@ export function resolveLlmModelRoute(
         ? { supportsImageInput: hfRoute.supportsImageInput }
         : {}),
       ...(selected?.supportsTools !== undefined ? { supportsTools: selected.supportsTools } : {}),
+      ...(endpoints.length > 0 ? { endpoints } : {}),
+      // Date those rows last changed, from the generator's `fetched-at` ledger.
+      ...(hfRoute.fetchedAt === undefined ? {} : { endpointsAsOf: hfRoute.fetchedAt }),
     }
 
     const contextWindow = pinnedProvider

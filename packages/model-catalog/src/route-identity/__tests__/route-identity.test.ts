@@ -39,6 +39,7 @@ import {
   type HuggingFaceRoute,
 } from "../../llm/huggingface-routes.generated.js"
 import { resolveAlias, resolvePricingExact } from "../../llm/catalog.js"
+import { LlmPricingEndpointSchema } from "../../schema/llm.js"
 import { REQUESTY_ROUTES } from "../../llm/requesty-routes.generated.js"
 import { OPENROUTER_ROUTES } from "../../llm/openrouter-routes.generated.js"
 import { OPENCODE_GO_ROUTES } from "../../llm/opencode-go-routes.generated.js"
@@ -795,6 +796,35 @@ describe("resolveLlmModelRoute", () => {
         "totally-unknown-org/totally-unknown-model@huggingface"
       )
       expect(route).toBeUndefined()
+    })
+
+    it("exposes every priced live host as a per-host row", () => {
+      const route = resolveLlmModelRoute(`${FIXTURE_ID}@huggingface`)
+      const endpoints = route!.pricing.endpoints ?? []
+      // The sparse host quotes no price, so it is not a rate row.
+      expect(endpoints.map(e => e.tag)).toEqual(["fixture-pricey", "fixture-cheap"])
+      expect(endpoints.map(e => e.inputPer1M)).toEqual([0.5, 0.1])
+      expect(endpoints.map(e => e.outputPer1M)).toEqual([1.5, 0.3])
+      // `tag` is the pin the caller passes (`:fixture-cheap@huggingface`), and
+      // `providerName` falls back to the slug when the source has no human name.
+      expect(endpoints.map(e => e.providerName)).toEqual(["fixture-pricey", "fixture-cheap"])
+      // The table keeps only live hosts, so every row is available by fact.
+      expect(endpoints.every(e => e.available)).toBe(true)
+      for (const endpoint of endpoints) {
+        expect(LlmPricingEndpointSchema.safeParse(endpoint).success).toBe(true)
+      }
+    })
+
+    it("carries the date its host rows last changed", () => {
+      const [id, row] = firstWhere(
+        Object.entries(HUGGINGFACE_ROUTES),
+        ([key, value]) => key !== FIXTURE_ID && value.fetchedAt !== undefined,
+        "HuggingFace route with a fetchedAt stamp"
+      )
+      expect(id).toBeDefined()
+      const route = resolveLlmModelRoute(`${id}@huggingface`)
+      expect(route!.pricing.endpointsAsOf).toBe(row.fetchedAt)
+      expect(route!.pricing.endpointsAsOf).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     })
   })
 })
