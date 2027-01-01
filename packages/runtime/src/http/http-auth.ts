@@ -3,6 +3,9 @@
  * Moved verbatim out of `http-server.ts`, which re-exports them.
  */
 import { createHash, timingSafeEqual } from "node:crypto"
+import { nonLoopbackBindAuthError } from "./bind-address.js"
+
+export { isLoopbackBindAddress, nonLoopbackBindAuthError } from "./bind-address.js"
 
 export interface AuthOptions {
   mode: "none" | "bearer"
@@ -41,3 +44,21 @@ export function bearerFromHeader(header: string | undefined): string | undefined
  * at runtime without restarting the gateway.
  */
 export type AuthSource = AuthOptions | (() => AuthOptions)
+
+/**
+ * Startup guard and auth reader of the HTTP server: throws when a non-loopback
+ * bind has no effective bearer credential, else returns the reader the server
+ * calls to get the current auth.
+ */
+export function guardedAuthReader(bind: string | undefined, source: AuthSource = { mode: "none" }): () => AuthOptions {
+  const read = (): AuthOptions => (typeof source === "function" ? source() : source)
+  const atStart = read()
+  const error = nonLoopbackBindAuthError({
+    bind: bind ?? "127.0.0.1",
+    authConfigured: atStart.mode === "bearer" && Boolean(atStart.token || atStart.tokenHash),
+    fixCommand: "agentproto serve --auth-token <token>",
+    fixConfigKey: "daemon.authToken (or pass auth token to startHttpServer)",
+  })
+  if (error) throw new Error(error)
+  return read
+}

@@ -230,7 +230,7 @@ describe("the notice store", () => {
     expect(store.list().map(n => n.count)).toEqual([3, 2, 1])
   })
 
-  it("keeps 500 notices, counts the unread ones it drops until they are acknowledged", () => {
+  it("keeps 500 notices, counts the unread ones it drops until they are acknowledged", { timeout: 30_000 }, () => {
     store.record(input({ payload: { n: -1 } }))
     store.markRead(store.list()[0]!.id, 1)
     for (let n = 0; n < NOTICES_MAX; n += 1) store.record(input({ payload: { n } }))

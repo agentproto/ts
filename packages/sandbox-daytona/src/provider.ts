@@ -282,7 +282,7 @@ async function ensureDaemonHealthy(
   workspace: string,
   config: DaytonaSandboxConfig,
   env: Record<string, string>,
-): Promise<boolean> {
+): Promise<string | undefined> {
   const setupCommands = config.setupCommands ?? []
   const what = (command: string): string =>
     setupCommands.includes(command) ? `setup command \`${command.slice(0, 60)}\`` : INSTALL_WHAT
@@ -295,8 +295,34 @@ async function ensureDaemonHealthy(
       if (res.exitCode === undefined) throw commandError(what(command), res.reason ?? "?", res.stdout, res.stderr)
       return { exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr }
     },
-    async writeFile() {
-      throw new Error("detached-process bootstrap writes no files")
+    async writeFile(filePath, content, opts) {
+      const data = typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content)
+      if (!filePath.startsWith("/")) throw new Error(`@agentproto/sandbox-daytona: writeFile needs an absolute path, got "${filePath}".`)
+      const slash = filePath.lastIndexOf("/")
+      const dir = slash > 0 ? filePath.slice(0, slash) : "/"
+      const mkdir = await sandbox.exec(`mkdir -p ${shq(dir)}`, killTimeout(30))
+      if (mkdir.exitCode !== 0) {
+        const detail = (mkdir.stderr || mkdir.stdout).trim().slice(0, 300)
+        throw new Error(`@agentproto/sandbox-daytona: mkdir ${dir} failed (exit ${mkdir.exitCode ?? mkdir.reason ?? "?"})${detail ? `: ${detail}` : ""}`)
+      }
+      await sandbox.fs.writeBytes(filePath, data)
+      if (opts?.mode !== undefined) {
+        const mode = opts.mode.toString(8).padStart(4, "0")
+        const chmod = await sandbox.exec(`chmod ${mode} ${shq(filePath)}`, killTimeout(15))
+        if (chmod.exitCode !== 0) {
+          const detail = (chmod.stderr || chmod.stdout).trim().slice(0, 300)
+          throw new Error(`@agentproto/sandbox-daytona: chmod ${filePath} failed (exit ${chmod.exitCode ?? chmod.reason ?? "?"})${detail ? `: ${detail}` : ""}`)
+        }
+      }
+    },
+    async readEnvValue(filePath, key) {
+      const res = await sandbox.exec(
+        `awk -F= -v k=${shq(key)} '$1==k{print substr($0,index($0,"=")+1); exit}' ${shq(filePath)}`,
+        killTimeout(10),
+      )
+      if (res.exitCode !== 0) return undefined
+      const v = res.stdout.trim()
+      return v.length > 0 ? v : undefined
     },
     resolveUrl: () => exposure.baseUrl,
     async startDetachedProcess({ command, env: processEnv }) {
@@ -306,8 +332,8 @@ async function ensureDaemonHealthy(
     },
   }
   try {
-    await bootstrapDaemon(primitives, {
-      port, supervisor: "detached-process", requireAuth: false, workspace, bind: "0.0.0.0",
+    const bootstrapped = await bootstrapDaemon(primitives, {
+      port, supervisor: "detached-process", workspace, bind: "0.0.0.0",
       allowOrigin: new URL(exposure.baseUrl).origin, env, setupCommands, healthHeaders: exposure.headers,
       installCli: config.updateCliOnBoot ?? true, cliVersion: config.cliVersion, cliExtras: config.installPackages,
       alreadyUpProbeTimeoutMs: config.healthProbeTimeoutMs ?? HEALTH_PROBE_TIMEOUT_MS,
@@ -317,9 +343,9 @@ async function ensureDaemonHealthy(
       installTimeoutMs: (config.updateCliTimeoutSeconds ?? UPDATE_CLI_TIMEOUT_SECONDS) * 1000,
       setupTimeoutMs: 60_000,
     })
-    return true
+    return bootstrapped.token
   } catch (err) {
-    if (err instanceof DaemonBootstrapHealthTimeoutError) return false
+    if (err instanceof DaemonBootstrapHealthTimeoutError) return undefined
     if (!(err instanceof DaemonBootstrapExecError)) throw err
     if (err.exitCode === -1 && err.cause instanceof Error) throw err.cause
     throw commandError(what(err.command), err.exitCode, err.stdout, err.stderr)
@@ -393,13 +419,19 @@ function toBootedSandbox(
   exposure: Exposure,
   config: DaytonaSandboxConfig,
   ports?: Record<number, string>,
+  daemonToken?: string,
 ): BootedSandbox {
   const close = (): Promise<void> => (client.close ? client.close().catch(() => {}) : Promise.resolve())
   const lifetimeSeconds = config.lifetimeSeconds ?? DEFAULT_LIFETIME_SECONDS
+  const authHeaders = {
+    ...(exposure.authHeaders ?? {}),
+    ...(daemonToken ? { Authorization: `Bearer ${daemonToken}` } : {}),
+  }
   return {
     mcpUrl: `${exposure.baseUrl}/mcp`,
     sandboxId: sandbox.id,
-    ...(exposure.token ? { token: exposure.token, authHeaders: exposure.authHeaders } : {}),
+    ...(daemonToken ? { token: daemonToken } : exposure.token ? { token: exposure.token } : {}),
+    ...(Object.keys(authHeaders).length > 0 ? { authHeaders } : {}),
     ...(ports ? { ports } : {}),
     lifetimeMs: lifetimeSeconds * 1000,
     async expose(port: number): Promise<{ url: string }> {
@@ -496,14 +528,14 @@ export function createDaytonaSandboxProvider(
       }
       const exposure = await exposeDaemon(sandbox, port, opts.expose === "private" ? "private" : "public")
       const workspace = config.workspace ?? (await readHome(sandbox))
-      const up = await ensureDaemonHealthy(sandbox, exposure, port, workspace, config, opts.env)
-      if (!up) {
+      const daemonToken = await ensureDaemonHealthy(sandbox, exposure, port, workspace, config, opts.env)
+      if (daemonToken === undefined) {
         // A box we did not create is never destroyed on a failed connect.
         throw new Error(
           `@agentproto/sandbox-daytona: agentproto daemon did not become healthy at ${exposure.baseUrl}/health (sandbox ${sandboxId}).`,
         )
       }
-      return toBootedSandbox(client, sandbox, exposure, config)
+      return toBootedSandbox(client, sandbox, exposure, config, undefined, daemonToken)
     } catch (err) {
       await client.close?.().catch(() => {})
       throw err
@@ -548,16 +580,16 @@ export function createDaytonaSandboxProvider(
         const exposure = await exposeDaemon(sandbox, port, opts.expose === "private" ? "private" : "public")
         const workspace = config.workspace ?? (await readHome(sandbox))
         checkpoint("starting the agentproto daemon")
-        const up = await ensureDaemonHealthy(sandbox, exposure, port, workspace, config, opts.env)
+        const daemonToken = await ensureDaemonHealthy(sandbox, exposure, port, workspace, config, opts.env)
         checkpoint("daemon health checked")
-        if (!up) {
+        if (daemonToken === undefined) {
           throw new Error(
             `@agentproto/sandbox-daytona: agentproto daemon did not become healthy at ${exposure.baseUrl}/health ` +
               `within ${config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS}ms (sandbox ${sandbox.id}).`,
           )
         }
         const ports = await exposeExtraPorts(sandbox, extraPortsOf(spec))
-        return toBootedSandbox(client, sandbox, exposure, config, ports)
+        return toBootedSandbox(client, sandbox, exposure, config, ports, daemonToken)
       } catch (err) {
         // The sandbox is ours and half-built: reap it so it stops billing.
         if (sandbox) await sandbox.delete({ timeoutSeconds: 60 }).catch(() => {})

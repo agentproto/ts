@@ -350,8 +350,10 @@ describe("registry owner tool calls", () => {
         expect(dispatched).toEqual([])
         expect(JSON.stringify(await run({ title: "Different update" }))).toContain("approval-card")
         const retries = await Promise.all([run(), run()])
-        expect(retries.filter(result => result.kind === "answer" && !JSON.stringify(result.body).includes("isError"))).toHaveLength(1)
+        // A retry past the 300 ms cutoff answers 504 with no isError: only a 200 is a run.
+        expect(retries.filter(result => result.kind === "answer" && result.status === 200 && !JSON.stringify(result.body).includes("isError"))).toHaveLength(1)
         expect(inputs).toEqual([args])
+        expect(engine.get(record!.id)?.status).toBe("consumed")
       } finally {
         engine.dispose()
       }
