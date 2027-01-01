@@ -1962,6 +1962,8 @@ describe("CronScheduler — run health", () => {
   })
 
   it("load — a persisted one-shot with a past nextRunAt stays due, not a year later", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2027-06-15T12:00:00.000Z"))
     const workspace = makeTmpWorkspace()
     tmpDirs.push(workspace)
     const { writeFileSync } = await import("node:fs")
@@ -1995,6 +1997,7 @@ describe("CronScheduler — run health", () => {
       expect(stale.pausedReason).toContain("missed one-shot")
     } finally {
       s.shutdown()
+      vi.useRealTimers()
     }
   })
 
