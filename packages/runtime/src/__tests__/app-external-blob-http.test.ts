@@ -109,6 +109,53 @@ describe("GET /apps/:appId/external-blob", () => {
     })
   })
 
+  const blob = (base: string, path: string) =>
+    fetch(`${base}/apps/${APP_ID}/external-blob?root=${encodeURIComponent(externalDir)}&path=${encodeURIComponent(path)}`)
+
+  it.each([
+    ["photo.png", "image/png"],
+    ["photo.jpg", "image/jpeg"],
+    ["clip.mp4", "video/mp4"],
+    ["note.mp3", "audio/mpeg"],
+    ["notes.txt", "text/plain"],
+    ["data.json", "application/json"],
+  ])("shows %s in place, sandboxed and not sniffed", async (name, type) => {
+    await writeFile(join(externalDir, name), "bytes of the file", "utf8")
+    await withServer(async base => {
+      const res = await blob(base, name)
+      expect(res.headers.get("content-type")).toBe(type)
+      expect(res.headers.get("content-disposition")).toBe("inline")
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+      expect(res.headers.get("content-security-policy")).toContain("sandbox")
+      expect(await res.text()).toBe("bytes of the file")
+    })
+  })
+
+  it("leaves a PDF to the browser's viewer", async () => {
+    await withServer(async base => {
+      const res = await blob(base, "cv.pdf")
+      expect(res.headers.get("content-disposition")).toBe("inline")
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+      expect(res.headers.get("content-security-policy")).toBeNull()
+    })
+  })
+
+  it.each(["page.html", "page.htm", "drawing.svg", "feed.xml", "sheet (1).xlsx", "no-extension"])(
+    "sends %s as a download with its bytes intact",
+    async name => {
+      await writeFile(join(externalDir, name), "<p>bytes</p>", "utf8")
+      await withServer(async base => {
+        const res = await blob(base, name)
+        expect(res.status).toBe(200)
+        const encoded = encodeURIComponent(name).replace("(", "%28").replace(")", "%29")
+        expect(res.headers.get("content-disposition")).toBe(`attachment; filename*=UTF-8''${encoded}`)
+        expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+        expect(res.headers.get("content-security-policy")).toContain("sandbox")
+        expect(await res.text()).toBe("<p>bytes</p>")
+      })
+    },
+  )
+
   it("403s when `root` isn't an exact match to a granted entry", async () => {
     await withServer(async base => {
       const res = await fetch(
