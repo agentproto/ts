@@ -394,6 +394,8 @@ describe("site_publish: the source stays inside the session's working directory"
     [".ssh", "directory"],
     [".env", "file"],
     [".git", "directory"],
+    [".aws", "directory"],
+    [".config", "directory"],
     ["id.pem", "file"],
     ["serverkey.key", "file"],
     [".npmrc", "file"],

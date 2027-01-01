@@ -99,6 +99,10 @@ const EXEMPT: ReadonlyArray<readonly [reason: string, args: string]> = [
   ],
   ["a directory git is run in", "review_export:cwd"],
   [
+    "read by the site packager, which refuses credential entries itself and is confined to the working directory of the session it acts for, so nothing else is opened (site-tools.test.ts)",
+    "site_publish:sourceDir",
+  ],
+  [
     "where a program runs or which repository is meant: what a program with a terminal writes is the documented limit",
     "agent_export:cwd agent_start:cwd agentproto_reviews:cwd app_run:cwd command_execute:cwd command_log_tail:cwd " +
       "conversation_export:cwd cron_create:action.agentPath cron_create:action.cwd cron_update:action.agentPath cron_update:action.cwd " +
