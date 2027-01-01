@@ -93,6 +93,7 @@ export {
   type ResolvedModelRole,
 } from "./model-roles.js"
 export { createWorkspaceOfCwd } from "./workspace-binding.js"
+export { isLoopbackBindAddress, nonLoopbackBindAuthError } from "./http/bind-address.js"
 export {
   firstPartyModuleNames,
   guardedLoader,

@@ -352,7 +352,7 @@ describe("bootstrapDaemon — detached-loop", () => {
 })
 
 describe("bootstrapDaemon — detached-process", () => {
-  it("hands the quoted serve command and env to the provider process primitive without writing files", async () => {
+  it("passes the auth token via process env (not command line) and writes a 0600 env file for recovery", async () => {
     let healthy = false
     const fake = fakeSandbox({ healthyAfterStart: false })
     const started: Array<Parameters<NonNullable<DaemonBootstrapPrimitives["startDetachedProcess"]>>[0]> = []
@@ -370,8 +370,7 @@ describe("bootstrapDaemon — detached-process", () => {
       primitives,
       baseOptions({
         supervisor: "detached-process",
-        requireAuth: false,
-        authToken: undefined,
+        authToken: SECRET,
         workspace: "/work/home",
         allowOrigin: "https://box.example.test",
         env: { FOO: "bar" },
@@ -380,30 +379,27 @@ describe("bootstrapDaemon — detached-process", () => {
     )
 
     expect(result.supervisor).toBe("detached-process")
-    expect(result.token).toBe("")
+    expect(result.token).toBe(SECRET)
     expect(started).toHaveLength(1)
     expect(started[0]).toEqual({
       command:
-        "agentproto serve --port 18790 --bind '0.0.0.0' --workspace '/work/home' --allow-origin 'https://box.example.test'",
-      env: { FOO: "bar" },
+        "agentproto serve --port 18790 --bind '0.0.0.0' --workspace '/work/home' --allow-origin 'https://box.example.test' --auth-token \"$AGENTPROTO_AUTH_TOKEN\"",
+      env: { FOO: "bar", AGENTPROTO_AUTH_TOKEN: SECRET },
       workspace: "/work/home",
       port: 18790,
     })
-    expect(fake.writes).toHaveLength(0)
+    expect(started[0]!.command).not.toContain(SECRET)
+    const envWrite = fake.writes.find(w => w.path === "/etc/agentproto/agentproto.env")
+    expect(envWrite?.mode).toBe(0o600)
+    expect(envWrite?.content).toContain(`AGENTPROTO_AUTH_TOKEN=${systemdDoubleQuote(SECRET)}`)
+    expect(fake.writes.some(w => w.path.endsWith(".service"))).toBe(false)
     expect(fake.commands).toEqual(["npm i -g '@agentproto/cli@latest'", "echo hook"])
   })
 
-  it("requires requireAuth false and a startDetachedProcess primitive", async () => {
+  it("requires a startDetachedProcess primitive for detached-process supervisor", async () => {
     const fake = fakeSandbox({ healthyAfterStart: true })
-    const startDetachedProcess = async () => {}
     await expect(
-      bootstrapDaemon(
-        { ...fake.primitives, startDetachedProcess },
-        baseOptions({ supervisor: "detached-process" }),
-      ),
-    ).rejects.toMatchObject({ code: "invalid_options" })
-    await expect(
-      bootstrapDaemon(fake.primitives, baseOptions({ supervisor: "detached-process", requireAuth: false, authToken: undefined })),
+      bootstrapDaemon(fake.primitives, baseOptions({ supervisor: "detached-process", authToken: SECRET })),
     ).rejects.toMatchObject({ code: "invalid_options" })
   })
 })

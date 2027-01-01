@@ -1,0 +1,21 @@
+---
+"@agentproto/cli": patch
+"@agentproto/runtime": patch
+"@agentproto/sandbox": patch
+"@agentproto/sandbox-daytona": patch
+"@agentproto/adapter-browser": patch
+"@agentproto/adapter-browser-chrome": patch
+"@agentproto/pairing": patch
+"@agentproto/pairing-host": patch
+"@agentproto/relay": patch
+"@agentproto/rendezvous": patch
+"@agentproto/sdk": patch
+"@agentproto/voice-assemblyai": patch
+"@agentproto/voice-elevenlabs": patch
+"@agentproto/voice-gemini": patch
+"@agentproto/voice-openai": patch
+"@agentproto/voice-qwen": patch
+"agentproto-vscode": patch
+---
+
+Require an auth token when starting the daemon on a non-loopback bind address, and raise the minimum `ws` dependency to `^8.23.4`.

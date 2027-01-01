@@ -13,8 +13,9 @@
  * ordering, quoting and secret-handling rules:
  *
  * - the auth token is NEVER placed in an exec command line, supervisor unit or
- *   script; only the 0600 env file (written through `writeFile`) carries it,
- *   and the supervisor expands the env var into the daemon's argv,
+ *   script; file-based supervisors read it from the 0600 env file (written
+ *   through `writeFile`), and the detached-process supervisor passes it through
+ *   the process environment (never the command line),
  * - every failure is a typed `DaemonBootstrapError` subclass,
  * - re-running against an already-healthy daemon is idempotent: install,
  *   file writes and start commands are skipped (caller setup hooks still run).
@@ -51,8 +52,8 @@ export interface DaemonBootstrapPrimitives {
    * Optional: start the daemon under a provider-managed detached process
    * handle (`supervisor: "detached-process"`). The helper passes the quoted
    * serve command, the env and the workspace/port; no env or supervisor file
-   * is written, and `requireAuth` must be false (the SDK receives env
-   * directly, not through a 0600 env file).
+   * is written. When `requireAuth` is true, the auth token is passed in the
+   * process environment (not the command line).
    */
   startDetachedProcess?(spec: {
     command: string
@@ -372,12 +373,6 @@ function resolveOptions(options: DaemonBootstrapOptions): ResolvedOptions {
     throw new DaemonBootstrapError("invalid_options", `invalid supervisor strategy: ${String(supervisor)}`)
   }
   const requireAuth = options.requireAuth ?? true
-  if (supervisor === "detached-process" && requireAuth) {
-    throw new DaemonBootstrapError(
-      "invalid_options",
-      "detached-process supervisor requires requireAuth: false (env is passed to the process, not a 0600 env file)",
-    )
-  }
   if (!requireAuth && options.authToken !== undefined) {
     throw new DaemonBootstrapError(
       "invalid_options",
@@ -754,34 +749,35 @@ export async function bootstrapDaemon(
 
   await options.beforeConfigure?.({ alreadyUp: false })
 
-  if (opts.supervisor !== "detached-process") {
+  // Write the env file for every supervisor so env vars are persisted and the
+  // token can be recovered on an already-healthy re-run (detached-process has
+  // no supervisor unit/script, but recovery still needs the 0600 token file).
+  await writeFileChecked(
+    primitives,
+    resolvedToken,
+    opts.envFilePath,
+    envFileContents(opts, resolvedToken),
+    0o600,
+  )
+
+  if (opts.supervisor === "systemd") {
+    await writeFileChecked(primitives, resolvedToken, opts.unitPath, buildSystemdUnit(opts), 0o644)
+  } else if (opts.supervisor === "detached-loop") {
+    await runExec(
+      primitives,
+      resolvedToken,
+      buildDetachedDirCommand(opts.detachedLoopDir),
+      opts.execTimeoutMs,
+      "detached supervisor directory",
+    )
+    const scriptPath = `${opts.detachedLoopDir}/supervise.sh`
     await writeFileChecked(
       primitives,
       resolvedToken,
-      opts.envFilePath,
-      envFileContents(opts, resolvedToken),
-      0o600,
+      scriptPath,
+      buildDetachedLoopScript(opts),
+      0o700,
     )
-
-    if (opts.supervisor === "systemd") {
-      await writeFileChecked(primitives, resolvedToken, opts.unitPath, buildSystemdUnit(opts), 0o644)
-    } else {
-      await runExec(
-        primitives,
-        resolvedToken,
-        buildDetachedDirCommand(opts.detachedLoopDir),
-        opts.execTimeoutMs,
-        "detached supervisor directory",
-      )
-      const scriptPath = `${opts.detachedLoopDir}/supervise.sh`
-      await writeFileChecked(
-        primitives,
-        resolvedToken,
-        scriptPath,
-        buildDetachedLoopScript(opts),
-        0o700,
-      )
-    }
   }
 
   await runSetupCommands()
@@ -804,10 +800,12 @@ export async function bootstrapDaemon(
     )
   } else {
     const command = `agentproto serve ${serveArgs(opts, shQuote).join(" ")}`
+    const processEnv = { ...opts.env }
+    if (opts.requireAuth) processEnv[opts.authTokenEnvVar] = resolvedToken
     try {
       await primitives.startDetachedProcess!({
         command,
-        env: { ...opts.env },
+        env: processEnv,
         workspace: opts.workspace,
         port: opts.port,
       })
