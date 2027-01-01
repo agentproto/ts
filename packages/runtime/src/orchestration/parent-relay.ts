@@ -134,6 +134,14 @@ export interface ParentRelayGrant {
    *  set, the grant is valid only while that exact origin is still proven
    *  by the ingress guard; a changed, lost or expired proof revokes it. */
   publicOrigin?: string
+  /** How the relay URL was authorized. `"public-origin"` means the grant is
+   *  bound to `publicOrigin` and the ingress proof. `"explicit-env"` means
+   *  the operator opted in via `AGENTPROTO_PARENT_RELAY_URL` (no ingress
+   *  proof binding). Absent only on grants persisted before this field
+   *  existed (pre-upgrade / pre-#4405): those cannot be attributed to an
+   *  explicit opt-in and are revoked at the first definitive ingress verdict
+   *  (fail closed) rather than left unbound. */
+  originBinding?: "public-origin" | "explicit-env"
   expiresAt: number
   /** The grant's own lifetime - reused to SLIDE the expiry on every
    *  successful relay use (see `slideParentRelayGrant`). */
@@ -222,6 +230,7 @@ function isGrantShape(v: unknown): v is ParentRelayGrant {
     (g.profileRefs === undefined ||
       (Array.isArray(g.profileRefs) && g.profileRefs.every(r => typeof r === "string"))) &&
     (g.publicOrigin === undefined || typeof g.publicOrigin === "string") &&
+    (g.originBinding === undefined || g.originBinding === "public-origin" || g.originBinding === "explicit-env") &&
     typeof g.boxSessionId === "string" &&
     typeof g.expiresAt === "number" &&
     typeof g.ttlMs === "number"
@@ -251,12 +260,17 @@ function persistGrants(): void {
 /** Load the grants persisted at `path` into the in-memory map (expired and
  *  malformed entries are dropped). Merges: a grant already in memory wins.
  *
- *  A grant persisted before the `publicOrigin` binding existed has no
- *  `publicOrigin`; it may be a legacy explicit-env opt-in OR a legacy
- *  public-origin fallback grant and the stored data cannot tell them apart.
- *  We mark it as legacy-unbound so the first DEFINITIVE ingress verdict
- *  after upgrade can revoke it (fail closed) instead of leaving it unbound.
- *  "Unready" is not definitive and keeps it. */
+ *  Discriminator (`originBinding`): grants minted by this version carry an
+ *  explicit `originBinding` ("public-origin" or "explicit-env"), so an
+ *  explicit-env grant reloaded from disk is recognized and never revoked by
+ *  ingress proof changes. A grant persisted before this field existed has no
+ *  `originBinding`; if it also has no `publicOrigin` it may be a pre-#4405
+ *  fallback grant OR a pre-#4405/#4405 explicit-env grant and the stored data
+ *  cannot tell them apart. We mark that ambiguous case as legacy-unbound so
+ *  the first DEFINITIVE ingress verdict after upgrade can revoke it (fail
+ *  closed) instead of leaving a pre-#4405 fallback grant unbound. "Unready"
+ *  is not definitive and keeps it. A #4405-era fallback grant is not
+ *  ambiguous because it carries `publicOrigin`. */
 function loadGrants(path: string, nowMs: number): void {
   let raw: string
   try {
@@ -275,14 +289,18 @@ function loadGrants(path: string, nowMs: number): void {
           ...(g.parentSessionId !== undefined ? { parentSessionId: g.parentSessionId } : {}),
           ...(g.profileRefs !== undefined ? { profileRefs: g.profileRefs } : {}),
           ...(g.publicOrigin !== undefined ? { publicOrigin: g.publicOrigin } : {}),
+          ...(g.originBinding !== undefined ? { originBinding: g.originBinding } : {}),
           boxSessionId: g.boxSessionId,
           expiresAt: g.expiresAt,
           ttlMs: g.ttlMs,
         })
-        // Legacy grant (persisted before publicOrigin binding): no field at
-        // all. A freshly minted explicit opt-in grant also has no
-        // publicOrigin, but it is never loaded from disk through here.
-        if (g.publicOrigin === undefined) legacyUnboundGrantHashes.add(g.tokenHash)
+        // Ambiguous legacy grant: no discriminator and no publicOrigin. A
+        // #4405-era fallback grant carries publicOrigin; a grant minted by
+        // this version carries originBinding. Only the truly ambiguous
+        // pre-discriminator, no-publicOrigin records fall through here.
+        if (g.originBinding === undefined && g.publicOrigin === undefined) {
+          legacyUnboundGrantHashes.add(g.tokenHash)
+        }
       }
     }
   } catch {
@@ -489,20 +507,22 @@ function resolveParentRelayUrl(env: NodeJS.ProcessEnv = process.env): string | u
  *   KEEP the grant (do not revoke). Normal expiry pruning still applies.
  */
 function grantAddressProofState(grant: ParentRelayGrant): AddressProof {
+  // Explicit opt-in grants never depend on ingress proof, even across restart.
+  if (grant.originBinding === "explicit-env") return "proven"
   if (grant.publicOrigin !== undefined) return publicOriginProof(grant.publicOrigin)
-  // No publicOrigin: either a fresh explicit-env opt-in grant (keep), or a
-  // legacy grant loaded from disk before binding existed (treat per the
-  // current ingress verdict - revoke only on a definitive verdict).
+  // No publicOrigin and no explicit-env binding: a legacy grant loaded from
+  // disk before the binding discriminator existed. It may be a pre-#4405
+  // fallback grant or a pre-discriminator explicit-env grant; the stored data
+  // cannot tell them apart. Keep it during unready, but revoke at the first
+  // definitive verdict (fail closed) rather than leaving it unbound.
   if (legacyUnboundGrantHashes.has(grant.tokenHash)) {
     const verdict = currentIngressProof()
-    // A definitive verdict (proven or unproven) means we can no longer defer
-    // the migration: we cannot attribute this legacy grant to an explicit
-    // opt-in, so fail closed by revoking it. "proven" is definitive but does
-    // NOT bind the grant (we don't know its original origin) - revoking is
-    // safer than guessing.
     if (verdict === "unready") return "unready"
+    // Definitive verdict (proven or unproven/conflict): cannot attribute to an
+    // explicit opt-in, so revoke rather than guess/bind.
     return "unproven"
   }
+  // Defensive: no origin, no legacy mark => treat as explicit-env-shaped.
   return "proven"
 }
 
@@ -559,7 +579,19 @@ export function sweepParentRelayGrants(nowMs: number = Date.now()): {
     }
     if (proof === "unready") {
       // Fail closed (no renewal, and deliveries are refused by resolve) but
-      // keep the grant. Normal expiry pruning above still applies.
+      // keep the grant. Normal expiry pruning above still applies. Liveness
+      // revocation is independent of ingress proof: a dead session's grant can
+      // be dropped even while the address proof is still being computed.
+      if (liveness) {
+        const parent = grant.parentSessionId !== undefined ? liveness(grant.parentSessionId) : "live"
+        const box = liveness(grant.boxSessionId)
+        if (parent === "dead" || box === "dead") {
+          grants.delete(hash)
+          legacyUnboundGrantHashes.delete(hash)
+          revoked++
+          continue
+        }
+      }
       continue
     }
     if (!liveness) continue
@@ -615,11 +647,14 @@ export function mintBoxRelayGrant(input: {
   const ttlMs = input.ttlMs ?? PARENT_RELAY_TTL_MS
   const tokenHash = hashParentRelayToken(token)
   const profileRefs = [...new Set((input.profileRefs ?? []).filter(ref => ref !== ""))]
+  const originBinding: "public-origin" | "explicit-env" =
+    input.publicOrigin !== undefined ? "public-origin" : "explicit-env"
   grants.set(tokenHash, {
     tokenHash,
     ...(input.parentSessionId !== undefined ? { parentSessionId: input.parentSessionId } : {}),
     ...(profileRefs.length > 0 ? { profileRefs } : {}),
     ...(input.publicOrigin !== undefined ? { publicOrigin: input.publicOrigin } : {}),
+    originBinding,
     boxSessionId: input.boxSessionId,
     expiresAt: now + ttlMs,
     ttlMs,

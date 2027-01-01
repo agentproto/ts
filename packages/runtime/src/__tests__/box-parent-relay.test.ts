@@ -1087,6 +1087,39 @@ describe("parent relay: public-origin grants are revoked when the address is no 
     expect(resolveParentRelayGrant(remote.token)).toBeDefined()
   })
 
+  it("a persisted explicit AGENTPROTO_PARENT_RELAY_URL grant survives restart and definitive ingress verdicts", () => {
+    const dir = mkdtempSync(join(tmpdir(), "parent-relay-explicit-restart-"))
+    try {
+      process.env.AGENTPROTO_PARENT_RELAY_URL = "https://host.example"
+      attachParentRelayStore({ dir })
+      const remote = mintRemoteParentForBox({ parentSessionId: "sess_p", boxSessionId: "sess_b" })!
+      const token = remote.token
+      // Simulate daemon restart: reload persisted grants from disk.
+      clearParentRelayGrants()
+      attachParentRelayStore({ dir })
+
+      // No ingress view / definitive negative must not revoke an explicit grant.
+      proveOrigin("https://hooks.example.com", "unproven")
+      expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+      expect(resolveParentRelayGrant(token)?.parentSessionId).toBe("sess_p")
+
+      // Proven for some other origin also must not revoke it.
+      proveOrigin("https://other.example.com", "proven", "https://other.example.com")
+      expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+      expect(resolveParentRelayGrant(token)?.parentSessionId).toBe("sess_p")
+
+      // Unready likewise keeps it (and delivery would fail closed, but the
+      // grant itself is not revoked).
+      proveOrigin("https://hooks.example.com", "unready")
+      expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+      // resolve fails closed during unready? No - explicit-env grants have
+      // originBinding "explicit-env" so grantAddressProofState returns proven.
+      expect(resolveParentRelayGrant(token)?.parentSessionId).toBe("sess_p")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("a legacy unbound grant (persisted before publicOrigin binding, ambiguous origin) is revoked at the first definitive verdict but kept during unready", async () => {
     const dir = mkdtempSync(join(tmpdir(), "parent-relay-legacy-unbound-"))
     try {
