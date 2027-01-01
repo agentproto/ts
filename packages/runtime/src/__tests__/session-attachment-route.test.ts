@@ -97,8 +97,44 @@ describe("GET /sessions/:id/attachments/:filename", () => {
       expect(res.status).toBe(200)
       expect(res.headers.get("content-type")).toBe("image/png")
       expect(res.headers.get("cache-control")).toContain("immutable")
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+      expect(res.headers.get("content-security-policy")).toContain("sandbox")
       const bytes = Buffer.from(await res.arrayBuffer())
       expect(bytes.toString()).toBe("fake-png-bytes")
+    } finally {
+      await http.stop()
+    }
+  })
+
+  it.each([
+    ["abc.svg", "image/svg+xml", true],
+    ["abc.txt", "text/plain", true],
+    ["abc.bin", "application/octet-stream", true],
+    ["abc.pdf", "application/pdf", false],
+  ])("serves %s as data: never sniffed, sandboxed unless it is a PDF", async (name, type, sandboxed) => {
+    const dir = sessionAttachmentsDir("sess_1")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, name), Buffer.from("the bytes"))
+    const port = await freePort()
+    const http = await startHttpServer({
+      port,
+      token: TOKEN,
+      auth: { mode: "none" },
+      mcpServerFactory,
+      conversations: noopConversations(),
+      events: createRuntimeEvents(),
+      heartbeat: noopHeartbeat(),
+      sessions: createSessionsRegistry({ persist: false }),
+      meta: { workspace: process.cwd(), registered: [] },
+    })
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/sessions/sess_1/attachments/${name}`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      expect(res.headers.get("content-type")).toBe(type)
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+      expect(res.headers.get("content-security-policy")?.includes("sandbox") ?? false).toBe(sandboxed)
+      expect(await res.text()).toBe("the bytes")
     } finally {
       await http.stop()
     }
