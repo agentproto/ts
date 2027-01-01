@@ -394,8 +394,6 @@ describe("site_publish: the source stays inside the session's working directory"
     [".ssh", "directory"],
     [".env", "file"],
     [".git", "directory"],
-    [".aws", "directory"],
-    [".config", "directory"],
     ["id.pem", "file"],
     ["serverkey.key", "file"],
     [".npmrc", "file"],
@@ -413,6 +411,32 @@ describe("site_publish: the source stays inside the session's working directory"
       expect(h.calls).toHaveLength(0)
       expect(h.events).toEqual([])
     } finally {
+      await h.close()
+    }
+  })
+
+  it.each([
+    ["lib/.aws", "an AWS configuration and its keys"],
+    ["lib/.config", "a user configuration directory"],
+  ])("refuses %s under a sub-directory, and says which list refused it", async (relative, why) => {
+    const name = relative.split("/")[1]!
+    await mkdir(join(root, "lib", name), { recursive: true })
+    const h = await harness({ callerSessionId: "parent" })
+    try {
+      const result = await h.client.callTool({
+        name: "site_publish",
+        arguments: { ...PUBLISH_ARGS, sourceDir: root },
+      })
+      expect(isError(result)).toBe(true)
+      const said = textOf(result)
+      expect(said).toContain("archive_unsafe")
+      // The REASON, not merely a refusal: a case that still passes once the name
+      // is dropped from the list would be testing some other refusal.
+      expect(said).toContain(JSON.stringify(relative))
+      expect(said).toContain(why)
+      expect(h.calls).toHaveLength(0)
+    } finally {
+      await rm(join(root, "lib"), { recursive: true, force: true })
       await h.close()
     }
   })
@@ -1157,6 +1181,45 @@ describe("the package refuses the credential files a brain could reach", () => {
       await rm(daemonHome, { recursive: true, force: true })
       await rm(userHome, { recursive: true, force: true })
       await rm(project, { recursive: true, force: true })
+    }
+  })
+})
+
+// ── the host's own guard, and the test that keeps it honest ───────────
+
+describe("site_publish: the host's own guard judges the source first", () => {
+  it("refuses a source under the agentproto home, and names the host's rule", async () => {
+    const home = await mkdtemp(join(tmpdir(), "site-guard-home-"))
+    const previous = process.env.AGENTPROTO_HOME
+    const previousRegistry = registry
+    try {
+      // A folder under the daemon's home that no reading tool may take whole.
+      const site = join(home, "creds", "site")
+      await mkdir(site, { recursive: true })
+      await writeFile(join(site, "server.mjs"), "console.log(1)\n")
+      process.env.AGENTPROTO_HOME = home
+      registry = { get: () => ({ id: "parent", cwd: site }) } as unknown as Pick<SessionsRegistry, "get">
+      const h = await harness({ callerSessionId: "parent" })
+      try {
+        const result = await h.client.callTool({
+          name: "site_publish",
+          arguments: { ...PUBLISH_ARGS, sourceDir: site },
+        })
+        expect(isError(result)).toBe(true)
+        const said = textOf(result)
+        expect(said).toContain("archive_unsafe")
+        // The guard's own words. Drop the guard and the confinement answers
+        // instead (`source_outside_session`), so this case goes red.
+        expect(said).toContain("secret of this host")
+        expect(h.calls).toHaveLength(0)
+      } finally {
+        await h.close()
+      }
+    } finally {
+      registry = previousRegistry
+      if (previous === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = previous
+      await rm(home, { recursive: true, force: true })
     }
   })
 })

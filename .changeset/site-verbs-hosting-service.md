@@ -40,8 +40,10 @@ The card schema repeats the same rule on its own, reserved host names included,
 so no surface can describe a publish that the service would refuse once the
 approval was spent.
 
-`site_publish` confines the source to the real path of the working directory of
-the session it acts for, refusing a directory outside it, a working directory
+`site_publish` passes the source through the daemon's own rule for reading a
+folder whole (`refuseSecretRead`, the same guard every reading tool follows)
+before it reads anything, and then confines it to the real path of the working
+directory of the session it acts for, refusing a directory outside it, a working directory
 that is the home directory or contains it, a source inside the daemon's own home
 (or one that contains it), and a session running in a sandbox
 (`source_not_local`). It then packages the directory into a reproducible tar.gz

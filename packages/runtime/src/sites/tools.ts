@@ -38,6 +38,8 @@ import { z } from "zod"
 
 import { agentprotoHome } from "../agentproto-home.js"
 
+import { resolve } from "node:path"
+
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import {
   SITE_PUBLISH_TARGET,
@@ -54,6 +56,7 @@ import {
   type ArchiveLimits,
 } from "./archive.js"
 import { resolveSiteProvider, type SiteProviderHandle } from "./adapters.js"
+import { ProtectedPathError, refuseSecretRead } from "../access/protected-files.js"
 import { SiteClient, type PublishSiteRequest } from "./client.js"
 import {
   SiteError,
@@ -290,7 +293,25 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
         }
         if (input.digest !== undefined) assertDigest(input.digest)
 
-        // Step 2 — the source, confined to the session that owns it.
+        // Step 2 — the host's own guard, before anything else looks at the
+        // directory. The source is a directory this tool reads whole, so it is
+        // judged by the rule every reading tool follows: `refuseSecretRead`
+        // holds the agentproto homes, and everything under them that is not a
+        // folder a tool may read, following links on the way. Nothing is read
+        // before this answers.
+        try {
+          refuseSecretRead(resolve(input.sourceDir), { subtree: true })
+        } catch (err) {
+          if (err instanceof ProtectedPathError) {
+            throw new SiteError(
+              "archive_unsafe",
+              `the source directory may not be packaged: ${err.message}. Nothing was read, packed or sent.`,
+            )
+          }
+          throw err
+        }
+
+        // Step 3 — the source, confined to the session that owns it.
         const sourceRoot = await resolveConfinedSource(
           input.sourceDir,
           {
@@ -302,7 +323,7 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
           agentprotoHome(),
         )
 
-        // Step 3 — the package, and its identity. No network, no approval yet.
+        // Step 4 — the package, and its identity. No network, no approval yet.
         const built = await archiveSourceTree(sourceRoot, limits)
         const digest = input.digest ?? built.digest
         if (built.digest !== digest) {
@@ -318,11 +339,11 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
           )
         }
 
-        // Step 4 — the client, ready before anything is spent: a forgotten
+        // Step 5 — the client, ready before anything is spent: a forgotten
         // setting must not burn a person's approval.
         const client = await clientFor()
 
-        // Step 5 — the approval, bound to the target whose card a person read.
+        // Step 6 — the approval, bound to the target whose card a person read.
         const described = describeRequestableTarget(SITE_PUBLISH_TARGET, {
           action,
           slug,
@@ -333,7 +354,7 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
         })
         consumeApproval(input.approvalId, SITE_PUBLISH_TARGET, described.payload)
 
-        // Step 6 — the service.
+        // Step 7 — the service.
         const request: PublishSiteRequest = {
           action,
           slug,

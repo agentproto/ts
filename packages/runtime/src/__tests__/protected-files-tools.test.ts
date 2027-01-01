@@ -89,6 +89,7 @@ const READ_GUARDED: Record<string, string> = {
   "decision_select_review:manifestPath": "not shown: the same manifest loader as review_run, behind the earlier decision stages",
   "review_run:manifestPath": "review/__tests__/review-runner.test.ts",
   "setup_tunnel_provider:connectorTokenFile": "here (cloudflare-token readConnectorTokenFile)",
+  "site_publish:sourceDir": "here (site-tools.test.ts, and refuseSecretRead in access/protected-files.test.ts)",
 }
 
 const EXEMPT: ReadonlyArray<readonly [reason: string, args: string]> = [
@@ -98,10 +99,6 @@ const EXEMPT: ReadonlyArray<readonly [reason: string, args: string]> = [
     "app_install:subdir app_tunnel:dir conversation_locate:target skill_get:path",
   ],
   ["a directory git is run in", "review_export:cwd"],
-  [
-    "read by the site packager, which refuses credential entries itself and is confined to the working directory of the session it acts for, so nothing else is opened (site-tools.test.ts)",
-    "site_publish:sourceDir",
-  ],
   [
     "where a program runs or which repository is meant: what a program with a terminal writes is the documented limit",
     "agent_export:cwd agent_start:cwd agentproto_reviews:cwd app_run:cwd command_execute:cwd command_log_tail:cwd " +

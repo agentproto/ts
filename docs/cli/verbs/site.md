@@ -182,8 +182,11 @@ dot, underscore, hyphen and slash only, and starts with a letter or a digit. So
 `été.txt`, `mon fichier.txt`, `_app/x.js`, `.well-known/x.txt` and `a/[id].js`
 are refused here, by name, with no approval spent.
 
-A source inside the daemon's own home, or one that contains it, is refused:
-that tree holds provider credentials. Bounds are 20 MiB and 2000 entries, and
+The source is judged by the daemon's own rule for reading a folder whole,
+before anything is read: `refuseSecretRead` holds the agentproto homes and
+everything under them that is not a folder a tool may read, following links on
+the way. A source inside the daemon's own home, or one that contains it, is
+refused for that reason — that tree holds provider credentials. Bounds are 20 MiB and 2000 entries, and
 they are checked while reading, so an oversized tree fails before anything is
 built.
 
