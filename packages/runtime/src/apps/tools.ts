@@ -63,7 +63,9 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { importedLinkGate, LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"; import { AccessWithdrawnError, importedCallGateOf, recheckBeforeRunning, seamRefusal, unnamedImportRefusal, blankIdentityRefusal, type AppCallSeams, type ImportedCallGate } from "./call-seams.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
+import { scopeLinkCall, type AppLinkScope } from "./link-scope-args.js"
+export { LINK_OWNERSHIP_CHECKED_TOOL_IDS, type AppLinkScope } from "./link-scope-args.js"
+import { importedLinkGate } from "./imported-link-gate.js"; import { AccessWithdrawnError, importedCallGateOf, recheckBeforeRunning, seamRefusal, unnamedImportRefusal, blankIdentityRefusal, type AppCallSeams, type ImportedCallGate } from "./call-seams.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess, startAppServiceProcess, stopAppServiceSupervisor, cleanupLegacyServicePidFile,
@@ -446,55 +448,6 @@ export interface AppToolCallDeps extends AppCallSeams {
   appSecrets?: AppSecretSource; unidentifiedCaller?: string; pinnedRunner?: "app" | "host" // pinnedRunner: who the owner opening decided runs the tool (an "app" tool never falls through to a daemon tool, a "host" tool never runs a bundled one); secret source + audit sink (absent = keychain + JSONL audit); who an app tool is judged for when no session made the call and it is not the operator: the owner opening, `owner-opening:<account>`
 }
 
-/**
- * A verified AIP-53 link-SESSION token's claims, paired with the app's own
- * `ui.toolScope` declaration — everything `dispatchAllowlistedAppTool` needs
- * to run in SCOPED mode instead of its normal `ui.tools` allowlist check.
- * Resolved by http-server.ts (`appLinkToolCallAuth`) from the request, never
- * trusted from anywhere else.
- */
-export interface AppLinkScope {
-  toolScope: Readonly<Record<string, Readonly<Record<string, string>>>>
-  claims: Readonly<Record<string, string>>
-}
-
-/**
- * Per-tool ownership checks for scoped mode, run after the claim-pinned
- * arguments are resolved and before dispatch. For a tool addressed by an
- * opaque id rather than a session argument, `ui.toolScope` has nothing to
- * pin, so the daemon resolves the id itself and refuses one that does not
- * belong to the link's session. Returns an error message, or `undefined`
- * to let the call through. Keys must equal `@agentproto/app`'s
- * `TOOL_SCOPE_OWNERSHIP_CHECKED_TOOLS` (the tools allowed an empty
- * `toolScope` entry); an empty entry for any other tool is refused.
- */
-const LINK_OWNERSHIP_CHECKS: Readonly<
-  Record<string, (args: Record<string, unknown>, claims: AppLinkScope["claims"], deps: AppToolCallDeps) => string | undefined>
-> = {
-  // Stricter than the retired session-chat mini-app, which let any pending
-  // permission id through: the id must be parked by the linked session.
-  // Unknown and foreign ids get the same message, so a link can't probe
-  // which ids exist elsewhere.
-  permissions_respond: (args, claims, deps) => {
-    const id = args.id
-    if (typeof id !== "string" || id === "") return `"permissions_respond" needs a string \`id\` under a scoped link token.`
-    if (!claims.sessionId) return `scoped link token carries no "$link.sessionId" claim (required by "permissions_respond").`
-    if (!deps.findPendingPermission) return `"permissions_respond" is not enabled under a scoped link token (no permission lookup wired).`
-    if (deps.findPendingPermission(id)?.sessionId !== claims.sessionId) {
-      return `permission "${id}" is not a pending permission of this link's session, refused.`
-    }
-    return undefined
-  },
-}
-
-/** Tool ids `LINK_OWNERSHIP_CHECKS` covers (exported for the drift test
- *  against `@agentproto/app`'s `TOOL_SCOPE_OWNERSHIP_CHECKED_TOOLS`). */
-export const LINK_OWNERSHIP_CHECKED_TOOL_IDS: readonly string[] = Object.freeze(Object.keys(LINK_OWNERSHIP_CHECKS))
-
-function parseLinkClaimRef(claimRef: string): string | undefined {
-  return claimRef.startsWith("$link.") ? claimRef.slice("$link.".length) : undefined
-}
-
 async function dispatchAllowlistedAppTool(
   declaredAllowlist: readonly string[],
   input: { appId: string; tool: string; args?: Record<string, unknown> },
@@ -510,48 +463,10 @@ async function dispatchAllowlistedAppTool(
 
   let args: Record<string, unknown>
   if (linkScope) {
-    // Scoped mode (a Telegram-authorized link-session token): the token's
-    // own `ui.toolScope` entries are the WHOLE allowlist — no
-    // `APP_UI_DISCOVERY_TOOLS` union, no bundled/imported-tool exemption
-    // beyond what's declared. A link proves identity for one session; it
-    // must not become a parallel allowlist shaped differently from the
-    // UI's own.
-    const argMap = linkScope.toolScope[input.tool]
-    if (!argMap || LINK_REFUSED_HOST_TOOLS.has(input.tool)) {
-      return errorResult(
-        `app_tool_call: tool "${input.tool}" is not in app "${input.appId}"'s ui.toolScope — refused under a scoped link token.`,
-      )
-    }
-    const scopedArgs: Record<string, unknown> = { ...(input.args ?? {}) }
-    for (const [argName, claimRef] of Object.entries(argMap)) {
-      const claimName = parseLinkClaimRef(claimRef)
-      const claimValue = claimName ? linkScope.claims[claimName] : undefined
-      if (claimValue === undefined) {
-        return errorResult(
-          `app_tool_call: scoped link token carries no claim for "${claimRef}" (required by "${input.tool}"'s "${argName}" argument).`,
-        )
-      }
-      if (scopedArgs[argName] === undefined) {
-        scopedArgs[argName] = claimValue
-      } else if (scopedArgs[argName] !== claimValue) {
-        return errorResult(
-          `app_tool_call: argument "${argName}" does not match this link's "${claimRef}" claim — refused.`,
-        )
-      }
-    }
-    const ownershipCheck = Object.hasOwn(LINK_OWNERSHIP_CHECKS, input.tool) ? LINK_OWNERSHIP_CHECKS[input.tool] : undefined
-    if (ownershipCheck) {
-      const refusal = ownershipCheck(scopedArgs, linkScope.claims, deps)
-      if (refusal) return errorResult(`app_tool_call: ${refusal}`)
-    } else if (Object.keys(argMap).length === 0) {
-      // `defineApp` only lets an ownership-checked tool declare `{}`; an
-      // empty entry reaching here otherwise would grant the tool with no
-      // constraint at all, so fail closed.
-      return errorResult(
-        `app_tool_call: tool "${input.tool}" has an empty ui.toolScope entry and no daemon ownership check, refused under a scoped link token.`,
-      )
-    }
-    args = scopedArgs
+    // Scoped mode (a Telegram-authorized link-session token): `link-scope-args.ts`, shared with the capability list.
+    const scoped = scopeLinkCall(linkScope, input, deps)
+    if ("refusal" in scoped) return errorResult(scoped.refusal)
+    args = scoped.args
   } else {
     const effectiveAllowlist = appUiToolAllowlist(declaredAllowlist, installed, deps.pageCall)
     if (!effectiveAllowlist.includes(input.tool)) {

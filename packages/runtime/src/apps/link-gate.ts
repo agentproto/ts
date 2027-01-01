@@ -232,6 +232,12 @@ export function watchBoundStream(req: IncomingMessage, res: ServerResponse, keyP
   res.once("close", () => clearInterval(watch))
 }
 
+/** What a scoped call may see of a session token's claims: the audit stamps and the key reference removed. */
+export function linkScopeClaims(claims: Readonly<Record<string, string>>): Record<string, string> {
+  const { authIp: _authIp, authUaHash: _authUaHash, ownerKeyRef, ownerKeyBound: _forged, ...rest } = claims
+  return ownerKeyRef === undefined ? rest : { ...rest, ownerKeyBound: "1" } // daemon-owned: this token was obtained with an owner key
+}
+
 function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined, policyCheck: "request" | "fresh" | "skip" = "request"): AppLinkSessionAuth | undefined {
   const token = extractAppLinkBearer(req)
   if (!token) return undefined
@@ -241,8 +247,7 @@ function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined, p
   if (policyCheck !== "skip" && legacyLinkPolicyRefuses(req, keyPath, token, verified.payload, policyCheck === "fresh")) return undefined
   const sessionId = claims.sessionId
   if (claims.ownerKeyRef !== undefined && !ownerKeyRefLive(claims.ownerKeyRef, keyPath)) return undefined
-  const { authIp: _authIp, authUaHash: _authUaHash, ownerKeyRef: _ownerKeyRef, ownerKeyBound: _forged, ...rest } = claims
-  const scopeClaims = _ownerKeyRef === undefined ? rest : { ...rest, ownerKeyBound: "1" } // daemon-owned: this token was obtained with an owner key
+  const scopeClaims = linkScopeClaims(claims)
   return {
     appId,
     ...(sessionId ? { sessionId } : {}),
