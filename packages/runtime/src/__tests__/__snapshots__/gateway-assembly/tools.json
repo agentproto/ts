@@ -3443,7 +3443,7 @@
   },
   {
     "name": "catalog_models",
-    "description": "Read-only vendor/product/route catalog (SPEC §5) — every model this host can reach, widened beyond any one adapter's model list via OpenRouter/Requesty/HuggingFace routing, with a profile-aware `runnable` flag per route. Use before `agent_start` to see what's actually spawnable given the auth profiles configured on this host. Returns one FLATTENED row per route (vendor/product carried on each), COMPACT BY DEFAULT: vendor/product/route/ref/runnable/curated/multiModel + the eligibleProfiles/adapterModes/adapters ids so a compact-row client can still resolve the billing wallet and serving harnesses — pass `full: true` (or `compact: false`) for the complete per-route record (pricing, contextWindow, maxOutput, eligibleProfiles, adapterModes, adapters, baseUrl).",
+    "description": "Read-only vendor/product/route catalog (SPEC §5) — every model this host can reach, widened beyond any one adapter's model list via OpenRouter/Requesty/HuggingFace routing, with a profile-aware `runnable` flag per route. Use before `agent_start` to see what's actually spawnable given the auth profiles configured on this host. Returns one FLATTENED row per route (vendor/product carried on each), COMPACT BY DEFAULT: vendor/product/route/ref/runnable/curated/multiModel + the eligibleProfiles/adapterModes/adapters ids so a compact-row client can still resolve the billing wallet and serving harnesses — pass `full: true` (or `compact: false`) for the complete per-route record (pricing, contextWindow, maxOutput, eligibleProfiles, adapterModes, adapters, baseUrl). Pass `providers: true` to add, per route, the hosting providers that serve it with their own prices (`endpoints[]`) and `endpointsAsOf`, the date that panel was last observed to change — the answer to \"who serves this model, and at what price\". Generic: every source that publishes per-host rates fills the same rows, and a route with none simply omits them.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3465,6 +3465,10 @@
         },
         "runnableOnly": {
           "description": "Drop every route with runnable:false.",
+          "type": "boolean"
+        },
+        "providers": {
+          "description": "Attach each route's per-hosting-provider rows (`endpoints`) and the date that panel was last observed to change (`endpointsAsOf`). Off by default — a router route can carry a dozen hosts.",
           "type": "boolean"
         },
         "limit": {
