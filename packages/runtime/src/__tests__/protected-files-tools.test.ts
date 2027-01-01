@@ -55,6 +55,7 @@ const GUARDED: Record<string, string> = {
   "page_render:out": "here (page-render)",
   "review_export:outPath": "review/__tests__/review-runner.test.ts",
   "workflow_publish:to": "run-workspace.test.ts",
+  "voice_speak:outputPath": "here",
   "create_driver:dir": "here",
   "update_driver:path": "here",
   "delete_driver:path": "here",
@@ -440,6 +441,27 @@ describe("each tool that opens a path refuses a secret", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it("voice_speak refuses a protected destination and writes nothing there", async () => {
+    const { registerVoiceBillingTools } = await import("../voice-billing-adapters.js")
+    const { makeVoiceRegistry } = await import("@agentproto/voice")
+    const { makeBillingRegistry } = await import("@agentproto/billing")
+
+    const server = new McpServer({ name: "voice", version: "0.0.0" })
+    await registerVoiceBillingTools(server, {
+      // No ready speech provider: the destination is judged before any call.
+      voiceRegistry: makeVoiceRegistry({ providers: [], env: {}, importPackage: async () => ({}) }),
+      billingRegistry: makeBillingRegistry({ env: {}, importPackage: async () => ({}) }),
+      getAllowedRoots: () => [root, agentprotoHome()],
+      voicePreferences: {},
+    })
+    const client = await connect(server)
+
+    for (const outputPath of [registry, agentprotoPath("config.json"), agentprotoPath("access", "new", "reply.wav")]) {
+      await refuses(client, "voice_speak", { text: "hello", outputPath })
+    }
+    expect(existsSync(agentprotoPath("access", "new"))).toBe(false)
   })
 
   it("app_data_read and app_external_read", async () => {

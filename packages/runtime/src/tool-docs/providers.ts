@@ -56,6 +56,36 @@ export const providersToolDoc = defineToolFamilyDoc({
         "Starting the same file again returns the same job while it is queued, running or done; once it failed or was cancelled, a start retries it as a new job.",
       ],
     },
+    voice_speak: {
+      effect: "write",
+      examples: [
+        {
+          label: "Read a short text aloud",
+          args: { text: "The nightly build is green.", language: "en" },
+          outcome: "Writes a playable audio file under the daemon's voice output directory and returns `{ ok: true, provider, model, voice, language, characters, durationSeconds, cost, file }`.",
+        },
+        {
+          label: "A named voice, a chosen provider, a chosen file",
+          args: { text: "Bonjour, la recette est terminée.", provider: "elevenlabs", voice: "<voice id>", language: "fr", outputPath: "/abs/path/reply.mp3" },
+          outcome: "Synthesizes once with that provider and writes to `outputPath`, which must be inside the caller's allowed directories.",
+        },
+        {
+          label: "Speak a markdown report",
+          args: { text: "## Résumé\n- **3** échecs → voir le journal", spokenText: true },
+          outcome: "Markdown, arrows and emoji are stripped and written forms are spoken before synthesis.",
+        },
+      ],
+      returns:
+        "`ok`, the `provider` and `model` that ran, the resolved `voice` and `language`, `characters` sent, `durationSeconds`, `cost` (`amount`, `currency`, `status`), and `file` (`path`, `mimeType`, `bytes`, `sha256`).",
+      pitfalls: [
+        "One request carries at most 4000 characters: split longer text, there is no automatic continuation.",
+        "Needs a ready speech provider (`agentproto voice setup <slug>`); without one it answers an error naming the setup command, and nothing is synthesized or billed.",
+        "Without `provider`, the owner's `synthesis` preference wins, else the first ready one of openai, elevenlabs, assemblyai, mistral, local — the on-device voice is last, the no-key fallback.",
+        "`cost.status` is `unknown` when the vendor reports no price; `0` appears only for a run that really costs nothing (on-device synthesis).",
+        "`outputPath` must be inside the caller's session directory or the workspace: an outside path is refused before any provider call, and a protected path is refused before writing.",
+        "No retry: a failed synthesis is reported as such, a second paid call is the caller's decision.",
+      ],
+    },
     setup_voice_provider: {
       effect: "read",
       examples: [

@@ -41,6 +41,7 @@ describe("registerVoiceBillingTools", () => {
       "list_voice_providers",
       "setup_billing_provider",
       "setup_voice_provider",
+      "voice_speak",
       "voice_transcribe",
     ])
   })
