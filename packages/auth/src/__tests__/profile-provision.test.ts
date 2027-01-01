@@ -911,9 +911,21 @@ describe("rotateAuthProfileCredential", () => {
   const KEY = "ak_test_6d7e09aa11bb22cc33dd44eec95e"
   const NEW = "ak_test_ffff0000aaaa1111bbbb2222cafe"
 
+  /** A registered sub-account provider, so a profile can carry a real pin. */
+  const orgProvider: SubaccountProvider = {
+    id: "opencode-console",
+    source: "opencode-console",
+    endpoints: ["opencode-go"],
+    kinds: ["org"],
+    list: async () => ({ account: { id: "acct" }, subaccounts: [] }),
+    resolve: async () => ({}),
+    migrateLegacySource: () => undefined,
+  }
+
   /** A profile carrying every kind of state a re-create would lose. */
   async function seeded(): Promise<ReturnType<typeof makeDeps>> {
     const made = makeDeps()
+    registerSubaccountProvider(orgProvider)
     await createAuthProfile(
       {
         id: "entree-pygmalion",
@@ -921,7 +933,8 @@ describe("rotateAuthProfileCredential", () => {
         method: "api-key",
         credential: KEY,
         label: "Entree Pygmalion",
-        routes: ["opencode-go"],
+        routes: ["opencode"],
+        subaccount: { kind: "org", id: "org_01ABC", name: "Essai" },
       },
       made.deps,
     )
@@ -958,16 +971,23 @@ describe("rotateAuthProfileCredential", () => {
     const ref = profiles.get("entree-pygmalion")!.credentialRef!
     await expect(
       rotateAuthProfileCredential({ id: "entree-pygmalion", credential: NEW, endpoint: "anthropic" }, deps),
-    ).rejects.toThrow(/bills "opencode-go", not "anthropic"/)
+    ).rejects.toThrow(/serves "opencode-go", "opencode", not "anthropic"/)
     expect(await store.read({ path: ref })).toEqual({ value: KEY, kind: "pat" })
   })
 
-  it("refuses a source-backed profile, which has no secret to rotate", async () => {
+  it("refuses a source-backed profile, whose secret is re-resolved at spawn", async () => {
     const { deps } = makeDeps([
       { id: "sub", endpoint: "anthropic", method: "oauth-bearer", source: "claude-code-oauth" },
     ])
     await expect(
       rotateAuthProfileCredential({ id: "sub", credential: NEW }, deps),
+    ).rejects.toThrow(/re-resolves its credential from "claude-code-oauth"/)
+  })
+
+  it("refuses a profile with no slot and no source", async () => {
+    const { deps } = makeDeps([{ id: "empty", endpoint: "anthropic", method: "api-key" }])
+    await expect(
+      rotateAuthProfileCredential({ id: "empty", credential: NEW }, deps),
     ).rejects.toThrow(/stores no secret of its own/)
   })
 
@@ -978,6 +998,62 @@ describe("rotateAuthProfileCredential", () => {
     await expect(
       rotateAuthProfileCredential({ id: "h", credential: NEW }, deps),
     ).rejects.toThrow(/linked to a key another tool owns/)
+  })
+
+  afterEach(() => unregisterSubaccountProvider("opencode-console"))
+
+  it("accepts an --endpoint the profile declares as a ROUTE", async () => {
+    const { deps, store, profiles } = await seeded()
+    const ref = profiles.get("entree-pygmalion")!.credentialRef!
+    // The profile bills opencode-go but also declares the opencode route.
+    const rotated = await rotateAuthProfileCredential(
+      { id: "entree-pygmalion", credential: NEW, endpoint: "opencode" },
+      deps,
+    )
+    expect(rotated).toEqual(credentialIdentity(NEW))
+    expect(await store.read({ path: ref })).toEqual({ value: NEW, kind: "pat" })
+  })
+
+  it("writes an oauth-bearer profile's secret as an OAT", async () => {
+    const { deps, store, profiles } = await seeded()
+    await createAuthProfile(
+      { id: "sub", endpoint: "anthropic", method: "oauth-bearer", credential: KEY },
+      deps,
+    )
+    const ref = profiles.get("sub")!.credentialRef!
+    await rotateAuthProfileCredential({ id: "sub", credential: NEW }, deps)
+    expect(await store.read({ path: ref })).toEqual({ value: NEW, kind: "oat" })
+  })
+
+  it("refuses a credential slot another profile shares, and writes nothing", async () => {
+    const { deps, store, profiles } = await seeded()
+    const ref = profiles.get("entree-pygmalion")!.credentialRef!
+    await deps.addProfile({
+      id: "clone",
+      endpoint: "opencode-go",
+      method: "api-key",
+      credentialRef: ref,
+    })
+    await expect(
+      rotateAuthProfileCredential({ id: "entree-pygmalion", credential: NEW }, deps),
+    ).rejects.toThrow(/profiles "clone" share the credential slot/)
+    expect(await store.read({ path: ref })).toEqual({ value: KEY, kind: "pat" })
+  })
+
+  it("refuses a profile that carries a source AND a slot (the source wins at spawn)", async () => {
+    const { deps, store } = makeDeps([
+      {
+        id: "both",
+        endpoint: "anthropic",
+        method: "oauth-bearer",
+        source: "claude-code-oauth",
+        credentialRef: "agentproto.auth.anthropic.sub",
+      },
+    ])
+    await expect(
+      rotateAuthProfileCredential({ id: "both", credential: NEW }, deps),
+    ).rejects.toThrow(/re-resolves its credential from "claude-code-oauth"/)
+    expect(await store.read({ path: "agentproto.auth.anthropic.sub" })).toBeUndefined()
   })
 
   it("trims a pasted secret, as create does, and refuses a blank one", async () => {

@@ -1,6 +1,6 @@
 ---
-"@agentproto/auth": patch
-"@agentproto/cli": patch
+"@agentproto/auth": minor
+"@agentproto/cli": minor
 ---
 
 `agentproto auth profile rotate <id> [--endpoint <e>] [--credential-file <f> |

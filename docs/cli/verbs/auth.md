@@ -6,7 +6,7 @@ agentproto auth status  [--host <url>] [--json]
 agentproto auth logout  [--host <url>]
 agentproto auth provider <set|list|rm> …   — LLM provider API keys
 agentproto auth cred     <set|list|rm> …   — broker creds for child-MCP auth
-agentproto auth profile <create|list|rm|import|set-models|set-enabled|refresh-models> …
+agentproto auth profile <create|list|rm|import|set-models|set-enabled|refresh-models|rotate> …
                                            — named auth profiles (subscriptions / API keys)
 agentproto auth subaccounts list <profile|account> [--create [--prefix <p>]] [--json]
                                            — orgs / workspaces / projects of an account
@@ -249,6 +249,31 @@ agentproto auth profile set-enabled work-anthropic false
 
 Toggles a whole profile. A disabled profile is skipped by the catalog
 and spawn resolution — effectively suspended without deleting it.
+
+### `profile rotate <id>`
+
+Replaces a profile's stored secret **in place**:
+
+```bash
+agentproto auth profile rotate entree-pygmalion --endpoint opencode-go \
+  --credential-file /home/user/entree/cle
+```
+
+The secret goes to the slot the profile already points at; nothing else about
+the profile changes, so its label, curated models, `routes`, disabled state and
+subaccount pin survive. That is the difference with `rm` followed by `create`,
+which loses all of it, and which leaves the machine with no profile at all when
+the re-create fails.
+
+The secret is input-only, exactly as for `create`: pipe it on stdin, or name a
+file or an environment variable with `--credential-file` / `--credential-env`.
+Only the one-way `fingerprint` and `last4` come back.
+
+Refused, before anything is written: an unknown id (never silently created); a
+profile with no secret of its own (`--source`-backed, or linked to a key another
+tool owns); an `--endpoint` the profile does not serve (its own endpoint or one
+of its `routes`); and a credential slot another profile still shares, since
+re-keying it would re-key that one too.
 
 ### `profile refresh-models <id>`
 

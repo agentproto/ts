@@ -494,18 +494,21 @@ export async function createAuthProfile(
  *
  * `createAuthProfile` refuses an existing id, and delete-then-create loses
  * everything the profile carried (label, curated `models`, `routes`,
- * `disabled`, a `subaccount` pin) — a host that only meant to refresh the key
- * would silently drop that state, or drop the profile entirely when the
- * re-create fails. Rotation touches the credential slot and nothing else:
- * the metadata is left exactly as it was, so the profile keeps its identity.
+ * `disabled`, a `subaccount` pin), or drops the profile entirely when the
+ * re-create fails. Rotation touches the credential slot and nothing else, so
+ * the profile keeps its identity.
  *
- * Refusals (a profile is never half-changed):
- *   - unknown id — nothing to rotate;
- *   - a profile with no stored slot: source-backed (`source`), or linked to a
- *     key another tool owns (`linkedRef`) — writing there would rewrite THAT
- *     tool's key, so the caller is told to import a new profile instead;
- *   - an `endpoint` that differs from the profile's — the key would then be
- *     spent on a billing endpoint it was not issued for.
+ * Rotation is SLOT-WIDE, and therefore refuses a shared slot: two profiles can
+ * legitimately point at the same `credentialRef` (see `deleteAuthProfile`),
+ * and re-keying one would silently re-key the others. The caller is told which
+ * profiles share it and must split them or rotate the slot deliberately.
+ *
+ * Other refusals, all before anything is written: an unknown id (never
+ * silently created); a profile with no secret of its own (`source`-backed, or
+ * linked to a key another tool owns); and an `--endpoint` the profile does not
+ * serve. "Serves" means the profile's endpoint OR one of its declared `routes`,
+ * so a profile billing `opencode` with `routes: ["opencode-go"]` accepts a key
+ * for `opencode-go`.
  *
  * The secret is INPUT-only, exactly as in `createAuthProfile`: it is written to
  * the credential store and only its non-secret identity comes back.
@@ -514,8 +517,19 @@ export interface RotateAuthProfileCredentialInput {
   id: string
   /** The raw secret. INPUT-ONLY, never echoed. */
   credential: string
-  /** Guard: when given, the profile's own endpoint must match it. */
+  /** Guard: when given, the profile must serve this billing endpoint. */
   endpoint?: string
+}
+
+/** Every billing endpoint a profile declares: its own, plus its `routes`. A
+ *  route is a provider id the same credential is allowed to bill. */
+export function profileServedEndpoints(profile: AuthProfile): string[] {
+  return [profile.endpoint, ...(profile.routes ?? [])]
+}
+
+/** True when `endpoint` is one of {@link profileServedEndpoints}. */
+export function profileServesEndpoint(profile: AuthProfile, endpoint: string): boolean {
+  return profileServedEndpoints(profile).includes(endpoint)
 }
 
 export async function rotateAuthProfileCredential(
@@ -536,22 +550,44 @@ export async function rotateAuthProfileCredential(
     )
   }
   const wantedEndpoint = input.endpoint?.trim()
-  if (wantedEndpoint && wantedEndpoint !== profile.endpoint) {
+  if (wantedEndpoint && !profileServesEndpoint(profile, wantedEndpoint)) {
+    const served = profileServedEndpoints(profile)
+      .map(e => `"${e}"`)
+      .join(", ")
     throw new AuthProfileValidationError(
-      `profile "${id}" bills "${profile.endpoint}", not "${wantedEndpoint}"; nothing was changed`,
+      `profile "${id}" serves ${served}, not "${wantedEndpoint}"; nothing was changed`,
+    )
+  }
+  // `source` wins over `credentialRef` at spawn time (`profile-auth.ts`), so a
+  // profile carrying both would report a rotation whose secret is never read.
+  if (profile.source !== undefined) {
+    throw new AuthProfileValidationError(
+      `profile "${id}" re-resolves its credential from "${profile.source}" at every spawn; ` +
+        `the secret written here would never be used. Create a profile that holds a key instead`,
     )
   }
   const ref = profile.credentialRef
   if (ref === undefined) {
     throw new AuthProfileValidationError(
-      `profile "${id}" stores no secret of its own (source ${profile.source ?? "none"}); ` +
-        `create a profile that holds a key instead, leaving this one alone`,
+      `profile "${id}" stores no secret of its own; create a profile that holds a key instead, ` +
+        `leaving this one alone`,
     )
   }
   if (isLinkedCredentialRef(ref)) {
     throw new AuthProfileValidationError(
       `profile "${id}" is linked to a key another tool owns (${ref}); ` +
         `rotate it in that tool, or create a profile of its own`,
+    )
+  }
+  // Slot-wide write: never re-key another profile behind its owner's back.
+  const sharing = (await deps.listProfiles())
+    .filter(p => p.id !== id && p.credentialRef === ref)
+    .map(p => p.id)
+  if (sharing.length > 0) {
+    const names = sharing.map(o => `"${o}"`).join(", ")
+    throw new AuthProfileValidationError(
+      `profiles ${names} share the credential slot ${ref}; ` +
+        `re-keying "${id}" would re-key them too. Split them onto their own slots first`,
     )
   }
   const kind = credentialKind(profile.method)

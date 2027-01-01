@@ -177,7 +177,7 @@ Usage:
                           set <id> <token> --api-base <url> [--audience <aud>]
                                              [--description <text>]
   agentproto auth profile <create|list|rm|import|set-models|
-                           set-enabled|refresh-models> …
+                           set-enabled|refresh-models|rotate> …
                           — named auth profiles (subscriptions / API keys)
                           create <id> <endpoint> --method <oauth-bearer|api-key>
                                  [--label <text>] [--source <name>]
@@ -194,6 +194,11 @@ Usage:
                           set-models <id> <all|allow> [<ids…>]
                           set-enabled <id> <true|false>
                           refresh-models <id> [--json]
+                          rotate <id> [--endpoint <e>] [--credential-file <path>]
+                                 [--credential-env <VAR>] [--json]
+                                 (replace the stored secret IN PLACE: label,
+                                  curated models, routes, disabled state and
+                                  subaccount pin are untouched)
                           (the credential itself is NEVER a command-line
                            argument — pipe it on stdin, or name a file or
                            env var with --credential-file/--credential-env)
@@ -1013,11 +1018,8 @@ function promptHidden(promptText: string): Promise<string> {
   })
 }
 
-/** Resolve the credential for `create` from exactly one source — a piped
- *  stdin (default), --credential-file <path>, or --credential-env <VAR_NAME>.
- *  The flags take a PATH or a VARIABLE NAME, never the secret value: anything
- *  on the command line lands in shell history and `ps`. Returns undefined
- *  (after writing a usage error to stderr) when the caller should stop. */
+/** `agentproto auth profile rotate <id>`: replace the profile's stored
+ *  secret in place (see `rotateAuthProfileCredential` for the refusals). */
 async function runProfileRotate(args: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: [...args],
@@ -1031,11 +1033,18 @@ async function runProfileRotate(args: readonly string[]): Promise<number> {
     allowPositionals: true,
   })
   const id = positionals[0]?.trim()
-  if (!id) {
-    process.stderr.write(
-      `agentproto auth profile rotate: usage: rotate <id> [--endpoint <e>] ` +
-        `[--credential-file <path> | --credential-env <VAR>] [--json]\n`,
-    )
+  // Exactly one positional. A second one is almost always someone pasting the
+  // secret as an argument (the `auth cred set` anti-pattern): refuse it loudly
+  // rather than dropping it and falling through to stdin.
+  if (!id || positionals.length > 1) {
+    process.stderr.write(ROTATE_USAGE_LINE)
+    if (positionals.length > 1) {
+      process.stderr.write(
+        `  (the credential must NEVER be a command-line argument — it lands in ` +
+          `shell history and ps output. Pipe it on stdin or use ` +
+          `--credential-file / --credential-env.)\n`,
+      )
+    }
     return 2
   }
   const credential = await readCreateCredential(values, "rotate")
@@ -1069,6 +1078,11 @@ async function runProfileRotate(args: readonly string[]): Promise<number> {
   }
 }
 
+/** Resolve the credential for `create` from exactly one source — a piped
+ *  stdin (default), --credential-file <path>, or --credential-env <VAR_NAME>.
+ *  The flags take a PATH or a VARIABLE NAME, never the secret value: anything
+ *  on the command line lands in shell history and `ps`. Returns undefined
+ *  (after writing a usage error to stderr) when the caller should stop. */
 async function readCreateCredential(
   values: {
     "credential-file"?: string
@@ -1123,6 +1137,10 @@ async function readCreateCredential(
   }
   return piped
 }
+
+const ROTATE_USAGE_LINE =
+  `agentproto auth profile rotate: usage: rotate <id> [--endpoint <e>] ` +
+  `[--credential-file <path> | --credential-env <VAR>] [--json]\n`
 
 const CREATE_USAGE_LINE =
   `agentproto auth profile create: usage: create <id> <endpoint> ` +

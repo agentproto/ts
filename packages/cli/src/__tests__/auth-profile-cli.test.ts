@@ -85,18 +85,19 @@ function spyOnKeychain(): {
 /** Point the piped-credential read at an in-memory stream carrying
  *  `secret` (process.stdin is a getter that can't be swapped), running
  *  `fn` inside and always restoring afterwards. */
-async function withStdin(secret: string, fn: () => Promise<unknown>): Promise<void> {
+async function withStdin<T>(secret: string, fn: () => Promise<T>): Promise<T> {
   const fake = new PassThrough()
   setSecretInputStream(fake)
   try {
     fake.end(secret)
-    await fn()
+    return await fn()
   } finally {
     setSecretInputStream(undefined)
   }
 }
 
 const SECRET = "sk-ant-SUPERSECRET-DO-NOT-LEAK"
+const NEW_SECRET = "sk-ant-ROTATED-SECRET-DO-NOT-LEAK"
 
 describe("agentproto auth profile create — the secret never lands in argv", () => {
   it("reads the credential from piped stdin and stores it — process.argv never carries the secret", async () => {
@@ -709,5 +710,98 @@ describe("agentproto auth profile create --codex-home (one profile per ChatGPT w
     expect(code).toBe(2)
     expect(err.join("")).toMatch(/codexHome/)
     expect(await listAuthProfiles()).toHaveLength(0)
+  })
+})
+
+describe("agentproto auth profile rotate", () => {
+  /** Seeds a plain api-key profile through the CLI, behind the keychain spy,
+   *  and returns its slot. */
+  async function seeded(
+    writes: Array<{ path: string; value: string }>,
+    id = "entree-pygmalion",
+    endpoint = "opencode-go",
+  ): Promise<string> {
+    await withStdin(SECRET + "\n", () =>
+      runAuth(["profile", "create", id, endpoint, "--method", "api-key"]),
+    )
+    writes.length = 0
+    return (await getAuthProfile(id))!.credentialRef!
+  }
+
+  it("replaces the secret from a piped stdin and keeps the profile's metadata", async () => {
+    const { writes } = spyOnKeychain()
+    const slot = await seeded(writes)
+    await runAuth(["profile", "set-models", "entree-pygmalion", "allow", "deepseek-v4.1-flash"])
+    await runAuth(["profile", "set-enabled", "entree-pygmalion", "false"])
+    const before = await getAuthProfile("entree-pygmalion")
+
+    const { out, restore } = capture()
+    const code = await withStdin(NEW_SECRET + "\n", () =>
+      runAuth(["profile", "rotate", "entree-pygmalion", "--endpoint", "opencode-go"]),
+    )
+    restore()
+
+    expect(code).toBe(0)
+    expect(writes).toEqual([{ path: slot, value: NEW_SECRET }])
+    expect(await getAuthProfile("entree-pygmalion")).toEqual(before)
+    expect(out.join("")).toContain("rotated the secret")
+    expect(process.argv.join(" ")).not.toContain(NEW_SECRET)
+    expect(out.join("")).not.toContain(NEW_SECRET)
+  })
+
+  it("REFUSES the secret as a positional argument, and writes nothing", async () => {
+    const { writes } = spyOnKeychain()
+    const slot = await seeded(writes)
+    const { err, restore } = capture()
+    const code = await withStdin(NEW_SECRET, () =>
+      runAuth(["profile", "rotate", "entree-pygmalion", NEW_SECRET]),
+    )
+    restore()
+
+    expect(code).toBe(2)
+    expect(writes).toHaveLength(0)
+    expect(err.join("")).toMatch(/credential must NEVER be a command-line argument/)
+    // Nothing was re-keyed: the profile still points at the slot seeded above.
+    const after = (await listAuthProfiles()).find(p => p.id === "entree-pygmalion")
+    expect(after?.credentialRef).toBe(slot)
+  })
+
+  it("refuses an endpoint the profile does not serve", async () => {
+    const { writes } = spyOnKeychain()
+    await seeded(writes)
+    const { err, restore } = capture()
+    const code = await withStdin(NEW_SECRET + "\n", () =>
+      runAuth(["profile", "rotate", "entree-pygmalion", "--endpoint", "anthropic"]),
+    )
+    restore()
+
+    expect(code).toBe(2)
+    expect(writes).toHaveLength(0)
+    expect(err.join("")).toMatch(/serves "opencode-go", not "anthropic"/)
+  })
+
+  it("refuses an unknown profile id instead of creating one", async () => {
+    spyOnKeychain()
+    const { err, restore } = capture()
+    const code = await withStdin(NEW_SECRET + "\n", () =>
+      runAuth(["profile", "rotate", "absent"]),
+    )
+    restore()
+
+    expect(code).toBe(2)
+    expect(err.join("")).toMatch(/no profile with id "absent"/)
+    expect(await listAuthProfiles()).toHaveLength(0)
+  })
+
+  it("names ROTATE, not create, when the credential file cannot be read", async () => {
+    const { writes } = spyOnKeychain()
+    await seeded(writes)
+    const { err, restore } = capture()
+    const code = await runAuth([
+      "profile", "rotate", "entree-pygmalion", "--credential-file", join(home, "absent"),
+    ])
+    restore()
+    expect(code).toBe(2)
+    expect(err.join("")).toMatch(/agentproto auth profile rotate: could not read --credential-file/)
   })
 })
