@@ -249,6 +249,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "model_list_resolve",
   "model_list_save",
   "model_roles",
+  "page_render",
   "pair_confirm",
   "pair_decline",
   "pair_list",
