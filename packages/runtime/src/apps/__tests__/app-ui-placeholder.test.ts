@@ -56,6 +56,21 @@ describe("renderAppUiBuildingHtml", () => {
     const html = renderAppUiBuildingHtml({ appName: "App", startedAt: Date.now() })
     expect(html).not.toContain("<pre>")
   })
+
+  it("public view shows a generic starting state without build details", () => {
+    const html = renderAppUiBuildingHtml({
+      appName: "Benchmark App",
+      startedAt: Date.now(),
+      logTail: "secret build /tmp/internal/path",
+      publicView: true,
+    })
+    expect(html).toContain(APP_UI_BUILDING_STATUS_ATTR)
+    expect(html).toMatch(/starting/i)
+    expect(html).not.toContain("secret build")
+    expect(html).not.toContain("/tmp/internal/path")
+    expect(html).not.toContain("elapsed")
+    expect(html).not.toContain("<pre>")
+  })
 })
 
 describe("renderAppUiErrorHtml", () => {
@@ -105,5 +120,24 @@ describe("renderAppUiErrorHtml", () => {
     })
     expect(html).not.toContain("<img src=x onerror=alert(1)>")
     expect(html).toContain("&lt;img")
+  })
+
+  it("public view shows a generic unavailable state without paths or build output", () => {
+    const html = renderAppUiErrorHtml({
+      appName: "Benchmark App",
+      message: 'could not read app ui html at "/secret/internal/path/index.html": ENOENT',
+      detailPath: "/secret/internal/path/index.html",
+      logTail: "line 1: /private/build/output failed",
+      fix: "Reinstall with `app_install /secret/path`",
+      publicView: true,
+    })
+    expect(html).toContain("unavailable")
+    expect(html).not.toContain("/secret/internal/path")
+    expect(html).not.toContain("ENOENT")
+    expect(html).not.toContain("line 1:")
+    expect(html).not.toContain("app_install")
+    expect(html).not.toContain("could not read app ui html")
+    expect(html).not.toContain("<pre>")
+    expect(html).not.toContain("<code>")
   })
 })

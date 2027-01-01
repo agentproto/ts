@@ -841,7 +841,7 @@ async function main() {
   if (outputFile) {
     await appendFile(outputFile, `summary<<__SUMMARY_EOF__\n${summary.summary}\n__SUMMARY_EOF__\n`, "utf8")
   }
-  console.log(`driver: summary: ${summary.title} (reviews=${summary.reviews}, fixes=${summary.fixes})`)
+  console.log(`driver: summary: ${summary.title} (review steps=${summary.reviews}, fix steps=${summary.fixes})`)
 
   // Retire the idle supervisor (fast path). The outer `finally` retires it too,
   // for any path that throws before reaching here.

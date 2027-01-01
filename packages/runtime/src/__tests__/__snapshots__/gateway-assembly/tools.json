@@ -11821,7 +11821,7 @@
   },
   {
     "name": "cron_create",
-    "description": "Schedule a recurring or one-shot cron job on the daemon. Accepts a 5-field cron expression (minute hour day-of-month month day-of-week, local time) and a command, agent-spawn, session-reprompt, or daemon-tool action. A session-reprompt action may target a session id OR an agent label ('agent:<label>'), which is resolved to the live session carrying that label when the job fires — so the job survives the agent being relaunched under a new id. Returns the created job id and nextRunAt. WARNING: this installs a persistent host-level job that survives daemon restarts.",
+    "description": "Schedule a recurring or one-shot cron job on the daemon. Accepts a 5-field cron expression (minute hour day-of-month month day-of-week, local time) and a command, agent-spawn, session-reprompt, or daemon-tool action. A session-reprompt action may target a session id OR an agent label ('agent:<label>'), which is resolved to the live session carrying that label when the job fires — so the job survives the agent being relaunched under a new id. PREFER the label over a session id for any reminder or check-in meant for an agent, yourself included; a named agent's id is recorded as its label, and `target` in the answer says what was kept. Returns the created job id and nextRunAt. WARNING: this installs a persistent host-level job that survives daemon restarts.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -12247,7 +12247,12 @@
                   "minLength": 1
                 },
                 "agent": {
-                  "description": "Agent label to re-prompt, resolved at FIRE time to the live session carrying that label (exact, case-insensitive; the newest live one wins). Use this instead of `sessionId` when the target agent gets relaunched under a new id — the label survives the relaunch. Mutually exclusive with `sessionId`.",
+                  "description": "Agent label to re-prompt, resolved at FIRE time to the live session carrying that label (exact, case-insensitive; the newest live one wins). Use this instead of `sessionId` when the target agent gets relaunched under a new id — the label survives the relaunch. Mutually exclusive with `sessionId`. PREFER this to `sessionId` for any reminder or check-in meant for an agent rather than for one session.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fromSessionId": {
+                  "description": "Set by the daemon when it records an agent label in place of a session id. Do not pass it.",
                   "type": "string",
                   "minLength": 1
                 },
