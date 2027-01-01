@@ -39,6 +39,9 @@ export interface DaemonBootstrapPrimitives {
   exec(command: string, opts?: { timeoutMs?: number }): Promise<DaemonBootstrapExecResult>
   writeFile(path: string, content: string, opts?: { mode?: number }): Promise<void>
   resolveUrl(port: number): Promise<string> | string
+  /** Optional: lets an already-healthy re-run recover the generated token
+   *  from the 0600 env file instead of minting an unusable new one. */
+  readFile?(path: string): Promise<string | Uint8Array>
   /** Optional overrides, primarily for deterministic tests. */
   fetch?: DaemonBootstrapFetch
   sleep?: (ms: number) => Promise<void>
@@ -56,7 +59,10 @@ export interface DaemonBootstrapOptions {
   cliVersion?: string
   /** Extra npm package specs installed alongside the CLI in one `npm i -g`. */
   cliExtras?: string[]
-  /** Bearer token gating the daemon. Generated (32 random bytes, hex) when absent. */
+  /** Bearer token gating the daemon. Generated (32 random bytes, hex) on a
+   *  fresh start when absent. On an already-healthy re-run with no explicit
+   *  token, the helper recovers it from the env file through `readFile` (or
+   *  fails fast if `readFile` is unavailable). */
   authToken?: string
   /** Env var name the supervisor reads the token from. Default `AGENTPROTO_AUTH_TOKEN`. */
   authTokenEnvVar?: string
@@ -116,6 +122,7 @@ export interface DaemonBootstrapResult {
 export type DaemonBootstrapErrorCode =
   | "invalid_options"
   | "resolve_url_failed"
+  | "token_recovery_failed"
   | "exec_failed"
   | "write_failed"
   | "health_timeout"
@@ -200,7 +207,7 @@ interface ResolvedOptions {
   installCli: boolean
   cliVersion: string
   cliExtras: string[]
-  authToken: string
+  explicitAuthToken?: string
   authTokenEnvVar: string
   env: Record<string, string>
   envFilePath: string
@@ -234,6 +241,47 @@ function redact(text: string, token: string): string {
 
 function shQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+function serializeEnvValue(supervisor: DaemonSupervisorStrategy, value: string): string {
+  if (supervisor === "detached-loop") {
+    // Shell-source-safe single quotes (the detached loop `.` sources the file).
+    return shQuote(value)
+  }
+  // systemd EnvironmentFile: double-quoted with backslash escapes, no expansion.
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
+}
+
+function parseSerializedEnvValue(supervisor: DaemonSupervisorStrategy, raw: string): string {
+  if (raw.length >= 2 && raw.startsWith("'") && raw.endsWith("'")) {
+    if (supervisor === "detached-loop") {
+      return raw.slice(1, -1).split(`'\\''`).join("'")
+    }
+    return raw.slice(1, -1)
+  }
+  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    if (supervisor === "systemd") {
+      return raw.slice(1, -1).replace(/\\(["\\])/g, "$1")
+    }
+    return raw.slice(1, -1)
+  }
+  return raw
+}
+
+function sanitizeCause(err: unknown, token: string): unknown {
+  if (!token) return err
+  if (err instanceof Error) {
+    const message = redact(err.message, token)
+    const stack = err.stack ? redact(err.stack, token) : undefined
+    if (message === err.message && stack === err.stack) return err
+    const sanitized = new Error(message)
+    sanitized.name = err.name
+    if (stack !== undefined) sanitized.stack = stack
+    return sanitized
+  }
+  const asString = String(err)
+  const redacted = redact(asString, token)
+  return redacted === asString ? err : new Error(redacted)
 }
 
 function doubleQuoteEscape(value: string): string {
@@ -271,13 +319,23 @@ function resolveOptions(options: DaemonBootstrapOptions): ResolvedOptions {
   if (supervisor !== "systemd" && supervisor !== "detached-loop") {
     throw new DaemonBootstrapError("invalid_options", `invalid supervisor strategy: ${String(supervisor)}`)
   }
-  const authToken = options.authToken ?? randomBytes(32).toString("hex")
-  if (authToken.length === 0 || /[\r\n]/.test(authToken)) {
+  if (
+    options.authToken !== undefined &&
+    (options.authToken.length === 0 || /[\r\n\0]/.test(options.authToken))
+  ) {
     throw new DaemonBootstrapError("invalid_options", "daemon authToken must be a non-empty single-line string")
   }
   const authTokenEnvVar = options.authTokenEnvVar ?? DEFAULT_AUTH_TOKEN_ENV_VAR
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(authTokenEnvVar)) {
     throw new DaemonBootstrapError("invalid_options", `invalid authTokenEnvVar: ${authTokenEnvVar}`)
+  }
+  for (const [key, value] of Object.entries(options.env ?? {})) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+      throw new DaemonBootstrapError("invalid_options", `invalid env key: ${JSON.stringify(key)}`)
+    }
+    if (/[\r\n\0]/.test(value)) {
+      throw new DaemonBootstrapError("invalid_options", `env value for ${key} must be single-line`)
+    }
   }
   return {
     port,
@@ -285,7 +343,7 @@ function resolveOptions(options: DaemonBootstrapOptions): ResolvedOptions {
     installCli: options.installCli ?? true,
     cliVersion: options.cliVersion ?? "latest",
     cliExtras: options.cliExtras ?? [],
-    authToken,
+    ...(options.authToken !== undefined ? { explicitAuthToken: options.authToken } : {}),
     authTokenEnvVar,
     env: options.env ?? {},
     envFilePath: options.envFilePath ?? DEFAULT_ENV_FILE_PATH,
@@ -310,12 +368,53 @@ function resolveOptions(options: DaemonBootstrapOptions): ResolvedOptions {
   }
 }
 
-function envFileContents(opts: ResolvedOptions): string {
+function envFileContents(opts: ResolvedOptions, token: string): string {
   const lines = Object.entries(opts.env)
     .filter(([key]) => key !== opts.authTokenEnvVar)
-    .map(([key, value]) => `${key}=${value}`)
-  lines.push(`${opts.authTokenEnvVar}=${opts.authToken}`)
+    .map(([key, value]) => `${key}=${serializeEnvValue(opts.supervisor, value)}`)
+  lines.push(`${opts.authTokenEnvVar}=${serializeEnvValue(opts.supervisor, token)}`)
   return `${lines.join("\n")}\n`
+}
+
+async function recoverTokenFromEnvFile(
+  primitives: DaemonBootstrapPrimitives,
+  opts: ResolvedOptions,
+): Promise<string> {
+  if (!primitives.readFile) {
+    throw new DaemonBootstrapError(
+      "token_recovery_failed",
+      "daemon is already healthy and no authToken was supplied; pass authToken or provide readFile " +
+        `so the token can be read from ${opts.envFilePath}`,
+    )
+  }
+  let raw: string
+  try {
+    const data = await primitives.readFile(opts.envFilePath)
+    raw = typeof data === "string" ? data : new TextDecoder().decode(data)
+  } catch (err) {
+    throw new DaemonBootstrapError(
+      "token_recovery_failed",
+      `daemon is already healthy and no authToken was supplied; could not read ${opts.envFilePath}: ` +
+        errorMessage(err),
+      { cause: err },
+    )
+  }
+  const prefix = `${opts.authTokenEnvVar}=`
+  const line = raw.split(/\r?\n/).find(entry => entry.startsWith(prefix))
+  if (!line) {
+    throw new DaemonBootstrapError(
+      "token_recovery_failed",
+      `daemon is already healthy but ${opts.envFilePath} has no ${opts.authTokenEnvVar} entry`,
+    )
+  }
+  const token = parseSerializedEnvValue(opts.supervisor, line.slice(prefix.length))
+  if (token.length === 0 || /[\r\n\0]/.test(token)) {
+    throw new DaemonBootstrapError(
+      "token_recovery_failed",
+      `daemon token recovered from ${opts.envFilePath} is empty or malformed`,
+    )
+  }
+  return token
 }
 
 function buildCliInstallCommand(opts: ResolvedOptions): string {
@@ -340,7 +439,7 @@ function serveArgs(opts: ResolvedOptions, quote: (value: string) => string): str
 function buildSystemdUnit(opts: ResolvedOptions): string {
   const args = [
     `--port ${opts.port}`,
-    `--bind ${doubleQuoteEscape(opts.bind)}`,
+    `--bind "${doubleQuoteEscape(opts.bind)}"`,
     `--workspace "${doubleQuoteEscape(opts.workspace)}"`,
   ]
   if (opts.allowOrigin !== undefined) {
@@ -409,7 +508,7 @@ async function runExec(
       -1,
       "",
       redact(errorMessage(err), token),
-      { cause: err },
+      { cause: sanitizeCause(err, token) },
     )
   }
   const exitCode = typeof result.exitCode === "number" ? result.exitCode : 0
@@ -423,6 +522,7 @@ async function runExec(
 
 async function writeFileChecked(
   primitives: DaemonBootstrapPrimitives,
+  token: string,
   path: string,
   content: string,
   mode: number,
@@ -430,7 +530,7 @@ async function writeFileChecked(
   try {
     await primitives.writeFile(path, content, { mode })
   } catch (err) {
-    throw new DaemonBootstrapWriteError(path, err)
+    throw new DaemonBootstrapWriteError(path, sanitizeCause(err, token))
   }
 }
 
@@ -483,7 +583,7 @@ export async function bootstrapDaemon(
   options: DaemonBootstrapOptions = {},
 ): Promise<DaemonBootstrapResult> {
   const opts = resolveOptions(options)
-  const token = opts.authToken
+  const knownToken = opts.explicitAuthToken ?? ""
 
   let baseUrl: string
   try {
@@ -491,8 +591,8 @@ export async function bootstrapDaemon(
   } catch (err) {
     throw new DaemonBootstrapError(
       "resolve_url_failed",
-      `daemon bootstrap could not resolve the daemon URL: ${redact(errorMessage(err), token)}`,
-      { cause: err },
+      `daemon bootstrap could not resolve the daemon URL: ${redact(errorMessage(err), knownToken)}`,
+      { cause: sanitizeCause(err, knownToken) },
     )
   }
   if (baseUrl.length === 0) {
@@ -514,29 +614,47 @@ export async function bootstrapDaemon(
     }
   }
 
+  let token = opts.explicitAuthToken
+
   const runSetupCommands = async (): Promise<void> => {
     for (const command of opts.setupCommands) {
-      await runExec(primitives, token, command, opts.setupTimeoutMs, "setup")
+      await runExec(primitives, token ?? "", command, opts.setupTimeoutMs, "setup")
     }
   }
 
   const alreadyUp = await pollUntilHealthy(primitives, healthUrl, opts.alreadyUpProbeTimeoutMs, pollBase)
   if (alreadyUp) {
+    token = opts.explicitAuthToken ?? (await recoverTokenFromEnvFile(primitives, opts))
     await runSetupCommands()
     return { mcpUrl, supervisor: opts.supervisor, token, probe }
   }
 
+  const resolvedToken = token ?? randomBytes(32).toString("hex")
+  token = resolvedToken
+
   if (opts.installCli) {
-    await runExec(primitives, token, buildCliInstallCommand(opts), opts.installTimeoutMs, "CLI install")
+    await runExec(primitives, resolvedToken, buildCliInstallCommand(opts), opts.installTimeoutMs, "CLI install")
   }
 
-  await writeFileChecked(primitives, opts.envFilePath, envFileContents(opts), 0o600)
+  await writeFileChecked(
+    primitives,
+    resolvedToken,
+    opts.envFilePath,
+    envFileContents(opts, resolvedToken),
+    0o600,
+  )
 
   if (opts.supervisor === "systemd") {
-    await writeFileChecked(primitives, opts.unitPath, buildSystemdUnit(opts), 0o644)
+    await writeFileChecked(primitives, resolvedToken, opts.unitPath, buildSystemdUnit(opts), 0o644)
   } else {
     const scriptPath = `${opts.detachedLoopDir}/supervise.sh`
-    await writeFileChecked(primitives, scriptPath, buildDetachedLoopScript(opts), 0o700)
+    await writeFileChecked(
+      primitives,
+      resolvedToken,
+      scriptPath,
+      buildDetachedLoopScript(opts),
+      0o700,
+    )
   }
 
   await runSetupCommands()
@@ -545,14 +663,14 @@ export async function bootstrapDaemon(
     const sudo = opts.sudo ? "sudo " : ""
     const startCommand =
       `${sudo}systemctl daemon-reload && ${sudo}systemctl enable --now ${shQuote(opts.unitName)}`
-    await runExec(primitives, token, startCommand, opts.execTimeoutMs, "systemd start")
+    await runExec(primitives, resolvedToken, startCommand, opts.execTimeoutMs, "systemd start")
   } else {
     const scriptPath = `${opts.detachedLoopDir}/supervise.sh`
     const pidPath = `${opts.detachedLoopDir}/supervisor.pid`
     const logPath = `${opts.detachedLoopDir}/supervisor.log`
     await runExec(
       primitives,
-      token,
+      resolvedToken,
       buildDetachedStartCommand(scriptPath, pidPath, logPath),
       opts.execTimeoutMs,
       "detached supervisor start",
@@ -560,5 +678,5 @@ export async function bootstrapDaemon(
   }
 
   await probe(opts.healthTimeoutMs)
-  return { mcpUrl, supervisor: opts.supervisor, token, probe }
+  return { mcpUrl, supervisor: opts.supervisor, token: resolvedToken, probe }
 }

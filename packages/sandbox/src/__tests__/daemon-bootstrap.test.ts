@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 import {
   bootstrapDaemon,
+  DaemonBootstrapError,
   DaemonBootstrapExecError,
   DaemonBootstrapHealthTimeoutError,
   DaemonBootstrapSecretError,
@@ -13,7 +14,17 @@ const SECRET = "daemon-secret-token-should-never-leak-123456"
 interface FakeOptions {
   healthy?: boolean
   healthyAfterStart?: boolean
+  withReadFile?: boolean
   onExec?: (command: string) => { exitCode: number; stdout?: string; stderr?: string } | undefined
+  throwOnExec?: (command: string) => Error | undefined
+}
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+function systemdDoubleQuote(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
 }
 
 function fakeSandbox(init: FakeOptions = {}) {
@@ -22,11 +33,14 @@ function fakeSandbox(init: FakeOptions = {}) {
   const resolvedPorts: number[] = []
   const commands: string[] = []
   const writes: { path: string; content: string; mode?: number }[] = []
+  const files = new Map<string, string>()
 
   const primitives: DaemonBootstrapPrimitives = {
     async exec(command, opts) {
       commands.push(command)
       void opts
+      const thrown = init.throwOnExec?.(command)
+      if (thrown) throw thrown
       const custom = init.onExec?.(command)
       if (custom) return custom
       if (init.healthyAfterStart !== false && /systemctl enable|setsid nohup/.test(command)) {
@@ -36,11 +50,21 @@ function fakeSandbox(init: FakeOptions = {}) {
     },
     async writeFile(path, content, opts) {
       writes.push({ path, content, ...(opts?.mode !== undefined ? { mode: opts.mode } : {}) })
+      files.set(path, content)
     },
     resolveUrl(port) {
       resolvedPorts.push(port)
       return "https://box.example.test/"
     },
+    ...(init.withReadFile === false
+      ? {}
+      : {
+          async readFile(path: string): Promise<string> {
+            const content = files.get(path)
+            if (content === undefined) throw new Error(`ENOENT: ${path}`)
+            return content
+          },
+        }),
     async fetch() {
       return { ok: healthy }
     },
@@ -102,14 +126,15 @@ describe("bootstrapDaemon — systemd", () => {
     const envWrite = fake.writes.find(w => w.path === "/etc/agentproto/agentproto.env")
     expect(envWrite).toBeDefined()
     expect(envWrite?.mode).toBe(0o600)
-    expect(envWrite?.content).toContain("FOO=bar\n")
-    expect(envWrite?.content).toContain(`AGENTPROTO_AUTH_TOKEN=${SECRET}\n`)
+    expect(envWrite?.content).toContain(`FOO=${systemdDoubleQuote("bar")}\n`)
+    expect(envWrite?.content).toContain(`AGENTPROTO_AUTH_TOKEN=${systemdDoubleQuote(SECRET)}\n`)
 
     const unitWrite = fake.writes.find(w => w.path === "/etc/systemd/system/agentproto.service")
     expect(unitWrite).toBeDefined()
     expect(unitWrite?.mode).toBe(0o644)
     expect(unitWrite?.content).toContain("Restart=always")
     expect(unitWrite?.content).toContain("EnvironmentFile=-/etc/agentproto/agentproto.env")
+    expect(unitWrite?.content).toContain('--bind "0.0.0.0"')
     expect(unitWrite?.content).toContain("--auth-token ${AGENTPROTO_AUTH_TOKEN}")
     expect(unitWrite?.content).not.toContain(SECRET)
 
@@ -125,17 +150,40 @@ describe("bootstrapDaemon — systemd", () => {
       expect(command).not.toContain(SECRET)
     }
   })
+
+  it("quotes env values safely, supports a custom token var and omits User= when empty", async () => {
+    const tricky = `a b 'c' "d" $(id) \`id\``
+    const fake = fakeSandbox({ healthyAfterStart: true })
+    await bootstrapDaemon(
+      fake.primitives,
+      baseOptions({
+        authTokenEnvVar: "CUSTOM_TOKEN",
+        systemdUser: "",
+        env: { CUSTOM_TOKEN: "forged", TRICKY: tricky },
+      }),
+    )
+
+    const envWrite = fake.writes.find(w => w.path === "/etc/agentproto/agentproto.env")
+    expect(envWrite?.content).toContain(`CUSTOM_TOKEN=${systemdDoubleQuote(SECRET)}`)
+    expect(envWrite?.content).not.toContain("forged")
+    expect(envWrite?.content).toContain(`TRICKY=${systemdDoubleQuote(tricky)}`)
+
+    const unitWrite = fake.writes.find(w => w.path === "/etc/systemd/system/agentproto.service")
+    expect(unitWrite?.content).toContain("--auth-token ${CUSTOM_TOKEN}")
+    expect(unitWrite?.content).not.toContain("User=")
+  })
 })
 
 describe("bootstrapDaemon — detached-loop", () => {
-  it("writes a detached restart loop script and launches it idempotently", async () => {
+  it("writes a shell-safe detached restart loop script and launches it idempotently", async () => {
+    const tricky = `a b 'c' "d" $(id) \`id\``
     const fake = fakeSandbox({ healthyAfterStart: true })
     const result = await bootstrapDaemon(
       fake.primitives,
       baseOptions({
         supervisor: "detached-loop",
         detachedLoopDir: "/var/tmp/agentproto-loop",
-        env: { FOO: "bar" },
+        env: { FOO: "bar", TRICKY: tricky },
       }),
     )
 
@@ -152,7 +200,9 @@ describe("bootstrapDaemon — detached-loop", () => {
 
     const envWrite = fake.writes.find(w => w.path === "/etc/agentproto/agentproto.env")
     expect(envWrite?.mode).toBe(0o600)
-    expect(envWrite?.content).toContain(SECRET)
+    expect(envWrite?.content).toContain(`FOO=${shellSingleQuote("bar")}`)
+    expect(envWrite?.content).toContain(`TRICKY=${shellSingleQuote(tricky)}`)
+    expect(envWrite?.content).toContain(`AGENTPROTO_AUTH_TOKEN=${shellSingleQuote(SECRET)}`)
 
     expect(fake.writes.some(w => w.path.includes("systemd"))).toBe(false)
     expect(fake.commands.some(c => c.includes("systemctl"))).toBe(false)
@@ -210,6 +260,63 @@ describe("bootstrapDaemon — secrets and errors", () => {
     expect(execError.stderr).toContain("[REDACTED]")
     expect(execError.message).not.toContain(SECRET)
   })
+
+  it("redacts the token from a thrown exec error and its cause", async () => {
+    const thrown = new Error(`transport exploded with ${SECRET}`)
+    const fake = fakeSandbox({
+      healthyAfterStart: true,
+      throwOnExec: command => (command.includes("npm i -g") ? thrown : undefined),
+    })
+    const error = await bootstrapDaemon(fake.primitives, baseOptions()).catch((err: unknown) => err)
+
+    expect(error).toBeInstanceOf(DaemonBootstrapExecError)
+    const execError = error as DaemonBootstrapExecError
+    expect(execError.message).not.toContain(SECRET)
+    const cause = execError.cause as Error
+    expect(cause).toBeInstanceOf(Error)
+    expect(cause.message).not.toContain(SECRET)
+    expect(cause.message).toContain("[REDACTED]")
+    expect(cause.stack ?? "").not.toContain(SECRET)
+  })
+
+  it("rejects invalid options and env lines", async () => {
+    const fake = fakeSandbox({ healthyAfterStart: true })
+    await expect(bootstrapDaemon(fake.primitives, baseOptions({ port: 0 }))).rejects.toMatchObject({
+      code: "invalid_options",
+    })
+    await expect(
+      bootstrapDaemon(fake.primitives, baseOptions({ authToken: "line1\nline2" })),
+    ).rejects.toMatchObject({ code: "invalid_options" })
+    await expect(
+      bootstrapDaemon(fake.primitives, baseOptions({ authTokenEnvVar: "bad-name" })),
+    ).rejects.toMatchObject({ code: "invalid_options" })
+    await expect(
+      bootstrapDaemon(fake.primitives, baseOptions({ env: { "bad-key": "x" } })),
+    ).rejects.toMatchObject({ code: "invalid_options" })
+    await expect(
+      bootstrapDaemon(fake.primitives, baseOptions({ env: { FOO: "a\nAGENTPROTO_AUTH_TOKEN=forged" } })),
+    ).rejects.toMatchObject({ code: "invalid_options" })
+    expect(fake.commands).toHaveLength(0)
+  })
+
+  it("wraps resolveUrl failures in a typed, redacted error", async () => {
+    const fake = fakeSandbox({ healthyAfterStart: true })
+    const error = await bootstrapDaemon(
+      {
+        ...fake.primitives,
+        resolveUrl() {
+          throw new Error(`no route with ${SECRET}`)
+        },
+      },
+      baseOptions(),
+    ).catch((err: unknown) => err)
+
+    expect(error).toBeInstanceOf(DaemonBootstrapError)
+    const typed = error as DaemonBootstrapError
+    expect(typed.code).toBe("resolve_url_failed")
+    expect(typed.message).not.toContain(SECRET)
+    expect((typed.cause as Error).message).not.toContain(SECRET)
+  })
 })
 
 describe("bootstrapDaemon — idempotent re-run", () => {
@@ -230,5 +337,40 @@ describe("bootstrapDaemon — idempotent re-run", () => {
     expect(fake.writes.length).toBe(firstWriteCount)
     expect(fake.writes.filter(w => w.path === "/etc/agentproto/agentproto.env")).toHaveLength(1)
     await expect(second.probe()).resolves.toBeUndefined()
+  })
+
+  it("recovers the generated token from the env file on an omitted-token re-run", async () => {
+    const fake = fakeSandbox({ healthyAfterStart: true })
+    const opts = baseOptions({ authToken: undefined })
+
+    const first = await bootstrapDaemon(fake.primitives, opts)
+    const firstCommandCount = fake.commands.length
+    const firstWriteCount = fake.writes.length
+    expect(first.token.length).toBeGreaterThan(0)
+
+    const second = await bootstrapDaemon(fake.primitives, opts)
+
+    expect(second.token).toBe(first.token)
+    expect(fake.commands.length).toBe(firstCommandCount)
+    expect(fake.writes.length).toBe(firstWriteCount)
+  })
+
+  it("fails fast when an already-healthy daemon has no token and no readFile primitive", async () => {
+    const fake = fakeSandbox({ healthy: true, withReadFile: false })
+    await expect(
+      bootstrapDaemon(fake.primitives, baseOptions({ authToken: undefined })),
+    ).rejects.toMatchObject({ code: "token_recovery_failed" })
+  })
+
+  it("runs setup hooks on the already-up path without reinstalling", async () => {
+    const fake = fakeSandbox({ healthy: true })
+    const result = await bootstrapDaemon(
+      fake.primitives,
+      baseOptions({ setupCommands: ["echo hook"] }),
+    )
+
+    expect(result.mcpUrl).toBe("https://box.example.test/mcp")
+    expect(fake.commands).toEqual(["echo hook"])
+    expect(fake.writes).toHaveLength(0)
   })
 })
