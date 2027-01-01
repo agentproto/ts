@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GaaraClient } from "../api.js"
 import { runCommand } from "../commands.js"
-import { ENV_FILE_PATH, gaaraSandboxProvider } from "../provider.js"
+import { gaaraSandboxProvider } from "../provider.js"
 import { FakeGaara, SENTINEL_API_KEY, SENTINEL_SECRET, makeBootOpts, makeSpec } from "./_fake.js"
 
 let api: FakeGaara
@@ -37,7 +37,7 @@ describe("gaara boot", () => {
 
   it("keeps the daemon token and secrets out of every command", async () => {
     const booted = await boot()
-    const env = api.boxes.get("box-1")?.files.get(ENV_FILE_PATH)
+    const env = api.boxes.get("box-1")?.files.get("/home/user/.agentproto-supervisor/agentproto.env")
     expect(env).toContain(SENTINEL_SECRET)
     expect(env).toContain(booted.token)
     for (const script of api.scripts) {

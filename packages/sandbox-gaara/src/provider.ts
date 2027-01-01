@@ -70,9 +70,9 @@ const INSTALL_TIMEOUT_MS = 600_000
 const POLL_INTERVAL_MS = 500
 const RECONNECT_PROBE_TIMEOUT_MS = 5_000
 
-/** The daemon's supervisor script, pid, log and 0600 env file. */
-export const SUPERVISOR_DIR = "/home/gaara/.agentproto-supervisor"
-export const ENV_FILE_PATH = `${SUPERVISOR_DIR}/agentproto.env`
+/** Under the box user's home: the daemon's supervisor script, pid, log and
+ *  0600 env file. */
+const SUPERVISOR_DIR_NAME = ".agentproto-supervisor"
 export const AUTH_TOKEN_ENV_VAR = "AGENTPROTO_AUTH_TOKEN"
 /** Label on every box this provider creates. */
 export const AGENTPROTO_LABEL = "agentproto"
@@ -240,9 +240,13 @@ async function provision(
     }
     return result
   }
+  const home = (await checked(`printf %s "$HOME"`, 30_000)).stdout.trim()
+  if (!home.startsWith("/")) throw new Error(`gaara: box ${boxId} reports no home directory`)
+  const supervisorDir = `${home}/${SUPERVISOR_DIR_NAME}`
+  const envFilePath = `${supervisorDir}/agentproto.env`
   await checked(
-    `mkdir -p ${shellQuote(SUPERVISOR_DIR)} ${shellQuote(config.workspace)} && ` +
-      `chmod 700 ${shellQuote(SUPERVISOR_DIR)}` +
+    `mkdir -p ${shellQuote(supervisorDir)} ${shellQuote(config.workspace)} && ` +
+      `chmod 700 ${shellQuote(supervisorDir)}` +
       (config.updateCliOnBoot ? ` && ${allowScriptsCommand(config)}` : ""),
     30_000,
   )
@@ -271,7 +275,7 @@ async function provision(
 
   // Keep the installed token: a daemon that is slow to answer must not get its
   // env file rewritten with a new one.
-  const known = reconnect ? await primitives.readEnvValue?.(ENV_FILE_PATH, AUTH_TOKEN_ENV_VAR) : undefined
+  const known = reconnect ? await primitives.readEnvValue?.(envFilePath, AUTH_TOKEN_ENV_VAR) : undefined
   const authToken = known?.replace(/^'(.*)'$/, "$1")
   opts.log?.("waiting for the daemon's public address")
   const daemon = await bootstrapDaemon(primitives, {
@@ -280,8 +284,8 @@ async function provision(
     installCli: config.updateCliOnBoot,
     cliVersion: config.cliVersion,
     cliExtras: config.installPackages,
-    envFilePath: ENV_FILE_PATH,
-    detachedLoopDir: SUPERVISOR_DIR,
+    envFilePath,
+    detachedLoopDir: supervisorDir,
     authTokenEnvVar: AUTH_TOKEN_ENV_VAR,
     workspace: config.workspace,
     env: opts.env,

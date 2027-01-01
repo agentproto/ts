@@ -158,6 +158,7 @@ export class FakeGaara {
     const scripted = this.override?.(script)
     if (scripted) return scripted
 
+    if (script === `printf %s "$HOME"`) return ok("/home/user")
     if (script.includes("setsid nohup")) {
       box.daemonUp = true
       return ok()

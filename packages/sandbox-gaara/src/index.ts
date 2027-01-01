@@ -23,8 +23,6 @@ export {
 export {
   AGENTPROTO_LABEL,
   AUTH_TOKEN_ENV_VAR,
-  ENV_FILE_PATH,
-  SUPERVISOR_DIR,
   createGaaraSandboxProvider,
   gaaraSandboxProvider,
   type GaaraSandboxSpecConfig,
