@@ -48,7 +48,7 @@ export type { AccessRefusal, OwnerOpeningRegistry } from "./entry.js"
 
 export interface OwnerAuditEntry {
   ok: boolean
-  /** `page`, `exchange`, `key`, `handover`, `call`, `session_link`, `button_mint`. */
+  /** `page`, `window`, `exchange`, `key`, `handover`, `call`, `session_link`, `button_mint`. */
   route: string
   appId?: string
   telegramUserId?: string

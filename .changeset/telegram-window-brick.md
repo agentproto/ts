@@ -1,0 +1,5 @@
+---
+"@agentproto/runtime": minor
+---
+
+A page shown in a chat window now gets one shared header brick, `window.AgentprotoWindow`, instead of writing its own. On a client of 8.0 and up it asks for fullscreen and for the safe area and content safe area, follows `fullscreen_changed` / `fullscreen_failed` into `data-tg-fullscreen` and the two events into the `--tg-safe-area-inset-*` and `--tg-content-safe-area-inset-*` variables on `<html>`, and on an older client it asks for nothing. `AgentprotoWindow.backButton = { show(), hide(), onPress(fn) }` builds on the history the page bridge already keeps: the bridge takes the press while a step back exists, and the app's handler runs only when none is left. The same source is served at `GET /apps/<appId>/open/telegram/window.js` for a page the host does not rewrite, as a constant answer built from no request: public, with no key, no token, no account and no address of the host in it. Display only: the version it judges is the page's own word, and nothing here grants or widens a right.

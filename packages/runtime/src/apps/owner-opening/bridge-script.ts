@@ -9,6 +9,9 @@
  * code with the key in the header, then assigns the page with the code and the Telegram facts in the fragment (the app's own fragment is
  * kept). The key itself never goes in a URL, storage, history state or log. Without a key (paired browser, computer) it is a plain assign.
  * Expects `toolTarget`, `newRequestId` and `fr` from the enclosing bridge and defines `OW` (null without a code), `ownerNotice` and `ownerHint`.
+ * With `window.AgentprotoWindow` in the page (the brick of `window-brick.ts`, which `STANDALONE_REST_BRIDGE_SCRIPT` splices in ahead of this
+ * source) the chat window hands that brick its history and the press it does not take itself, and the brick follows fullscreen and the safe
+ * areas for it.
  */
 import { OWNER_KEY_HEADER } from "./header.js"
 import type { OwnerRefusalWhere } from "./closed-set.js"
@@ -442,9 +445,12 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     });
   }
 
-  // The chat window: its native interface only, no remote script.
+  // The chat window: its native interface only, no remote script. The brick of window-brick.ts is spliced in ahead of this bridge and
+  // holds the back button, fullscreen and the safe areas (AW below); this side keeps the history it reports and the rest of the window's
+  // interface.
   function chatWindow(f) {
     var version = /^\d{1,3}(\.\d{1,3}){0,2}$/.test(f.tgVersion || "") ? f.tgVersion : "";
+    var AW = window.AgentprotoWindow || null;
     var colour = function (c) { return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : ""; };
     var atLeast = function (v) {
       if (!version) return false;
@@ -478,8 +484,17 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     // Back: shown only once the page has moved inside the app, one step per press, never past the first page. At the start of a page reached
     // from another one, a press opens that one again, with a code, in place of this one.
     var trail = ownerTrail(), leaving = false;
-    var pos = 0, shown = false, hist = window.history, nav = window.navigation;
-    var showBack = function () { var want = pos > 0 || trail.length > 0; if (want !== shown && atLeast("6.1")) { shown = want; send("web_app_setup_back_button", { is_visible: want }); } };
+    var pos = 0, hist = window.history, nav = window.navigation;
+    // The brick owns the button (an app may also ask for it with backButton.show()); this side only keeps the history it reports, and the step
+    // back it takes itself: the app's handler runs only when none is left.
+    if (AW && typeof AW.bind === "function") AW.bind(function () {
+      if (pos > 0) hist.back();
+      else if (trail.length && !leaving) {
+        leaving = true;
+        ownerNavigate(trail[trail.length - 1], true).catch(function () { leaving = false; });
+      }
+    });
+    var showBack = function () { if (AW && typeof AW.step === "function") AW.step(pos > 0 || trail.length > 0); };
     if (nav && nav.currentEntry && typeof nav.currentEntry.index === "number" && typeof nav.addEventListener === "function") {
       // The entry index against the one at load, and nothing else: a replace never moves it.
       var idx0 = nav.currentEntry.index;
@@ -509,14 +524,10 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       if (recent === k) return;
       recent = k;
       setTimeout(function () { recent = null; }, 0);
-      if (type === "back_button_pressed") {
-        if (pos > 0) hist.back();
-        else if (trail.length && !leaving) {
-          leaving = true;
-          ownerNavigate(trail[trail.length - 1], true).catch(function () { leaving = false; });
-        }
-      }
-      else if (type === "theme_changed" && data && data.theme_params) theme(data.theme_params.bg_color, data.theme_params.header_bg_color);
+      // The brick takes the press, fullscreen and the two safe areas; what it takes never goes on to the cases below.
+      // The brick takes the press, fullscreen and the two safe areas; what it takes never goes on to the cases below.
+      if (AW && typeof AW.handle === "function" && AW.handle(type, data)) return;
+      if (type === "theme_changed" && data && data.theme_params) theme(data.theme_params.bg_color, data.theme_params.header_bg_color);
     };
     // The receivers the client's own script registers (Telegram.WebView.receiveEvent, TelegramGameProxy.receiveEvent,
     // TelegramGameProxy_receiveEvent). A receiver an app sets later, or an object it swaps in, is kept and still called.
@@ -561,6 +572,9 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     send("web_app_ready");
     send("web_app_expand");
     if (atLeast("7.7")) send("web_app_setup_swipe_behavior", { allow_vertical_swipe: false });
+    // The brick follows it from here: on a client that has it (8.0 and up) it asks for fullscreen and the safe areas once the page has
+    // announced itself, and on an older one it asks for nothing.
+    if (AW && typeof AW.start === "function") AW.start({ version: version, announce: false });
     theme(f.tgBg, f.tgHeader);
     showBack();
     return outside;
