@@ -5252,7 +5252,7 @@ export async function startHttpServer(
               uiAppId,
               opts.appRegistry,
               frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]),
-            )
+              { detailed: isLoopback(req) || ((auth) => auth.mode === "none" || bearerTokenMatches(auth, bearerFromHeader(req.headers.authorization)))(readAuth()) })
             return
           }
           const sessionRunning = (id: string) => opts.sessions?.get(id)?.status === "running"
