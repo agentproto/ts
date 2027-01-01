@@ -4435,7 +4435,7 @@ export async function startHttpServer(
 
         // Read-only catalog/vendor endpoint (SPEC §5) — no session, no auth
         // gate (same policy as /adapters and /presets). Query params:
-        // adapter, vendor, route, runnableOnly.
+        // adapter, vendor, route, runnableOnly, providers.
         if (path === "/catalog/models" && req.method === "GET") {
           if (!opts.listCatalogModels) {
             res.writeHead(501, { "content-type": "application/json" })
@@ -4460,6 +4460,9 @@ export async function startHttpServer(
               ...(qs.get("vendor") ? { vendor: qs.get("vendor")! } : {}),
               ...(qs.get("route") ? { route: qs.get("route")! } : {}),
               ...(runnableOnlyParam === "true" ? { runnableOnly: true } : {}),
+              // `?providers=true` adds each route's per-hosting-provider rows
+              // and the date that panel last changed; off by default.
+              ...(qs.get("providers") === "true" ? { providers: true } : {}),
             })
             res.writeHead(200, { "content-type": "application/json" })
             res.end(JSON.stringify(catalog))

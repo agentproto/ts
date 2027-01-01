@@ -2505,6 +2505,9 @@ export function registerAgentTools(
     eligibleProfiles: e.eligibleProfiles,
     adapters: e.adapters,
     adapterModes: e.adapterModes,
+    // Only present when the caller passed `providers: true` — the join
+    // attaches nothing otherwise, so a default row stays exactly as before.
+    ...(e.endpoints ? { endpoints: e.endpoints, endpointsAsOf: e.endpointsAsOf ?? null } : {}),
   })
   const catalogModelsSchema = z.object({
     harness: z.string().optional().describe("Keep only routes reachable via this harness slug."),
@@ -2515,6 +2518,13 @@ export function registerAgentTools(
     vendor: z.string().optional().describe("Keep only this vendor's entry."),
     route: z.string().optional().describe("Keep only routes with this route id."),
     runnableOnly: mcpBool.optional().describe("Drop every route with runnable:false."),
+    providers: mcpBool
+      .optional()
+      .describe(
+        "Attach each route's per-hosting-provider rows (`endpoints`) and the date that " +
+          "panel was last observed to change (`endpointsAsOf`). Off by default — a router " +
+          "route can carry a dozen hosts.",
+      ),
     ...pageParamsShape,
   })
   type CatalogModelsInput = z.infer<typeof catalogModelsSchema>
@@ -2532,7 +2542,13 @@ export function registerAgentTools(
       "compact-row client can still resolve the billing wallet and serving " +
       "harnesses — pass `full: true` (or `compact: false`) for the " +
       "complete per-route record (pricing, contextWindow, maxOutput, " +
-      "eligibleProfiles, adapterModes, adapters, baseUrl).",
+      "eligibleProfiles, adapterModes, adapters, baseUrl). " +
+      "Pass `providers: true` to add, per route, the hosting providers that " +
+      "serve it with their own prices (`endpoints[]`) and `endpointsAsOf`, the " +
+      "date that panel was last observed to change — the answer to \"who " +
+      "serves this model, and at what price\". Generic: every source that " +
+      "publishes per-host rates fills the same rows, and a route with none " +
+      "simply omits them.",
     inputSchema: catalogModelsSchema,
     handler: async (input) => {
       if (!listCatalogModels) {
@@ -2548,6 +2564,7 @@ export function registerAgentTools(
         ...(input.vendor ? { vendor: input.vendor } : {}),
         ...(input.route ? { route: input.route } : {}),
         ...(input.runnableOnly ? { runnableOnly: true } : {}),
+        ...(input.providers ? { providers: true } : {}),
       })
       // Flatten the nested vendor/product tree to per-route entries — the
       // cursor's decoded `i` is the offset over this filtered array (no

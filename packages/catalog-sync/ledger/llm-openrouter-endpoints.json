@@ -1,0 +1,1658 @@
+{
+  "aion-labs/aion-2.0": {
+    "hash": "03c5c39ced63a090325b79c9f6e5397e6399bd2399d67b488ab84191b911362e",
+    "fetchedAt": "2027-01-01"
+  },
+  "aion-labs/aion-3.0": {
+    "hash": "1c7e94ef0e696bf16833252c00e53b90561e154fc2857f539d044ac0a54a1cb2",
+    "fetchedAt": "2027-01-01"
+  },
+  "aion-labs/aion-3.0-mini": {
+    "hash": "4048c7b6cbda751335344441848f21088a75abdb11a5dbb619458fa99341c037",
+    "fetchedAt": "2027-01-01"
+  },
+  "aion-labs/aion-3.5": {
+    "hash": "1c7e94ef0e696bf16833252c00e53b90561e154fc2857f539d044ac0a54a1cb2",
+    "fetchedAt": "2027-01-01"
+  },
+  "aion-labs/aion-3.5-mini": {
+    "hash": "4048c7b6cbda751335344441848f21088a75abdb11a5dbb619458fa99341c037",
+    "fetchedAt": "2027-01-01"
+  },
+  "aion-labs/aion-rp-llama-3.1-8b": {
+    "hash": "2e3b025b617bd3ee207c69bb28849bc35c19655edbbfd0cf27efad9af33d9778",
+    "fetchedAt": "2027-01-01"
+  },
+  "amazon/ergo-1.0": {
+    "hash": "f98809d63557b302e4c22409987e0d5d25fac71573728e6ab67f9aa0d43034b5",
+    "fetchedAt": "2027-01-01"
+  },
+  "amazon/ergo-1.0:batch": {
+    "hash": "1cd2a343fc6d39237debe8bff15f1708f43986049d5efbd578170eda092fa765",
+    "fetchedAt": "2027-01-01"
+  },
+  "amazon/ergo-1.0:tee": {
+    "hash": "afc1cdfad9ab7b3065fbd4c94b90a6cd38d3c01f650f2a640f7537984725d19b",
+    "fetchedAt": "2027-01-01"
+  },
+  "amazon/nova-2-lite-v1": {
+    "hash": "30f33e4fd4918710a89e45b55bdba9454c55717f6da07fac92110b96291af731",
+    "fetchedAt": "2027-01-01"
+  },
+  "amazon/nova-lite-v1": {
+    "hash": "21fc5b5a409ab0f2f0aa134018d33aba3743f439dfc8b08e28ebc19333a80bcb",
+    "fetchedAt": "2027-01-01"
+  },
+  "amazon/nova-micro-v1": {
+    "hash": "705bfca6260f2330f045360cb84976d1be7c7b47cd879780be5b6256699da63a",
+    "fetchedAt": "2027-01-01"
+  },
+  "amazon/nova-pro-v1": {
+    "hash": "1dd1138e3c633ef79a04921c754d58dc00ac1640c1135a544e60fcb0e16d87d0",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-fable-5": {
+    "hash": "bb5b7c86d9ff6b2f38fe5505fd15a2f84fa4b4a1c542582725b7da11cba3312a",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-fable-5.1": {
+    "hash": "9cabc97153c1b4efaa0b93c0a5ffc4dc95f4b177631f0814cc30c13ac8d09088",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-fable-5.1:batch": {
+    "hash": "77708eb437251467ba4614d3559d591f2b92bc0696257072f819db284e762e82",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-fable-5.2": {
+    "hash": "733075530e45700f2446a4aff6ec2333690e3524ad83b330cb10eff063995873",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-fable-5.2:batch": {
+    "hash": "7b5dca0c26e12c2dd253a71559f14840b9a577a0d02d973c9a85a4b12fabc1b6",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-haiku-4.5": {
+    "hash": "41f947071aed7ab88fe62ba4f338afe26396ca952fa0ad2d446e81791835e524",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-haiku-5.5": {
+    "hash": "291e9c3ab2a80a5ea5d6425f82161d96e469c1b20a9e68c852bbe81a14d44739",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-haiku-5.5:batch": {
+    "hash": "8738e1bb585d16c0b5441e215774930f615575c49bcd96824190f93eb521ef4e",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-4.1": {
+    "hash": "ff0f25d6904753621dda5e72a58d96cc9ccf4c92d3d221af70c3c76a2e04eaa1",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-4.5": {
+    "hash": "fc8e00ddd0e1ca224fef6a32c87d48f2834c8d8b4f97aeee646416310bc7f14b",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-4.6": {
+    "hash": "fc8e00ddd0e1ca224fef6a32c87d48f2834c8d8b4f97aeee646416310bc7f14b",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-4.7": {
+    "hash": "47ff39ca5623b8ed84d38742c81c7abe62a920befb7b1e2cee8bd9ea88803de7",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-4.8": {
+    "hash": "fc8e00ddd0e1ca224fef6a32c87d48f2834c8d8b4f97aeee646416310bc7f14b",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-5": {
+    "hash": "02c741b144f6c04965710c0c03d658028a1ce3d27e0c5fd8fdb43a18295d2dad",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-5.5": {
+    "hash": "a53ade86ac987f24ddc134adc014b6ec315ec5b2c12bd053563bc10ed326baea",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-5.5:batch": {
+    "hash": "3e2aafa735223ee81962cd278c6ce197c32fcb97187b82a2daef43a611b98ac8",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-5.6": {
+    "hash": "9888da37da1383513e0fd806992024da356a62460ad220a443755d50ab7e5f3d",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-5.6:batch": {
+    "hash": "3e2aafa735223ee81962cd278c6ce197c32fcb97187b82a2daef43a611b98ac8",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-opus-5:batch": {
+    "hash": "0f006db9877f256ab0429e35f837894802843b4c7454d476d23d4dd2c1f4b91d",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-sonnet-4.5": {
+    "hash": "ad007777aa87ec9ff1fff0cf670efec65d9b1ea6b5c5b95e77e1a86fd7330289",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-sonnet-4.6": {
+    "hash": "8da4ba4af8b71c8b92e803456f9d463ed9b10f6054cdf76389bf9583d49cb8f2",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-sonnet-5": {
+    "hash": "dc57def9fadc74fbfa806cc9ecbff24a74f3df4d02f3026007f14582ae414d7c",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-sonnet-5.5": {
+    "hash": "f288e4221f174d6b376a1ea02e9316a47990c4e94cd0d1a38db17d0452fdc90b",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-sonnet-5.5:batch": {
+    "hash": "e962fbbfee375deba09c4b3677ff2dd729ca5e22896cfaf0dcc91d530a2ac373",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-sonnet-5.6": {
+    "hash": "f288e4221f174d6b376a1ea02e9316a47990c4e94cd0d1a38db17d0452fdc90b",
+    "fetchedAt": "2027-01-01"
+  },
+  "anthropic/claude-sonnet-5.6:batch": {
+    "hash": "e962fbbfee375deba09c4b3677ff2dd729ca5e22896cfaf0dcc91d530a2ac373",
+    "fetchedAt": "2027-01-01"
+  },
+  "baidu/ernie-5.5-flash-preview": {
+    "hash": "e925a6109ece06d48a3f5a6e8584e73a7b36320e89cb95c58acb0fb5f1645c8d",
+    "fetchedAt": "2027-01-01"
+  },
+  "baidu/ernie-light-dt-1.0-intl": {
+    "hash": "a2bf6e925e30645e49150bd69b71a5b22cd51b84f42cdf9a4b3f99aff6c24c72",
+    "fetchedAt": "2027-01-01"
+  },
+  "bytedance-seed/seed-2-1-turbo": {
+    "hash": "fb5d3972a49e7411811c9599bac003f5bef8eb17c07dc6dac8dc6b3b10d8ea5d",
+    "fetchedAt": "2027-01-01"
+  },
+  "bytedance-seed/seed-2.0-lite": {
+    "hash": "0d0fee70d0ba21d64f1f1b77ec8d773a91a2dbaf08995ca4fe535438ab4ddb30",
+    "fetchedAt": "2027-01-01"
+  },
+  "bytedance-seed/seed-2.0-mini": {
+    "hash": "52a175692d0a38f56f932fae67cfde9446da96725599db877307bb883a29c435",
+    "fetchedAt": "2027-01-01"
+  },
+  "bytedance/ui-tars-1.5-7b": {
+    "hash": "b6f786b55dd9caad516bebef19d7d9124c19e0bdbe911bba98af169bb75bd9b2",
+    "fetchedAt": "2027-01-01"
+  },
+  "cognitivecomputations/dolphin-mistral-24b-venice-edition": {
+    "hash": "5ff5a216a758df56c014c95e6d4969e5fd49e780a0fa6133cb5b83edfc9dc14b",
+    "fetchedAt": "2027-01-01"
+  },
+  "cohere/command-a": {
+    "hash": "1a0978fc0129ec22e69fc9dd748c39e0db0ac7548bce0d83af29a13ce72a7c6c",
+    "fetchedAt": "2027-01-01"
+  },
+  "cohere/command-a-plus": {
+    "hash": "c9d0e300bc91efa462d193c105e7a45c0e1beb7941b65bc05d222270fb39b238",
+    "fetchedAt": "2027-01-01"
+  },
+  "cohere/command-r-08-2024": {
+    "hash": "e3700874ce26252396e79c35b031fc5a653f01f26db5a87f609f72c5ec7ef508",
+    "fetchedAt": "2027-01-01"
+  },
+  "cohere/command-r-plus-08-2024": {
+    "hash": "1a0978fc0129ec22e69fc9dd748c39e0db0ac7548bce0d83af29a13ce72a7c6c",
+    "fetchedAt": "2027-01-01"
+  },
+  "cohere/command-r7b-12-2024": {
+    "hash": "4cfaae4b45d10234d28aca2d89fcb2438c1f34258bafeee3270bda9b7823a665",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-chat": {
+    "hash": "07cb55b44bd7934b306d1b69d2ec645f7b05d7c93a28eda572700b9d505e638e",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-chat-v3-0324": {
+    "hash": "89d5fdca9e23082c60db6c5c5254fc4876620c84e17590b3f14e8e5d4ea91030",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-chat-v3.1": {
+    "hash": "fbdf21f5794f102eda9a3cd078011bdf56d3747b62f06115acf56023c124b107",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-r1-0528": {
+    "hash": "fe3b28e1213566dee88c6703a5f72c443c4dfb46bb5068d0e4a9591aa12fcc55",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v3.1-terminus": {
+    "hash": "77c3ec030c93eafd13fad5f987931162a73c16f1f557536eaf044f580d2a769c",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v3.2": {
+    "hash": "a219b40bd2a11b4e95bb120f5a6428fd52640abd543282eeff742707fec49c7e",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v3.2-exp": {
+    "hash": "18158772f03b900e0b6ef48f33de62f515248d08b699c6827b0076b878483a24",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v3.2:tee": {
+    "hash": "ed3e94d74dd205ca88a982d190c526f2b1038b229a64af283684a005baa56156",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4-flash": {
+    "hash": "820f189ed8acad862250a78f730dbb112f67ef6ca038fc066d9398643f9f0e8a",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4-flash-0731": {
+    "hash": "6e694460227e11c4e657e3f27d3a080fda90a1a43f450a832096a96826f0aed3",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4-flash-0731:batch": {
+    "hash": "84d6ae57604344bad933442131b2d8e40e973749c02d9490fc638b87b591ca42",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4-flash-vision-exp": {
+    "hash": "f2aa6e6d16ad88a9b664ccc057c1d737e9d57444e7198d07fbfaea713e9178c4",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4-pro": {
+    "hash": "0dafb5b2802bc0ac7f1d6d7a1d997094570427edc204255dc0b2e60251bd8426",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4-pro-0813": {
+    "hash": "cfc8d7bb590e6b3831db4a1ac1e20b0990b794c94416731916dbcb63092120fe",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4.1-flash": {
+    "hash": "6e9342083a7b66769614d1ebc401710fe7e6a82a0ee27120ee41463655689099",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4.1-flash-1017": {
+    "hash": "97a02c1bb9aa43e6200269126ad65e4a7cf215e9da21fdf0d941fb577a970e66",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4.1-flash-1017:batch": {
+    "hash": "d7d0598e7d48170765f7c0985df94ac7263d2dfea34bdf51216d8c4fe0679127",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4.1-flash-1017:tee": {
+    "hash": "94bb96824afc5cc17ce85ae52b872e15380f4a5ff0e2068e6deff7bcbbb25fce",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4.1-flash-1214": {
+    "hash": "91ab06b2586fbb63e30ef15ba24d22a42d98517c1b59f2606a16949cbc0cac32",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4.1-flash-1214:batch": {
+    "hash": "71090ce2f0b36533817fe119c323cf65abb9a6d2cf49e51ecb28885bc6874c46",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4.1-flash-1214:tee": {
+    "hash": "d27d97cc055953757c68284093a220fc2d41dd1cb254d0d1bd44c459738a810e",
+    "fetchedAt": "2027-01-01"
+  },
+  "deepseek/deepseek-v4.1-flash:batch": {
+    "hash": "608edd017486d494d857fcdafb065d83b87f9cf3a7960c273359ee0c3862279c",
+    "fetchedAt": "2027-01-01"
+  },
+  "elorian/glimpse": {
+    "hash": "03f9c8a7a5b1e5e99c0c2dd3f1528b33d3f47e33a7667b58396355f3a8b7c03a",
+    "fetchedAt": "2027-01-01"
+  },
+  "fireworks/ember-1": {
+    "hash": "e1e8e11bcd79b3236c1ab53408c30323866e780c94396640c3b94c58a00a7843",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-2.5-flash-image": {
+    "hash": "5b218e2a844c56e7637851ed6651dfa9337a0038fc245af91ac0f0bada64a63b",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-2.5-flash-lite": {
+    "hash": "029ec84c934c27ec659932eaf581cdf0727bfe93cb5ea7abfcd736fa5aa40fb2",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3-flash-preview": {
+    "hash": "fc01428a1a3d06913dd3515d9f610f58a5bfb8d7258f208a7790e9dc9950bbc8",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3-flash-preview:batch": {
+    "hash": "1ac8feed557238addb5318a31e91748f045da287ffacc4a0a1658eae24527ce5",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3-pro-image": {
+    "hash": "5fcf31cf88e34b9d56f1d14106145dda5b2908ebda5ada937379ab030b1cf932",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.1-flash-image": {
+    "hash": "21eada8c4db9539dbbd48b56ce3bb1acca3804f01dc4af3552f43a4582508814",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.1-flash-lite": {
+    "hash": "996852d080eaf4f9dd6b0bb6882b235e56a315717b40a0e17918e5710dc45e5e",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.1-flash-lite-image": {
+    "hash": "581411254591085e41ad519e6f1c8201442b9afd374a415372d846d6620abd32",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.1-flash-lite-image:batch": {
+    "hash": "6d725c1ba71ef255652c3ec867b981d09bdef6e1d93dfdd86b49edde9c3a7cd5",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.1-flash-lite:batch": {
+    "hash": "343671bd4e8a74cdacc3923c91f2b3c6756fa39bc849c60ed0819e67c56200c4",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.1-pro-preview": {
+    "hash": "d830ee942868f7ec4a4edd83ac4bb27a49d5e80954747a366a3f0f5a6dd5f263",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.1-pro-preview-customtools": {
+    "hash": "12f08d22c0b869393f583d0b86464e08b4ffa23d190c05d298979e1ec06a25b4",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.1-pro-preview:batch": {
+    "hash": "cf0b5fe9180845b6533c16b2cf330f6bb93fedf902df8d472553031f137e8568",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.5-flash": {
+    "hash": "918ba7d829dfb8ed149a0094bfa45ec9a5079d8691374cd7e2da6d0c33581256",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.5-flash-lite": {
+    "hash": "b6f63bbead7c473bbfe0138469f689011a90c2ef17d04a257c5443bb67164eaf",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.5-flash-lite:batch": {
+    "hash": "eb34e25b138fd9f8d6140a757847286e93d968530c966be2a49075860c233194",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.5-flash:batch": {
+    "hash": "1c3e7a6e0ebec5e25258cc3dd6cd08bb97dba04edd9b3ae5fa44344f0db4eb05",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.6-flash": {
+    "hash": "0114d65cc4228bdfd6188f11519431fb256b186fa61f3942d5c29d7f689a8bcb",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.6-flash:batch": {
+    "hash": "fbf98ab5c80eec4194cb4f178a8f96196de27552dac506f656c93d3777b2478a",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.7-flash": {
+    "hash": "3ebe24170612dcd8a7b4311858831ae1800ad8e8c920345a6b6b4724cb53b889",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.7-flash:batch": {
+    "hash": "fbf98ab5c80eec4194cb4f178a8f96196de27552dac506f656c93d3777b2478a",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.8-flash": {
+    "hash": "921ad6ceb9eb7dd6b0bd623953d4b84bcbf6810f6c057c3cf24e075c31f8e9cf",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-3.8-flash:batch": {
+    "hash": "fbf98ab5c80eec4194cb4f178a8f96196de27552dac506f656c93d3777b2478a",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-4-argon": {
+    "hash": "0b7bbe5fb9c2e7478e98ca406281283ea0561228191c5923242aae1611a4a1c7",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-4-argon:batch": {
+    "hash": "718b5644e43db886b454b974a79cb5120336ed9971dbc177a3ee96a2f6d17e31",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-4-carbon": {
+    "hash": "aad85187c8ade1d54303fbea7b672cebf5ef66057093f097e7a0a74bbbd6ce99",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-4-carbon:batch": {
+    "hash": "718b5644e43db886b454b974a79cb5120336ed9971dbc177a3ee96a2f6d17e31",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-4-hydrogen": {
+    "hash": "e952fb2c3fc9e827553e5ba1b14537d3e158fa8ff36cf31680bb49a8d9e77cd1",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-4-hydrogen:batch": {
+    "hash": "394d70472a5956ba90f64e54c78acd0308c01e534b64d26f96d6f8532026a02f",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-4-neon": {
+    "hash": "dfb4f43b7cf95da310161f11db9015cd1afc8a7d1c19a7713ebbf28678d11108",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-4-neon:batch": {
+    "hash": "41fe6806e52eb3d3d76656723dbb82bd6861ee99ea0c891c1a1d6f21c8e6ffdd",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-helium": {
+    "hash": "e952fb2c3fc9e827553e5ba1b14537d3e158fa8ff36cf31680bb49a8d9e77cd1",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-helium:batch": {
+    "hash": "394d70472a5956ba90f64e54c78acd0308c01e534b64d26f96d6f8532026a02f",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-nano-banana-2.1": {
+    "hash": "e141d23dee520a3994015097f286b243cb2d6bf6d4eb19e3a276cd20a30406a3",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-nano-banana-2.1:batch": {
+    "hash": "4994c34fa5ceb08918bb7f4f92c622bcbc7ab63525e1928c551f72984b4c95fb",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-nano-banana-3": {
+    "hash": "e141d23dee520a3994015097f286b243cb2d6bf6d4eb19e3a276cd20a30406a3",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-nano-banana-3:batch": {
+    "hash": "4994c34fa5ceb08918bb7f4f92c622bcbc7ab63525e1928c551f72984b4c95fb",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-omni-1.1-flash": {
+    "hash": "2027ef65539b53eb38edb0d4b24bdfc9083f9b4cb44dedd6c81ac99bd83a7f9f",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemini-omni-1.2-flash": {
+    "hash": "2027ef65539b53eb38edb0d4b24bdfc9083f9b4cb44dedd6c81ac99bd83a7f9f",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-2-27b-it": {
+    "hash": "aba9941b305182591417a2a6de9a34af97b8e420055933b26f08db78a6174e0a",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-3-12b-it": {
+    "hash": "48b53dd88197eca8d7b4149c4f0926fa93a4db70bdfe6174a6029941ac4ad9d6",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-3-27b-it": {
+    "hash": "cae6f6f7849d858c408142bffcf281c851cd75d6b4d0be1244f19fc584941701",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-3-4b-it": {
+    "hash": "c6ed6295939e99d0603041106d050913f7b209bf002635c89614906289b1159b",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-4-26b-a4b-it": {
+    "hash": "cfb741cd365f0417c4bf20516aef25d6288dcde6e8be1f57bb31d46d4f55da4a",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-4-26b-a4b-it:tee": {
+    "hash": "da2d5f6f9f325d837a1d423fdd56df005d8cb369bf1f1d55e04155deabd2bfa2",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-4-31b-it": {
+    "hash": "faff832db733c160d940bdfa17073acc6dba3ce6dc91ea5a7bffa45f5fdcef26",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/gemma-4-31b-it:tee": {
+    "hash": "d7cf9c708d472aa4ec868664f49d0f7573e45a8ae71e51901cb77b605fadae14",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/lyria-3-clip-preview": {
+    "hash": "f0097d5f199fa5be6ca0a2da71298b8712fc91dbbd5d563b1a11a8bf690b0f2f",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/lyria-3-pro-preview": {
+    "hash": "f0097d5f199fa5be6ca0a2da71298b8712fc91dbbd5d563b1a11a8bf690b0f2f",
+    "fetchedAt": "2027-01-01"
+  },
+  "google/lyria-4": {
+    "hash": "f0097d5f199fa5be6ca0a2da71298b8712fc91dbbd5d563b1a11a8bf690b0f2f",
+    "fetchedAt": "2027-01-01"
+  },
+  "gryphe/mythomax-l2-13b": {
+    "hash": "47cf4d1897b8964677409674a9843fb79a2f0b58e5bbc193789f684cccbf570c",
+    "fetchedAt": "2027-01-01"
+  },
+  "ibm-granite/granite-4.2-8b": {
+    "hash": "e3920ce5981735f9c63b21d4524129548bc5ac16b29f09374ba3d3487255bb48",
+    "fetchedAt": "2027-01-01"
+  },
+  "inclusionai/ling-3.1-flash": {
+    "hash": "51d05542832bb283e902bee6106d2d4030a6228c68e84e272b88f4745bb6c2d1",
+    "fetchedAt": "2027-01-01"
+  },
+  "inclusionai/ling-3.2-air": {
+    "hash": "e8df9f0c1d4e9b7a2e1f59f62dfba4c23ea15ffe10c0b7d62fe226c78d18515c",
+    "fetchedAt": "2027-01-01"
+  },
+  "inclusionai/ling-3.2-flash": {
+    "hash": "d1136f7963f6dd0b2843a61a3715e7015c94e22e4579af65b663fca18ac632d7",
+    "fetchedAt": "2027-01-01"
+  },
+  "inclusionai/lingsante-3.1-air-vl": {
+    "hash": "b3e495f372b1c31d98ee7854e23f16da32264060c0bed00707bb2b59118965b7",
+    "fetchedAt": "2027-01-01"
+  },
+  "inference-net/schematron-v2-small": {
+    "hash": "f3bebff3105da785c93375078fe58261f433313cc93ae2321f8cd3e874ce43c1",
+    "fetchedAt": "2027-01-01"
+  },
+  "inference-net/schematron-v2-turbo": {
+    "hash": "7b43caaeaa8c3d9ab12fb254113a77e96f42f68a65bf0bfdf2117b6d397fdd8f",
+    "fetchedAt": "2027-01-01"
+  },
+  "juice/juice-1": {
+    "hash": "40cec4fa641986c432ed022b457e6e8364558d530dfdfbbe30c45caa906d242f",
+    "fetchedAt": "2027-01-01"
+  },
+  "kt/midm-k-3.0-pro": {
+    "hash": "81e9cfde405c2463d76f98471556a1aa4ae9120f246f5766947a87ca463c2b98",
+    "fetchedAt": "2027-01-01"
+  },
+  "liquid/lfm-2.5-24b-a2b": {
+    "hash": "65f6bba3815b148bf371b2024ea7dd13762d31dc9300e88c81022a55751dda5e",
+    "fetchedAt": "2027-01-01"
+  },
+  "liquid/lfm-3-1.7b": {
+    "hash": "4007f7155aedbdff1738018c014e5694ea3534b99c31a48f9266b3a88189acdc",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/llama-3.1-70b-instruct": {
+    "hash": "8e780ca76c14fe63435e89e3ecb89284b0ce36b2e325e51be17a2995d314aaf6",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/llama-3.1-8b-instruct": {
+    "hash": "901a6f84563b0f7f896dffcfd2bad5c0a65bb2cc7b32517837210c03c83f66f8",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/llama-3.2-3b-instruct": {
+    "hash": "bd812175c7574c1f2df835014839fcf428038257444207feab009c7963fae3f6",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/llama-3.3-70b-instruct": {
+    "hash": "fee3b283e9ce4160558bc7cfb1d54e1236373f7c4fca01fc53a5a6fe21d8bee4",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/llama-4-maverick": {
+    "hash": "84bda145cdead3835478651ed7a22f65149b39991b9552e3f85cad94da084d77",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/llama-4-scout": {
+    "hash": "cd16b9a7164c3b368e1b5ddad44a897f6b2f706b54b71060e7140d5ba26e5e46",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta-llama/llama-guard-4-12b": {
+    "hash": "892d33950d2f9a2092bc50618b2a1b101b2c4b984c64e56f023931d3a3d44901",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-ember": {
+    "hash": "13ca5c0475cc2aeae5e40b708c964f686d99a1cfd5e6d3f6212d692dabb876d2",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-ember-1.1": {
+    "hash": "211350fafed39e18b27a0159b3fbf5f0d547b7f744bdae752474fba0126b2261",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-glimmer-1.5": {
+    "hash": "472832f7fda633876d45f2c9de9712765b228bb20f7180bbcb9d5cb71ec444ac",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-glimmer-1.5:tee": {
+    "hash": "4342f9fd9752d6e240772dbe5aa2a13028264283e5f5603a5bb64388c8226724",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-glimmer-30b": {
+    "hash": "0b0e1d842557db218ebc741f661b0b9ac3743e9cc205905db593b54b3caeb944",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-glimmer-30b:batch": {
+    "hash": "2e4af5c96597e1a4092bf89522cadb9951a9b35565954f0e81a3dd4a5ae03aea",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-spark-1.1": {
+    "hash": "3e3a9a49ddf6db80fb78deea0d60db678c0254ea7deb30ec1635508256969621",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-spark-1.2": {
+    "hash": "3e3a9a49ddf6db80fb78deea0d60db678c0254ea7deb30ec1635508256969621",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-spark-1.3": {
+    "hash": "b7509b3313c880cb3e525088154fc3c6e7f418e3e5aa0446e159a642ac0fe1aa",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-spark-open": {
+    "hash": "c34b5557b65dc023d84092adb5b0787cf3008bf077be35bacc3f179734cb5481",
+    "fetchedAt": "2027-01-01"
+  },
+  "meta/muse-wonder": {
+    "hash": "53bbe4bb8ed7104a747d0fc558398ab5a19c14c983a49ea75861d3d7cdf7802d",
+    "fetchedAt": "2027-01-01"
+  },
+  "microsoft/phi-4": {
+    "hash": "a91eb8ad8fe6ead61199a520daf215c46ee16b518cc9889299e5d20b62c1f775",
+    "fetchedAt": "2027-01-01"
+  },
+  "minimax/minimax-m2.5": {
+    "hash": "74ed90377490e74ddfc71e8c44c0090cb5dba2c4f535344ee011d8df02f34331",
+    "fetchedAt": "2027-01-01"
+  },
+  "minimax/minimax-m2.7": {
+    "hash": "b4d5eee7c0e2c428c336bec0c7b29da5ad93ef2e42b03cd365180ffdb013300d",
+    "fetchedAt": "2027-01-01"
+  },
+  "minimax/minimax-m3": {
+    "hash": "17b06cf3c1abf9a8d4cd1fd92191777f24c2db8149618ffbb6de23221cd8bda7",
+    "fetchedAt": "2027-01-01"
+  },
+  "minimax/minimax-m3.1-flash": {
+    "hash": "977a3c0081afa734d389f7235c8ecf2724d48ba315dd3f582fcf15841447b533",
+    "fetchedAt": "2027-01-01"
+  },
+  "minimax/minimax-m3:batch": {
+    "hash": "6f5cabce90a94758c32cd50ea4b1de298bd82ed172c53221a49d1c52c62c5128",
+    "fetchedAt": "2027-01-01"
+  },
+  "minimax/minimax-m4": {
+    "hash": "869f5ea10acc55df6a519db7d55698197006ab3cfb0c3166127e07b09c7e3e13",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/codestral-2508": {
+    "hash": "749259777acfeaa8ebcc04819ab91da3741266c14e79d193d56e297f34dd5a69",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/codestral-2508:batch": {
+    "hash": "476aebf5bfba05f4020d6afb4f259f7ad2650d57854567a62a37b12a90dfa5fe",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/ministral-14b-2512": {
+    "hash": "8718dcad481afa4b3158b7b9e7cccbcc7f99925a062debc935b2c22bcd3bb2c4",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/ministral-3b-2512": {
+    "hash": "df16af6216b1200b6c2f0a871663c5ee7bcbed01991d6f191f45be4e5086f427",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/ministral-8b-2512": {
+    "hash": "2b1832aa5a059c6d9f1201b60fbd84f2c84fe604cfaf8ba921dfe4d3722a2b86",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/ministral-8b-2512:batch": {
+    "hash": "aa2efa2d0b9873ae1f3202b896800e6677c9c3dcc765091222d3639d3a645f9e",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-5-flash": {
+    "hash": "51d70a981ec80adc342c356dbc8e8b17ea70fc159b9a7ab39cf8c1a2337b78c2",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-5-nano": {
+    "hash": "01328bd3fa543cd5cb94e37f64f3a57fb087b2ec3569b3bad64db2ed5b5882a0",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-large-2512": {
+    "hash": "1b09c4f520cf90e184f2f435c74dc70d282501fa9a4d56a2ac2413ae56606752",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-large-2512:batch": {
+    "hash": "3bda460f845801cd64b2ba968fc20d9569c87d25501ba62e9c9273d0ff0c0d4e",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-large-4-0": {
+    "hash": "994fc0f4154a64372130e70f1453c39bcac38d4c179b539451f8fd4164550d0a",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-medium-3-5": {
+    "hash": "016617874c395dc711e25535236a198890b66b94ea583af831ef45537085fc9e",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-medium-3-5:batch": {
+    "hash": "2f25cca5b5148939656d40c32ce144153e7fdcd4a04e9a279e13643c47ad078a",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-nemo": {
+    "hash": "c6c28eae2b83e290282ce5dc192add0408a12131f6d4cf34ce7a2991bd6ec764",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-nemo:tee": {
+    "hash": "57647f61cb87720f9dc40b9f13683f581d35918a2da632738ea040d8d9317b9d",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-small-24b-instruct-2501": {
+    "hash": "2ffb6834d9d7d396a80994dfe668aaac767a79b362a4ae473ca3115c217b0a34",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-small-2603": {
+    "hash": "0a6c5d484dd50681b87ed0cf8cf1f564d5abc6337cb2527b8f1abed5fc2631af",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-small-2603:batch": {
+    "hash": "44fd91f49deab9ddd262c8e7d3d2f5c0a8f4d6cdfd1b80665db08f99f33f753e",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-small-3.1-24b-instruct": {
+    "hash": "e60c8ab331136d038fa103799a5613e9243ab90591d7642ee7383ad4eedff6bf",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/mistral-small-3.2-24b-instruct": {
+    "hash": "6c98f75a4c2318d5fcd38c815407d81c499ab838c73dfd8897cd7cdd3a5543a0",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/pixtral-large-2502": {
+    "hash": "9b52430a0e26c53ff4fbd3870554302ed6747c4741eb893c0af533764912bb4c",
+    "fetchedAt": "2027-01-01"
+  },
+  "mistralai/voxtral-small-24b-2507": {
+    "hash": "82a439d63f5adeb2e76aa9fc6f2eaa04e9df8bc6de7a779f3d7516fc7f99d0cc",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/kimi-k2.5": {
+    "hash": "9d1508c0d88f3daef9dbc34583737ce03fc22f14bccc5d384ef5c595590d558f",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/kimi-k2.6": {
+    "hash": "903932615868963c97ea7f4174475e9441ee918bd07b8c2703b71f1ce49c984f",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/kimi-k2.7-code": {
+    "hash": "db40cdd7a6a519b6f821940b6a33aace0497b063ffe2e0da18843d4aff9667bb",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/kimi-k3": {
+    "hash": "96d50cc7774a30400d81db59169c943ad5c24f9af731b4b3000f2ea11d7247a2",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/kimi-k3.1-pro": {
+    "hash": "e62fc0fc5ff626b3839c71cc18cd0b731b16c1882f6873025ad583e063bf96b9",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/kimi-k3.1-pro:batch": {
+    "hash": "b6eedc1ef9277c2cb77f095b050947dcbfeabe8376734c75d457c42069cd58cf",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/kimi-k3.1-pro:tee": {
+    "hash": "0154aec07ffa9ecf205fc21a9b2d356b41746838637df902fc9013ed5e00422f",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/kimi-k3.2-flash": {
+    "hash": "8b0f7f8fd6dd459a41e8547a3438da1dd5b318ad65210f180e74f5edb2e5857e",
+    "fetchedAt": "2027-01-01"
+  },
+  "moonshotai/kimi-k3:batch": {
+    "hash": "d3734e8b8895525f34a37118d3b94760863a689c24efe08b4c4655dec7cae468",
+    "fetchedAt": "2027-01-01"
+  },
+  "morph/morph-v3-fast": {
+    "hash": "ea86f64196d5528e1c05980c5c623f5b8e070bb1721b7a00330087f5629450fb",
+    "fetchedAt": "2027-01-01"
+  },
+  "morph/morph-v3-large": {
+    "hash": "671ee97feb2927e96ad6006e68ceb7c8d4a9e1a0e7b3366c3b1af313d95b1500",
+    "fetchedAt": "2027-01-01"
+  },
+  "morph/morph-v3-large:batch": {
+    "hash": "5f6950757c832a1bbf66281cafc0a4e2fb177c1a021046a3c752f49d097a025a",
+    "fetchedAt": "2027-01-01"
+  },
+  "motif-technologies/motif-3": {
+    "hash": "6cc602376b12ec78de398ddd9e4842bc432392459b1bc5d93919bdaf3eeebdef",
+    "fetchedAt": "2027-01-01"
+  },
+  "nex-agi/nex-ic": {
+    "hash": "86546fbfd539b318349e73382329d60febbc5be05f35a1f4d23bd732b156c097",
+    "fetchedAt": "2027-01-01"
+  },
+  "nvidia/nemotron-3-super-120b-a12b": {
+    "hash": "cd726fa33750323e226bb86f36c8c5c73f1338e3971f1026f1c946baf2537d98",
+    "fetchedAt": "2027-01-01"
+  },
+  "nvidia/nemotron-3-ultra-550b-a55b": {
+    "hash": "7531fcf17397fd94c00564aed426461453674ab38999949429ea3d7740be57e9",
+    "fetchedAt": "2027-01-01"
+  },
+  "nvidia/nemotron-3.5-lightning": {
+    "hash": "7b865596103cfc78c06178822dd28a8c6a9da7499006a3ce3a0dc77ad0451378",
+    "fetchedAt": "2027-01-01"
+  },
+  "nvidia/nemotron-3.5-super-vl": {
+    "hash": "cd58494e65882ecd2c4e755145cf8d39795616b7031629331c7e74cde23c8fe3",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-4.1": {
+    "hash": "ba901a07e5df0bbbae6c267a3790968f7b8754144d1278a0e2dcb116c54897c1",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-4.1-mini": {
+    "hash": "e7c5536011f7d2104f5776dd940fbae6d90b641a0253378b0fd14be41be1010a",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-4.1-nano": {
+    "hash": "838edc822e408d5b2ba290ce9ee4e39732067df4c71391feb9201d55d65a936c",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-4o": {
+    "hash": "cf1719930efbfa2ae954f83d68467499ea48895bc7abc594054879dff7d1a4af",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-4o-2024-05-13": {
+    "hash": "35c37e5294d7321eddaf4feb1fa389f76139a62ff842ae1569c60f1aae952d2a",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-4o-2024-08-06": {
+    "hash": "07854712fd8cfa51e546f8b8514c0be770ed8604a56d7f545db44cafd7afbff8",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-4o-2024-11-20": {
+    "hash": "224b53e2f5fe4654325c1de9da9e6cb52d732fc57f85309d8aa308d5d3b987ae",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-4o-mini": {
+    "hash": "c3ba81fc61f77253651db5647727dc40ecd2c6c5be2ef8f8efe126134253da67",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-4o-mini-2024-07-18": {
+    "hash": "3c72c7b4862ad7224104a12622d79b6fe2c80a4d6e9f545c446858db2b818d75",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5": {
+    "hash": "6ecd7b29f00ba3c760e1d9db23e2d02a7c576ada8e49d4191cedf6a04d205c3f",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5-mini": {
+    "hash": "2ac266cc078800f0471bc50efcc98b41be766ba741c487a1ff3134e10e0e0355",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5-nano": {
+    "hash": "5cb1681c3506101a0409ed848fcf07c71829edf109d59a063f6a7bd1a3c3d577",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.1": {
+    "hash": "9293609894f9dd5e16afa1f1d82d28b53e7b6ed1877c6224f817530a65055771",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.1-codex": {
+    "hash": "89d1d3c6074787d51c9de70271da7c53d3c589dda2de1b22695ee08c392a96b0",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.1-codex-max": {
+    "hash": "6ecd7b29f00ba3c760e1d9db23e2d02a7c576ada8e49d4191cedf6a04d205c3f",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.1-codex-mini": {
+    "hash": "2ac266cc078800f0471bc50efcc98b41be766ba741c487a1ff3134e10e0e0355",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.2": {
+    "hash": "3b652fd8a58a97c07f81e50165888b5a75404a61aca495c6285719b2fd5600cb",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.2-codex": {
+    "hash": "c30da2bcff441bd68681b2879525a6a2d2893204f29488f1129e3105ab8de69d",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.2-pro": {
+    "hash": "b2b7ebe1bce82dc2030eee72fe284ba90129ef1da8188bdc18dca95a27b81507",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.3-codex": {
+    "hash": "e30761faee2f301265e3a6ede3adcbd14e78017a1a9f6d8c4007098982ba05b1",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.4": {
+    "hash": "b3c4fb2c7bc86749350a214b5d7f441d4097c6574660ddc85888c10f8afd2e97",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.4-image-2": {
+    "hash": "71cc4863516db6f3125510895a2786b0584aced283ac08c726721e7aed9825fe",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.4-mini": {
+    "hash": "18437b4ecf618937e506fae349267bc56bb5e973ae206ba8e989fd0599378845",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.4-nano": {
+    "hash": "f63c1ae95f4deac672970595eb3853ca52e7a4f771828444efbb9f8489321aef",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.4-pro": {
+    "hash": "f6cb0bb8ca98cdef5dc4da02d789853a6e89b9bd38c0675c47e506a4c11b569f",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.5": {
+    "hash": "bff61c7133a51597ee0a18bc06cabee467bcc6011b7d8ff348a45db506377021",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.5-pro": {
+    "hash": "48685b008c51aac9e19e77b4f0f1a85a604921d344fb4a3b6e360073b04b822a",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-luna": {
+    "hash": "24aa525a9cd18823afcef40e3088776b0bc756174414feeae22236e4e3778559",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-luna-pro": {
+    "hash": "92b346e1103347f055ba00b789cf2e9e5179411b172e9137463b921c67509690",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-luna-pro:batch": {
+    "hash": "4bf9f8813c28202911de1a61fa86debbf79ce118ceb4f036071fd4dd72faf2df",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-luna:batch": {
+    "hash": "4bf9f8813c28202911de1a61fa86debbf79ce118ceb4f036071fd4dd72faf2df",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-sol": {
+    "hash": "d7a60d1cccaa15768fe125c905d03f02c345a3d67a4f41363365d88feea0410f",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-sol-pro": {
+    "hash": "4f038c81d5a463b749747542ef8c66337023cd09479d3d317a8a09ccb715293a",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-sol-pro:batch": {
+    "hash": "ebe9c427ac7af56e00aafae1ca44eb3e85b6a56b3b1506b7d0187214e34614ff",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-sol:batch": {
+    "hash": "ebe9c427ac7af56e00aafae1ca44eb3e85b6a56b3b1506b7d0187214e34614ff",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-terra": {
+    "hash": "7ba656c37be54e019cca62d475b419ed09ffe4527ccfce3aa28db67785bc7820",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-terra-pro": {
+    "hash": "7ba656c37be54e019cca62d475b419ed09ffe4527ccfce3aa28db67785bc7820",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-terra-pro:batch": {
+    "hash": "95c714e50e30543d6d98dc5a979dfd5d37a20beafbf40cb29f289c9d78069457",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-5.6-terra:batch": {
+    "hash": "95c714e50e30543d6d98dc5a979dfd5d37a20beafbf40cb29f289c9d78069457",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-astra": {
+    "hash": "e99420051580cd8b3e4644829505d86c02044cf105201cb683e9fae6bc90363f",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-astra-pro": {
+    "hash": "1cfddc10b78db4d96a3e6762f3439ab4947deeee75209ef758afccab48aa6bab",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-astra-pro:batch": {
+    "hash": "5576374065775a02b0baafbd5b568bbb6ef72dfe1743216122a987ff92dabfff",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-astra:batch": {
+    "hash": "5576374065775a02b0baafbd5b568bbb6ef72dfe1743216122a987ff92dabfff",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-luna": {
+    "hash": "6c2f0de36b436f9616eb628ec2c89238e3a226f0f25e221522b21c8430720ce2",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-luna-pro": {
+    "hash": "4dcd7f3af6b894597b9a96fa14af7f757a6441befd0a5595fba6cb6f78e880ce",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-luna-pro:batch": {
+    "hash": "cfd59b0595014bfeb30bbf6d52898dd382193b1b73918541399d73096a40a988",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-luna:batch": {
+    "hash": "cfd59b0595014bfeb30bbf6d52898dd382193b1b73918541399d73096a40a988",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-sol": {
+    "hash": "6216d6675913ee0a5694773637126c6e4d3796d917955601355d07f490d971de",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-sol-pro": {
+    "hash": "a9ba6517b798f93e4d51e5edab4d020530818976eb28f7528df1ac282187845c",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-sol-pro:batch": {
+    "hash": "2b206832f462c9254e47c7aaa66fe5a9de994be7127a93cfc08e7dad2115f7ec",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6-sol:batch": {
+    "hash": "2b206832f462c9254e47c7aaa66fe5a9de994be7127a93cfc08e7dad2115f7ec",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.1-sol": {
+    "hash": "6db3f110d133299f6c9c8284c46946a62e109d65f44426f8518595210f40e71a",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.1-sol-pro": {
+    "hash": "a2ee5c6807e6b0f6280d0d1b831c75b62fbf5d35c18461ca5aa3c5c12934bca6",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.1-sol-pro:batch": {
+    "hash": "0319dea571ac383fcb0f53edcf860764a22a179f333c7dca1a92965c61c865b5",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.1-sol:batch": {
+    "hash": "0319dea571ac383fcb0f53edcf860764a22a179f333c7dca1a92965c61c865b5",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.1-terra": {
+    "hash": "ef752f747e5a79c7fdaec19c997406459b4dcbb91fac29d75a20430d64cee685",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.1-terra-pro": {
+    "hash": "dfed30739dd5b0c879413665b406a7dbeeb2a9e5c0debb1bec5f85e8485034d7",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.1-terra-pro:batch": {
+    "hash": "ca2be41f3c8214b520d8f7e2fa95ff67a88242ba16833f0c1df9f16d0f594706",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.1-terra:batch": {
+    "hash": "ca2be41f3c8214b520d8f7e2fa95ff67a88242ba16833f0c1df9f16d0f594706",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.2-astra": {
+    "hash": "86bdb5d2dc57379a9dd023d7d59912364dec7656ca82358316df0cd3b21fbd7b",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.2-astra-pro": {
+    "hash": "8269628007473b0175853642b0182660171bb591ce515f821d72a00f71e7554b",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.2-astra-pro:batch": {
+    "hash": "127fd86ee627d082d7145a6f682ede3e35ecc85f341350e4b91b43aff2520e73",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.2-astra:batch": {
+    "hash": "127fd86ee627d082d7145a6f682ede3e35ecc85f341350e4b91b43aff2520e73",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.2-sol": {
+    "hash": "934ebd535038aa7520bae87565e4cb7d01e62fbe20dd72ce3f6779d1fa76b3d7",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.2-sol-pro": {
+    "hash": "99355a032f0993a5c7f6f49cea28ac69feb97352f03d9f1bc35bf076e680ae68",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.2-sol-pro:batch": {
+    "hash": "0319dea571ac383fcb0f53edcf860764a22a179f333c7dca1a92965c61c865b5",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.2-sol:batch": {
+    "hash": "0319dea571ac383fcb0f53edcf860764a22a179f333c7dca1a92965c61c865b5",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.3-astra": {
+    "hash": "e5b2cda30971302c07b4b919f9d0c07b74c3e78e5ba5e590bc7c6ebc516b142d",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-6.3-astra:batch": {
+    "hash": "127fd86ee627d082d7145a6f682ede3e35ecc85f341350e4b91b43aff2520e73",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-audio": {
+    "hash": "b648c43086903542cc8e57dcf00fb26fb8cea13af86b4b0b277608d5108eb04e",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-audio-mini": {
+    "hash": "3e152d5969a84140c4b177e0945e58a710e49c9b6aeb2235c35195d4486147f5",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-chat-latest": {
+    "hash": "a8b9d46e53ede20acf68b4fa14354cd1e644067450789d069f369fa0cab09ffc",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-oss-120b": {
+    "hash": "4c0ac5decaf840ad1db73bfc3ac467220044a7b8c15598bdb5e83b2117d6f47f",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-oss-120b:batch": {
+    "hash": "c3273ec44f7935ccf27f3ad1361a1f41df33d1dc32ed79c19efe587e7998841b",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-oss-120b:tee": {
+    "hash": "0865d40b2d081532df2381124f8f97decc05a03d70175911eeeb22914b02088e",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-oss-20b": {
+    "hash": "a2c8986dfb439e02ca9fcc66ae84a1a03b6f26e66758358c5141d18be3e40122",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-oss-20b:batch": {
+    "hash": "241cc0ac3ac9f6f6dd669e5eb3773d4422624bf31fcdeea020437544af8912ad",
+    "fetchedAt": "2027-01-01"
+  },
+  "openai/gpt-oss-safeguard-20b": {
+    "hash": "7f1c850e8eabafb3473a4b44a6fd831c748f39b67a713742ce23beb09fe4121b",
+    "fetchedAt": "2027-01-01"
+  },
+  "particle-ai/particle-1": {
+    "hash": "76af5e919b07fe164a954cda8a8df815402e5b55051f38662de0f51022daecd6",
+    "fetchedAt": "2027-01-01"
+  },
+  "perceptron/perceptron-mk1": {
+    "hash": "a8520f5dd56b40571b0ca2999e9422cfe36b3ce1f379a0878c5c93e402b3897a",
+    "fetchedAt": "2027-01-01"
+  },
+  "perceptron/perceptron-mk1.5": {
+    "hash": "a8520f5dd56b40571b0ca2999e9422cfe36b3ce1f379a0878c5c93e402b3897a",
+    "fetchedAt": "2027-01-01"
+  },
+  "perplexity/sonar": {
+    "hash": "ed685147d4795b73f7b3cbb961358bf8f4ac53156aaa7ead8bc2009203742c73",
+    "fetchedAt": "2027-01-01"
+  },
+  "perplexity/sonar-deep-research": {
+    "hash": "d415b869c8292f31fae064a498d93a5c91638f83310d0f53fb54102e5fc10251",
+    "fetchedAt": "2027-01-01"
+  },
+  "perplexity/sonar-pro": {
+    "hash": "cb50390aa79a352f30409243033577e24639e82af99f55c3eea296df8053e0a7",
+    "fetchedAt": "2027-01-01"
+  },
+  "perplexity/sonar-pro-search": {
+    "hash": "cb50390aa79a352f30409243033577e24639e82af99f55c3eea296df8053e0a7",
+    "fetchedAt": "2027-01-01"
+  },
+  "perplexity/sonar-reasoning-pro": {
+    "hash": "d415b869c8292f31fae064a498d93a5c91638f83310d0f53fb54102e5fc10251",
+    "fetchedAt": "2027-01-01"
+  },
+  "prime-intellect/intellect-4": {
+    "hash": "ba350459a364d31791cc06df4d2736459c0e0fe70f2f79578daa895a201e9d77",
+    "fetchedAt": "2027-01-01"
+  },
+  "prism-ml/ternary-bonsai-2-27b": {
+    "hash": "80b6a1f419352aaabd6cd752bf62a866a8d6089b49aa38c2e5a63d1c5254c1e9",
+    "fetchedAt": "2027-01-01"
+  },
+  "prism-ml/ternary-bonsai-2-9b": {
+    "hash": "8fad55daefa4e3f3b089769b06cb5209bdb57977b9dc0687b24e54a17871e5cd",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen-2.5-72b-instruct": {
+    "hash": "2881320cbde9903a2845a1a8b5af75a17b6a7100b15db41c94aa054533214532",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen-2.5-coder-32b-instruct": {
+    "hash": "4cdaad80ef32395dc1b6e481dfbc8dac47b8fb58777e711250c0f741ea83bf02",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen-plus": {
+    "hash": "676026ed8947081efa4750846800c09ce62c54482f66a262fab397c58f9335c8",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen2.5-vl-72b-instruct": {
+    "hash": "0c5b7cad46813dbeaead6cf0607dbe36dfd401705fd60df640b2aeee31e1bd94",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-14b": {
+    "hash": "94dc5aa19d5a4f525fca14f52a3c2fb99e79b38954cf629638918e9499401c9d",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-235b-a22b-2507": {
+    "hash": "c551b955402f2c31a9918f61100bd202ec02804bede9863b3d7c643866393014",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-30b-a3b": {
+    "hash": "91bc7907973516361e947443848a6b265a4a1e02255e1dd47048ec121613d489",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-30b-a3b-instruct-2507": {
+    "hash": "eae9d6a815627261df2cfdc9f081febec9a77339c2dd3e202fca11ce7cd18515",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-30b-a3b-instruct-2507:tee": {
+    "hash": "86a062ee247db081e463fe43330461d8ba261c459bed601c2ea060bffbff152e",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-32b": {
+    "hash": "2ee57f89ce13e9905f263365a048a8f3af5aceaadcfd9ba1a5316b449d71b3a7",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-coder": {
+    "hash": "acfc93b2c82c613d12ab2656943ec9990c0b4976052e9266089178f30f102124",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-coder-30b-a3b-instruct": {
+    "hash": "937ee871701bdad0ced37953d58de8be34b110330b444bd9ea4404285a5a328e",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-coder-flash": {
+    "hash": "f3e56424bf2fb45616c46d1a40793d64e200274b6a66170fb14c1280dfe1a100",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-coder-next": {
+    "hash": "39e0e3aa8873aea20253d5c7dfb6ada470f96ee410920c2a8ee2d3ef1f1a85d4",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-coder-next:tee": {
+    "hash": "633903fc79a3580cc53adf5043dbdbafe15d75f890ce34345af88556a9a96540",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-next-80b-a3b-instruct": {
+    "hash": "47c6ebdaf91b1305f721362e7b66f3fe94355356ead882a5d1749db6b488bac3",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-vl-235b-a22b-instruct": {
+    "hash": "1f46edf075d39295f8dc061f0085db94bc4177f1bf49e2f1799dee7ecbd13b84",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-vl-30b-a3b-instruct": {
+    "hash": "8119e23764965d77bb603b9e4b1aa5a24fda986630ae59b0e6a6f280716d59b8",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-vl-30b-a3b-instruct:tee": {
+    "hash": "2c7972e773256139fbd432271a45f0eeb384bcfdf0ac68b0e6dcc32d2f771a0d",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3-vl-8b-instruct": {
+    "hash": "4460fa6273ba1cb1f217b62691efa6df279531a7d4df7b9d05298f59232f914e",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.5-122b-a10b": {
+    "hash": "e8d7e425f01448ea980de4af94721620cd0902837d87f5a1ebd9d96e83514c5c",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.5-27b": {
+    "hash": "3b3120181e7a179f9dc6ae56fe0596b65503791f06bfde6cd573a1300358b6b0",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.5-27b:tee": {
+    "hash": "7dc057a04af616fd01c3ffe381b9c9d32fad44251077f60e30dfff23eb8addbc",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.5-35b-a3b": {
+    "hash": "c99fca7a4c2a69eee6c4a966e6e4ec34727bb007f5c65eeef1f5bba82187f315",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.5-397b-a17b": {
+    "hash": "631b09702f1f7f9dc9ffe78c8aff2f586e2a623647109da4d1bb889131f215a1",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.5-9b": {
+    "hash": "00aa236b067ac12ff93a13d964d381d79d7876aba68b7d0f7d550732d2fcdc6e",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.5-flash-02-23": {
+    "hash": "25fe3a8cdf48a76ed130328199b081f36da1da3287a384eec9ec503a487cdd6c",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.5-plus-02-15": {
+    "hash": "a11cf6d020a8201b5e9f658d60ba4c599c9588b2184bf22617cf1d109e6313ac",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.5-plus-20260420": {
+    "hash": "a32bf687ba12fc8896cdae61a88b60d2a1d357a2d81c11dc4d3b0a0f8e87fa49",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.6-27b": {
+    "hash": "00ea5e273af85ea0f76709b8a2b61126dcff4d63ddfdb619ff0a2b6c99176535",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.6-27b:tee": {
+    "hash": "550f66c5cea4c4a5a60cd9865b027950ae95d5e84879884dae13d56e0191b77b",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.6-35b-a3b": {
+    "hash": "d2364cc4a9ed15656c3fa14b8e1c112c1267ffb2fc36253fa39886a7ac127a88",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.6-flash": {
+    "hash": "9c1137de8983f4392ba4006ac688b35569675f5d8c3e44a191819414defed83f",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.6-plus": {
+    "hash": "dc1b6a0c8617fd5122dcdcc18f2198c20e7d6baa1657209b16c237683eff26b9",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.7-flash": {
+    "hash": "fe1b47e66efe0e9173f750522116aff78f74c194d4264c893e306597392953f7",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.7-max": {
+    "hash": "96f001d992a61ced80125ccacdc034442496523a6bed3ce752e97af151485ff4",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.7-plus": {
+    "hash": "925b6f8ff5077d25886239bfb5b2f170b836ca5f86f1db03b3a468304ddd2fbc",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.7-plus:batch": {
+    "hash": "48303d2ac311b9c5a39fd8ed2f08252d33da9e0ad5e0671c9a78f5e873455af6",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.8-2.4t-a95b": {
+    "hash": "04b9bfa1939f13eb93d836cea199909f6fd12b238e2294cf2a417f32512a17b2",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.8-27b": {
+    "hash": "ae5e85cdc21fcae6014c17a804dea8e0a9de3c58d7d938b5444dcdad82e38db5",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.8-27b:batch": {
+    "hash": "262c64e19c24c93907d36a796e573f702fa89b7ac6fa9d50349b43bef31f420a",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.8-27b:tee": {
+    "hash": "5e3b4479cf81859ba19e4f265224d1697f60ab52abb3ee6621465c7cee673d0e",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.8-flash": {
+    "hash": "3b07359843a11262c4044f957b39fb18f472217116f66217ececb5c88331616f",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.8-max-0902": {
+    "hash": "be7386d0abf5c94c87bcd777e46da24f93e11079064de1d1bdc9ce9d55c8cb88",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.8-max-0902:batch": {
+    "hash": "e5158745ffbc88e432d645d30c02ee6c2d185a2fc2d1d9a7560b3059f1ea59bb",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.8-max-prime": {
+    "hash": "905c9d4b2be0013bb5109149de21bf4863f708de7e4f7665aa435e8a991ba189",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen3.8-omni-flash": {
+    "hash": "60c81e9f1dc94ad18728a88a281c7e4fcb98feae4b40784430bc15e9238ef4a3",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen4-35b-a3b": {
+    "hash": "9037e1822d55db8e236622917bb67651cd9c698acded518dddacc5ac1ed667fe",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen4-35b-a3b:batch": {
+    "hash": "23ced3172e9b966dbbe356dc2105e4c2bcb875fa45f7a0566064ecf9c0f82246",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen4-35b-a3b:tee": {
+    "hash": "a338714f44b94d443adc7ae8ddd86131d0bd40d47c45f3156bd62bfc9ee0afd9",
+    "fetchedAt": "2027-01-01"
+  },
+  "qwen/qwen4-max": {
+    "hash": "a339af0ece1bb0cfc06f75657bbfbacc3ac3e8525f72368cf23cf8fb6a3b8d47",
+    "fetchedAt": "2027-01-01"
+  },
+  "radixark/daisyrose-27b": {
+    "hash": "57b4581c54fef6925ff9b96639ef2fb51ef7e93cec637a7d921225eb00195fc5",
+    "fetchedAt": "2027-01-01"
+  },
+  "reflection/beam-1.0-501b-a23b": {
+    "hash": "657d99be3928c96bf374bda25c015db4209f759df53516bddec0280670db8b35",
+    "fetchedAt": "2027-01-01"
+  },
+  "rekaai/reka-edge": {
+    "hash": "b42e4f2d7161079c4b45428c550a086283000dc49478e8991b032b0c8e5171e2",
+    "fetchedAt": "2027-01-01"
+  },
+  "rekaai/reka-flash-3": {
+    "hash": "e9651fd860ede19aeef4e6f2d0215fd1c51328e29d5597004589c8f795208988",
+    "fetchedAt": "2027-01-01"
+  },
+  "relace/relace-apply-3": {
+    "hash": "fab7f23545db34836f0b082a0aa13f07b78881d36d7450dff7e34b3c175a1944",
+    "fetchedAt": "2027-01-01"
+  },
+  "relace/relace-search": {
+    "hash": "3c5ec57bab04715d9bd08f44e0aded3be912e30e8c933f44c033af0a5f44f7ba",
+    "fetchedAt": "2027-01-01"
+  },
+  "ricursiveai/ripple-65b-preview": {
+    "hash": "7266d817b70a72cdffbc1be14d2f6618a4c2f26121a3581f0b9256f9bfa6f279",
+    "fetchedAt": "2027-01-01"
+  },
+  "sakana/fugu-max": {
+    "hash": "a8ebbb78eb7572f4966f822e03ab5cf6891ea4188df4ed1e6c547d4b1006278b",
+    "fetchedAt": "2027-01-01"
+  },
+  "sakana/fugu-ultra": {
+    "hash": "c15641f68992a7696f0fe5cdb4507b3ed7133e933a6b720ce9c8cb8202515b24",
+    "fetchedAt": "2027-01-01"
+  },
+  "sakana/fugu-ultra-v2": {
+    "hash": "c15641f68992a7696f0fe5cdb4507b3ed7133e933a6b720ce9c8cb8202515b24",
+    "fetchedAt": "2027-01-01"
+  },
+  "sakana/sakana-namazu": {
+    "hash": "6d577c305442e3ad41b8d8ca3401635c289bcc5e23872c56a6cfe37b7f0e95a4",
+    "fetchedAt": "2027-01-01"
+  },
+  "sao10k/l3-lunaris-8b": {
+    "hash": "16d6ea65e9098892d21710108c2d27eac6ce7eef0b981e14be585c9773f9a716",
+    "fetchedAt": "2027-01-01"
+  },
+  "scaledown/extract": {
+    "hash": "513f87056c0bc242675c84288337f96e392995cfb868d378ac71df01deb98713",
+    "fetchedAt": "2027-01-01"
+  },
+  "scaledown/summarize": {
+    "hash": "513f87056c0bc242675c84288337f96e392995cfb868d378ac71df01deb98713",
+    "fetchedAt": "2027-01-01"
+  },
+  "scaledown/toolcall-fast": {
+    "hash": "513f87056c0bc242675c84288337f96e392995cfb868d378ac71df01deb98713",
+    "fetchedAt": "2027-01-01"
+  },
+  "stepfun/step-3.7-flash": {
+    "hash": "3180a8ca105a1133e63729f32b295efa7692be62976a5f1a75bcc0b668740b2e",
+    "fetchedAt": "2027-01-01"
+  },
+  "stepfun/step-5": {
+    "hash": "48f9ed5a653c510705cb1a83d6ebf12152941ff3276a6edf8b147a70484d64dc",
+    "fetchedAt": "2027-01-01"
+  },
+  "subquadratic/subq-savant-1.5": {
+    "hash": "453cd9cde7c7cf99de032c765bb0406e0c56b52562c0d7858f67ed24cba0893e",
+    "fetchedAt": "2027-01-01"
+  },
+  "tencent/hy-mt2-1.8b": {
+    "hash": "2801abafbc6b178ed3288f7080af31693277efe15a1908e08cf7b8a90253a851",
+    "fetchedAt": "2027-01-01"
+  },
+  "tencent/hy-mt2-30b-a3b": {
+    "hash": "21e48a21b3720c8a47df60a7b0bbd295673f27c14b190f25c92a194b4e293026",
+    "fetchedAt": "2027-01-01"
+  },
+  "tencent/hy-mt2-7b": {
+    "hash": "21e48a21b3720c8a47df60a7b0bbd295673f27c14b190f25c92a194b4e293026",
+    "fetchedAt": "2027-01-01"
+  },
+  "tencent/hy4": {
+    "hash": "1f18617cd3d957073d73b0c8d09d517e84211a5d199364c933032ed89564f3e6",
+    "fetchedAt": "2027-01-01"
+  },
+  "tencent/hy4-flash": {
+    "hash": "17e472c2937f1ea0e56560ab4f367ce25a7b6b91b60d3795bce2fcca8d81a85e",
+    "fetchedAt": "2027-01-01"
+  },
+  "tencent/hy4.1-flash": {
+    "hash": "13885c99bb5e0e758920a8390ec9a4ab8eb079457feb2c73b7e6c499f38f9c4e",
+    "fetchedAt": "2027-01-01"
+  },
+  "tencent/hy4.1-flash:tee": {
+    "hash": "b5d9c2ee0c54ca3a6e46ee843b29503a22786aa57bcf476b062ae2d51f4bd348",
+    "fetchedAt": "2027-01-01"
+  },
+  "thedrummer/cydonia-24b-v4.1": {
+    "hash": "a4e027cf0d8fa2917cb745813cd75025787c2025195e49eb8fd3b4e6c8a49850",
+    "fetchedAt": "2027-01-01"
+  },
+  "thedrummer/skyfall-36b-v2": {
+    "hash": "6939854ec6d6187973fed7eb72a64a78c16041b9cf35e436e956e53b5e818965",
+    "fetchedAt": "2027-01-01"
+  },
+  "thedrummer/unslopnemo-12b": {
+    "hash": "8fd261a9190850a66c90055dd1e0784aab225b70ba0792f44356b365f6a4e9dc",
+    "fetchedAt": "2027-01-01"
+  },
+  "thinkingmachines/inkling": {
+    "hash": "5f7cd5241243210320cfcb153ccc5ea36ca8ecbd9e150f001f36df401e3d94c3",
+    "fetchedAt": "2027-01-01"
+  },
+  "thinkingmachines/inkling-2-mini": {
+    "hash": "ade566c6a45add2a69a0c9e81f50f1f7cd8eb4cac562ef21fb1f21df3c025bc7",
+    "fetchedAt": "2027-01-01"
+  },
+  "thinkingmachines/inkling-2-mini:tee": {
+    "hash": "830be6a8b1bbbe60837684bd0117c56b0e224e61edda8a03c4106edc828437ef",
+    "fetchedAt": "2027-01-01"
+  },
+  "thinkingmachines/inkling-2-small": {
+    "hash": "bbbc8f617657fd2582573e5683be14d74e8d91f814b2e9373703479c9873c26f",
+    "fetchedAt": "2027-01-01"
+  },
+  "thinkingmachines/inkling-2-small:tee": {
+    "hash": "4e2e4ab3dd5c4d187de45146f7b28960ba824e56ba94725291151fde860faa1a",
+    "fetchedAt": "2027-01-01"
+  },
+  "thinkingmachines/inkling-small:batch": {
+    "hash": "1d5a8fdc0a9643698817089f3a56ce8323aa8ddf642fe07b1c8d2718384e6fd7",
+    "fetchedAt": "2027-01-01"
+  },
+  "tngtech/deepseek-r1t2-chimera": {
+    "hash": "41e3ae95679b42926a3fabf55862b032b324768a2244fa4992970d2c8a069b54",
+    "fetchedAt": "2027-01-01"
+  },
+  "upstage/solar-mini-4-5": {
+    "hash": "963a61a2074b734a5d3f14be3053edfd022bb2abf127e1e8a2659c430a87b4fa",
+    "fetchedAt": "2027-01-01"
+  },
+  "upstage/solar-pro-4-contributor": {
+    "hash": "fe162072af893ab8d7a3a7ac7c68dbd377736608b8586f7a30c969e0c47334d1",
+    "fetchedAt": "2027-01-01"
+  },
+  "upstage/solar-pro4": {
+    "hash": "0ef240b03933ceede5a297ac7cb00e22f57dfd783e4007180ca91b325e505a48",
+    "fetchedAt": "2027-01-01"
+  },
+  "writer/palmyra-x5": {
+    "hash": "376025463639b15e3ba34c16a58f7fe8be540045b7329504a7a952e8289dbea8",
+    "fetchedAt": "2027-01-01"
+  },
+  "x-ai/grok-4.20": {
+    "hash": "731e9ec454431394d71b037250e5ba84c10ff9fbf7d551e26a8980d74237d0b9",
+    "fetchedAt": "2027-01-01"
+  },
+  "x-ai/grok-4.20-multi-agent": {
+    "hash": "731e9ec454431394d71b037250e5ba84c10ff9fbf7d551e26a8980d74237d0b9",
+    "fetchedAt": "2027-01-01"
+  },
+  "x-ai/grok-4.3": {
+    "hash": "731e9ec454431394d71b037250e5ba84c10ff9fbf7d551e26a8980d74237d0b9",
+    "fetchedAt": "2027-01-01"
+  },
+  "x-ai/grok-4.3:batch": {
+    "hash": "81fdec5f7608a24b25421c1aadd9c625b1077c5d419000dda73dcc8f48404fa5",
+    "fetchedAt": "2027-01-01"
+  },
+  "x-ai/grok-4.5": {
+    "hash": "c658fea05355f6e28f8b9f8c82053493a326166481d80fd64ad3d03c71bda72a",
+    "fetchedAt": "2027-01-01"
+  },
+  "x-ai/grok-4.6": {
+    "hash": "aad80b3bcd672d3dd798b8a58e1ce98c0859d8306249ebf5b4eeb06bfbd0cbb1",
+    "fetchedAt": "2027-01-01"
+  },
+  "x-ai/grok-4.6:batch": {
+    "hash": "5e0ff66f4801cbf0658b7092df49c637c4956877a97ed7cabea2fbe53c975bc3",
+    "fetchedAt": "2027-01-01"
+  },
+  "x-ai/grok-4.7": {
+    "hash": "205d30eafec8a9a59e36efe3bcb00a53000daadc8ad3c34643d7c4079be4cbf6",
+    "fetchedAt": "2027-01-01"
+  },
+  "x-ai/grok-4.7:batch": {
+    "hash": "5e0ff66f4801cbf0658b7092df49c637c4956877a97ed7cabea2fbe53c975bc3",
+    "fetchedAt": "2027-01-01"
+  },
+  "xiaomi/mimo-v2.6-flash": {
+    "hash": "b761456385fc625a3b7f4f899b93e15c8f6dc3d6801589e35a0e0faf35dbf080",
+    "fetchedAt": "2027-01-01"
+  },
+  "xiaomi/mimo-v2.6-flash-mopd": {
+    "hash": "e8df9f0c1d4e9b7a2e1f59f62dfba4c23ea15ffe10c0b7d62fe226c78d18515c",
+    "fetchedAt": "2027-01-01"
+  },
+  "xiaomi/mimo-v2.6-pro": {
+    "hash": "43d1af0fd2ddc6d8ffbca486de31cd581e39822407a75f41e14cbccf7dd9cde1",
+    "fetchedAt": "2027-01-01"
+  },
+  "xiaomi/mimo-v2.6-pro-ultraspeed": {
+    "hash": "940fc98a75e52aeebcc4c845bc1638829645fdfcaa7a46f5836658cdc922b318",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-4.5-air": {
+    "hash": "cf1f049849068f955f4cd05bb2b0d1f4b4fde7f69e1ece1aa6dd2c2264819b5e",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-4.6": {
+    "hash": "2a4f005f326d1c960f582f0047ac1fc7f6d7c19d4010299f50933a481f4372f8",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-4.6v": {
+    "hash": "4dbe68b2a0bfcd6a1325d4a63f288f2d5ef313947c85c89ae4b0629f158e6e1b",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-4.7": {
+    "hash": "1e947d705481ce4317efcf243a15902d3c836db12d28c5fd34d3c61b63a6e35f",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-4.7-flash": {
+    "hash": "6cf31e2df64f81caba36f081665e647285d14558b2e41e98b81d212fb2f6424d",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5": {
+    "hash": "77a43d898bed9cc130d48dae1ab4a74da95310c1d06c53ab56ccaeb538eba491",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.1": {
+    "hash": "3f2c490ff85e4f32ebe7f3c47f55eb70a12f953a8e35dc490c6a60bf4b651b69",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.1:tee": {
+    "hash": "3d5aafffe136d8bff1461b3b0cc9965298a6f9c80449fc6126896567dfe0c670",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.2": {
+    "hash": "0c4c9a9de3b84b83dd6487f61a4b16ab454f1f0a46bbab34ee0017cda0f2c8cb",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.3": {
+    "hash": "1ba57945fabfe82253e07e77434b596e2661c0f34c017068a14da635ce67c389",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.3-flash": {
+    "hash": "9125c006d4b72fb3e50ad3d4de98785f23faae835cc9e3555f07fb4e8976452b",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.3-flash:batch": {
+    "hash": "f5ee234cec229f68d23320794a8d8ea0bcb74e93ef7e00079837a93d1962961d",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.3-flash:tee": {
+    "hash": "a4565ec00e924be2b9cc910b22842ce46ab38ec31b1ed502726956180fa59e55",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.3-flashx": {
+    "hash": "17e7ac514f37920bc44b7f8c4bdbbfdffcd155c2b50ee0f85b409b59eb1756b3",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.3-flashx-legal": {
+    "hash": "17e7ac514f37920bc44b7f8c4bdbbfdffcd155c2b50ee0f85b409b59eb1756b3",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.3-prime": {
+    "hash": "68bf199cef4fd787ae4b5289f12f7e2f7d61f6876a042ab531cec6a36a0a9c21",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.3:batch": {
+    "hash": "bd62628c43158c495f29b5060d76ee548ec4a6cd9e4b54abae58c8bc4277bd0f",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.3:tee": {
+    "hash": "13f413ac03dc833b9c145f8970862b3232b6a5b1bc482beb0ad47c2c82680cb0",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5.4": {
+    "hash": "574d5067f6487a739f441006817ec92f09e7acfde8572c9edb4b1ae9969d6861",
+    "fetchedAt": "2027-01-01"
+  },
+  "z-ai/glm-5v-turbo": {
+    "hash": "369914f63531f6c1995ad83723c992c6a6822100c071c0a15e778e3adb254c5b",
+    "fetchedAt": "2027-01-01"
+  }
+}

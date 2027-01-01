@@ -76,3 +76,19 @@ describe("OpenRouter non-token charge metadata", () => {
     expect(LlmPricingSurchargeSchema.safeParse({ kind: "mystery" }).success).toBe(false)
   })
 })
+
+describe("per-host rows carry the date they last changed", () => {
+  it("stamps every route with a per-host panel", () => {
+    const withEndpoints = Object.entries(OPENROUTER_ROUTES).filter(
+      ([, row]) => (row.endpoints?.length ?? 0) > 0
+    )
+    expect(withEndpoints.length).toBeGreaterThan(0)
+    for (const [id, row] of withEndpoints) {
+      // A route whose panel is published MUST carry its date: an absent one
+      // would read as "age unknown" and hide a stale snapshot.
+      expect(row.endpointsAsOf, id).toBeTypeOf("string")
+      expect(row.endpointsAsOf, id).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+      expect(LlmPricingSchema.safeParse({ ...row, creditInputPer1M: 0, creditOutputPer1M: 0 }).success, id).toBe(true)
+    }
+  })
+})

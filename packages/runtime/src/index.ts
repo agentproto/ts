@@ -848,6 +848,7 @@ export {
   type CatalogRoute,
   type CatalogRouteSummary,
   type CatalogPricing,
+  type CatalogEndpoint,
 } from "./catalog-models.js"
 // NOTE: as of this export, `registerBuiltinRoutes` is `async` (it now also
 // loads operator routes from `~/.agentproto/routes.json`). Callers MUST
