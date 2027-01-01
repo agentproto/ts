@@ -13,12 +13,9 @@ import {
   AUTH_TOKEN_ENV_VAR,
   ENV_FILE_PATH,
   SYSTEMD_UNIT_PATH,
-  buildCliInstallCommand,
   createInstaboxSandboxProvider,
-  environmentFileContents,
   instaboxSandboxProvider,
   normalizeQuotaError,
-  writeDaemonUnitCommand,
 } from "../provider.js"
 import { InstaboxApiError, isInstaboxQuotaFailure } from "../api.js"
 
@@ -315,23 +312,16 @@ class FakeApi {
       this.daemonInstalled = true
       return result({})
     }
-    if (cmd.includes("<<'AGENTPROTO_ENV'") || cmd.includes("<<'AGENTPROTO_UNIT'")) {
-      // The env file and systemd unit travel INSIDE one multi-line command
-      // (heredoc bodies), so parse every block by its markers.
-      for (const [marker, sink] of [
-        ["AGENTPROTO_ENV", this.envFileWrites],
-        ["AGENTPROTO_UNIT", this.unitFileWrites],
-      ] as const) {
-        const start = cmd.indexOf(`<<'${marker}'\n`)
-        if (start === -1) continue
-        const after = cmd.slice(start + `<<'${marker}'\n`.length)
-        const end = after.indexOf(`\n${marker}\n`) === -1 ? after.length : after.indexOf(`\n${marker}\n`)
-        const body = after.slice(0, end)
-        sink.push(body)
-        if (marker === "AGENTPROTO_ENV") this.boxFiles.set(ENV_FILE_PATH, bufferOf(`${body}\n`))
-        else this.boxFiles.set(SYSTEMD_UNIT_PATH, bufferOf(`${body}\n`))
+    const tee = /sudo tee '([^']+)' > \/dev\/null/.exec(cmd)
+    if (tee !== null && exec.stdin !== undefined) {
+      const target = tee[1]!
+      this.boxFiles.set(target, bufferOf(exec.stdin))
+      if (target === ENV_FILE_PATH) {
+        this.envFileWrites.push(exec.stdin)
+        if (cmd.includes("sudo chmod 600 ")) this.envFileChmod = true
+      } else if (target === SYSTEMD_UNIT_PATH) {
+        this.unitFileWrites.push(exec.stdin)
       }
-      if (cmd.includes("sudo chmod 600 ")) this.envFileChmod = true
       return result({})
     }
     if (cmd.startsWith("sudo cat ")) {
@@ -477,8 +467,8 @@ describe("boot happy path", () => {
     expect(unit).toContain(`EnvironmentFile=-${ENV_FILE_PATH}`)
     expect(unit).toContain("Restart=always")
     expect(unit).toContain("User=user")
-    expect(unit).toContain('ExecStart=agentproto serve --port 18790 --bind 0.0.0.0 --workspace "/data/home"')
-    expect(api.envFileWrites.join("\n")).toContain(`${CRED_ENV_KEY}=${SENTINEL_SECRET}`)
+    expect(unit).toContain('ExecStart=agentproto serve --port 18790 --bind "0.0.0.0" --workspace "/data/home"')
+    expect(api.envFileWrites.join("\n")).toContain(`${CRED_ENV_KEY}="${SENTINEL_SECRET}"`)
     expect(api.envFileWrites.join("\n")).toContain(`${AUTH_TOKEN_ENV_VAR}=`)
     expectNoSecretOutsideHeredoc(api, [SENTINEL_API_KEY, SENTINEL_SECRET, bootTokenOf(api)])
   })
@@ -514,7 +504,11 @@ function bootTokenOf(api: FakeApi): string {
   const envWrite = api.envFileWrites[0]
   if (envWrite === undefined) return "(none)"
   const line = envWrite.split("\n").find(entry => entry.startsWith(`${AUTH_TOKEN_ENV_VAR}=`))
-  return line === undefined ? "(none)" : line.slice(`${AUTH_TOKEN_ENV_VAR}=`.length)
+  if (line === undefined) return "(none)"
+  const raw = line.slice(`${AUTH_TOKEN_ENV_VAR}=`.length)
+  return raw.startsWith('"') && raw.endsWith('"')
+    ? raw.slice(1, -1).replace(/\\(["\\])/g, "$1")
+    : raw
 }
 
 function expectNoSuspend(api: FakeApi): void {
@@ -715,7 +709,9 @@ describe("writeFile and readFile", () => {
     const stored = api.boxFiles.get("/data/home/out.bin")!
     expect(stored.byteLength).toBe(BIG)
 
-    const writes = api.execBodies.filter(exec => exec.stdin !== undefined)
+    const writes = api.execBodies.filter(
+      exec => exec.stdin !== undefined && exec.cmd.includes("base64 -d"),
+    )
     expect(writes.length).toBeGreaterThan(1)
     const maxB64 = Math.ceil((700 * 1024) / 3) * 4
     for (const write of writes) {
@@ -773,11 +769,11 @@ describe("background redirection invariant", () => {
     vi.unstubAllGlobals()
   })
 
-  it("systemctl enable --now carries the redirect suffix; no command backgrounds bare", async () => {
+  it("runs the shared bootstrap systemctl enable command; no command backgrounds bare", async () => {
     const api = new FakeApi()
     await bootOnce(api)
     const enable = api.execBodies.find(exec => exec.cmd.includes("systemctl enable"))
-    expect(enable?.cmd).toContain(BACKGROUND_REDIRECT)
+    expect(enable?.cmd).toBe("sudo systemctl daemon-reload && sudo systemctl enable --now 'agentproto'")
     expectNoBackgroundWithoutRedirect(api)
   })
 
@@ -871,11 +867,11 @@ describe("provisioning failures", () => {
     expect(api.deleted).toContain("m_fake1")
   })
 
-  it("never echoes the env file heredoc when the unit install fails", async () => {
+  it("never echoes the env file content when the unit install fails", async () => {
     const api = new FakeApi()
     api.overrideExec = exec =>
-      exec.cmd.includes("<<'AGENTPROTO_ENV'")
-        ? { ...exec, exitCode: 1, stderr: `tee failed for ${exec.cmd}` }
+      exec.cmd.includes(`sudo tee '${ENV_FILE_PATH}'`)
+        ? { ...exec, exitCode: 1, stderr: `tee failed for ${exec.stdin ?? ""}` }
         : api.defaultExecHandler(exec)
     vi.stubGlobal("fetch", api.buildFetch() as unknown as typeof fetch)
     const err = await instaboxSandboxProvider.boot(makeSpec(), makeBootOpts()).catch((e: unknown) => e)
@@ -1061,26 +1057,4 @@ describe("reattach after a host daemon restart", () => {
   })
 })
 
-describe("pure helpers", () => {
-  it("environmentFileContents carries resolved secrets plus the auth token line", () => {
-    const contents = environmentFileContents({ FOO: "1" }, "tok")
-    expect(contents).toContain("FOO=1")
-    expect(contents).toContain(`${AUTH_TOKEN_ENV_VAR}=tok`)
-  })
 
-  it("writeDaemonUnitCommand keeps secrets in the heredoc body and never in ExecStart", () => {
-    const built = writeDaemonUnitCommand(18790, "/data/home", { ALPHA: "beta" }, "unitToken")
-    expect(built.unitContents).toContain("--auth-token ${AGENTPROTO_AUTH_TOKEN}")
-    expect((built.unitContents.split("ExecStart=")[1] ?? "").includes("unitToken")).toBe(false)
-    expect(built.envFileContents).toContain("ALPHA=beta")
-    expect(built.command).toContain(`sudo chmod 600 ${ENV_FILE_PATH}`)
-    expect(built.command).toContain(`sudo tee ${SYSTEMD_UNIT_PATH}`)
-  })
-
-  it("buildCliInstallCommand renders pinned and floating versions", () => {
-    expect(buildCliInstallCommand("1.2.3", [])).toBe(
-      'sudo env "PATH=$PATH" npm i -g "@agentproto/cli@1.2.3"',
-    )
-    expect(buildCliInstallCommand("latest", ["x"])).toContain("'x'")
-  })
-})

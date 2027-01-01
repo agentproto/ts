@@ -48,7 +48,16 @@ import type {
   SandboxProvider,
   SandboxSpec,
 } from "@agentproto/sandbox"
-import { SandboxBoxGoneError, SandboxQuotaError, scrubCommandFromMessage } from "@agentproto/sandbox"
+import {
+  bootstrapDaemon,
+  DaemonBootstrapExecError,
+  DaemonBootstrapHealthTimeoutError,
+  DaemonBootstrapWriteError,
+  SandboxBoxGoneError,
+  SandboxQuotaError,
+  scrubCommandFromMessage,
+  type DaemonBootstrapPrimitives,
+} from "@agentproto/sandbox"
 import {
   InstaboxApiError,
   InstaboxClient,
@@ -237,69 +246,6 @@ function readConfig(rawConfig: unknown): ResolvedConfig {
   }
 }
 
-/** The EnvironmentFile body: resolved secrets from `opts.env` PLUS the token
- *  gating the public edge. Never rendered into a command line. */
-export function environmentFileContents(env: Record<string, string>, authToken: string): string {
-  const lines = [
-    ...Object.entries(env).map(([key, value]) => `${key}=${value}`),
-    `${AUTH_TOKEN_ENV_VAR}=${authToken}`,
-  ]
-  return `${lines.join("\n")}\n`
-}
-
-/**
- * One shell command that writes the daemon's EnvironmentFile (root, 0600)
- * and its systemd unit, BOTH through heredocs. No secret is ever part of an
- * argv token: the env content sits inside the heredoc body (which the exec
- * API turns into `sudo tee`'s stdin), and the unit's ExecStart references the
- * token as `${AGENTPROTO_AUTH_TOKEN}`, substituted by systemd from the
- * EnvironmentFile. Heredoc terminators must sit on their own lines (the same
- * live-tested lesson as `@agentproto/sandbox-box`'s writeSystemdUnitCommand:
- * chaining " && " after a heredoc lands the next command INSIDE it and the
- * unit write silently no-ops at exit 0).
- */
-export function writeDaemonUnitCommand(
-  port: number,
-  workspace: string,
-  env: Record<string, string>,
-  authToken: string,
-): { command: string; envFileContents: string; unitContents: string } {
-  const envFileContents = environmentFileContents(env, authToken)
-  const unit = [
-    "[Unit]",
-    "Description=agentproto daemon",
-    "After=network.target",
-    "",
-    "[Service]",
-    `EnvironmentFile=-${ENV_FILE_PATH}`,
-    `ExecStart=agentproto serve --port ${port} --bind 0.0.0.0 --workspace "${workspace}" ` +
-      `--auth-token \${${AUTH_TOKEN_ENV_VAR}}`,
-    "Restart=always",
-    "User=user",
-    "",
-    "[Install]",
-    "WantedBy=multi-user.target",
-  ].join("\n")
-  const command = [
-    "set -e",
-    `sudo mkdir -p ${ENV_FILE_DIR}`,
-    `sudo tee ${ENV_FILE_PATH} > /dev/null <<'AGENTPROTO_ENV'\n${envFileContents}AGENTPROTO_ENV`,
-    `sudo chmod 600 ${ENV_FILE_PATH}`,
-    `sudo tee ${SYSTEMD_UNIT_PATH} > /dev/null <<'AGENTPROTO_UNIT'\n${unit}\nAGENTPROTO_UNIT`,
-  ].join("\n")
-  return { command, envFileContents, unitContents: unit }
-}
-
-/** The global install command line (exported for tests: only package spec
- *  names, never a secret). The box user is the unprivileged `user` and the
- *  npm prefix is the root-owned /usr/local (measured live: a bare `npm i -g`
- *  dies with EACCES), so it runs through `sudo`, keeping the caller's PATH
- *  because `sudo`'s secure_path may not list node's directory. */
-export function buildCliInstallCommand(cliVersion: string, extras: string[]): string {
-  const extraText = extras.map(extra => ` '${extra.replace(/'/g, "")}'`).join("")
-  return `sudo env "PATH=$PATH" npm i -g "@agentproto/cli@${cliVersion}"${extraText}`
-}
-
 /**
  * Quota gate, run BEFORE creating anything: the account limit is 5 machines
  * and suspended/stopped ones count against it, so a pre-check (`GET /v1/usage`
@@ -393,16 +339,32 @@ interface PendingProvision {
   authToken: string
 }
 
-/**
- * Shared tail of `boot` and `connect`: publish the daemon port, then probe
- * the daemon through the PUBLIC edge (/health unauthenticated; /mcp itself is
- * bearer-gated by `--auth-token`). Only when the probe stays red: update the
- * CLI, write the EnvironmentFile (0600) and the systemd unit (secrets in the
- * heredoc, token via env substitution), run the setup hooks, enable the unit,
- * and re-probe through the edge. `deleteOnFailure` (the FRESH boot path)
- * reaps the machine when the daemon never comes up, so a failed boot never
- * leaks a running, session-less box; connect leaves the machine alone.
- */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+/** Marker for a failed in-box bootstrap command; the detail stays off
+ *  `message` so the helper's token redaction keeps the structured fields. */
+class BootstrapCommandError extends Error {
+  constructor(
+    readonly what: string,
+    readonly exitCode: number,
+    readonly timedOut: boolean,
+    readonly detail: string,
+  ) {
+    super(`${what} failed`)
+  }
+}
+
+function unwrapBootstrapError(err: unknown): unknown {
+  return err instanceof DaemonBootstrapExecError || err instanceof DaemonBootstrapWriteError
+    ? (err.cause ?? err)
+    : err
+}
+
+/** Publish the daemon port, probe through the PUBLIC edge, and hand a cold
+ *  box to `bootstrapDaemon`. `deleteOnFailure` reaps a fresh boot whose daemon
+ *  never comes up; connect leaves the machine alone. */
 async function provisionAndProbe(
   state: PendingProvision,
   deleteOnFailure: boolean,
@@ -414,91 +376,109 @@ async function provisionAndProbe(
 
   const alreadyUp = await probeHealth(healthUrl, ALREADY_UP_PROBE_TIMEOUT_MS)
   if (!alreadyUp) {
-    if (config.updateCliOnBoot) {
-      await execChecked(client, machineId, "CLI install", {
-        cmd: buildCliInstallCommand(
-          config.cliVersion,
-          config.installPackages.map(extra => extra.replace(/'/g, "")),
-        ),
-        timeoutSeconds: config.updateCliTimeoutSeconds,
-      })
+    const runCommand = async (
+      what: string,
+      cmd: string,
+      opts: { stdin?: string; timeoutMs?: number; quoteStderr?: boolean } = {},
+    ): Promise<InstaboxExecResultApi> => {
+      const timeoutSeconds = opts.timeoutMs === undefined ? undefined : clampExecTimeoutSeconds(opts.timeoutMs)
+      let result: InstaboxExecResultApi
+      try {
+        result = await client.exec(machineId, {
+          cmd,
+          ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+          ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+        })
+      } catch (err) {
+        const scrubbed = err instanceof Error ? scrubCommandFromMessage(err.message, cmd) : undefined
+        if (err instanceof Error && scrubbed !== err.message) {
+          const wrapped = new Error(scrubbed)
+          wrapped.name = err.name
+          throw wrapped
+        }
+        throw err
+      }
+      if (result.exitCode !== 0) {
+        const detail =
+          opts.quoteStderr === false ? "" : scrubCommandFromMessage(result.stderr.trim(), cmd).slice(0, 300)
+        throw new BootstrapCommandError(what, result.exitCode, result.timedOut, detail)
+      }
+      return result
     }
-    await execChecked(client, machineId, "workspace setup", {
-      cmd: `mkdir -p '${config.workspace}' && sudo mkdir -p ${ENV_FILE_DIR}`,
-    })
-    // stderr is NOT quoted here: the command carries the secrets heredoc.
-    await execChecked(
-      client,
-      machineId,
-      "daemon unit install",
-      { cmd: writeDaemonUnitCommand(config.port, config.workspace, state.env, state.authToken).command },
-      { quoteStderr: false },
-    )
-    for (const command of config.setupCommands) {
-      await execChecked(client, machineId, "setup command", {
-        cmd: command,
-        timeoutSeconds: EXEC_MAX_TIMEOUT_SECONDS,
-      })
+
+    const commandLabels = [
+      ...(config.updateCliOnBoot ? ["CLI install"] : []),
+      ...config.setupCommands.map(() => "setup command"),
+      "daemon enable",
+    ]
+    const primitives: DaemonBootstrapPrimitives = {
+      async exec(command, opts) {
+        const what = commandLabels.shift() ?? "daemon enable"
+        const result = await runCommand(what, command, {
+          ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+        })
+        return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr }
+      },
+      async writeFile(path, content, opts) {
+        // No upload route on InstaBox: write through exec stdin so no secret
+        // ever enters a command line. The workspace mkdir preserves the old
+        // provisioning order, right before the env file write.
+        const mode = (opts?.mode ?? 0o600).toString(8)
+        const parent = path.slice(0, Math.max(path.lastIndexOf("/"), 0)) || "/"
+        const workspaceSetup = path === ENV_FILE_PATH ? `mkdir -p ${shellQuote(config.workspace)} && ` : ""
+        const command =
+          `${workspaceSetup}sudo mkdir -p ${shellQuote(parent)} && ` +
+          `sudo tee ${shellQuote(path)} > /dev/null && sudo chmod ${mode} ${shellQuote(path)}`
+        await runCommand("daemon unit install", command, { stdin: content, quoteStderr: false })
+      },
+      resolveUrl() {
+        return publicUrl
+      },
     }
-    await execChecked(client, machineId, "daemon enable", {
-      cmd: `sudo systemctl daemon-reload && sudo systemctl enable --now ${DAEMON_UNIT_NAME} ${BACKGROUND_REDIRECT}`,
-    })
-    const ready = await probeHealth(healthUrl, config.daemonReadyTimeoutMs)
-    if (!ready) {
-      if (deleteOnFailure) await client.deleteMachine(machineId).catch(() => undefined)
-      throw new Error(
-        `@agentproto/sandbox-instabox: agentproto daemon did not become healthy at ${healthUrl} ` +
-          `within ${config.daemonReadyTimeoutMs}ms (machine ${machineId}).`,
-      )
+
+    try {
+      const bootstrapped = await bootstrapDaemon(primitives, {
+        port: config.port,
+        installCli: config.updateCliOnBoot,
+        cliVersion: config.cliVersion,
+        cliExtras: config.installPackages,
+        authToken: state.authToken,
+        envFilePath: ENV_FILE_PATH,
+        unitPath: SYSTEMD_UNIT_PATH,
+        unitName: DAEMON_UNIT_NAME,
+        sudo: true,
+        workspace: config.workspace,
+        bind: "0.0.0.0",
+        env: state.env,
+        setupCommands: config.setupCommands,
+        alreadyUpProbeTimeoutMs: 0,
+        healthTimeoutMs: config.daemonReadyTimeoutMs,
+        installTimeoutMs: config.updateCliTimeoutSeconds * 1000,
+        execTimeoutMs: 60_000,
+        setupTimeoutMs: EXEC_MAX_TIMEOUT_SECONDS * 1000,
+      })
+      return { url: publicUrl, mcpUrl: bootstrapped.mcpUrl }
+    } catch (err) {
+      if (err instanceof DaemonBootstrapHealthTimeoutError) {
+        if (deleteOnFailure) await client.deleteMachine(machineId).catch(() => undefined)
+        throw new Error(
+          `@agentproto/sandbox-instabox: agentproto daemon did not become healthy at ${healthUrl} ` +
+            `within ${config.daemonReadyTimeoutMs}ms (machine ${machineId}).`,
+        )
+      }
+      const failure = unwrapBootstrapError(err)
+      if (failure instanceof BootstrapCommandError) {
+        const detail = failure.detail.split(state.authToken).join("[REDACTED]")
+        throw new Error(
+          `@agentproto/sandbox-instabox: ${failure.what} failed on machine ${machineId} ` +
+            `(exit ${failure.exitCode}${failure.timedOut ? ", timed out" : ""}${detail ? `: ${detail}` : ""}).`,
+        )
+      }
+      if (failure instanceof Error) throw failure
+      throw err
     }
   }
   return { url: publicUrl, mcpUrl: `${publicUrl}/mcp` }
-}
-
-/** Run one exec for provisioning; a non-zero exit is a RESULT, a transport
- *  failure throws with its message scrubbed (so the error never carries the
- *  command body, let alone a secret). */
-async function execScrubbed(
-  client: InstaboxClient,
-  machineId: string,
-  input: { cmd: string; stdin?: string; timeoutSeconds?: number },
-): Promise<InstaboxExecResultApi> {
-  try {
-    return await client.exec(machineId, input)
-  } catch (err) {
-    if (err instanceof Error) {
-      const scrubbed = scrubCommandFromMessage(err.message, input.cmd)
-      if (scrubbed !== err.message) {
-        const wrapped = new Error(scrubbed)
-        wrapped.name = err.name
-        throw wrapped
-      }
-    }
-    throw err
-  }
-}
-
-/** `execScrubbed` that also refuses a non-zero exit: a failed install must
- *  surface as itself instead of as a daemon that "never became healthy" 60s
- *  later. Only the exit code and the head of stderr are reported, never the
- *  command (it can carry the env file heredoc). */
-async function execChecked(
-  client: InstaboxClient,
-  machineId: string,
-  what: string,
-  input: { cmd: string; stdin?: string; timeoutSeconds?: number },
-  opts: { quoteStderr?: boolean } = {},
-): Promise<InstaboxExecResultApi> {
-  const result = await execScrubbed(client, machineId, input)
-  if (result.exitCode !== 0) {
-    const detail =
-      opts.quoteStderr === false ? "" : scrubCommandFromMessage(result.stderr.trim(), input.cmd).slice(0, 300)
-    throw new Error(
-      `@agentproto/sandbox-instabox: ${what} failed on machine ${machineId} ` +
-        `(exit ${result.exitCode}${result.timedOut ? ", timed out" : ""}${detail ? `: ${detail}` : ""}).`,
-    )
-  }
-  return result
 }
 
 function newInstanceName(): string {
@@ -698,7 +678,12 @@ async function readExistingAuthToken(client: InstaboxClient, machineId: string):
     .split("\n")
     .map(entry => entry.trim())
     .find(entry => entry.startsWith(`${AUTH_TOKEN_ENV_VAR}=`))
-  const value = line?.slice(`${AUTH_TOKEN_ENV_VAR}=`.length)
+  let value = line?.slice(`${AUTH_TOKEN_ENV_VAR}=`.length)
+  // The shared bootstrap writes systemd double-quoted values; older boxes
+  // wrote the token unquoted.
+  if (value !== undefined && value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+    value = value.slice(1, -1).replace(/\\(["\\])/g, "$1")
+  }
   if (typeof value !== "string" || value.length === 0) {
     throw new Error(`instabox: ${AUTH_TOKEN_ENV_VAR} missing from the daemon env file`)
   }
