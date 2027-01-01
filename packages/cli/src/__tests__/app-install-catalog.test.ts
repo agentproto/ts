@@ -114,6 +114,14 @@ function catalogResponse(entry: Record<string, unknown> | null) {
   h.responses.app_install_plan = new Error("MCP error -32602: Tool app_install_plan not found")
 }
 
+/** Stderr of a successful catalog install, minus the daemon target lines. */
+const withoutTargetLines = (err: string): string => err.replace(/^agentproto app install: targeting daemon .*\n/gm, "")
+
+/** The trust notice and source, shown once. It goes to stderr so stdout stays machine-readable. */
+const bundleNotice = (file: string): string =>
+  "This app runs programs on this computer with your permissions. Install it only if you trust where it comes from.\n" +
+  "Publisher: unknown (declared, not verified). Source: https://releases.example/" + file + " (package).\n"
+
 describe("app install @scope/name catalog resolution", () => {
   it("a bundle entry installs {url, sha256, catalogUrl}", async () => {
     catalogResponse({
@@ -127,7 +135,7 @@ describe("app install @scope/name catalog resolution", () => {
     })
     const { code, out, err } = await of(async () => appModule!.runAppInstall(["@scope/name"]))
     expect(code).toBe(0)
-    expect(err).toMatch(/^(?:agentproto app install: targeting daemon .*\n)*$/)
+    expect(withoutTargetLines(err)).toBe(bundleNotice("name-1.2.0.agentapp"))
     expect(h.calls.map(c => c.name)).toEqual(["app_catalog", "app_install_plan", "app_install"])
     expect(h.calls[2]!.arguments).toEqual({
       url: "https://releases.example/name-1.2.0.agentapp",
@@ -151,7 +159,7 @@ describe("app install @scope/name catalog resolution", () => {
     })
     const { code, out, err } = await of(async () => appModule!.runAppInstall(["@scope/name", "--json"]))
     expect(code).toBe(0)
-    expect(err).toMatch(/^(?:agentproto app install: targeting daemon .*\n)*$/)
+    expect(withoutTargetLines(err)).toBe(bundleNotice("name-1.2.0.agentapp"))
     expect(out).toBe(JSON.stringify({ appId: "@scope/name", version: "1.2.0", dir: "/state/apps/name", dataDir: "/data/name" }) + "\n")
   })
 
@@ -439,7 +447,7 @@ describe("app install @scope/name catalog resolution", () => {
     catalogResponse(ENTRY)
     const { code, err } = await of(() => appModule!.runAppInstall(["@scope/name"]))
     expect(code).toBe(0)
-    expect(err).toMatch(/^(?:agentproto app install: targeting daemon .*\n)*$/)
+    expect(withoutTargetLines(err)).toBe(bundleNotice("name.agentapp"))
     expect(h.calls.map(c => c.name)).toEqual(["app_catalog", "app_install_plan", "app_install"])
   })
 
