@@ -26,6 +26,9 @@
         "maxRetries": 6,
         "fallback": [
           {
+            "model": "opencode-go/iceman-contributor-free"
+          },
+          {
             "model": "opencode-go/deepseek-v4.1-flash"
           }
         ]
@@ -68,6 +71,9 @@
         ],
         "fallback": [
           {
+            "model": "opencode-go/iceman-contributor-free"
+          },
+          {
             "model": "opencode-go/deepseek-v4.1-flash"
           }
         ]
@@ -76,7 +82,7 @@
     "opencode-go-step5-free": {
       "reviewerAdapter": "opencode",
       "reviewerAuthMode": "api-key",
-      "reviewerModel": "opencode-go/beam-free",
+      "reviewerModel": "opencode-go/iceman-contributor-free",
       "reviewerSandboxEnv": [
         "OPENCODE_API_KEY",
         "GITHUB_TOKEN"
@@ -126,6 +132,9 @@
           "no-output-stall"
         ],
         "fallback": [
+          {
+            "model": "opencode-go/iceman-contributor-free"
+          },
           {
             "model": "opencode-go/deepseek-v4.1-flash"
           }

@@ -93,8 +93,9 @@ async function main() {
   const { rungs, skipped } = resolveCredentialRungs({ ladder, env: process.env, laneModel, allowedMetered, exhausted })
   for (const line of skipped) log(`skipping ${line}`)
   if (rungs.length === 0) {
-    log("no usable rung, running once with the action's own api-key input")
-    return runDriver(process.env)
+    const detail = skipped.length > 0 ? skipped.map(s => `- ${s}`).join("\n") : "- (no ladder rung was parsed)"
+    log(`no usable rung; refusing a blind run:\n${detail}`)
+    return 1
   }
   log(`ladder: ${rungs.map(r => `${r.keyEnv} (${r.model})`).join(" -> ")}`)
 
