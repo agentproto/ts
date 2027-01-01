@@ -356,6 +356,8 @@ export async function askHumanForInputRequired(
           toolName: ctx.toolName,
           requestKey: parsed.key,
         },
+        // Human-only decision (point 8): no delegation, no agent, no memorized rule.
+        approver: "human",
         expiresAt: new Date(expiresAt).toISOString(),
       },
       ctx.requester,

@@ -961,8 +961,8 @@ export class McpProxyRegistry {
         const params = {
           name: toolName,
           arguments: baseArgs,
-          // Announce elicitation capability on every call (MCP draft elicitation spec).
-          _meta: importedCallMeta(),
+          // Announce elicitation capability only when this relay is actually wired (point 6).
+          ...(this.inputRequiredEngine ? { _meta: importedCallMeta() } : {}),
           ...(extra ? { requestState: extra.requestState, inputResponses: extra.inputResponses } : {}),
         }
         return await withCallHeaders(callHeaders, () =>
@@ -1104,7 +1104,11 @@ export class McpProxyRegistry {
     const client = handle.client
     if (!client) return { ok: false, error: handle.lastError ?? "client not connected" }
     try {
-      return { ok: true, result: await client.readResource({ uri }) }
+      const result = await client.readResource({ uri })
+      if ((result as unknown as { resultType?: string })?.resultType === "input_required") {
+        return { ok: false, error: `import "${alias}" resource read requires input_required confirmation, which is not supported on this path; nothing was sent.` }
+      }
+      return { ok: true, result }
     } catch (err) {
       const failure = describeMcpFailure(err)
       const msg = failure.message

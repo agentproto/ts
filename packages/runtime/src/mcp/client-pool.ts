@@ -673,7 +673,11 @@ export class PooledMcpClient {
   async readResource(uri: string): Promise<ReadResourceResult> {
     const client = await this.connected()
     try {
-      return await client.readResource({ uri })
+      const result = await client.readResource({ uri })
+      if ((result as unknown as { resultType?: string })?.resultType === "input_required") {
+        throw new Error("MCP resource read returned input_required, which is not supported on this path")
+      }
+      return result
     } catch (err) {
       await this.dropIfDead(err, client)
       throw err
@@ -694,6 +698,9 @@ export class PooledMcpClient {
     }
     try {
       const result = await withCallHeaders(headers, () => client.callTool({ name, arguments: args }))
+      if ((result as unknown as { resultType?: string })?.resultType === "input_required") {
+        throw new Error("MCP tool call returned input_required, which is not supported on this path")
+      }
       // The SDK's return type also admits the legacy `{ toolResult }`
       // shape (protocol 2024-10-07); normalise it into content.
       const normalised: CallToolResult =
