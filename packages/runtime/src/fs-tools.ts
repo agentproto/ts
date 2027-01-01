@@ -28,19 +28,20 @@
  * call, and a session whose ground lies in no declared tree, are not walled.
  */
 
+import { constants, lstatSync, realpathSync } from "node:fs"
 import {
   mkdir,
-  readFile,
+  open as openFile,
   readdir,
   rm,
   stat,
-  writeFile,
 } from "node:fs/promises"
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path"
+import { canonicalizePath } from "@agentproto/command-sandbox"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { refuseProtectedPath, refuseSecretRead } from "./access/protected-files.js"
-import { type AppBoundary, resolveBoundaryPath } from "./apps/boundary.js"
+import { type AppBoundary, isPathWithin, resolveBoundaryPath } from "./apps/boundary.js"
 import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "./permissions/caller-scope.js"
 import { paginate } from "./tools/tool-envelope.js"
 
@@ -66,8 +67,36 @@ class FsPathError extends Error {
   }
 }
 
+function assertNoDanglingLink(input: string, candidate: string, root: string): void {
+  // canonicalizePath treats a missing tail as non-existent; a dangling symlink
+  // would be mistaken for a missing tail and hide an outside target.
+  let cur = candidate
+  for (;;) {
+    let st: ReturnType<typeof lstatSync> | undefined
+    try {
+      st = lstatSync(cur)
+    } catch {
+      st = undefined
+    }
+    if (st?.isSymbolicLink()) {
+      try {
+        realpathSync(cur)
+      } catch {
+        throw new FsPathError(`path escapes the workspace: '${input}'`)
+      }
+      return
+    }
+    if (st) return
+    if (cur === root) return
+    const parent = dirname(cur)
+    if (parent === cur) return
+    cur = parent
+  }
+}
+
 function makeAnchor(workspace: string): (input: string) => string {
   const root = resolve(workspace)
+  const realRoot = canonicalizePath(root)
   return (input: string) => {
     if (typeof input !== "string" || input.length === 0) {
       throw new FsPathError("path must be a non-empty string")
@@ -79,7 +108,65 @@ function makeAnchor(workspace: string): (input: string) => string {
     if (rel.startsWith("..") || isAbsolute(rel)) {
       throw new FsPathError(`path escapes the workspace: '${input}'`)
     }
+    // Confine to the REAL destination (symlinks resolved, including the nearest
+    // existing parent for a path that does not exist yet). A dangling symlink
+    // is refused because its target cannot be confined.
+    const real = canonicalizePath(candidate)
+    if (!isPathWithin(real, realRoot)) {
+      throw new FsPathError(`path escapes the workspace: '${input}'`)
+    }
+    assertNoDanglingLink(input, candidate, root)
     return candidate
+  }
+}
+
+function assertFdMatches(fd: number, input: string, abs: string): void {
+  // Check the opened descriptor's real destination so a swapped path entry
+  // cannot redirect the operation after the lexical/realpath pre-check.
+  if (process.platform !== "linux") return
+  let fdReal: string
+  try {
+    fdReal = realpathSync(`/proc/self/fd/${fd}`)
+  } catch {
+    return
+  }
+  const expected = canonicalizePath(abs)
+  if (fdReal !== expected) {
+    throw new FsPathError(`path escapes the workspace: '${input}'`)
+  }
+}
+
+async function openForWrite(
+  abs: string,
+  input: string,
+  workspaceRealRoot: string,
+  boundary: AppBoundary | undefined,
+): Promise<import("node:fs/promises").FileHandle> {
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC
+  try {
+    return await openFile(abs, flags | constants.O_NOFOLLOW)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === "ELOOP") {
+      // Leaf is a symlink. Resolve and confine the real target, then open that
+      // real target directly so a swapped symlink cannot redirect the write.
+      let real: string
+      try {
+        real = realpathSync(abs)
+      } catch {
+        throw new FsPathError(`path escapes the workspace: '${input}'`)
+      }
+      if (boundary) {
+        resolveBoundaryPath(boundary, real, "write")
+      } else if (!isPathWithin(real, workspaceRealRoot)) {
+        throw new FsPathError(`path escapes the workspace: '${input}'`)
+      }
+      return await openFile(real, flags | constants.O_NOFOLLOW)
+    }
+    if (code === "EISDIR" || code === "EINVAL" || code === "ENOTSUP") {
+      return await openFile(abs, flags)
+    }
+    throw err
   }
 }
 
@@ -100,6 +187,7 @@ export function registerFsTools(
   server: McpServer,
   opts: RegisterFsToolsOptions,
 ): void {
+  const workspaceRealRoot = canonicalizePath(resolve(opts.workspace))
   const workspaceAnchor = makeAnchor(opts.workspace)
   const boundary = opts.boundary
   const scopes = opts.scopes ?? callerScopes
@@ -161,7 +249,14 @@ export function registerFsTools(
     },
     async ({ path, encoding, offset, limit }) => {
       const abs = contentAnchor(path)
-      const buf = await readFile(abs)
+      const fh = await openFile(abs, "r")
+      let buf: Buffer
+      try {
+        assertFdMatches(fh.fd, path, abs)
+        buf = await fh.readFile()
+      } finally {
+        await fh.close()
+      }
       const isBase64 = encoding === "base64"
       if (offset === undefined && limit === undefined) {
         return text(buf.toString(isBase64 ? "base64" : "utf8"))
@@ -200,7 +295,13 @@ export function registerFsTools(
     async ({ path, content }) => {
       const abs = writeAnchor(path)
       await mkdir(dirname(abs), { recursive: true })
-      await writeFile(abs, content, "utf8")
+      const fh = await openForWrite(abs, path, workspaceRealRoot, boundary)
+      try {
+        assertFdMatches(fh.fd, path, abs)
+        await fh.writeFile(content, "utf8")
+      } finally {
+        await fh.close().catch(() => undefined)
+      }
       return text("ok")
     },
   )
