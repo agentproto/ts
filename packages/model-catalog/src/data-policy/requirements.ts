@@ -17,6 +17,7 @@
 import {
   daysBetween,
   type DataPolicyEntry,
+  type DataPolicyFact,
   type DataPolicyHop,
   type RegionCode,
   type RetentionKind,
@@ -257,7 +258,7 @@ export type RegistrySources = Readonly<Record<string, { url: string; section: st
  */
 function entrySourceOf(
   entry: DataPolicyEntry,
-  fact: "training" | "region",
+  fact: DataPolicyFact,
   sources: RegistrySources,
 ): FactSource | null {
   for (const evidence of entry.evidence) {

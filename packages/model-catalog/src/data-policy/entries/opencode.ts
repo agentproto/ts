@@ -7,12 +7,14 @@
  * Each variant therefore carries its own entry, matched on the model id.
  */
 
-import type { DataPolicyEntry } from "../schema.js"
+import type { DataPolicyEntry, DataPolicyHop } from "../schema.js"
 
-const ZEN_FREE_HOPS = [
+/** Typed, so the normalized region codes stay in the closed vocabulary instead
+ *  of widening to `string[]` through the shared literal. */
+const ZEN_FREE_HOPS: DataPolicyHop[] = [
   {
     operator: "OpenCode",
-    role: "relay" as const,
+    role: "relay",
     hostChosenAtCall: true,
     inferenceRegion: "Europe and the United States under the general statement; exact country not published",
     inferenceRegions: ["eu", "us"],
