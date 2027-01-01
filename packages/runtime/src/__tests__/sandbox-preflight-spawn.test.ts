@@ -25,7 +25,7 @@ import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, t
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
-import { commandPreflightProbe, defaultPreflightRegistry, type PreflightProbe } from "../sandbox/preflight.js"
+import { commandPreflightProbe, defaultPreflightRegistry, opencodeOneLinePrompt, type PreflightProbe } from "../sandbox/preflight.js"
 import { egressHealthLedger } from "../egress-health.js"
 import { FREE_MODEL, PAID_MODEL } from "./helpers/catalog-models.js"
 
@@ -200,7 +200,7 @@ describe("agent_start sandbox preflight", () => {
       sandboxId: "sbx_fake_pf",
     })
     expect(res.message).toContain(EGRESS)
-    expect(execCalls[0]?.command).toBe(`opencode run -m '${FREE_MODEL}' 'reply ok' < /dev/null`)
+    expect(execCalls[0]?.command).toBe(opencodeOneLinePrompt(FREE_MODEL, 90_000))
     expect(stopSpy).toHaveBeenCalledTimes(1)
     expect(pauseSpy).not.toHaveBeenCalled()
     expect(receivedStarts).toHaveLength(0)
@@ -269,7 +269,7 @@ describe("agent_start sandbox preflight", () => {
     expect(res.details).toMatchObject({ probe: "model-answers", errorClass: "usage-limit" })
     // The probe ran before the agent started, and the credential never
     // reached its command line.
-    expect(execCalls.map(c => c.command)).toEqual([`opencode run -m '${FREE_MODEL}' 'reply ok' < /dev/null`])
+    expect(execCalls.map(c => c.command)).toEqual([opencodeOneLinePrompt(FREE_MODEL, 90_000)])
     expect(JSON.stringify(execCalls)).not.toContain("sk-test-credential")
     expect(receivedStarts).toHaveLength(0)
     expect(stopSpy).toHaveBeenCalledTimes(1)

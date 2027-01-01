@@ -136,9 +136,27 @@ const clip = (text: string): string => {
  * a harness only answer from within that harness. Adding a harness is adding
  * a row; an adapter without a row yields `unknown`, never `ko`.
  */
-const ONE_LINE_PROMPT_COMMANDS: Record<string, (model: string | undefined) => string> = {
-  opencode: model =>
-    `opencode run ${model ? `-m ${shellQuote(model)} ` : ""}${shellQuote(MODEL_ANSWERS_PROMPT)} < /dev/null`,
+const ONE_LINE_PROMPT_COMMANDS: Record<string, (model: string | undefined, timeoutMs: number) => string> = {
+  opencode: opencodeOneLinePrompt,
+}
+
+/**
+ * opencode retries a refused call silently until it is killed, so the refusal
+ * only shows with `--print-logs`. The command therefore kills itself before
+ * the probe's own budget runs out and hands back both streams. They go through
+ * files: a child process left behind can hold a pipe open past the kill.
+ * `small_model` is pinned so the session title call uses the probed model.
+ */
+export function opencodeOneLinePrompt(model: string | undefined, timeoutMs: number): string {
+  const killAfterS = Math.max(5, Math.floor(timeoutMs / 1000) - 10)
+  const pin = model ? `OPENCODE_CONFIG_CONTENT=${shellQuote(JSON.stringify({ small_model: model }))} ` : ""
+  return [
+    `d=$(mktemp -d)`,
+    `k=; command -v timeout >/dev/null 2>&1 && k='timeout -s KILL ${killAfterS}'`,
+    `${pin}$k opencode run --print-logs --log-level ERROR ${model ? `-m ${shellQuote(model)} ` : ""}` +
+      `${shellQuote(MODEL_ANSWERS_PROMPT)} < /dev/null > "$d/out" 2> "$d/err"`,
+    `rc=$?; cat "$d/out"; cat "$d/err" >&2; rm -f "$d/out" "$d/err"; rmdir "$d"; exit $rc`,
+  ].join("; ")
 }
 
 /**
@@ -161,7 +179,7 @@ export const modelAnswersProbe: PreflightProbe = {
       return { verdict: "unknown", detail: `model id "${clip(ctx.model)}" is not probeable` }
     }
     const res = await ctx.exec({
-      command: build(ctx.model),
+      command: build(ctx.model, ctx.timeoutMs),
       ...(ctx.cwd !== undefined ? { cwd: ctx.cwd } : {}),
       timeoutMs: ctx.timeoutMs,
     })

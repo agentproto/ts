@@ -4,6 +4,10 @@
  * ordering and stop-at-first-ko rule, and the typed failure payload.
  */
 
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import type { SandboxExecOpts, SandboxExecResult } from "@agentproto/sandbox"
 import {
@@ -13,6 +17,7 @@ import {
   defaultPreflightRegistry,
   MODEL_ANSWERS_PROBE_ID,
   modelAnswersProbe,
+  opencodeOneLinePrompt,
   preflightFailedResult,
   runPreflightProbe,
   runSandboxPreflight,
@@ -63,7 +68,7 @@ describe("model-answers probe", () => {
     expect(out).toMatchObject({ probe: "model-answers", verdict: "ok" })
     expect(out.errorClass).toBeUndefined()
     expect(calls).toHaveLength(1)
-    expect(calls[0]?.command).toBe(`opencode run -m '${MODEL}' 'reply ok' < /dev/null`)
+    expect(calls[0]?.command).toBe(opencodeOneLinePrompt(MODEL, 90_000))
     expect(calls[0]?.cwd).toBe("/home/user")
     expect(calls[0]?.timeoutMs).toBe(90_000)
   })
@@ -187,7 +192,7 @@ describe("model-answers probe", () => {
         { model: undefined },
       ),
     )
-    expect(calls[0]?.command).toBe(`opencode run 'reply ok' < /dev/null`)
+    expect(calls[0]?.command).toBe(opencodeOneLinePrompt(undefined, 90_000))
   })
 })
 
@@ -372,5 +377,32 @@ describe("commandPreflightProbe (config-declared, nothing harness-specific)", ()
     ])
     expect(reg.get("has-gh")).toBeDefined()
     expect(reg.get(MODEL_ANSWERS_PROBE_ID)).toBe(modelAnswersProbe)
+  })
+})
+
+describe("opencodeOneLinePrompt", () => {
+  // Runs the real shell command against a stand-in `opencode`, so the logs
+  // flag, the exit code and the stream plumbing are exercised, not spelled.
+  it("returns the refusal opencode only logs, with the harness exit code", () => {
+    const bin = mkdtempSync(join(tmpdir(), "pf-bin-"))
+    writeFileSync(
+      join(bin, "opencode"),
+      `#!/bin/sh\ncase "$*" in *--print-logs*) echo '${CI_USAGE_LIMIT}' >&2 ;; esac\nexit 7\n`,
+      { mode: 0o755 },
+    )
+    const res = spawnSync("sh", ["-c", opencodeOneLinePrompt(MODEL, 90_000)], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    })
+    rmSync(bin, { recursive: true, force: true })
+    expect(res.status).toBe(7)
+    expect(res.stderr).toContain("Free usage limit reached")
+    expect(res.stdout).toBe("")
+  })
+
+  it("kills itself before the probe budget and pins the title model", () => {
+    const command = opencodeOneLinePrompt(MODEL, 90_000)
+    expect(command).toContain("timeout -s KILL 80")
+    expect(command).toContain(`{"small_model":"${MODEL}"}`)
   })
 })
