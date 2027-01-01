@@ -255,8 +255,9 @@ export function makeAssemblyAIStt(cfg: AssemblyAISttConfig = {}): SttProvider {
       } else {
         const { createReadStream } = await import("node:fs")
         const { stat } = await import("node:fs/promises")
+        const { Readable } = await import("node:stream")
         const size = (await stat(input.filePath!)).size
-        uploadBody = createReadStream(input.filePath!) as unknown as BodyInit
+        uploadBody = Readable.toWeb(createReadStream(input.filePath!)) as ReadableStream
         uploadHeaders["content-length"] = String(size)
       }
       const upRes = await f(`${base}/v2/upload`, {
