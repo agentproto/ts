@@ -4,6 +4,7 @@ import {
   isInputRequiredResult,
   withInputRequired,
   type CallToolResult,
+  type StandardSchemaV1,
 } from "@modelcontextprotocol/client"
 import { createOnePostFetch, OnePostError, type OnePostGuard } from "./one-post.js"
 
@@ -72,11 +73,11 @@ const passthroughSchema = {
   "~standard": {
     version: 1 as const,
     vendor: "agentproto",
-    validate(value: unknown) {
+    validate(value: unknown): { value: unknown } {
       return { value }
     },
   },
-}
+} satisfies StandardSchemaV1
 
 function cloneArgs(args: DriveShareArgs): Record<string, unknown> {
   // Preserve insertion order explicitly.
@@ -117,7 +118,7 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
   }
 
   const transport = new StreamableHTTPClientTransport(new URL(opts.url), {
-    fetch: delegatingFetch as unknown as typeof fetch,
+    fetch: delegatingFetch,
   })
 
   const client = new Client(
@@ -183,13 +184,15 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
   function assertModern(): void {
     // The SDK must have observed a modern era via discover (pin mode enforces this
     // at connect time, but we keep a local assertion as defense in depth).
-    const discover = (client as unknown as { getDiscoverResult?: () => unknown }).getDiscoverResult?.()
+    const discover = client.getDiscoverResult()
     if (!discover) {
       throw new OnePostError({ kind: "not-sent", code: "missing_discover_result" }, "missing discover result")
     }
-    const rec = discover as Record<string, unknown>
+    const rec: Record<string, unknown> = { ...discover }
     // Check the announced revision is the pinned one when present.
-    const version = rec.protocolVersion ?? rec.version ?? (rec._meta as Record<string, unknown> | undefined)?.protocolVersion
+    const meta = rec["_meta"]
+    const metaRec = meta && typeof meta === "object" ? (meta as Record<string, unknown>) : undefined
+    const version = rec["protocolVersion"] ?? rec["version"] ?? metaRec?.["protocolVersion"]
     if (version !== undefined && version !== PINNED_PROTOCOL) {
       throw new OnePostError({ kind: "not-sent", code: "unexpected_protocol_version" }, "unexpected protocol version")
     }
@@ -213,15 +216,9 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
 
     const r = await runAttempt(opts2.signal, opts2.deadline, opts2.beforePost, async () => {
       // Explicit-schema path with withInputRequired() + allowInputRequired.
-      const result = await (client as unknown as {
-        request: (
-          req: { method: string; params: Record<string, unknown> },
-          schema: unknown,
-          options?: Record<string, unknown>,
-        ) => Promise<unknown>
-      }).request(
+      const result = await client.request(
         { method: "tools/call", params },
-        withInputRequired(passthroughSchema as never),
+        withInputRequired(passthroughSchema),
         { allowInputRequired: true, signal: opts2.signal },
       )
       return result
@@ -268,7 +265,7 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
 
     async listTools(signal: AbortSignal): Promise<readonly unknown[]> {
       const r = await runAttempt(signal, Date.now() + 30_000, () => {}, async () => {
-        const res = await client.listTools(undefined, { signal } as never)
+        const res = await client.listTools(undefined, { signal })
         return res.tools as unknown[]
       })
       if (!r.ok) {
