@@ -220,9 +220,19 @@ const isPlainObject = v => v !== null && typeof v === "object" && !Array.isArray
  * empty turn). Per-verb `commands.<verb>.reviewerModel` overrides and
  * `reviewerTurnRetry.rotate` targets on another route are moved to / dropped
  * for the rung model, since the rung's key cannot fund them.
+ *
+ * With `pinned` (the ordered list of model and key) the list is the only source
+ * of models: see {@link pinnedLayer}.
  */
-export function reviewConfigForRung(reviewConfig, model) {
+export function reviewConfigForRung(reviewConfig, model, { pinned = false } = {}) {
   if (!isPlainObject(reviewConfig) || typeof model !== "string" || !model) return reviewConfig
+  if (pinned) {
+    const next = pinnedLayer({ ...reviewConfig, reviewerModel: model, ...(reviewConfig.model !== undefined ? { model } : {}) }, model)
+    if (isPlainObject(reviewConfig.commands)) {
+      next.commands = Object.fromEntries(Object.entries(reviewConfig.commands).map(([verb, cfg]) => [verb, pinnedLayer(cfg, model)]))
+    }
+    return next
+  }
   const route = routeOf(model)
   const next = { ...reviewConfig, reviewerModel: model, ...(reviewConfig.model !== undefined ? { model } : {}) }
   if (isPlainObject(reviewConfig.commands)) {
@@ -244,9 +254,32 @@ export function reviewConfigForRung(reviewConfig, model) {
   return next
 }
 
+/** One config layer (global or per verb) that can name no other model and no
+ *  other harness than the rung's: retry rotation and fallback targets,
+ *  placement rung models and per-rung retry policies are all removed. */
+function pinnedLayer(layer, model) {
+  if (!isPlainObject(layer)) return layer
+  const next = { ...layer }
+  delete next.cloud
+  delete next.reviewerFallbackModels
+  if (next.reviewerModel !== undefined) next.reviewerModel = model
+  if (next.reviewerAdapter !== undefined) next.reviewerAdapter = "opencode"
+  if (isPlainObject(next.reviewerTurnRetry)) {
+    const { rotate: _r, rotateOn: _o, fallback: _f, ...retry } = next.reviewerTurnRetry
+    next.reviewerTurnRetry = retry
+  }
+  if (Array.isArray(next.reviewerPlacement?.ladder)) {
+    next.reviewerPlacement = {
+      ...next.reviewerPlacement,
+      ladder: next.reviewerPlacement.ladder.map(({ model: _m, turnRetry: _t, ...rung }) => rung),
+    }
+  }
+  return next
+}
+
 /** WORKFLOW_INPUT (a JSON string) with its `reviewConfig` moved to the rung
  *  model. A non-JSON input or one without a reviewConfig is returned as is. */
-export function workflowInputForRung(workflowInput, model) {
+export function workflowInputForRung(workflowInput, model, options) {
   let parsed
   try {
     parsed = JSON.parse(workflowInput)
@@ -254,7 +287,7 @@ export function workflowInputForRung(workflowInput, model) {
     return workflowInput
   }
   if (!isPlainObject(parsed) || !isPlainObject(parsed.reviewConfig)) return workflowInput
-  return JSON.stringify({ ...parsed, reviewConfig: reviewConfigForRung(parsed.reviewConfig, model) })
+  return JSON.stringify({ ...parsed, reviewConfig: reviewConfigForRung(parsed.reviewConfig, model, options) })
 }
 
 /** `~/.agentproto/config.json` with the adapter's api-key auth and model

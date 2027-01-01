@@ -150,6 +150,25 @@ test("reviewConfigForRung: the rung model reaches reviewerModel, per-verb models
   assert.deepEqual(zen.reviewerTurnRetry.rotate, [{ model: "opencode/mimo-v2.6-flash-free" }])
 })
 
+test("reviewConfigForRung pinned: the rung's model is the only one the config can reach", () => {
+  const paid = "opencode/deepseek-v4.1-flash"
+  const layer = {
+    reviewerModel: paid,
+    reviewerAdapter: "claude-sdk",
+    cloud: "anthropic",
+    reviewerFallbackModels: [paid],
+    reviewerTurnRetry: { on: ["usage-limit"], maxRetries: 6, rotate: [{ model: paid }], rotateOn: ["usage-limit"], fallback: [{ model: paid }] },
+    reviewerPlacement: { ladder: [{ sandbox: { provider: "e2b" }, model: paid, turnRetry: { fallback: [{ model: paid }] } }] },
+  }
+  const out = reviewConfigForRung({ ...layer, commands: { review: layer, fix: { skills: ["x"] } } }, ZEN_FREE, { pinned: true })
+  assert.equal(JSON.stringify(out).includes(`"${paid}"`), false)
+  assert.equal(JSON.stringify(out).includes("claude"), false)
+  assert.equal(JSON.stringify(out).includes("anthropic"), false)
+  assert.equal(out.commands.review.reviewerModel, ZEN_FREE)
+  assert.deepEqual(out.reviewerTurnRetry, { on: ["usage-limit"], maxRetries: 6 })
+  assert.deepEqual(out.commands.fix, { skills: ["x"] })
+})
+
 // ── run-with-rotation.mjs against a fake driver ─────────────────────────────
 
 const FAKE_DRIVER = `

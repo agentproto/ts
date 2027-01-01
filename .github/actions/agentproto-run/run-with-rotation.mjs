@@ -116,7 +116,7 @@ async function main() {
     for (const name of ladderEnvNames) delete env[name]
     env.PROVIDER_KEY = key
     for (const name of rung.exportAs) env[name] = key
-    env.WORKFLOW_INPUT = workflowInputForRung(workflowInput, rung.model)
+    env.WORKFLOW_INPUT = workflowInputForRung(workflowInput, rung.model, { pinned })
     env.PORT = String(basePort + i)
     const remainingMin = Math.max(1, Math.floor((deadline - Date.now()) / 60_000))
     env.TIMEOUT_MINUTES = String(remainingMin)

@@ -53,39 +53,51 @@ export function resolveLanes({ variable = "", config = {} } = {}) {
 export const ladderOf = lanes =>
   lanes.map(l => `${l.keyName} ${l.model}${l.model.startsWith("opencode-go/") ? " OPENCODE_GO_API_KEY" : ""}`).join("\n")
 
-/** Everything in the config file that would make a review lane pay: a billed model id (presets
- *  of the `review` action, their turn-retry targets, the sandbox placement rungs and every
- *  per-command `reviewerModel` override, which wins over the rung's model), or a harness other
- *  than OpenCode (a preset or a per-command `reviewerAdapter`/`cloud` override bills a Claude or
- *  vendor account whatever the model says). */
+/** Everything in the config file that would make a review lane pay. Each review preset (and
+ *  every other OpenCode preset) is checked as it RESOLVES: `{...config, ...preset}`, then each
+ *  `commands.<verb>` on top, so a key a preset does not set is read where it is inherited from.
+ *  Refused: a billed model id (reviewer model, retry rotation and fallback targets, placement
+ *  rungs) and a harness other than OpenCode (`reviewerAdapter`, `adapter`, `cloud`). */
 export function billedReviewModels(config) {
-  const found = []
+  const found = new Set()
+  const paid = (value, path) => {
+    if (typeof value === "string" && !isFreeModel(value)) found.add(`${path} = ${value}`)
+  }
+  const harness = (layer, path) => {
+    for (const key of ["reviewerAdapter", "adapter"]) {
+      if (layer?.[key] !== undefined && layer[key] !== "opencode") found.add(`${path}.${key} = ${layer[key]}`)
+    }
+    if (layer?.cloud !== undefined) found.add(`${path}.cloud = ${layer.cloud}`)
+  }
   const walk = (value, path) => {
     if (Array.isArray(value)) value.forEach((v, i) => walk(v, `${path}[${i}]`))
     else if (value && typeof value === "object") {
+      harness(value, path)
       for (const [k, v] of Object.entries(value)) {
-        if ((k === "model" || k === "reviewerModel") && typeof v === "string" && !isFreeModel(v)) found.push(`${path}.${k} = ${v}`)
-        else walk(v, `${path}.${k}`)
+        if (k === "model" || k === "reviewerModel") paid(v, `${path}.${k}`)
+        walk(v, `${path}.${k}`)
       }
     }
   }
-  for (const name of config?.agentActions?.review?.presets ?? []) walk(config.agentPresets?.[name], `agentPresets.${name}`)
-  walk(config?.reviewerPlacement, "reviewerPlacement")
-  walk(config?.commands, "commands")
-
-  const harness = (layer, path) => {
-    if (layer.reviewerAdapter !== undefined && layer.reviewerAdapter !== "opencode") {
-      found.push(`${path}.reviewerAdapter = ${layer.reviewerAdapter}`)
-    }
-    if (layer.cloud !== undefined) found.push(`${path}.cloud = ${layer.cloud}`)
+  const check = (layer, path) => {
+    harness(layer, path)
+    paid(layer.reviewerModel, `${path}.reviewerModel`)
+    for (const m of layer.reviewerFallbackModels ?? []) paid(m, `${path}.reviewerFallbackModels`)
+    walk(layer.reviewerTurnRetry, `${path}.reviewerTurnRetry`)
+    walk(layer.reviewerPlacement, `${path}.reviewerPlacement`)
   }
-  // A preset that names no harness inherits the top-level one, so check what it resolves to.
-  for (const name of config?.agentActions?.review?.presets ?? []) {
-    const preset = config.agentPresets?.[name]
-    harness({ reviewerAdapter: config.reviewerAdapter, ...preset }, `agentPresets.${name}`)
+  const presets = config?.agentPresets ?? {}
+  const names = new Set([
+    ...(config?.agentActions?.review?.presets ?? []),
+    ...Object.keys(presets).filter(name => presets[name]?.reviewerAdapter === "opencode"),
+  ])
+  for (const name of names) {
+    const merged = { ...config, ...presets[name] }
+    check(merged, `agentPresets.${name}`)
   }
-  for (const [verb, command] of Object.entries(config?.commands ?? {})) harness(command ?? {}, `commands.${verb}`)
-  return found
+  // A per-verb override wins over whatever the preset resolved to.
+  for (const [verb, command] of Object.entries(config?.commands ?? {})) check(command ?? {}, `commands.${verb}`)
+  return [...found]
 }
 
 function main() {

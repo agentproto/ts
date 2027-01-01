@@ -84,3 +84,23 @@ test("pinned rungs keep their own model in list order", () => {
   })
   assert.deepEqual(rungs.map(r => r.model), [lanes[0].model, lanes[1].model])
 })
+
+test("a billed target a preset only inherits from the top level is refused", () => {
+  const PAID_ZEN = "opencode/deepseek-v4.1-flash"
+  const inherited = () => {
+    const c = config()
+    for (const name of c.agentActions.review.presets) delete c.agentPresets[name].reviewerTurnRetry
+    return c
+  }
+  for (const key of ["rotate", "fallback"]) {
+    const bad = inherited()
+    bad.reviewerTurnRetry = { on: ["usage-limit"], [key]: [{ model: PAID_ZEN }] }
+    assert.match(billedReviewModels(bad).join(), new RegExp(`reviewerTurnRetry\\.${key}\\[0\\]\\.model = ${PAID_ZEN}`), key)
+  }
+  const harness = inherited()
+  harness.reviewerTurnRetry = { rotate: [{ adapter: "claude-sdk" }] }
+  assert.match(billedReviewModels(harness).join(), /adapter = claude-sdk/)
+  const cloud = config()
+  cloud.cloud = "anthropic"
+  assert.match(billedReviewModels(cloud).join(), /\.cloud = anthropic/)
+})
