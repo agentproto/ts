@@ -45,6 +45,15 @@
  * are still closed on decided and expired, and restored at `start()`, exactly
  * as in the default mode.
  *
+ * Relay contract: the host receives raw Telegram updates (for example from a
+ * reader that forwards `callback_query` updates to the signed
+ * `POST /inbound/:slug` endpoint) and passes them to `handleUpdate()`. The
+ * bridge only accepts an owner decision when the update comes through an
+ * authorised ingress (own secret, exact bot alias, owner proof), is from the
+ * configured owner/chat, and targets the active native card (current token and
+ * native message id) with an option that card offered. Replaced, foreign,
+ * replayed, or otherwise stale callbacks leave the request intact.
+ *
  * Nothing here logs the bot token, a chat id or a user id.
  */
 
