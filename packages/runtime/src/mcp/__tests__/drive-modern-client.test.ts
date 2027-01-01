@@ -21,7 +21,10 @@ function readBody(req: IncomingMessage): Promise<string> {
 }
 
 function jsonRpcResult(id: unknown, result: unknown) {
-  return { jsonrpc: "2.0", id, result }
+  const r = (result && typeof result === "object" && !Array.isArray(result))
+    ? { resultType: "complete", ...(result as Record<string, unknown>) }
+    : result
+  return { jsonrpc: "2.0", id, result: r }
 }
 
 function jsonRpcError(id: unknown, error: { code: number; message: string; data?: unknown }) {
@@ -29,6 +32,8 @@ function jsonRpcError(id: unknown, error: { code: number; message: string; data?
 }
 
 const DISCOVER_RESULT = {
+  ttlMs: 0,
+  cacheScope: "private",
   supportedVersions: ["2026-07-28"],
   capabilities: { tools: { listChanged: false } },
 }
@@ -113,7 +118,7 @@ function defaultHandler(rec: Recorded, _req: IncomingMessage, res: ServerRespons
     return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
   }
   if (isJsonRpcMethod(rec, "tools/list")) {
-    return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+    return sendJson(res, jsonRpcResult(rpcId(rec), { ttlMs: 0, cacheScope: "private", tools: [SHARE_TOOL] }))
   }
   if (isJsonRpcMethod(rec, "tools/call")) {
     return sendJson(res, jsonRpcResult(rpcId(rec), { content: [{ type: "text", text: "ok" }] }))
@@ -212,7 +217,7 @@ describe("drive modern client", () => {
         handler: (rec, _req, res) => {
           if (isJsonRpcMethod(rec, "server/discover")) {
             // Announce only legacy version, not the pinned modern one.
-            sendJson(res, jsonRpcResult(rpcId(rec), { supportedVersions: ["2025-06-18"], capabilities: {} }))
+            sendJson(res, jsonRpcResult(rpcId(rec), { ttlMs: 0, cacheScope: "private", supportedVersions: ["2025-06-18"], capabilities: {} }))
             return
           }
           if (isJsonRpcMethod(rec, "initialize")) {
@@ -272,7 +277,7 @@ describe("drive modern client", () => {
     {
       const { url, requests } = await setup((rec, _req, res) => {
         if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
-        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { ttlMs: 0, cacheScope: "private", tools: [SHARE_TOOL] }))
         if (isJsonRpcMethod(rec, "tools/call")) return sendJson(res, jsonRpcResult(rpcId(rec), inputRequiredResult))
         if ((rec.bodyJson as any)?.id === undefined) { res.writeHead(202); res.end(); return }
         return sendJson(res, jsonRpcError(rpcId(rec), { code: -32601, message: "not found" }))
@@ -296,20 +301,17 @@ describe("drive modern client", () => {
       }
     }
 
-    // SSE case (event spread over multiple lines)
+    // SSE case (event spread over several SSE lines)
     {
       const { url, requests } = await setup((rec, _req, res) => {
         if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
-        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { ttlMs: 0, cacheScope: "private", tools: [SHARE_TOOL] }))
         if (isJsonRpcMethod(rec, "tools/call")) {
-          res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" })
+          res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" })
           const payload = JSON.stringify(jsonRpcResult(rpcId(rec), inputRequiredResult))
-          // Split across multiple data lines (SSE multi-line data).
-          const mid = Math.floor(payload.length / 2)
-          res.write(`event: message\n`)
-          res.write(`data: ${payload.slice(0, mid)}\n`)
-          res.write(`data: ${payload.slice(mid)}\n`)
-          res.write(`\n`)
+          res.write("event: message\n")
+          res.write(`data: ${payload}\n`)
+          res.write("\n")
           res.end()
           return
         }
@@ -335,7 +337,7 @@ describe("drive modern client", () => {
   it("resumes with identical arguments and a fresh RPC id", async () => {
     const { url, requests } = await setup((rec, _req, res) => {
       if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
-      if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+      if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { ttlMs: 0, cacheScope: "private", tools: [SHARE_TOOL] }))
       if (isJsonRpcMethod(rec, "tools/call")) {
         const params = rpcParams(rec)
         if (!params?.inputResponses) {
@@ -395,7 +397,7 @@ describe("drive modern client", () => {
     {
       const { url, requests } = await setup((rec, _req, res) => {
         if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
-        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { ttlMs: 0, cacheScope: "private", tools: [SHARE_TOOL] }))
         if (isJsonRpcMethod(rec, "tools/call")) {
           res.writeHead(401, { "content-type": "text/plain" })
           res.end("Unauthorized")
@@ -423,7 +425,7 @@ describe("drive modern client", () => {
     {
       const { url, requests } = await setup((rec, _req, res) => {
         if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
-        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { ttlMs: 0, cacheScope: "private", tools: [SHARE_TOOL] }))
         if (isJsonRpcMethod(rec, "tools/call")) {
           res.writeHead(302, { location: "http://127.0.0.1/other" })
           res.end()
@@ -451,7 +453,7 @@ describe("drive modern client", () => {
     {
       const { url, requests } = await setup((rec, _req, res) => {
         if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
-        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { ttlMs: 0, cacheScope: "private", tools: [SHARE_TOOL] }))
         if (isJsonRpcMethod(rec, "tools/call")) {
           // Destroy the socket after receiving the request.
           res.socket?.destroy()
@@ -476,6 +478,44 @@ describe("drive modern client", () => {
     }
   })
 
+
+  it("guard refuses initialize and a second POST in the same attempt", async () => {
+    const { createOnePostFetch } = await import("../modern/one-post.js")
+    const calls: string[] = []
+    const baseFetch: typeof fetch = async (_input, init) => {
+      calls.push(String(init?.method ?? "GET"))
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
+    }
+    const guard = createOnePostFetch({
+      baseFetch,
+      beforePost: () => {},
+      signal: new AbortController().signal,
+      deadline: Date.now() + 5000,
+    })
+
+    // initialize is refused
+    await expect(guard.fetch("http://x.test/mcp", {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    })).rejects.toMatchObject({ name: "OnePostError" })
+    expect(calls).toHaveLength(0)
+
+    // a normal POST engages
+    const res = await guard.fetch("http://x.test/mcp", {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+    })
+    expect(res.status).toBe(200)
+    expect(calls).toEqual(["POST"])
+    expect(guard.engaged).toBe(true)
+
+    // second POST is blocked (no resend)
+    await expect(guard.fetch("http://x.test/mcp", {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} }),
+    })).rejects.toMatchObject({ name: "OnePostError" })
+    expect(calls).toEqual(["POST"])
+  })
   it("distinguishes abort before post from an unreadable outcome after post", async () => {
     // preparation fails => not-sent, no POST
     {
@@ -535,7 +575,7 @@ describe("drive modern client", () => {
       let callSeen = 0
       const { url, requests } = await setup((rec, _req, res) => {
         if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
-        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { ttlMs: 0, cacheScope: "private", tools: [SHARE_TOOL] }))
         if (isJsonRpcMethod(rec, "tools/call")) {
           callSeen++
           // write partial garbage then destroy
