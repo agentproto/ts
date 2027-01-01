@@ -112,7 +112,7 @@ async function serve(handler: RequestListener): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
-async function boot(persist = false): Promise<void> {
+async function boot(persist = true): Promise<void> {
   gw = await createGateway({ workspace, specs: [], port: await freePort(), boot: false, persist })
 }
 

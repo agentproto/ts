@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setDataLocationTempRoots } from "./src/apps/data-temp-roots.js"
 import { initDataRoot } from "./src/apps/data-markers.js"
+import { agentprotoHome } from "./src/agentproto-home.js"
 
 // The agent env filter decides from the (hermetic, hence fresh) home: tests that need the ambient
 // environment to reach a child must not depend on that. A test of the filter itself sets its own mode.
@@ -49,6 +50,16 @@ beforeEach(async () => {
   process.env.AGENTPROTO_COMMAND_GUARD = "off"
   home = await mkdtemp(join(tmpdir(), "agp-runtime-test-home-"))
   process.env.HOME = home
+  // The home is named explicitly, so a suite never depends on how `~` resolves, and
+  // the guard below fails the test that reached the developer's own directory.
+  process.env.AGENTPROTO_HOME = join(home, ".agentproto")
+  const resolved = agentprotoHome()
+  if (resolved !== join(home, ".agentproto")) {
+    throw new Error(
+      `a test resolved the agentproto home outside its temporary directory (${resolved}): ` +
+        "set AGENTPROTO_HOME for the suite or fix whatever ignores it",
+    )
+  }
   // AIP-53 markers: the default data root (`~/.agentproto/app-data`) and
   // state root (`~/.agentproto/app-state`) resolve under this per-test HOME,
   // and the availability guard refuses every data/state op of an app whose
