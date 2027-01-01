@@ -213,8 +213,13 @@ steps:
     name: Plan worktree gc
     description: >-
       `wait: true` — without it worktree_gc falls back to a background job
-      after 25 s and returns a bare jobId instead of the plan.
+      after 25 s and returns a bare jobId instead of the plan. `timeout_ms` is
+      this step's own call ceiling (AIP-53 "Call timeout"): the tool contract
+      bounds a call at 30 s, which a plan over the largest repos outlasts (the
+      run failed with "tool 'worktree_gc' timed out after 30000 ms"). It stays
+      under the workflow's own 600 s so the step answers with its own timeout.
     tool: worktree_gc
+    timeout_ms: 570000
     inputs:
       repoRoot: $input.repoRoot
       workspaceSlug: $input.workspaceSlug
@@ -248,6 +253,7 @@ steps:
           apply: false
           includeReviewed: false
           full: true
+        timeout_ms: 570000
 
   - id: branchGcPlan
     kind: transform
@@ -266,6 +272,7 @@ steps:
       - id: checkpointGcPlanCall
         kind: tool
         tool: sandbox_checkpoint_gc
+        timeout_ms: 570000
         inputs:
           repoRoot: $input.repoRoot
           workspaceSlug: $input.workspaceSlug
@@ -404,6 +411,7 @@ steps:
       - id: branchGcVerifyCall
         kind: tool
         tool: branch_gc
+        timeout_ms: 570000
         inputs:
           repoRoot: $input.repoRoot
           workspaceSlug: $input.workspaceSlug
@@ -528,6 +536,7 @@ steps:
           leftovers: $steps.leftoverRequests
           maxNewPrs: $steps.leftoverTargets.maxNewPrs
           wait: true
+        timeout_ms: 570000
 
   - id: leftoverResolve
     kind: transform
@@ -554,6 +563,7 @@ steps:
       expectedPlan: $steps.worktreeGcPlan.plan
       reviewedPaths: $steps.reviewedWorktreePaths
       wait: true
+    timeout_ms: 570000
 
   - id: branchGcApplyTry
     kind: map
@@ -572,6 +582,7 @@ steps:
       - id: branchGcApplyCall
         kind: tool
         tool: branch_gc
+        timeout_ms: 570000
         inputs:
           repoRoot: $input.repoRoot
           workspaceSlug: $input.workspaceSlug
@@ -600,6 +611,7 @@ steps:
       - id: checkpointGcApplyCall
         kind: tool
         tool: sandbox_checkpoint_gc
+        timeout_ms: 570000
         inputs:
           repoRoot: $input.repoRoot
           workspaceSlug: $input.workspaceSlug
