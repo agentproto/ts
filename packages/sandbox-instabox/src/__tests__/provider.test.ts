@@ -893,6 +893,43 @@ describe("provisioning failures", () => {
     expect(String((err as Error).message)).toContain("daemon unit install failed")
     expect(String((err as Error).message)).not.toContain(SENTINEL_SECRET)
   })
+
+  it("labels a failed setup command", async () => {
+    const api = new FakeApi()
+    api.overrideExec = exec =>
+      exec.cmd === "echo setup-boom"
+        ? { ...exec, exitCode: 7, stderr: "setup exploded" }
+        : api.defaultExecHandler(exec)
+    vi.stubGlobal("fetch", api.buildFetch() as unknown as typeof fetch)
+    await expect(
+      bootOnce(api, { setupCommands: ["echo setup-boom"] }),
+    ).rejects.toThrow(/setup command failed on machine m_fake1 \(exit 7: setup exploded\)/)
+    expect(api.deleted).toContain("m_fake1")
+  })
+
+  it("labels a failed systemctl enable", async () => {
+    const api = new FakeApi()
+    api.overrideExec = exec =>
+      exec.cmd.includes("systemctl enable")
+        ? { ...exec, exitCode: 5, stderr: "systemctl exploded" }
+        : api.defaultExecHandler(exec)
+    vi.stubGlobal("fetch", api.buildFetch() as unknown as typeof fetch)
+    await expect(instaboxSandboxProvider.boot(makeSpec(), makeBootOpts())).rejects.toThrow(
+      /daemon enable failed on machine m_fake1 \(exit 5: systemctl exploded\)/,
+    )
+    expect(api.deleted).toContain("m_fake1")
+  })
+
+  it("wraps helper env validation failures with machine context and reaps the box", async () => {
+    const api = new FakeApi()
+    vi.stubGlobal("fetch", api.buildFetch() as unknown as typeof fetch)
+    await expect(
+      instaboxSandboxProvider.boot(makeSpec(), makeBootOpts({ "BAD-KEY": "value" })),
+    ).rejects.toThrow(
+      '@agentproto/sandbox-instabox: daemon bootstrap failed on machine m_fake1: invalid env key: "BAD-KEY"',
+    )
+    expect(api.deleted).toContain("m_fake1")
+  })
 })
 
 describe("connect", () => {

@@ -20,7 +20,7 @@
  *   so the daemon MUST be started with an auth token: the unit's ExecStart
  *   carries `--auth-token`, whose value is ONLY substituted by systemd from
  *   the EnvironmentFile (`AGENTPROTO_AUTH_TOKEN`), so the token never lands in
- *   an exec command's argv; secrets ride the heredoc body (exec stdin) into a
+ *   an exec command's argv; secrets ride exec stdin into `sudo tee` writing a
  *   root-owned 0600 EnvironmentFile.
  * - Backgrounded in-VM processes MUST redirect their stdio: a bare `cmd &`
  *   keeps the synchronous exec open until its timeout. The provider never
