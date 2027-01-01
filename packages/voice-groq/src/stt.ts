@@ -5,6 +5,9 @@
  * Raw PCM is wrapped in a WAV container first. Groq has no streaming
  * transcription endpoint, so only the file path is offered.
  */
+import { openAsBlob } from "node:fs"
+import { extname } from "node:path"
+
 import { VOICE_DEFAULTS, type SttFileInput, type SttProvider, type SttResult } from "@agentproto/voice"
 
 export const DEFAULT_BASE_URL = "https://api.groq.com"
@@ -63,6 +66,8 @@ export function makeGroqStt(cfg: GroqSttConfig = {}): SttProvider {
       manualCommit: false,
       languages: [],
       sampleRates: [],
+      // https://console.groq.com/docs/speech-to-text ("Max File Size 25 MB (free tier), 100MB (dev tier)")
+      maxFileBytes: 25 * 1024 * 1024,
     },
 
     async openStream(): Promise<never> {
@@ -76,14 +81,25 @@ export function makeGroqStt(cfg: GroqSttConfig = {}): SttProvider {
       let contentType = input.mimeType
       if (input.mimeType === "audio/pcm") {
         if (!input.sampleRate) throw new Error("groq stt: sampleRate is required for audio/pcm")
-        bytes = wavFromPcm16(input.bytes, input.sampleRate)
+        if (!bytes) throw new Error("groq stt: audio/pcm requires bytes")
+        bytes = wavFromPcm16(bytes, input.sampleRate)
         contentType = "audio/wav"
       }
       // The API picks the format from the file extension.
-      const ext = contentType.split("/")[1]?.split(";")[0] ?? "bin"
+      const extFromMime = contentType.split("/")[1]?.split(";")[0] ?? "bin"
+      const extFromPath = input.filePath ? extname(input.filePath).replace(/^\./, "") : ""
+      const ext = (extFromPath || extFromMime || "bin")
       const fileName = `audio.${ext === "mpeg" ? "mp3" : ext}`
+      let file: Blob
+      if (bytes) {
+        file = new File([bytes as BlobPart], fileName, { type: contentType })
+      } else if (input.filePath) {
+        file = await openAsBlob(input.filePath, { type: contentType })
+      } else {
+        throw new Error("groq stt: either bytes or filePath is required")
+      }
       const form = new FormData()
-      form.set("file", new File([bytes as BlobPart], fileName, { type: contentType }))
+      form.set("file", file instanceof File ? file : new File([file], fileName, { type: contentType }))
       form.set("model", model())
       form.set("response_format", "verbose_json")
       if (opts?.language) form.set("language", opts.language)

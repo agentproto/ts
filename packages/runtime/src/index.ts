@@ -5621,7 +5621,7 @@ export async function createGateway(
     // Voice and billing provider families (list_voice_providers,
     // setup_voice_provider, list_billing_providers, setup_billing_provider),
     // built by the families' own registries on the same kit factory.
-    await registerVoiceBillingTools(server)
+    await registerVoiceBillingTools(server, { ...(callerSessionId ? { callerSessionId } : {}), getAllowedRoots: () => [callerSessionId ? sessions.get(callerSessionId)?.cwd : undefined, workspace].filter((v): v is string => typeof v === "string"), workspace })
     // Sentinel adapter introspection/setup, riding on @agentproto/provider-kit
     // (list_sentinel_adapters + setup_sentinel_provider) — same resolver
     // `sentinelRuntime` above resolves slugs through.

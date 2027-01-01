@@ -135,6 +135,9 @@ export function makeAssemblyAIStt(cfg: AssemblyAISttConfig = {}): SttProvider {
       // Advisory, non-exhaustive: v3 accepts any integer 8000-96000 for pcm_s16le
       // (docs 2026-11-21); these are the common rates we recommend.
       sampleRates: [8000, 16000, 24000, 48000],
+      // https://assemblyai.com/docs/getting-started/transcribe-an-audio-file
+      // "local files uploaded via /v2/upload up to 2.2 GB" (upload endpoint used by this adapter)
+      maxFileBytes: Math.floor(2.2 * 1024 * 1024 * 1024),
     },
 
     async openStream(opts: SttStreamOptions): Promise<SttStream> {
@@ -238,17 +241,32 @@ export function makeAssemblyAIStt(cfg: AssemblyAISttConfig = {}): SttProvider {
       let contentType = input.mimeType
       if (input.mimeType === "audio/pcm") {
         if (!input.sampleRate) throw new Error("assemblyai stt: sampleRate is required for audio/pcm")
+        if (!input.bytes) throw new Error("assemblyai stt: audio/pcm requires bytes")
         bytes = wavFromPcm16(input.bytes, input.sampleRate)
         contentType = "audio/wav"
       }
+      if (!bytes && !input.filePath) throw new Error("assemblyai stt: either bytes or filePath is required")
 
-      // 1. Upload the audio.
+      // 1. Upload the audio (stream from disk when filePath is provided).
+      let uploadBody: BodyInit
+      const uploadHeaders: Record<string, string> = { ...headers, "content-type": contentType }
+      if (bytes) {
+        uploadBody = bytes as BlobPart
+      } else {
+        const { createReadStream } = await import("node:fs")
+        const { stat } = await import("node:fs/promises")
+        const { Readable } = await import("node:stream")
+        const size = (await stat(input.filePath!)).size
+        uploadBody = Readable.toWeb(createReadStream(input.filePath!)) as ReadableStream
+        uploadHeaders["content-length"] = String(size)
+      }
       const upRes = await f(`${base}/v2/upload`, {
         method: "POST",
-        headers: { ...headers, "content-type": contentType },
-        body: bytes,
+        headers: uploadHeaders,
+        body: uploadBody,
+        duplex: "half",
         ...(opts?.signal ? { signal: opts.signal } : {}),
-      } as RequestInit)
+      } as RequestInit & { duplex?: string })
       if (!upRes.ok) throw new Error(`assemblyai stt: upload HTTP ${upRes.status} ${(await upRes.text().catch(() => "")).slice(0, 160)}`)
       const up = (await upRes.json()) as { upload_url?: string }
       if (!up.upload_url) throw new Error("assemblyai stt: upload returned no upload_url")

@@ -44,9 +44,17 @@ export const providersToolDoc = defineToolFamilyDoc({
     },
     voice_transcribe: {
       effect: "read",
-      examples: [{ label: "Transcribe a dictated clip", args: { audioBase64: "<base64>", mimeType: "audio/webm", language: "fr" }, outcome: "Returns `{ ok: true, provider, text }`, or `{ ok: false, error }` with `isError`." }],
-      returns: "`ok`, the `provider` that ran and the transcribed `text`.",
-      pitfalls: ["Needs a ready file-STT provider (configured with `agentproto voice setup <slug>` or via a host `<SLUG>_API_KEY` transition fallback); without one it answers an error naming the setup command.", "Clips are capped at about 25 MB."],
+      examples: [
+        { label: "Transcribe a dictated clip", args: { audioBase64: "<base64>", mimeType: "audio/webm", language: "fr" }, outcome: "Returns `{ ok: true, provider, text }`, or `{ ok: false, error }` with `isError`." },
+        { label: "Transcribe a local file as a tracked job", args: { filePath: "/abs/path/call.wav" }, outcome: "Returns `{ ok: true, jobId, state, progress, provider, ... }`; read it back with `{ jobId }`, or `{ jobId, action: \"cancel\" }` to abort the in-flight request." },
+      ],
+      returns: "Extract mode: `ok`, the `provider` that ran and the transcribed `text`. File mode: a tracked job (`jobId`, `state`, `progress`, `provider`, `cost`, and `text` once done).",
+      pitfalls: [
+        "Needs a ready file-STT provider (configured with `agentproto voice setup <slug>` or via a host `<SLUG>_API_KEY` transition fallback); without one it answers an error naming the setup command.",
+        "Extract mode caps the clip at about 25 MB; bigger audio goes through file mode (`filePath`), which streams from disk instead of buffering or base64-encoding it.",
+        "File mode only reads under the caller's session directory or the workspace, refuses secret files, and never resends a job after a daemon restart (an interrupted job is reported as failed with an unknown result).",
+        "Starting the same file again returns the same job while it is queued, running or done; once it failed or was cancelled, a start retries it as a new job.",
+      ],
     },
     setup_voice_provider: {
       effect: "read",

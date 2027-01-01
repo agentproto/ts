@@ -10,6 +10,9 @@
  * https://docs.mistral.ai/studio/audio/specs-and-limits/languages
  * https://docs.mistral.ai/studio/audio/specs-and-limits/limits
  */
+import { openAsBlob } from "node:fs"
+import { extname } from "node:path"
+
 import { VOICE_DEFAULTS, type SttFileInput, type SttProvider, type SttResult } from "@agentproto/voice"
 
 export const DEFAULT_BASE_URL = "https://api.mistral.ai"
@@ -91,14 +94,26 @@ export function makeMistralStt(cfg: MistralSttConfig = {}): SttProvider {
       let contentType = input.mimeType
       if (input.mimeType === "audio/pcm") {
         if (!input.sampleRate) throw new Error("mistral stt: sampleRate is required for audio/pcm")
+        if (!input.bytes) throw new Error("mistral stt: audio/pcm requires bytes")
         bytes = wavFromPcm16(input.bytes, input.sampleRate)
         contentType = "audio/wav"
       }
       // The API picks the container from the file name.
-      const ext = contentType.split("/")[1]?.split(";")[0] ?? "bin"
+      const extFromMime = contentType.split("/")[1]?.split(";")[0] ?? "bin"
+      const extFromPath = input.filePath ? extname(input.filePath).replace(/^\./, "") : ""
+      const ext = extFromPath || extFromMime || "bin"
       const fileName = `audio.${ext === "mpeg" ? "mp3" : ext}`
+      let file: Blob
+      if (bytes) {
+        file = new File([bytes as BlobPart], fileName, { type: contentType })
+      } else if (input.filePath) {
+        // Streamed from disk, so a large file never sits in memory.
+        file = await openAsBlob(input.filePath, { type: contentType })
+      } else {
+        throw new Error("mistral stt: either bytes or filePath is required")
+      }
       const form = new FormData()
-      form.set("file", new File([bytes as BlobPart], fileName, { type: contentType }))
+      form.set("file", file instanceof File ? file : new File([file], fileName, { type: contentType }))
       form.set("model", model())
       if (opts?.language) form.set("language", opts.language)
       const res = await f(`${cfg.baseUrl ?? DEFAULT_BASE_URL}/v1/audio/transcriptions`, {

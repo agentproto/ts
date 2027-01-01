@@ -9,6 +9,9 @@
  * frame with `commit: true`. The server answers `partial_transcript` and
  * `committed_transcript`; `scribe_*error` frames are errors.
  */
+import { openAsBlob } from "node:fs"
+import { extname } from "node:path"
+
 import { VOICE_DEFAULTS, type SttProvider, type SttStream, type SttTranscript } from "@agentproto/voice"
 import { isScribeHallucination } from "./hallucination.js"
 import { DEFAULT_BASE_URL, DEFAULT_WS_BASE_URL, nodeSocketFactory, type ElevenLabsTransport } from "./transport.js"
@@ -42,6 +45,9 @@ export function makeElevenLabsStt(cfg: ElevenLabsSttConfig = {}): SttProvider {
       manualCommit: true,
       languages: [],
       sampleRates: [8000, 16000, 22050, 24000, 44100, 48000],
+      // https://elevenlabs.io/docs/api-reference/speech-to-text/convert
+      // "The file size must be less than 5.0GB."
+      maxFileBytes: 5 * 1024 * 1024 * 1024,
     },
 
     async openStream(opts): Promise<SttStream> {
@@ -138,14 +144,23 @@ export function makeElevenLabsStt(cfg: ElevenLabsSttConfig = {}): SttProvider {
       if (opts?.language) form.set("language_code", opts.language)
       let bytes = input.bytes
       let mime = input.mimeType
-      let name = "audio"
+      const extFromPath = input.filePath ? extname(input.filePath).replace(/^\./, "") : ""
+      let name = extFromPath ? `audio.${extFromPath}` : "audio"
       if (input.mimeType === "audio/pcm") {
         if (!input.sampleRate) throw new Error("elevenlabs stt: sampleRate is required for audio/pcm")
+        if (!input.bytes) throw new Error("elevenlabs stt: audio/pcm requires bytes")
         bytes = wavFromPcm16(input.bytes, input.sampleRate)
         mime = "audio/wav"
         name = "audio.wav"
       }
-      form.set("file", new Blob([bytes as BlobPart], { type: mime }), name)
+      if (bytes) {
+        form.set("file", new Blob([bytes as BlobPart], { type: mime }), name)
+      } else if (input.filePath) {
+        const blob = await openAsBlob(input.filePath, { type: mime })
+        form.set("file", blob, name)
+      } else {
+        throw new Error("elevenlabs stt: either bytes or filePath is required")
+      }
       const res = await f(`${cfg.baseUrl ?? DEFAULT_BASE_URL}/v1/speech-to-text`, {
         method: "POST",
         headers: { "xi-api-key": apiKey },
@@ -158,7 +173,7 @@ export function makeElevenLabsStt(cfg: ElevenLabsSttConfig = {}): SttProvider {
       return {
         text: filter && isScribeHallucination(text) ? "" : text,
         ...(body.language_code ? { language: body.language_code } : {}),
-        ...(input.mimeType === "audio/pcm" && input.sampleRate ? { durationSeconds: input.bytes.byteLength / 2 / input.sampleRate } : {}),
+        ...(input.mimeType === "audio/pcm" && input.sampleRate && input.bytes ? { durationSeconds: input.bytes.byteLength / 2 / input.sampleRate } : {}),
       }
     },
   }
