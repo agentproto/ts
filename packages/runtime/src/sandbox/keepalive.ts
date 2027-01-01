@@ -118,6 +118,8 @@ export async function runSandboxKeepAlivePass(
         continue
       }
       if (opened.extendTimeout) await bounded(opened.extendTimeout(LEASE_MS))
+      // A resume stands on its own; a renewal is only the extension.
+      else if (!pausedAs) throw new Error("lease ends soon and this box handle cannot extend it")
       if (pausedAs) {
         deps.emit(unexpectedPause(row, pausedAs, now(), true))
         reported.delete(sandboxId)

@@ -46,6 +46,13 @@ describe("runSandboxKeepAlivePass", () => {
     expect(t.emit).not.toHaveBeenCalled()
   })
 
+  it("does not report a renewal when the box handle cannot extend its lease", async () => {
+    const t = setup({ alive: true, status: "running", endsAt: inMinutes(5) })
+    t.connectForExec.mockResolvedValueOnce({ mcpUrl: "https://box/mcp", sandboxId: "sbx_1", stop: t.stop } as never)
+    await expect(runSandboxKeepAlivePass(t.deps)).resolves.toEqual([{ sandboxId: "sbx_1", action: "failed" }])
+    expect(t.stop).not.toHaveBeenCalled()
+  })
+
   it("leaves a running box alone when its lease is long or not reported", async () => {
     for (const endsAt of [inMinutes(30), undefined]) {
       const t = setup({ alive: true, status: "running", ...(endsAt ? { endsAt } : {}) })
