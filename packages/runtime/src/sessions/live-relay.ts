@@ -33,6 +33,7 @@ import {
   setBounded,
   type OwnedTab,
 } from "../browser/session-screencast.js"
+import { relayedVideoType } from "../http/relayed-media-headers.js"
 
 export const LIVE_RELAY_NO_STREAM_MESSAGE = "No live browser stream for this session."
 
@@ -169,6 +170,8 @@ const SAFE_HEADERS = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
+  // Opened as a document, a relayed response runs nothing.
+  "content-security-policy": "sandbox",
 } as const
 
 function sendMiss(res: ServerResponse): void {
@@ -497,6 +500,7 @@ export function createSessionLiveRelay(opts: SessionLiveRelayOptions): SessionLi
         const value = upstream.headers[name]
         if (typeof value === "string") out[name] = value
       }
+      if (out["content-type"] !== undefined) out["content-type"] = relayedVideoType(out["content-type"])
       res.writeHead(status, out)
       if (method === "HEAD") {
         upstream.resume()

@@ -84,6 +84,8 @@ interface FakeBureau {
   ranges: (string | undefined)[]
   /** End every `/s/` stream after this many parts (default: never). */
   partsBeforeEnd: number | undefined
+  /** The type `/v/` answers with (default `video/mp4`). */
+  replayType: string | undefined
   close(): Promise<void>
 }
 
@@ -96,6 +98,7 @@ async function startFakeBureau(): Promise<FakeBureau> {
     openStreams: 0,
     ranges: [],
     partsBeforeEnd: undefined,
+    replayType: undefined,
     close: async () => {},
   }
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -135,7 +138,7 @@ async function startFakeBureau(): Promise<FakeBureau> {
     if (path === `/v/${REPLAY_TOKEN}` && (req.method === "GET" || req.method === "HEAD")) {
       const range = req.headers.range
       state.ranges.push(range)
-      const base = { "content-type": "video/mp4", "accept-ranges": "bytes", "x-bureau-secret": REPLAY_TOKEN }
+      const base = { "content-type": state.replayType ?? "video/mp4", "accept-ranges": "bytes", "x-bureau-secret": REPLAY_TOKEN }
       if (range === undefined) {
         res.writeHead(200, { ...base, "content-length": VIDEO.length })
         res.end(req.method === "HEAD" ? undefined : VIDEO)
@@ -578,6 +581,26 @@ describe("daemon live relay", () => {
       expect(res.status).toBe(200)
       abort()
     }
+
+    it.each([
+      ["video/webm; codecs=vp9", "video/webm"],
+      ["text/html", "application/octet-stream"],
+      ["video/mp4;,text/html", "application/octet-stream"],
+    ])("serves an upstream type %j as %j, sandboxed", async (upstream, served) => {
+      await withServer(oneTab, async ({ base }) => {
+        await relayOnce(base)
+        bureau.replayType = upstream
+        try {
+          const res = await fetch(`${base}/sessions/sess_a/live/${STREAM_ID}/replay.mp4`, { headers: bearer })
+          expect(res.status).toBe(200)
+          expect(res.headers.get("content-type")).toBe(served)
+          expect(res.headers.get("content-security-policy")).toBe("sandbox")
+          await res.arrayBuffer()
+        } finally {
+          bureau.replayType = undefined
+        }
+      })
+    })
 
     it("relays the kept video of a remembered stream, passing the range header through", async () => {
       await withServer(oneTab, async ({ base }) => {

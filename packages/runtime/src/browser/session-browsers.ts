@@ -60,6 +60,7 @@ import {
   setBounded,
   type SessionScreencastReader,
 } from "./session-screencast.js"
+import { relayedVideoType } from "../http/relayed-media-headers.js"
 
 export const SESSION_BROWSERS_DEFAULT_LIMIT = 20
 export const SESSION_BROWSERS_MAX_LIMIT = 50
@@ -649,6 +650,8 @@ function sendNoRecording(res: ServerResponse): void {
 const SAFE_HEADERS = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
+  // Opened as a document, a relayed response runs nothing.
+  "content-security-policy": "sandbox",
 } as const
 
 interface OpenedUpstream {
@@ -1273,6 +1276,7 @@ export function createSessionBrowsersReader(
         const value = upstream.headers[name]
         if (typeof value === "string") out[name] = value
       }
+      if (out["content-type"] !== undefined) out["content-type"] = relayedVideoType(out["content-type"])
       res.writeHead(status, out)
       if (method === "HEAD") {
         upstream.resume()
