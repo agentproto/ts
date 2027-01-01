@@ -39,6 +39,14 @@ const row = (id: string) => ({
 })
 
 const mode = (path: string): number => statSync(path).mode & 0o777
+
+/** Replaces the home's seal key, the way an operator rotating it would. */
+const rotateKey = (home: string): void => {
+  const keyPath = sealKeyPath(home)
+  mkdirSync(dirname(keyPath), { recursive: true })
+  writeFileSync(`${keyPath}.next`, randomBytes(32), { mode: 0o600 })
+  renameSync(`${keyPath}.next`, keyPath)
+}
 const expectSealed = (path: string): void => {
   const text = readFileSync(path, "utf8")
   for (const secret of SECRETS) expect(text).not.toContain(secret)
@@ -80,12 +88,41 @@ describe.skipIf(process.platform === "win32")("sessions.json at rest", () => {
     expect(unsealRow(second, home)).toEqual(row("a"))
   })
 
-  it("seals a plaintext value that only looks sealed", () => {
-    const impostor = `agentproto-sealed:v1:${"A".repeat(40)}`
-    const sealed = sealRow({ id: "a", ptyResumeEnv: { TOKEN: impostor } }, home)
-    const written = JSON.stringify(sealed)
-    expect(written).not.toContain(impostor)
-    expect(unsealRow(sealed, home)).toEqual({ id: "a", ptyResumeEnv: { TOKEN: impostor } })
+  it("leaves a rotated-key ciphertext alone across a persist, and reopens it once the key is back", async () => {
+    const root = join(home, "workspaces")
+    await writeBucketSnapshot(root, "demo", { savedAt: "now", sessions: [row("a")] })
+    const file = bucketSessionsFile(root, "demo")
+    const before = readFileSync(file, "utf8")
+    const keyPath = sealKeyPath(home)
+    const originalKey = readFileSync(keyPath)
+
+    // Under a new key the row cannot be opened; the persist must not wrap it,
+    // or the restored key would only unwrap an outer layer of ciphertext.
+    rotateKey(home)
+    const rows = readHistorySnapshot(file, home)
+    await writeBucketSnapshot(root, "demo", { savedAt: "later", sessions: rows })
+    const after = readFileSync(file, "utf8")
+    expect(after.match(/agentproto-sealed:v1:[A-Za-z0-9_-]+/g)).toEqual(
+      before.match(/agentproto-sealed:v1:[A-Za-z0-9_-]+/g),
+    )
+    expect(after).not.toContain(SECRETS[0]!)
+
+    // Restoring the original key still recovers the secrets.
+    const restore = `${keyPath}.restore`
+    writeFileSync(restore, originalKey, { mode: 0o600 })
+    renameSync(restore, keyPath)
+    expect(readHistorySnapshot(file, home)).toEqual([row("a")])
+  })
+
+  it("does not throw on boot when the key file is a symlink", () => {
+    const other = join(home, "other")
+    const sealedRow = sealRow(row("a"), other)
+    const file = join(home, "sessions.json")
+    writeFileSync(file, JSON.stringify({ sessions: [sealedRow] }))
+    mkdirSync(join(home, "keys"), { recursive: true })
+    symlinkSync(sealKeyPath(other), sealKeyPath(home))
+    expect(() => readHistorySnapshot(file, home)).not.toThrow()
+    expect(readHistorySnapshot(file, home)).toEqual([sealedRow])
   })
 
   it("narrows a wide key file, and refuses a symlinked one", () => {
@@ -106,10 +143,7 @@ describe.skipIf(process.platform === "win32")("sessions.json at rest", () => {
   it("re-reads a rotated key instead of trusting its cache", () => {
     const sealed = sealRow(row("a"), home)
     expect(unsealRow(sealed, home)).toEqual(row("a"))
-    const keyPath = sealKeyPath(home)
-    const replacement = `${keyPath}.next`
-    writeFileSync(replacement, randomBytes(32), { mode: 0o600 })
-    renameSync(replacement, keyPath)
+    rotateKey(home)
     // The old secret is unreadable under the new key, and it is not rewritten
     // in clear: it stays sealed for whoever restores the old key.
     expect(unsealRow(sealed, home)).toEqual(sealed)
@@ -216,6 +250,22 @@ describe.skipIf(process.platform === "win32")("sessions.json at rest", () => {
     expect(text).not.toContain("stale")
     expect(mode(target)).toBe(0o600)
     expect(existsSync(stale)).toBe(false)
+  })
+
+  it("rewrites a bucket when the key changed under a running writer", async () => {
+    const root = join(home, "workspaces")
+    const file = bucketSessionsFile(root, "demo")
+    const writer = createBucketWriter()
+    expect(await writer.write(root, "demo", "now", [row("a")], () => false)).toBe("written")
+    const once = readFileSync(file, "utf8")
+    expect(await writer.write(root, "demo", "later", [row("a")], () => false)).toBe("skipped")
+    rotateKey(home)
+    // Same rows, new key: the bytes on disk are no longer what this process
+    // would write, so the skip must not apply.
+    expect(await writer.write(root, "demo", "later", [row("a")], () => false)).toBe("written")
+    const twice = readFileSync(file, "utf8")
+    expect(twice).not.toBe(once)
+    expect(readHistorySnapshot(file, home)).toEqual([row("a")])
   })
 
   it("restores sealed rows from a partitioned registry", async () => {

@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises"
 import { dirname } from "node:path"
 
 import { bucketSessionsFile, writeBucketText } from "../workspace-buckets.js"
-import { sealRow } from "./sessions-at-rest.js"
+import { sealKeyFingerprint, sealRow } from "./sessions-at-rest.js"
 
 /** Idle time after a bucket's last write before its cold text is released. */
 export const BUCKET_COLD_TEXT_IDLE_MS = 30_000
@@ -23,7 +23,9 @@ interface Written {
 
 interface ColdText {
   cold: readonly object[]
+  /** Sealed text of those rows, under the key named by `keyId`. */
   text: Buffer
+  keyId: string
 }
 
 export interface BucketWriteStats {
@@ -107,11 +109,16 @@ export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: numbe
       const hotRows = contiguous ? rows.slice(0, firstCold) : rows
       const cold = (contiguous ? rows.slice(firstCold) : []) as object[]
       const home = dirname(root)
-      const hotDigest = createHash("sha1").update(hotRows.map(changeText).join(",\n")).digest("hex")
+      // The key is part of what changed: the same rows sealed under a rotated
+      // key are different bytes, and skipping that write would leave the old
+      // ciphertext on disk while this process holds the plaintext.
+      const rowsDigest = createHash("sha1").update(hotRows.map(changeText).join(",\n")).digest("hex")
+      const digestFor = (keyId: string): string =>
+        createHash("sha1").update(`${keyId}\n${rowsDigest}`).digest("hex")
 
       const target = bucketSessionsFile(root, slug)
       const last = written.get(slug)
-      if (last && last.hotDigest === hotDigest && same(last.cold, cold)) {
+      if (last && last.hotDigest === digestFor(sealKeyFingerprint(home)) && same(last.cold, cold)) {
         const now = await stat(target).catch(() => undefined)
         if (now && now.size === last.size && now.mtimeMs === last.mtimeMs && now.ino === last.ino) {
           stats.skipped++
@@ -120,11 +127,15 @@ export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: numbe
       }
 
       const hot = hotRows.map(row => rowText(row, home))
+      // Read after sealing: the first write of a home is what creates the key,
+      // and the digest recorded for it has to name the key it was sealed under.
+      const keyId = sealKeyFingerprint(home)
+      const hotDigest = digestFor(keyId)
 
       let coldPart: Buffer | undefined
       if (cold.length > 0) {
         const cached = coldText.get(slug)
-        if (cached && same(cached.cold, cold)) {
+        if (cached && cached.keyId === keyId && same(cached.cold, cold)) {
           coldPart = cached.text
         } else {
           coldPart = Buffer.from(cold.map(row => rowText(row, home)).join(",\n"), "utf8")
@@ -132,7 +143,7 @@ export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: numbe
           // Only a bucket that is being rewritten is worth keeping text for:
           // the first write of every bucket after boot would otherwise fill it.
           if (last) {
-            coldText.set(slug, { cold, text: coldPart })
+            coldText.set(slug, { cold, text: coldPart, keyId })
             const max = opts.maxColdBytes ?? BUCKET_COLD_TEXT_MAX_BYTES
             for (const key of [...coldText.keys()]) {
               if (coldBytes() <= max) break

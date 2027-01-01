@@ -18,6 +18,11 @@
  * as long as those rows are unchanged, so a cold row keeps its bytes across
  * rewrites of that bucket.
  *
+ * A value already sealed passes through on the way back to disk, even when this
+ * home's key cannot open it: that is what lets a rotated or lost key stay
+ * recoverable (see `seal`). The cost is that a secret whose own value is a
+ * well-formed sealed blob is stored as it is.
+ *
  * Limits: a program running as the same user can read the key, and an attacker
  * who has read the key can decrypt everything written under it.
  */
@@ -129,25 +134,42 @@ function open(value: string, key: Buffer): string | undefined {
 }
 
 /** Seals under a fresh random IV, so equal secrets do not produce equal
- *  ciphertext. A value this home's key already opens passes through untouched:
- *  rows read back from disk are re-persisted without being sealed twice. A value
- *  that merely *looks* sealed but does not open is plaintext and gets sealed. */
+ *  ciphertext. A value that is already sealed passes through untouched.
+ *
+ *  That pass-through is what keeps a rotated or lost key recoverable: ciphertext
+ *  this home's key cannot open is indistinguishable from plaintext that merely
+ *  starts with the sealed prefix, and wrapping it would bury the old bytes under
+ *  a new layer — the restored key would then open the outer layer and hand back
+ *  ciphertext, and every persist would add one more. Recovery wins over the
+ *  lookalike case: a secret whose value is itself a well-formed sealed blob is
+ *  written as it is. */
 function seal(value: string, home: string): string {
+  if (SEALED.test(value)) return value
   const key = keyFor(home, true)!
-  if (open(value, key) !== undefined) return value
   const iv = randomBytes(12)
   const cipher = createCipheriv("aes-256-gcm", subKey(key, "enc"), iv)
   const body = Buffer.concat([cipher.update(value, "utf8"), cipher.final()])
   return PREFIX + Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url")
 }
 
-/** A value that cannot be opened (key lost or replaced) is kept sealed, so the
- *  next persist does not destroy what a restored key could still read. Warned
- *  once per key path, so a second home's failure still gets said out loud. */
+/** A value that cannot be opened (key lost or replaced, or a key file this home
+ *  refuses) is kept sealed, so the next persist does not destroy what a restored
+ *  key could still read. Warned once per key path, so a second home's failure
+ *  still gets said out loud. */
 function unseal(value: string, home: string): string {
   if (!SEALED.test(value)) return value
-  const key = keyFor(home, false)
-  const opened = key ? open(value, key) : undefined
+  // A key file that fails validation (symlink, wrong size) must not take the
+  // boot down with it: the read path keeps the value sealed, like any other
+  // unreadable key. The write path still fails closed — it will not persist
+  // secrets it cannot seal.
+  const opened = ((): string | undefined => {
+    try {
+      const key = keyFor(home, false)
+      return key ? open(value, key) : undefined
+    } catch {
+      return undefined
+    }
+  })()
   if (opened !== undefined) return opened
   const path = sealKeyPath(home)
   if (!warnedUnreadable.has(path)) {
@@ -158,6 +180,18 @@ function unseal(value: string, home: string): string {
 }
 
 type Transform = (value: string) => string
+
+/** Identifies the key in force for `home` without handing it out. The bucket
+ *  writer mixes it into its change test: the digest alone says the rows did not
+ *  change, not that they would seal the same way under the key on disk now. */
+export const sealKeyFingerprint = (home: string): string => {
+  try {
+    const key = keyFor(home, false)
+    return key ? subKey(key, "id").subarray(0, 8).toString("hex") : "none"
+  } catch {
+    return "unreadable"
+  }
+}
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
 
