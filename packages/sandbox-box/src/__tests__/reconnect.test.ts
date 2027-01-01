@@ -7,6 +7,7 @@ const { boxApiMock, boxApiCtorMock, configCtorMock } = vi.hoisted(() => {
     get: vi.fn(),
     resume: vi.fn(),
     command: vi.fn(async () => ({})),
+    writeFile: vi.fn(async (_req: { boxId: string; fileWriteRequest: { path: string; content: string } }) => ({})),
     remove: vi.fn(async () => ({})),
     stop: vi.fn(async () => ({})),
     update: vi.fn(async () => ({})),
@@ -43,6 +44,7 @@ describe("boxSandboxProvider.connect", () => {
     boxApiMock.get.mockReset().mockResolvedValue({ ok: true, type: "box", box: fakeBox() })
     boxApiMock.resume.mockReset().mockResolvedValue({ ok: true, type: "box.resumed", id: "bx_abc" })
     boxApiMock.command.mockReset().mockResolvedValue({})
+    boxApiMock.writeFile.mockReset().mockResolvedValue({})
     boxApiMock.remove.mockReset().mockResolvedValue({})
     boxApiMock.stop.mockReset().mockResolvedValue({})
     boxApiMock.update.mockReset().mockResolvedValue({})
@@ -78,12 +80,14 @@ describe("boxSandboxProvider.connect", () => {
 
     expect(boxApiMock.command).toHaveBeenCalledWith({
       boxId: "bx_abc",
-      commandRequest: expect.objectContaining({ command: 'sudo npm i -g "@agentproto/cli@latest"' }),
+      commandRequest: expect.objectContaining({
+        command: `sudo env "PATH=$PATH" npm i -g '@agentproto/cli@latest'`,
+      }),
     })
     expect(boxApiMock.command).toHaveBeenCalledWith({
       boxId: "bx_abc",
       commandRequest: expect.objectContaining({
-        command: "sudo systemctl daemon-reload && sudo systemctl enable --now agentproto",
+        command: "sudo systemctl daemon-reload && sudo systemctl enable --now 'agentproto'",
       }),
     })
   })

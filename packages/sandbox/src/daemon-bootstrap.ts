@@ -83,8 +83,14 @@ export interface DaemonBootstrapOptions {
    *  from `[A-Za-z0-9._~+/=-]` so substring redaction/secret guards stay
    *  meaningful. On an already-healthy re-run with no explicit token, the
    *  helper recovers it from the env file through `readEnvValue` (or
-   *  `readFile`), or fails fast if neither is available. */
+   *  `readFile`), or fails fast if neither is available. Ignored (and must be
+   *  omitted) when `requireAuth` is false. */
   authToken?: string
+  /** Whether the daemon is gated by a bearer token. Default true. Set false
+   *  for providers whose daemon is intentionally unauthenticated: no token is
+   *  generated or written to the env file, supervisor commands omit
+   *  `--auth-token`, and `result.token` is the empty string. */
+  requireAuth?: boolean
   /** Env var name the supervisor reads the token from. Default `AGENTPROTO_AUTH_TOKEN`. */
   authTokenEnvVar?: string
   /** Extra env vars written to the daemon's env file. */
@@ -107,6 +113,11 @@ export interface DaemonBootstrapOptions {
   allowOrigin?: string
   /** Idempotent shell commands run after install/files and before start. */
   setupCommands?: string[]
+  /** Optional provider hook run after the CLI install (or immediately after
+   *  the already-up probe when the daemon is already healthy) and before the
+   *  env/supervisor files are written and setup commands run. `alreadyUp`
+   *  tells the hook which path is running. */
+  beforeConfigure?: (context: { alreadyUp: boolean }) => Promise<void> | void
   /** Directory for detached-loop files. Default `/var/lib/agentproto/supervisor`.
    *  Must live under a non-world-writable parent; the helper checks it is not a
    *  symlink/non-directory and creates it with mode 0700 before writing. */
@@ -137,7 +148,8 @@ export interface DaemonBootstrapResult {
   /** Supervisor strategy that was requested (the installed one when the
    *  daemon was already healthy — callers must pass a matching option). */
   supervisor: DaemonSupervisorStrategy
-  /** The bearer token (never logged by this module). */
+  /** The bearer token (never logged by this module); empty when `requireAuth`
+   *  is false. */
   token: string
   /** Re-run the bounded `/health` probe; rejects with a typed timeout error. */
   probe(timeoutMs?: number): Promise<void>
@@ -233,6 +245,7 @@ interface ResolvedOptions {
   cliVersion: string
   cliExtras: string[]
   explicitAuthToken?: string
+  requireAuth: boolean
   authTokenEnvVar: string
   env: Record<string, string>
   envFilePath: string
@@ -344,6 +357,13 @@ function resolveOptions(options: DaemonBootstrapOptions): ResolvedOptions {
   if (supervisor !== "systemd" && supervisor !== "detached-loop") {
     throw new DaemonBootstrapError("invalid_options", `invalid supervisor strategy: ${String(supervisor)}`)
   }
+  const requireAuth = options.requireAuth ?? true
+  if (!requireAuth && options.authToken !== undefined) {
+    throw new DaemonBootstrapError(
+      "invalid_options",
+      "authToken cannot be set when requireAuth is false",
+    )
+  }
   if (options.authToken !== undefined && !AUTH_TOKEN_PATTERN.test(options.authToken)) {
     throw new DaemonBootstrapError(
       "invalid_options",
@@ -369,6 +389,7 @@ function resolveOptions(options: DaemonBootstrapOptions): ResolvedOptions {
     cliVersion: options.cliVersion ?? "latest",
     cliExtras: options.cliExtras ?? [],
     ...(options.authToken !== undefined ? { explicitAuthToken: options.authToken } : {}),
+    requireAuth,
     authTokenEnvVar,
     env: options.env ?? {},
     envFilePath: options.envFilePath ?? DEFAULT_ENV_FILE_PATH,
@@ -395,10 +416,12 @@ function resolveOptions(options: DaemonBootstrapOptions): ResolvedOptions {
 
 function envFileContents(opts: ResolvedOptions, token: string): string {
   const lines = Object.entries(opts.env)
-    .filter(([key]) => key !== opts.authTokenEnvVar)
+    .filter(([key]) => !opts.requireAuth || key !== opts.authTokenEnvVar)
     .map(([key, value]) => `${key}=${serializeEnvValue(opts.supervisor, value)}`)
-  lines.push(`${opts.authTokenEnvVar}=${serializeEnvValue(opts.supervisor, token)}`)
-  return `${lines.join("\n")}\n`
+  if (opts.requireAuth) {
+    lines.push(`${opts.authTokenEnvVar}=${serializeEnvValue(opts.supervisor, token)}`)
+  }
+  return lines.length === 0 ? "" : `${lines.join("\n")}\n`
 }
 
 async function recoverTokenFromEnvFile(
@@ -477,7 +500,7 @@ function serveArgs(opts: ResolvedOptions, quote: (value: string) => string): str
   if (opts.allowOrigin !== undefined) {
     args.push(`--allow-origin ${quote(opts.allowOrigin)}`)
   }
-  args.push(`--auth-token "$${opts.authTokenEnvVar}"`)
+  if (opts.requireAuth) args.push(`--auth-token "$${opts.authTokenEnvVar}"`)
   return args
 }
 
@@ -490,7 +513,7 @@ function buildSystemdUnit(opts: ResolvedOptions): string {
   if (opts.allowOrigin !== undefined) {
     args.push(`--allow-origin "${doubleQuoteEscape(opts.allowOrigin)}"`)
   }
-  args.push(`--auth-token \${${opts.authTokenEnvVar}}`)
+  if (opts.requireAuth) args.push(`--auth-token \${${opts.authTokenEnvVar}}`)
   const lines = [
     "[Unit]",
     "Description=agentproto daemon",
@@ -554,7 +577,7 @@ async function runExec(
   timeoutMs: number,
   what: string,
 ): Promise<DaemonBootstrapExecResult> {
-  if (command.includes(token)) {
+  if (token && command.includes(token)) {
     throw new DaemonBootstrapSecretError(`${what} command`)
   }
   let result: DaemonBootstrapExecResult
@@ -678,7 +701,7 @@ export async function bootstrapDaemon(
     }
   }
 
-  let token = opts.explicitAuthToken
+  let token = opts.requireAuth ? opts.explicitAuthToken : undefined
 
   const runSetupCommands = async (): Promise<void> => {
     for (const command of opts.setupCommands) {
@@ -688,17 +711,22 @@ export async function bootstrapDaemon(
 
   const alreadyUp = await pollUntilHealthy(primitives, healthUrl, opts.alreadyUpProbeTimeoutMs, pollBase)
   if (alreadyUp) {
-    token = opts.explicitAuthToken ?? (await recoverTokenFromEnvFile(primitives, opts))
+    token = opts.requireAuth
+      ? (opts.explicitAuthToken ?? (await recoverTokenFromEnvFile(primitives, opts)))
+      : ""
+    await options.beforeConfigure?.({ alreadyUp: true })
     await runSetupCommands()
     return { mcpUrl, supervisor: opts.supervisor, token, probe }
   }
 
-  const resolvedToken = token ?? randomBytes(32).toString("hex")
+  const resolvedToken = opts.requireAuth ? (token ?? randomBytes(32).toString("hex")) : ""
   token = resolvedToken
 
   if (opts.installCli) {
     await runExec(primitives, resolvedToken, buildCliInstallCommand(opts), opts.installTimeoutMs, "CLI install")
   }
+
+  await options.beforeConfigure?.({ alreadyUp: false })
 
   await writeFileChecked(
     primitives,
