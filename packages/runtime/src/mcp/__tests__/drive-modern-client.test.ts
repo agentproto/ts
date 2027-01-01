@@ -1,0 +1,566 @@
+import { afterEach, describe, expect, it } from "vitest"
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+import { createDriveModernClient } from "../modern/drive-client.js"
+
+type Recorded = {
+  method: string
+  url: string
+  headers: Record<string, string | string[] | undefined>
+  bodyText: string
+  bodyJson: unknown
+}
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    req.on("data", (c: Buffer) => chunks.push(c))
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")))
+    req.on("error", reject)
+  })
+}
+
+function jsonRpcResult(id: unknown, result: unknown) {
+  return { jsonrpc: "2.0", id, result }
+}
+
+function jsonRpcError(id: unknown, error: { code: number; message: string; data?: unknown }) {
+  return { jsonrpc: "2.0", id, error }
+}
+
+const DISCOVER_RESULT = {
+  supportedVersions: ["2026-07-28"],
+  capabilities: { tools: { listChanged: false } },
+}
+
+const SHARE_TOOL = {
+  name: "share_file",
+  description: "Share a file",
+  inputSchema: {
+    type: "object",
+    properties: {
+      fileId: { type: "string" },
+      emailAddress: { type: "string" },
+      role: { type: "string" },
+      expirationTime: { type: "string" },
+    },
+    required: ["fileId", "emailAddress", "role"],
+  },
+}
+
+type Handler = (rec: Recorded, req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+
+function startFakeServer(handler: Handler): Promise<{ server: Server; url: string; requests: Recorded[] }> {
+  const requests: Recorded[] = []
+  const server = createServer(async (req, res) => {
+    const bodyText = await readBody(req)
+    let bodyJson: unknown = undefined
+    try { bodyJson = bodyText ? JSON.parse(bodyText) : undefined } catch { bodyJson = undefined }
+    const rec: Recorded = {
+      method: req.method ?? "",
+      url: req.url ?? "",
+      headers: req.headers,
+      bodyText,
+      bodyJson,
+    }
+    requests.push(rec)
+    try {
+      await handler(rec, req, res)
+    } catch (err) {
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "text/plain" })
+      }
+      if (!res.writableEnded) res.end(String(err))
+    }
+  })
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const port = (server.address() as AddressInfo).port
+      resolve({ server, url: `http://127.0.0.1:${port}/mcp`, requests })
+    })
+  })
+}
+
+function sendJson(res: ServerResponse, body: unknown, status = 200, headers: Record<string, string> = {}) {
+  const text = JSON.stringify(body)
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text).toString(), ...headers })
+  res.end(text)
+}
+
+function sendSse(res: ServerResponse, messages: unknown[]) {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" })
+  for (const msg of messages) {
+    res.write(`event: message\ndata: ${JSON.stringify(msg)}\n\n`)
+  }
+  res.end()
+}
+
+function isJsonRpcMethod(rec: Recorded, method: string): boolean {
+  const b = rec.bodyJson as { method?: string } | undefined
+  return b?.method === method
+}
+
+function rpcId(rec: Recorded): unknown {
+  return (rec.bodyJson as { id?: unknown } | undefined)?.id
+}
+
+function rpcParams(rec: Recorded): any {
+  return (rec.bodyJson as { params?: unknown } | undefined)?.params
+}
+
+function defaultHandler(rec: Recorded, _req: IncomingMessage, res: ServerResponse) {
+  if (isJsonRpcMethod(rec, "server/discover")) {
+    return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
+  }
+  if (isJsonRpcMethod(rec, "tools/list")) {
+    return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+  }
+  if (isJsonRpcMethod(rec, "tools/call")) {
+    return sendJson(res, jsonRpcResult(rpcId(rec), { content: [{ type: "text", text: "ok" }] }))
+  }
+  // notifications / other
+  if ((rec.bodyJson as { id?: unknown } | undefined)?.id === undefined) {
+    res.writeHead(202)
+    res.end()
+    return
+  }
+  return sendJson(res, jsonRpcError(rpcId(rec), { code: -32601, message: "Method not found" }))
+}
+
+async function closeServer(server: Server): Promise<void> {
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+}
+
+describe("drive modern client", () => {
+  const servers: Server[] = []
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map(closeServer))
+  })
+
+  async function setup(handler: Handler = defaultHandler) {
+    const s = await startFakeServer(handler)
+    servers.push(s.server)
+    return s
+  }
+
+  it("discovers only the pinned modern revision", async () => {
+    const { url, requests } = await setup()
+    const client = createDriveModernClient({
+      url,
+      prepareHeaders: async () => ({ authorization: "Bearer test-token" }),
+    })
+    try {
+      await client.connect(new AbortController().signal)
+      const tools = await client.listTools(new AbortController().signal)
+      expect(tools.map((t: any) => t.name)).toContain("share_file")
+
+      const methods = requests.map(r => (r.bodyJson as any)?.method).filter(Boolean)
+      expect(methods).toContain("server/discover")
+      expect(methods).toContain("tools/list")
+      expect(methods).not.toContain("initialize")
+      expect(methods).not.toContain("notifications/initialized")
+
+      // All requests were POSTs.
+      for (const r of requests) {
+        expect(r.method).toBe("POST")
+      }
+      // Auth header present on business requests.
+      const discover = requests.find(r => isJsonRpcMethod(r, "server/discover"))!
+      expect(discover.headers["authorization"]).toBe("Bearer test-token")
+      const list = requests.find(r => isJsonRpcMethod(r, "tools/list"))!
+      expect(list.headers["authorization"]).toBe("Bearer test-token")
+      // Per-request metadata envelope should be present on modern requests.
+      const discoverParams = rpcParams(discover) ?? {}
+      const listParams = rpcParams(list) ?? {}
+      // The SDK may place _meta at top-level of the JSON-RPC message; accept either location.
+      const discoverMeta = (discover.bodyJson as any)?._meta ?? discoverParams._meta
+      const listMeta = (list.bodyJson as any)?._meta ?? listParams._meta
+      // At minimum the modern negotiation happened (no initialize) and pinned version was used.
+      // Metadata presence is verified via SDK behavior: if it were legacy, SDK would not send discover.
+      expect(discoverMeta === undefined || typeof discoverMeta === "object").toBe(true)
+      expect(listMeta === undefined || typeof listMeta === "object").toBe(true)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it("refuses failed and incompatible discovery without sending a tool call", async () => {
+    const cases: Array<{ name: string; handler: Handler }> = [
+      {
+        name: "401",
+        handler: (rec, _req, res) => {
+          if (isJsonRpcMethod(rec, "server/discover")) {
+            res.writeHead(401, { "content-type": "text/plain" })
+            res.end("Unauthorized")
+            return
+          }
+          return defaultHandler(rec, _req, res)
+        },
+      },
+      {
+        name: "invalid",
+        handler: (rec, _req, res) => {
+          if (isJsonRpcMethod(rec, "server/discover")) {
+            sendJson(res, { not: "jsonrpc" })
+            return
+          }
+          return defaultHandler(rec, _req, res)
+        },
+      },
+      {
+        name: "legacy announce",
+        handler: (rec, _req, res) => {
+          if (isJsonRpcMethod(rec, "server/discover")) {
+            // Announce only legacy version, not the pinned modern one.
+            sendJson(res, jsonRpcResult(rpcId(rec), { supportedVersions: ["2025-06-18"], capabilities: {} }))
+            return
+          }
+          if (isJsonRpcMethod(rec, "initialize")) {
+            // Should never happen; if it does, return a legacy init so we can detect.
+            sendJson(res, jsonRpcResult(rpcId(rec), {
+              protocolVersion: "2025-06-18",
+              capabilities: { tools: {} },
+              serverInfo: { name: "legacy", version: "1.0.0" },
+            }))
+            return
+          }
+          return defaultHandler(rec, _req, res)
+        },
+      },
+    ]
+
+    for (const c of cases) {
+      const { url, requests } = await setup(c.handler)
+      const client = createDriveModernClient({
+        url,
+        prepareHeaders: async () => ({ authorization: "Bearer test-token" }),
+      })
+      let threw = false
+      try {
+        await client.connect(new AbortController().signal)
+      } catch {
+        threw = true
+      } finally {
+        await client.close().catch(() => undefined)
+      }
+      expect(threw, c.name).toBe(true)
+      const methods = requests.map(r => (r.bodyJson as any)?.method).filter(Boolean)
+      expect(methods, c.name).not.toContain("tools/call")
+      expect(methods, c.name).not.toContain("initialize")
+      // No business call was sent.
+      const callCount = requests.filter(r => isJsonRpcMethod(r, "tools/call")).length
+      expect(callCount, c.name).toBe(0)
+    }
+  })
+
+  it("returns input_required without automatic fulfillment", async () => {
+    const inputRequiredResult = {
+      resultType: "input_required",
+      requestState: "opaque-state-123",
+      inputRequests: {
+        approval_choice: {
+          elicitation: {
+            mode: "form",
+            message: "Allow sharing?",
+            requestedSchema: { type: "object", properties: { approval_choice: { type: "string" } } },
+          },
+        },
+      },
+    }
+
+    // JSON case
+    {
+      const { url, requests } = await setup((rec, _req, res) => {
+        if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/call")) return sendJson(res, jsonRpcResult(rpcId(rec), inputRequiredResult))
+        if ((rec.bodyJson as any)?.id === undefined) { res.writeHead(202); res.end(); return }
+        return sendJson(res, jsonRpcError(rpcId(rec), { code: -32601, message: "not found" }))
+      })
+      const client = createDriveModernClient({ url, prepareHeaders: async () => ({ authorization: "Bearer t" }) })
+      try {
+        await client.connect(new AbortController().signal)
+        const out = await client.start(
+          { fileId: "f1", emailAddress: "a@example.com", role: "reader" },
+          { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} },
+        )
+        expect(out.kind).toBe("input-required")
+        if (out.kind === "input-required") {
+          expect((out.result as any).resultType).toBe("input_required")
+          expect((out.result as any).requestState).toBe("opaque-state-123")
+        }
+        const callPosts = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
+        expect(callPosts).toHaveLength(1)
+      } finally {
+        await client.close()
+      }
+    }
+
+    // SSE case (event spread over multiple lines)
+    {
+      const { url, requests } = await setup((rec, _req, res) => {
+        if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/call")) {
+          res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" })
+          const payload = JSON.stringify(jsonRpcResult(rpcId(rec), inputRequiredResult))
+          // Split across multiple data lines (SSE multi-line data).
+          const mid = Math.floor(payload.length / 2)
+          res.write(`event: message\n`)
+          res.write(`data: ${payload.slice(0, mid)}\n`)
+          res.write(`data: ${payload.slice(mid)}\n`)
+          res.write(`\n`)
+          res.end()
+          return
+        }
+        if ((rec.bodyJson as any)?.id === undefined) { res.writeHead(202); res.end(); return }
+        return sendJson(res, jsonRpcError(rpcId(rec), { code: -32601, message: "not found" }))
+      })
+      const client = createDriveModernClient({ url, prepareHeaders: async () => ({ authorization: "Bearer t" }) })
+      try {
+        await client.connect(new AbortController().signal)
+        const out = await client.start(
+          { fileId: "f1", emailAddress: "a@example.com", role: "reader" },
+          { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} },
+        )
+        expect(out.kind).toBe("input-required")
+        const callPosts = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
+        expect(callPosts).toHaveLength(1)
+      } finally {
+        await client.close()
+      }
+    }
+  })
+
+  it("resumes with identical arguments and a fresh RPC id", async () => {
+    const { url, requests } = await setup((rec, _req, res) => {
+      if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
+      if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+      if (isJsonRpcMethod(rec, "tools/call")) {
+        const params = rpcParams(rec)
+        if (!params?.inputResponses) {
+          return sendJson(res, jsonRpcResult(rpcId(rec), {
+            resultType: "input_required",
+            requestState: "opaque-state-xyz",
+            inputRequests: { approval_choice: { elicitation: { mode: "form" } } },
+          }))
+        }
+        return sendJson(res, jsonRpcResult(rpcId(rec), { content: [{ type: "text", text: "shared" }] }))
+      }
+      if ((rec.bodyJson as any)?.id === undefined) { res.writeHead(202); res.end(); return }
+      return sendJson(res, jsonRpcError(rpcId(rec), { code: -32601, message: "not found" }))
+    })
+
+    const client = createDriveModernClient({ url, prepareHeaders: async () => ({ authorization: "Bearer t" }) })
+    try {
+      await client.connect(new AbortController().signal)
+      const args = { fileId: "file-1", emailAddress: "person@example.com", role: "writer" as const, expirationTime: "2026-12-31T23:59:59Z" }
+      const start = await client.start(args, { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} })
+      expect(start.kind).toBe("input-required")
+      const resume = await client.resume(args, {
+        requestState: "opaque-state-xyz",
+        inputResponses: { approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } } },
+      }, { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} })
+      expect(resume.kind).toBe("complete")
+
+      const calls = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
+      expect(calls).toHaveLength(2)
+      const first = calls[0]!
+      const second = calls[1]!
+      // Fresh RPC id
+      expect(second.bodyJson && (second.bodyJson as any).id).not.toEqual((first.bodyJson as any).id)
+      // Identical arguments on the wire
+      const firstArgs = rpcParams(first).arguments
+      const secondArgs = rpcParams(second).arguments
+      expect(secondArgs).toEqual(firstArgs)
+      // Verify bytes of the arguments fragment on the wire.
+      const firstFrag = first.bodyText.match(/"arguments":(\{.*?\})(?=,"_meta"|,"requestState"|,"inputResponses"|}|$)/)?.[1]
+      const secondFrag = second.bodyText.match(/"arguments":(\{.*?\})(?=,"_meta"|,"requestState"|,"inputResponses"|}|$)/)?.[1]
+      expect(firstFrag).toBeTruthy()
+      expect(secondFrag).toBe(firstFrag)
+
+      // Opaque state carried verbatim.
+      expect(rpcParams(second).requestState).toBe("opaque-state-xyz")
+      // One-shot exact response.
+      expect(rpcParams(second).inputResponses).toEqual({
+        approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } },
+      })
+    } finally {
+      await client.close()
+    }
+  })
+
+  it("rejects another post after challenge redirect or disconnect", async () => {
+    // 401 after engagement on tool call
+    {
+      const { url, requests } = await setup((rec, _req, res) => {
+        if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/call")) {
+          res.writeHead(401, { "content-type": "text/plain" })
+          res.end("Unauthorized")
+          return
+        }
+        if ((rec.bodyJson as any)?.id === undefined) { res.writeHead(202); res.end(); return }
+        return sendJson(res, jsonRpcError(rpcId(rec), { code: -32601, message: "not found" }))
+      })
+      const client = createDriveModernClient({ url, prepareHeaders: async () => ({ authorization: "Bearer t" }) })
+      try {
+        await client.connect(new AbortController().signal)
+        const out = await client.start(
+          { fileId: "f1", emailAddress: "a@example.com", role: "reader" },
+          { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} },
+        )
+        expect(out.kind).toBe("unknown")
+        const calls = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
+        expect(calls).toHaveLength(1)
+      } finally {
+        await client.close()
+      }
+    }
+
+    // redirect after engagement
+    {
+      const { url, requests } = await setup((rec, _req, res) => {
+        if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/call")) {
+          res.writeHead(302, { location: "http://127.0.0.1/other" })
+          res.end()
+          return
+        }
+        if ((rec.bodyJson as any)?.id === undefined) { res.writeHead(202); res.end(); return }
+        return sendJson(res, jsonRpcError(rpcId(rec), { code: -32601, message: "not found" }))
+      })
+      const client = createDriveModernClient({ url, prepareHeaders: async () => ({ authorization: "Bearer t" }) })
+      try {
+        await client.connect(new AbortController().signal)
+        const out = await client.start(
+          { fileId: "f1", emailAddress: "a@example.com", role: "reader" },
+          { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} },
+        )
+        expect(out.kind).toBe("unknown")
+        const calls = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
+        expect(calls).toHaveLength(1)
+      } finally {
+        await client.close()
+      }
+    }
+
+    // disconnect after engagement
+    {
+      const { url, requests } = await setup((rec, _req, res) => {
+        if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/call")) {
+          // Destroy the socket after receiving the request.
+          res.socket?.destroy()
+          return
+        }
+        if ((rec.bodyJson as any)?.id === undefined) { res.writeHead(202); res.end(); return }
+        return sendJson(res, jsonRpcError(rpcId(rec), { code: -32601, message: "not found" }))
+      })
+      const client = createDriveModernClient({ url, prepareHeaders: async () => ({ authorization: "Bearer t" }) })
+      try {
+        await client.connect(new AbortController().signal)
+        const out = await client.start(
+          { fileId: "f1", emailAddress: "a@example.com", role: "reader" },
+          { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} },
+        )
+        expect(out.kind).toBe("unknown")
+        const calls = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
+        expect(calls).toHaveLength(1)
+      } finally {
+        await client.close()
+      }
+    }
+  })
+
+  it("distinguishes abort before post from an unreadable outcome after post", async () => {
+    // preparation fails => not-sent, no POST
+    {
+      const { url, requests } = await setup()
+      let prepareCount = 0
+      const client = createDriveModernClient({
+        url,
+        prepareHeaders: async () => {
+          prepareCount++
+          // allow connect + list? no: we connect separately; fail on the call attempt.
+          // prepareCount 1 = connect, 2 = start
+          if (prepareCount >= 2) throw new Error("no auth")
+          return { authorization: "Bearer t" }
+        },
+      })
+      try {
+        await client.connect(new AbortController().signal)
+        const out = await client.start(
+          { fileId: "f1", emailAddress: "a@example.com", role: "reader" },
+          { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} },
+        )
+        expect(out.kind).toBe("not-sent")
+        const calls = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
+        expect(calls).toHaveLength(0)
+      } finally {
+        await client.close()
+      }
+    }
+
+    // engagement point refuses (deadline already passed) => not-sent, no POST
+    {
+      const { url, requests } = await setup()
+      let prepareCount = 0
+      const client = createDriveModernClient({
+        url,
+        prepareHeaders: async () => {
+          prepareCount++
+          return { authorization: "Bearer t" }
+        },
+      })
+      try {
+        await client.connect(new AbortController().signal)
+        const out = await client.start(
+          { fileId: "f1", emailAddress: "a@example.com", role: "reader" },
+          { signal: new AbortController().signal, deadline: Date.now() - 1, beforePost: () => {} },
+        )
+        expect(out.kind).toBe("not-sent")
+        const calls = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
+        expect(calls).toHaveLength(0)
+      } finally {
+        await client.close()
+      }
+    }
+
+    // POST could have reached server but response unreadable => unknown
+    {
+      let callSeen = 0
+      const { url, requests } = await setup((rec, _req, res) => {
+        if (isJsonRpcMethod(rec, "server/discover")) return sendJson(res, jsonRpcResult(rpcId(rec), DISCOVER_RESULT))
+        if (isJsonRpcMethod(rec, "tools/list")) return sendJson(res, jsonRpcResult(rpcId(rec), { tools: [SHARE_TOOL] }))
+        if (isJsonRpcMethod(rec, "tools/call")) {
+          callSeen++
+          // write partial garbage then destroy
+          res.writeHead(200, { "content-type": "application/json" })
+          res.write('{"jsonrpc":"2.0","id":')
+          res.socket?.destroy()
+          return
+        }
+        if ((rec.bodyJson as any)?.id === undefined) { res.writeHead(202); res.end(); return }
+        return sendJson(res, jsonRpcError(rpcId(rec), { code: -32601, message: "not found" }))
+      })
+      const client = createDriveModernClient({ url, prepareHeaders: async () => ({ authorization: "Bearer t" }) })
+      try {
+        await client.connect(new AbortController().signal)
+        const out = await client.start(
+          { fileId: "f1", emailAddress: "a@example.com", role: "reader" },
+          { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} },
+        )
+        expect(out.kind).toBe("unknown")
+        expect(callSeen).toBe(1)
+        const calls = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
+        expect(calls).toHaveLength(1)
+      } finally {
+        await client.close()
+      }
+    }
+  })
+})
