@@ -1232,12 +1232,16 @@ describe.skipIf(process.platform === "win32")("runCommand: command guard", () =>
   it("never raises a shorter max wait, and leaves the command alone when the guard is off", async () => {
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_MAX_WAIT", "7")
     expect((await probe(60_000)).stdout).toContain("command-execute 7 sess_cmd")
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "off")
+    const guardDir = join(root, "home", "command-guard")
+    mkdirSync(guardDir, { recursive: true })
+    writeFileSync(join(guardDir, "mode"), "off\n")
     expect((await probe(60_000)).stdout.trim().split("\n")).toEqual([join(realDir, "pnpm"), " 7 sess_cmd"])
   })
 
   it("a command that never gets a slot is refused with 75 before its own timeout", async () => {
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "active")
+    const guardDir = join(root, "home", "command-guard")
+    mkdirSync(guardDir, { recursive: true })
+    writeFileSync(join(guardDir, "mode"), "active\n")
     // Left by a parent command that has ended: it must not skip the queue.
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_ADMITTED", "1")
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_LOAD", "1,12")
@@ -1246,7 +1250,7 @@ describe.skipIf(process.platform === "win32")("runCommand: command guard", () =>
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_POLL_MS", "50")
     const holder = spawn("/bin/sleep", ["60"])
     try {
-      const slot = join(root, "home", "command-guard", "slot-locks", "slot")
+      const slot = join(guardDir, "slot-locks", "slot")
       mkdirSync(slot, { recursive: true })
       writeFileSync(join(slot, "info.json"), JSON.stringify({ pid: holder.pid, startedAt: new Date().toISOString(), token: "t", command: "pnpm build" }))
       const result = await runCommand({ command: "pnpm", args: ["build"], cwd: root, timeoutMs: 6_000, guardShimDir: shimDir })

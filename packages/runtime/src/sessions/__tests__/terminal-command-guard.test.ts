@@ -2,7 +2,7 @@
  * Terminals the daemon opens (`spawnPty`, whoever calls it) get the installed
  * command guard shims first on their PATH, observed and never held.
  */
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
@@ -92,7 +92,9 @@ describe("command guard in daemon terminals", () => {
     await install()
     const { env } = open({ argv: ["claude", "--resume", "abc"] })
     expect(env.PATH!.split(delimiter)[0]).toBe(shimDir)
-    expect(env).toMatchObject({ AGENTPROTO_COMMAND_GUARD: "observe", AGENTPROTO_COMMAND_GUARD_CALLER: "terminal" })
+    expect(env).toMatchObject({ AGENTPROTO_COMMAND_GUARD_CALLER: "terminal" })
+    // Mode comes from the host config file, not the session env.
+    expect(env).not.toHaveProperty("AGENTPROTO_COMMAND_GUARD")
   })
 
   it("adds nothing until the shims are installed, nor when the guard is off", async () => {
@@ -107,16 +109,18 @@ describe("command guard in daemon terminals", () => {
     expect(env).not.toHaveProperty("AGENTPROTO_COMMAND_GUARD_CALLER")
   })
 
-  it("on a host in active mode, a command an agent would be refused runs and is journaled", async () => {
+  it("on a host in active mode, a terminal command is governed by the host config", async () => {
     await install()
     const guardDir = join(root, "home", "command-guard")
     await mkdir(guardDir, { recursive: true })
     await writeFile(join(guardDir, "mode"), "active\n", "utf8")
+    await writeFile(join(guardDir, "max-wait"), "0\n", "utf8")
     await writeFile(join(root, "pnpm-workspace.yaml"), "packages: []\n", "utf8")
     const { env } = open()
-    // Workspace-wide: `active` refuses it at once.
-    expect(execFileSync("/bin/sh", ["-c", "pnpm build"], { cwd: root, env, encoding: "utf8" })).toBe("real-pnpm\n")
-    const [line] = (await readFile(join(guardDir, "journal.jsonl"), "utf8")).split("\n")
-    expect(JSON.parse(line!)).toMatchObject({ caller: "terminal", mode: "observe", decision: "would-deny" })
+    // Workspace-wide build is refused by the host config, even for a terminal.
+    const err = spawnSync("/bin/sh", ["-c", "pnpm build"], { cwd: root, env, encoding: "utf8" })
+    expect(err.status).toBe(75)
+    const [line] = (await readFile(join(guardDir, "journal.jsonl"), "utf8")).trim().split("\n")
+    expect(JSON.parse(line!)).toMatchObject({ caller: "terminal", mode: "active", decision: "deny" })
   }, 20_000)
 })

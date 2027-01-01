@@ -532,7 +532,9 @@ describe.skipIf(process.platform === "win32")("command guard around ui.build", (
 
   it("a real refusal of the guard ends before the build timeout and reads as busy", async () => {
     await staleBundle()
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "active")
+    const guardDir = join(root, "home", "command-guard")
+    await mkdir(guardDir, { recursive: true })
+    await writeFile(join(guardDir, "mode"), "active\n", "utf8")
     // Left by a parent command that has ended: it must not skip the queue.
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_ADMITTED", "1")
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_LOAD", "1,12")
@@ -541,7 +543,7 @@ describe.skipIf(process.platform === "win32")("command guard around ui.build", (
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_POLL_MS", "50")
     const holder = spawn("sleep", ["60"])
     try {
-      const slot = join(root, "home", "command-guard", "slot-locks", "slot")
+      const slot = join(guardDir, "slot-locks", "slot")
       await mkdir(slot, { recursive: true })
       await writeFile(join(slot, "info.json"), JSON.stringify({ pid: holder.pid, startedAt: new Date().toISOString(), token: "t", command: "pnpm build" }))
       const result = await ensureAppUiBuilt({ dir, uiPath, build: { command: "pnpm build" }, guardShimDir: shimDir, timeoutMs: 6_000 })

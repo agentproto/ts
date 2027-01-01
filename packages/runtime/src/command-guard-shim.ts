@@ -42,11 +42,13 @@
  *     or with every slot taken, WAITS (one stderr line naming the reason and
  *     the holders, repeated every 30 s), re-checking health each poll, up to
  *     the max wait, then exits {@link COMMAND_GUARD_REFUSED_EXIT_CODE}.
- *   - a non-install command started under an admitted one passes without a slot: the
- *     shim marks its child env with {@link COMMAND_GUARD_ADMITTED_ENV}, and
- *     when that marker was stripped (turbo `envMode: "strict"` without a
- *     passThroughEnv entry) it still sees a slot holder among its ancestors.
- *     When `ps` fails that lookup cannot be made: the command passes, journaled.
+ *   - a non-install command started under an admitted one passes without a slot.
+ *     The shim sets {@link COMMAND_GUARD_ADMITTED_ENV} in its child env for
+ *     compatibility, but never trusts that marker as proof (a session can forge
+ *     it). Nested admission is proven host-side: a live slot/overflow holder or
+ *     a shim-written admission record under the baked home whose pid is an
+ *     ancestor. When `ps` fails that lookup cannot be made: the command passes,
+ *     journaled.
  *   - a broad command (workspace-wide build / test / check-types, see
  *     `command-guard/classify.ts`) is refused at once in active mode, with no
  *     wait: that work belongs on CI. The message names what stays allowed
@@ -71,6 +73,10 @@
  *     command. The env grants nothing ({@link COMMAND_GUARD_ALLOW_ENV} is
  *     ignored). Not a security boundary: an unconfined shell running as the
  *     same user can write there, or skip the shim altogether.
+ *   - the guard's mode and home are read from the daemon's baked home, never
+ *     from the session's environment: a session cannot lift the guard by
+ *     setting AGENTPROTO_COMMAND_GUARD=off or pointing the guard at another
+ *     home. The host config file is the source of truth for mode.
  *   - a bypass (a command under an exception) never waits. It takes a normal
  *     slot when one is free, else one of {@link COMMAND_GUARD_OVERFLOW_SLOTS}
  *     overflow slots, a separate pool that delays nobody and only makes the
@@ -88,9 +94,11 @@
  *   - internal shim errors fail open, journaled as `error`, except while
  *     enforcing install admission.
  *
- * Settings, first hit wins (env, then a one-line file in
- * `<home>/command-guard/`, then the default); files apply to running sessions:
- *   - mode: `AGENTPROTO_COMMAND_GUARD` / `mode` / `observe`
+ * Settings: mode is read from the host config file in the baked home only
+ * (`mode` / `observe`). Other settings: first hit wins (env, then a one-line
+ * file in `<home>/command-guard/`, then the default); files apply to running
+ * sessions:
+ *   - mode: `mode` file in the baked home / `observe` (env is ignored)
  *   - slots: `AGENTPROTO_COMMAND_GUARD_SLOTS` / `slots` / {@link COMMAND_GUARD_DEFAULT_SLOTS}
  *   - host-pressure wait, seconds: `AGENTPROTO_COMMAND_GUARD_HOST_WAIT` /
  *     `host-wait` / {@link COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC} (0 = refuse at
@@ -472,7 +480,9 @@ function run(real, env) {
   process.exit(typeof r.status === "number" ? r.status : 1)
 }
 
-const home = process.env[HOME_ENV] || BAKED_HOME
+// The guard reads host config from the baked home only. HOME_ENV is ignored:
+// a session could point it at a forged home whose mode is "off".
+const home = BAKED_HOME
 const guardDir = path.join(home, "command-guard")
 
 // Chrome refused here, before anything else (the mode included): a launch by one
@@ -541,7 +551,9 @@ function resolveMode() {
     if (v === "active" || v === "enforce" || v === "on" || v === "1") return "active"
     return null
   }
-  return norm(process.env[MODE_ENV]) || norm(readSetting("mode")) || "observe"
+  // Host config only (file in the baked home). The session env can set MODE_ENV
+  // to "off" and would otherwise disable the guard: never trust it.
+  return norm(readSetting("mode")) || "observe"
 }
 
 function intSetting(envName, file, def, min) {
@@ -705,6 +717,48 @@ function operatorException(now) {
   return found ? found.reason : null
 }
 
+const ADMISSIONS_DIR = "admissions"
+
+function admissionsDir() {
+  return path.join(BAKED_HOME, "command-guard", ADMISSIONS_DIR)
+}
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try { process.kill(pid, 0); return true } catch (err) { return Boolean(err && err.code === "EPERM") }
+}
+
+function liveAdmissions() {
+  const dir = admissionsDir()
+  const live = []
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith(".json")) continue
+      try {
+        const e = JSON.parse(readFileSync(path.join(dir, name), "utf8"))
+        if (e && e.pid > 1 && (e.pid === process.pid || pidAlive(e.pid))) live.push(e)
+      } catch { /* unreadable: not a proof */ }
+    }
+  } catch { /* no dir */ }
+  return live
+}
+
+// Record that this admitted shim process is running a heavy command. Written in
+// the daemon's baked home (host-owned), never in a session-named home. Nested
+// commands prove they run under an admitted one by finding this pid above them;
+// the ADMITTED env marker is not trusted because a session can set it.
+function writeAdmission(pid, facts) {
+  const dir = admissionsDir()
+  const file = path.join(dir, pid + "-" + facts.attempt + ".json")
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(file, JSON.stringify({ pid: pid, command: facts.command, session: facts.session, startedAt: facts.t, attempt: facts.attempt }) + "\n")
+  } catch {
+    return function () {}
+  }
+  return function () { try { fs.unlinkSync(file) } catch { /* already gone */ } }
+}
+
 // How a refused session asks: the operator decides, from their own terminal.
 function exceptionHelp() {
   const session = process.env[SESSION_ID_ENV]
@@ -802,6 +856,7 @@ async function admitAndRun() {
       const facts = commandFacts(start, token, c)
       const command = facts.command
       const session = facts.session
+      const admissionPid = !installWorker && process.pid > 1 ? process.pid : (Number(process.env[INSTALL_OWNER_ENV]) || 0)
       const slots = intSetting(SLOTS_ENV, "slots", DEFAULT_SLOTS, 1)
       const topWaitSec = install ? Infinity : intSetting(TOP_WAIT_ENV, "", Infinity, 0)
       const maxWaitMs = Math.min(topWaitSec, intSetting(MAX_WAIT_ENV, "max-wait", DEFAULT_MAX_WAIT_SEC, 0)) * 1000
@@ -821,17 +876,22 @@ async function admitAndRun() {
       let reasonCode = null
       let limitMs = maxWaitMs
 
-      const marker = process.env[ADMITTED_ENV]
-      if (nestedInstall || (!install && marker && marker !== "0")) decision = "nested"
-      else {
+      // A nested command is one started under a command this guard already
+      // admitted. The only trusted proof is host-side: a live slot / overflow
+      // holder, or an admission record written by the shim, whose pid is above
+      // this process. The ADMITTED_ENV marker is set for children but NEVER
+      // grants admission on its own: a session could set it to unblock itself.
+      if (nestedInstall) decision = "nested"
+      else if (!install) {
         holders = slotKit.liveHolders(paths, Date.now())
-        const owners = install ? [] : holders.concat(slotKit.liveHolders(overflowPaths, Date.now()))
-        if (owners.length > 0) {
+        const owners = holders.concat(slotKit.liveHolders(overflowPaths, Date.now()))
+        const admissions = liveAdmissions()
+        if (owners.length > 0 || admissions.length > 0) {
           const up = ancestorPids()
           // Unknown ancestry: a nested command that waited could block the very
           // holder it runs under, so it passes.
           if (!up) { decision = "pass"; reasonCode = "ps_failed" }
-          else if (owners.some(function (x) { return up.has(x.pid) })) decision = "nested"
+          else if (owners.some(function (x) { return up.has(x.pid) }) || admissions.some(function (a) { return up.has(a.pid) })) decision = "nested"
         }
       }
 
@@ -911,6 +971,10 @@ async function admitAndRun() {
           if (extra.index >= 0) {
             slot = extra.index
             releaseSlot = function () { slotKit.releaseSlot(extra.path, token) }
+          } else if (admissionPid > 1) {
+            // No slot to hold the lease on: record the admission in the
+            // host-owned dir so a nested command still proves this one.
+            releaseSlot = writeAdmission(admissionPid, facts)
           }
           break
         }
@@ -942,6 +1006,11 @@ async function admitAndRun() {
       const rec = record(decision)
       // Kept for every accepted command: on a calm host the decision is "allow".
       if (reason && decision !== "deny") rec.reason = String(reason).slice(0, 200)
+      if ((decision === "allow" || decision === "queued") && admissionPid > 1) {
+        const releaseAdmission = writeAdmission(admissionPid, facts)
+        const releaseHeld = releaseSlot
+        releaseSlot = function () { try { releaseAdmission() } finally { releaseHeld() } }
+      }
       journal(rec)
       if (broadDenied) {
         process.stderr.write(

@@ -144,16 +144,17 @@ export function installedCommandGuardEnv(
 
 /**
  * `env` for a terminal the daemon opens, whatever runs in it (a shell or an
- * agent's own TUI): the installed shims first on its PATH, in `observe` unless
- * the env already carries a mode, so a person is never held or refused by a
- * mode set for agents. Returned as is when the guard is off or not installed.
+ * agent's own TUI): the installed shims first on its PATH. The guard mode is
+ * read from the host config file (not the session env), so the host config
+ * applies to terminals the same as other callers. Returned as is when the
+ * guard is off or not installed.
  */
 export function terminalCommandGuardEnv(env: Record<string, string>, shimDir?: string): Record<string, string> {
   const guarded = installedCommandGuardEnv({ caller: COMMAND_GUARD_TERMINAL_CALLER, env, ...(shimDir ? { shimDir } : {}) })
   if (!guarded) return env
   // The bound of an agent session's own command, inherited when the daemon was started from one.
-  const { [COMMAND_GUARD_TOP_WAIT_ENV]: _sessionBound, ...rest } = guarded as Record<string, string>
-  return parseCommandGuardMode(env[COMMAND_GUARD_MODE_ENV]) ? rest : { ...rest, [COMMAND_GUARD_MODE_ENV]: "observe" }
+  const { [COMMAND_GUARD_TOP_WAIT_ENV]: _sessionBound, [COMMAND_GUARD_MODE_ENV]: _mode, ...rest } = guarded as Record<string, string>
+  return rest
 }
 
 /**

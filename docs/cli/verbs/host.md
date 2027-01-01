@@ -468,20 +468,24 @@ to use when a command must really be impossible.
 **Slots.** At most N heavy commands run at once, machine-wide (default 2). A
 slot is a lock directory holding its owner's pid: a killed command never leaks
 one, the next waiter takes it over. A command started under an admitted one
-(say the `pnpm` calls of a `turbo run build`) passes without a slot: the shim
-marks its child env with `AGENTPROTO_COMMAND_GUARD_ADMITTED`, and also
-recognises a slot holder among its parent processes (when `ps` fails and it
-cannot tell, the command passes, journaled). A repo with turbo
-`"envMode": "strict"` should still add `AGENTPROTO_COMMAND_GUARD_ADMITTED` (and
-`AGENTPROTO_SESSION_ID` for the journal) to `globalPassThroughEnv`.
+(say the `pnpm` calls of a `turbo run build`) passes without a slot. The shim
+sets `AGENTPROTO_COMMAND_GUARD_ADMITTED` in its child env for compatibility, but
+does not trust that marker as proof (a session can forge it). Nested admission
+is proven host-side: a live slot/overflow holder or a shim-written admission
+record under the daemon home whose pid is an ancestor. When `ps` fails and it
+cannot tell, the command passes, journaled. A repo with turbo
+`"envMode": "strict"` should still add `AGENTPROTO_SESSION_ID` to
+`globalPassThroughEnv` for the journal.
 
-**Settings.** Each is read on every call, env first, then a one-line file in
+**Settings.** Each is read on every call. The mode is read from the host config
+file only (never from the command's environment, so a session cannot turn the
+guard off). The other settings read the env first, then a one-line file in
 `~/.agentproto/command-guard/`, then the default, so a file edit applies to
 running sessions:
 
 | Setting | Env | File | Default |
 |---------|-----|------|---------|
-| mode (`off`, `observe`, `active`) | `AGENTPROTO_COMMAND_GUARD` | `mode` | `observe` |
+| mode (`off`, `observe`, `active`) | *(host config only)* | `mode` | `observe` |
 | slots | `AGENTPROTO_COMMAND_GUARD_SLOTS` | `slots` | `2` |
 | max wait, seconds (`0` refuses at once) | `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` | `max-wait` | `480` |
 | max wait of a session's own command, seconds (never raises the max wait) | `AGENTPROTO_COMMAND_GUARD_TOP_WAIT` | none | `90` in agent sessions, else unset |
