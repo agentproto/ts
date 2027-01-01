@@ -8,7 +8,7 @@
  * unlike `v8.writeHeapSnapshot`. Only function names, file names and line
  * numbers are reported, never any value.
  */
-import { Session } from "node:inspector"
+import { Session, type HeapProfiler, type Runtime } from "node:inspector"
 
 /** `0` turns the sampler off. */
 export const HEAP_SAMPLING_ENV = "AGENTPROTO_HEAP_SAMPLING"
@@ -23,13 +23,7 @@ export interface HeapSampler {
   stop(): void
 }
 
-interface ProfileNode {
-  callFrame: { functionName: string; url: string; lineNumber: number }
-  selfSize: number
-  children: ProfileNode[]
-}
-
-const frameLabel = ({ functionName, url, lineNumber }: ProfileNode["callFrame"]): string => {
+const frameLabel = ({ functionName, url, lineNumber }: Runtime.CallFrame): string => {
   const file = url.slice(url.lastIndexOf("/") + 1)
   return `${functionName || "(anonymous)"}${file ? `@${file}:${lineNumber + 1}` : ""}`
 }
@@ -50,14 +44,14 @@ export function startHeapSampler(env: NodeJS.ProcessEnv = process.env): HeapSamp
   return {
     top(limit = 8) {
       if (stopped) return []
-      let head: ProfileNode | undefined
+      let head: HeapProfiler.SamplingHeapProfileNode | undefined
       // A same-thread session answers before `post` returns.
       session.post("HeapProfiler.getSamplingProfile", (err, result) => {
-        if (!err) head = (result as unknown as { profile: { head: ProfileNode } }).profile.head
+        if (!err) head = result.profile.head
       })
       if (!head) return []
       const sites = new Map<string, number>()
-      const pending: Array<[ProfileNode, string[]]> = [[head, []]]
+      const pending: Array<[HeapProfiler.SamplingHeapProfileNode, string[]]> = [[head, []]]
       for (let next = pending.pop(); next; next = pending.pop()) {
         const [node, callers] = next
         const stack = [frameLabel(node.callFrame), ...callers].slice(0, FRAMES_PER_SITE)
