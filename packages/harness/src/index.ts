@@ -296,8 +296,10 @@ export { opencodePermissionFamily } from "./opencode-permission.js"
 
 export {
   AGENT_ENV_FILTER_ENV,
+  applyAgentEnvFilter,
   countUnneededKeys,
   filterAgentEnv,
+  isAgentEnvFilterForced,
   looksLikeSecretName,
   resolveAgentEnvFilterMode,
   routeKeyNames,

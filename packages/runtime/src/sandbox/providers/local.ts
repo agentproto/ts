@@ -19,6 +19,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
+import { applyAgentEnvFilter } from "@agentproto/harness"
 import type {
   BootedSandbox,
   SandboxBootOpts,
@@ -39,7 +40,7 @@ export const localSandboxProvider: SandboxProvider = {
       "agentproto",
       ["serve", "--port", String(port), "--bind", "127.0.0.1", "--workspace", workspace],
       {
-        env: { ...process.env, ...opts.env },
+        env: { ...applyAgentEnvFilter(process.env, { label: "local-sandbox" }).env, ...opts.env },
         stdio: "ignore",
       },
     )
