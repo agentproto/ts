@@ -13,6 +13,16 @@ describe("fetchDaemonAgentEnv", () => {
     expect(out).toEqual({ mode: "observe", forced: true, count: 2, names: ["NPM_TOKEN", "E2B_API_KEY"] })
   })
 
+  it("keeps forced absent when an older daemon does not report it", async () => {
+    const out = await fetchDaemonAgentEnv(
+      "http://127.0.0.1:1",
+      async () => "tok",
+      reply({ agentEnv: { mode: "observe", count: 1, names: ["NPM_TOKEN"] } }),
+    )
+    expect(out).toEqual({ mode: "observe", count: 1, names: ["NPM_TOKEN"] })
+    expect(out).not.toHaveProperty("forced")
+  })
+
   it("refuses anything that is not a list of variable names", async () => {
     const out = await fetchDaemonAgentEnv(
       "http://127.0.0.1:1",
