@@ -462,6 +462,37 @@ echo "nested=$?" >> "${marker}"
     expect(r.ran).toBe(false)
   })
 
+  it("does not let a forged ps on PATH free a slot whose process group is running", () => {
+    // Slot liveness of a process-group holder goes through ps. A fake ps that
+    // reports "no members" would make a live holder's slot look stale, get it
+    // reclaimed, and let one heavy command too many run. The shim must ask an
+    // absolute ps (or /proc), never the first one on PATH.
+    const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { detached: true, stdio: "ignore" })
+    const holderPid = holder.pid!
+    const sleepSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+    const groupReady = (): boolean => { try { process.kill(-holderPid, 0); return true } catch { return false } }
+    const fakeBin = join(root, "fakebin")
+    mkdirSync(fakeBin, { recursive: true })
+    writeFileSync(join(fakeBin, "ps"), "#!/bin/sh\nexit 0\n")
+    chmodSync(join(fakeBin, "ps"), 0o755)
+    try {
+      for (let i = 0; i < 100 && !groupReady(); i++) sleepSync(20)
+      expect(groupReady()).toBe(true)
+      const dir = SLOT_BASE()
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, "info.json"), JSON.stringify({ pid: holderPid, processGroup: holderPid, startedAt: new Date().toISOString(), token: "t", command: "pnpm build" }))
+      const PATH_ENV = { PATH: [fakeBin, shimDir, realDir, "/usr/bin", "/bin"].join(delimiter) }
+      const forged = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_SLOTS: "1", ...PATH_ENV })
+      expect(forged.status).toBe(75)
+      expect(forged.ran).toBe(false)
+      // The slot is still the holder's: nothing was reclaimed.
+      expect(existsSync(join(dir, "info.json"))).toBe(true)
+      expect(journal()[0]).toMatchObject({ decision: "deny" })
+    } finally {
+      try { process.kill(-holderPid, "SIGKILL") } catch { /* already gone */ }
+    }
+  })
+
   it("does not treat an admitted non-install build as nested install proof", () => {
     // A heavy build's slot/admission must not let a descendant install skip
     // install admission/quota.

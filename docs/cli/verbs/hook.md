@@ -257,11 +257,15 @@ Claude Code runs before each Bash command:
 | `AGENTPROTO_COMMAND_GUARD_CALLER` | `desktop` |
 | `AGENTPROTO_COMMAND_GUARD_TOP_WAIT` | `90`, less than the Bash tool timeout |
 | `AGENTPROTO_GH_PROVENANCE` | `0`: the `gh` shim of the same folder passes everything through |
-| `AGENTPROTO_COMMAND_GUARD` | `observe` (compatibility hint), unless `--mode configured` |
+
+The mode is not written: the shim reads it from the host config file
+(`~/.agentproto/command-guard/mode`). A block left by an older version of this
+hook exported `AGENTPROTO_COMMAND_GUARD=observe`; the shim ignores it, so a
+block written today `unset`s it instead of setting it.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--mode <mode>` | `observe` | `observe` writes the observe hint. `configured` leaves the mode out. The shim reads the mode from the host config file (`~/.agentproto/command-guard/mode`), so the host config is the source of truth. |
+| `--mode <mode>` | `observe` | Accepted for compatibility with hooks already installed; `observe` and `configured` write the same block, because the shim takes its mode from the host config file. |
 
 It writes nothing when `$CLAUDE_ENV_FILE` is unset, when the shims or the node
 one of them runs on are missing (the daemon writes the shims when it first

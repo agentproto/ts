@@ -73,9 +73,11 @@ const PRINT =
   'printf "%s\\n" "$PATH" "$AGENTPROTO_COMMAND_GUARD_CALLER" "$AGENTPROTO_COMMAND_GUARD_TOP_WAIT" "$AGENTPROTO_GH_PROVENANCE" "${AGENTPROTO_COMMAND_GUARD-unset}"'
 
 describe.skipIf(process.platform === "win32")("hook command-guard", () => {
-  it.each(SHELLS)("%s: shims first on PATH, desktop caller, 90 s wait, gh untouched, observe", async shell => {
+  it.each(SHELLS)("%s: shims first on PATH, desktop caller, 90 s wait, gh untouched, no mode", async shell => {
     await fire()
-    expect(sourced(shell, PRINT).split("\n")).toEqual([`${shims}:${BASE_PATH}`, "desktop", "90", "0", "observe"])
+    // No mode export: the shim reads its mode from the host config file, so the
+    // block must not advertise a variable that controls nothing.
+    expect(sourced(shell, PRINT).split("\n")).toEqual([`${shims}:${BASE_PATH}`, "desktop", "90", "0", "unset"])
     expect(sourced(shell, "command -v pnpm")).toBe(join(shims, "pnpm"))
   })
 
@@ -99,17 +101,20 @@ describe.skipIf(process.platform === "win32")("hook command-guard", () => {
     expect(sourced("/bin/sh", 'printf "%s|%s" "$OTHER" "$AGENTPROTO_COMMAND_GUARD_CALLER"')).toBe("a b|desktop")
   })
 
-  it("--mode configured leaves the mode alone, also after an observe block", async () => {
+  it("drops the legacy mode export an older block left, whatever --mode says", async () => {
+    // A file written by the previous version of this hook still exports the mode
+    // variable. The shim ignores it, so the new block removes it.
+    writeFileSync(envFile, `# >>> agentproto command guard >>>\nexport AGENTPROTO_COMMAND_GUARD=observe\n# <<< agentproto command guard <<<\n`)
     await fire(["--mode", "configured"])
-    expect(sourced("/bin/sh", PRINT).split("\n")).toEqual([`${shims}:${BASE_PATH}`, "desktop", "90", "0", "unset"])
+    expect(sourced("/bin/sh", PRINT).split("\n").at(-1)).toBe("unset")
 
     rmSync(envFile)
     await fire()
-    const switched = await fire(["--mode", "configured"])
     expect(sourced("/bin/sh", PRINT).split("\n").at(-1)).toBe("unset")
-    expect(await fire(["--mode", "configured"])).toBe(switched)
-    await fire()
-    expect(sourced("/bin/sh", PRINT).split("\n").at(-1)).toBe("observe")
+    // Both modes write the same block now, and re-running appends nothing.
+    const once = await fire(["--mode", "configured"])
+    expect(await fire(["--mode", "configured"])).toBe(once)
+    expect(await fire()).toBe(once)
   })
 
   it("writes nothing without an env file, inside an agentproto session, or with the guard off", async () => {

@@ -342,13 +342,46 @@ const DEFAULT_POLL_MS = ${DEFAULT_POLL_MS}
 const BAKED_HOME = ${JSON.stringify(opts.home)}
 
 // Shared implementations, embedded from their single source in the runtime.
+// Group liveness, for slot reclamation. Same rule as the ancestry probe below:
+// the ps binary is an ABSOLUTE path, because a ps binary the session put first on
+// PATH could report a live holder's group as empty and get its slot reclaimed
+// (over-admission), or make an empty one look alive (starvation). Where no
+// absolute ps answers, /proc answers on Linux. As before, anything unprovable
+// counts as LIVE: a slot is only taken over once its group is provably empty.
 function groupHasLiveMembers(group, excludePid) {
-  const result = spawnSync("ps", ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8", timeout: 2000 })
-  if (result.status !== 0) return true
-  return result.stdout.trim().split("\n").some(line => {
-    const [pid, pgid, status] = line.trim().split(/\s+/)
-    return Number(pgid) === group && Number(pid) !== excludePid && Number(pid) !== result.pid && !status?.startsWith("Z")
-  })
+  const ps = resolvePsPath()
+  if (ps) {
+    try {
+      const result = spawnSync(ps, ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8", timeout: 2000 })
+      if (result.status === 0) {
+        return String(result.stdout || "").trim().split("\n").some(line => {
+          const [pid, pgid, status] = line.trim().split(/\s+/)
+          return Number(pgid) === group && Number(pid) !== excludePid && Number(pid) !== result.pid && !String(status || "").startsWith("Z")
+        })
+      }
+    } catch { /* fall through to /proc */ }
+  }
+  return procGroupHasLiveMembers(group, excludePid)
+}
+
+// The same question from the kernel: each /proc/<pid>/stat carries the process
+// group (field 5) and its state (field 3). true (fail closed) where /proc is
+// absent (macOS) or unreadable, so an unprovable group is never reclaimed.
+function procGroupHasLiveMembers(group, excludePid) {
+  try {
+    if (!fs.existsSync("/proc/self/stat")) return true
+    for (const name of fs.readdirSync("/proc")) {
+      if (!/^\d+$/.test(name)) continue
+      const pid = Number(name)
+      if (pid === excludePid || pid === process.pid) continue
+      let stat
+      try { stat = readFileSync("/proc/" + name + "/stat", "utf8") } catch { continue }
+      // Fields counted from the last ")" of the comm field: 0 is state, 2 pgrp.
+      const rest = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)
+      if (Number(rest[2]) === group && !String(rest[0] || "").startsWith("Z")) return true
+    }
+    return false
+  } catch { return true }
 }
 const slotKit = (${machineSlotKit.toString()})(fs, path, groupHasLiveMembers)
 const memParsers = (${hostMemoryParsers.toString()})()
