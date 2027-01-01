@@ -3236,7 +3236,7 @@ export async function createGateway(
   }
   let prTextLinker: PrTextLinker | undefined // set once the task ledger exists
   const sessions = createSessionsRegistry({
-    sessionEvents,
+    sessionEvents, ...(daemonConfig.sessions?.toolFailureNotice ? { toolFailureNotice: daemonConfig.sessions.toolFailureNotice } : {}),
     persist,
     holdsTask: desc => taskWake.holds(desc),
     holdsApproval: id => sessionHoldsApproval(approvalsEngine, id),

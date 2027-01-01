@@ -132,6 +132,8 @@ export interface SessionSummary {
   busy?: boolean
   blockedOn?: "subagent" | "command" | "inbox"
   stalledSinceMs?: number
+  /** Consecutive same-tool failure streak — see `SessionDescriptor.toolFailureStreak`. */
+  toolFailureStreak?: import("./tool-failure-notice.js").SessionToolFailureStreak
   /** Parked-with-background-tasks marker — see
    *  `SessionDescriptor.pendingBgTasks`. Stamped at turn-end, cleared on the
    *  next turn start / exit. */
@@ -287,6 +289,7 @@ export function toSessionSummary(desc: SessionDescriptor): SessionSummary {
     busy: desc.busy,
     blockedOn: desc.blockedOn,
     stalledSinceMs: desc.stalledSinceMs,
+    toolFailureStreak: desc.toolFailureStreak,
     pendingBgTasks: desc.pendingBgTasks,
     ...(desc.wrapupFlag ? { wrapupFlag: desc.wrapupFlag } : {}),
     backgroundTasks: desc.backgroundTasks,
