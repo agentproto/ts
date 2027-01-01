@@ -72,7 +72,7 @@ export const providersToolDoc = defineToolFamilyDoc({
         {
           label: "Speak a markdown report",
           args: { text: "## Résumé\n- **3** échecs → voir le journal", spokenText: true },
-          outcome: "Markdown, arrows and emoji are stripped and written forms are spoken before synthesis.",
+          outcome: "Markdown, arrows and emoji are stripped; with a known content language (fr, en) digits, dates and money are spoken as words.",
         },
       ],
       returns:
@@ -83,6 +83,7 @@ export const providersToolDoc = defineToolFamilyDoc({
         "Without `provider`, the owner's `synthesis` preference wins, else the first ready one of openai, elevenlabs, assemblyai, mistral, local — the on-device voice is last, the no-key fallback.",
         "`cost.status` is `unknown` when the vendor reports no price; `0` appears only for a run that really costs nothing (on-device synthesis).",
         "`outputPath` must be inside the caller's session directory or the workspace: an outside path is refused before any provider call, and a protected path is refused before writing.",
+        "`spokenText` rewrites numbers, dates and money only for a known content language (fr, en); with no `language` or another one, it strips the tokens and leaves digits as digits rather than reading them with the rules of a language the text is not in.",
         "No retry: a failed synthesis is reported as such, a second paid call is the caller's decision.",
       ],
     },

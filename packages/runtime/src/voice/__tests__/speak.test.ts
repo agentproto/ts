@@ -79,23 +79,24 @@ function fakeProvider(
   return { provider, said }
 }
 
-interface SetupOptions extends Omit<RegisterVoiceSpeakToolOptions, "getAllowedRoots" | "defaultOutputDir"> {
+interface SetupOptions extends Omit<RegisterVoiceSpeakToolOptions, "getAllowedRoots"> {
   roots: string[]
   /** Ready credentials for each provider of the registry. Default: every one. */
   unready?: readonly string[]
 }
 
 async function setup(providers: VoiceProvider[], opts: SetupOptions) {
+  const { roots, unready, ...rest } = opts
   const { server, tools } = fakeServer()
   const env: Record<string, string> = {}
   for (const p of providers) {
-    if (!(opts.unready ?? []).includes(p.slug)) env[p.env.apiKey] = SECRET
+    if (!(unready ?? []).includes(p.slug)) env[p.env.apiKey] = SECRET
   }
   const registry = makeVoiceRegistry({ providers, env, importPackage: async () => ({}) })
   registerVoiceSpeakTool(server, registry, {
-    ...opts,
-    getAllowedRoots: () => opts.roots,
-    defaultOutputDir: join(opts.roots[0]!, "voice"),
+    ...rest,
+    getAllowedRoots: () => roots,
+    defaultOutputDir: rest.defaultOutputDir ?? join(roots[0]!, "voice"),
   })
   return tools.get("voice_speak")!
 }
@@ -303,6 +304,43 @@ describe("voice_speak", () => {
       expect(body(res).error).toMatch(/is not ready for speech synthesis/)
       expect(body(res).error).toMatch(/agentproto voice setup acme/)
       expect(body(res).error).toMatch(/ACME_API_KEY/)
+      expect(acme.said).toHaveLength(0)
+    })
+  })
+
+  it("leaves digits alone when the content language is unknown, and reads them only for a known one", async () => {
+    await withTmp(async dir => {
+      const acme = fakeProvider("openai", () => ({ bytes: WAV, mimeType: "audio/wav" }))
+      const speak = await setup([acme.provider], { roots: [dir] })
+
+      // No language at all: the tokens go, the digits stay. Never another
+      // language's number words ("5" must not become "cinq").
+      await speak({ text: "I have **5** apples", spokenText: true })
+      expect(acme.said.at(-1)!.text).toBe("I have 5 apples")
+
+      // A language the kit knows: the number is spoken.
+      await speak({ text: "I have **5** apples", language: "en", spokenText: true })
+      expect(acme.said.at(-1)!.text).toBe("I have five apples")
+
+      // A language it does not know: still no invented words.
+      await speak({ text: "Ich habe **5** Äpfel", language: "de", spokenText: true })
+      expect(acme.said.at(-1)!.text).toBe("Ich habe 5 Äpfel")
+    })
+  })
+
+  it("creates no default output directory outside the caller's roots", async () => {
+    await withTmp(async dir => {
+      const inside = join(dir, "inside")
+      await mkdir(inside, { recursive: true })
+      const outsideDir = join(dir, "outside", "voice")
+      const acme = fakeProvider("openai", () => ({ bytes: WAV, mimeType: "audio/wav" }))
+      const speak = await setup([acme.provider], { roots: [inside], defaultOutputDir: outsideDir })
+
+      const res = await speak({ text: "hello" })
+      expect(res.isError).toBe(true)
+      expect(body(res).error).toMatch(/outside the allowed directories/)
+      // The root check runs before mkdir: nothing was created on disk.
+      await expect(stat(join(dir, "outside"))).rejects.toThrow()
       expect(acme.said).toHaveLength(0)
     })
   })

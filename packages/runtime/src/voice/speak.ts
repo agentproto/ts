@@ -14,8 +14,8 @@
  */
 
 import { createHash, randomUUID } from "node:crypto"
-import { promises as fs } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync, promises as fs } from "node:fs"
+import { dirname, join, relative } from "node:path"
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { readVoicePreferences, wavFromPcm16, type TtsProvider, type VoicePreferences, type VoiceRegistry } from "@agentproto/voice"
@@ -129,7 +129,7 @@ export function registerVoiceSpeakTool(
       language: z.string().min(1).optional().describe("BCP-47 or ISO-639 hint, e.g. fr or fr-FR; default: the machine's preferred language."),
       provider: z.string().min(1).optional().describe("Voice provider slug; default: the machine's synthesis provider, else the first ready one."),
       outputPath: z.string().min(1).optional().describe("Absolute path for the audio file, inside the caller's allowed directories. Default: a generated name under the daemon's voice output directory."),
-      spokenText: z.boolean().optional().describe("Strip markdown, links and emoji and rewrite written forms (numbers, dates, money) to spoken words before synthesis. Default: false, the text is spoken as given."),
+      spokenText: z.boolean().optional().describe("Strip markdown, links and emoji before synthesis, and rewrite written forms (numbers, dates, money) to spoken words. The rewriting follows the content language and only runs for a known one (fr, en); with no language or another one, digits are left as digits. Default: false, the text is spoken as given."),
     },
     async args => {
       const fail = (message: string, extra?: Record<string, unknown>) => ({
@@ -175,16 +175,22 @@ export function registerVoiceSpeakTool(
               "path inside the caller's directories",
           )
         }
-        // The daemon's own directory, named by the host and not by the caller:
-        // created, then still checked against the roots the caller owns.
+        // The daemon's own directory, named by the host and not by the caller.
+        // Judged against the caller's roots through its deepest existing
+        // ancestor BEFORE anything is created, so a directory outside the
+        // roots leaves no trace on disk.
+        let ancestor = dir
+        while (!existsSync(ancestor) && dirname(ancestor) !== ancestor) ancestor = dirname(ancestor)
+        const probe = await resolveAllowedLocalPath(join(ancestor, "probe"), allowedRoots, { mustExist: false })
+        if (!probe.ok) return fail(probe.error)
+        // The ancestor's real path plus the part that does not exist yet: the
+        // answer names the same file a player would open, symlinks resolved.
+        outputDir = join(dirname(probe.path), relative(ancestor, dir))
         try {
-          await fs.mkdir(dir, { recursive: true })
+          await fs.mkdir(outputDir, { recursive: true })
         } catch {
           return fail(`the voice output directory could not be created (${dir})`)
         }
-        const probe = await resolveAllowedLocalPath(join(dir, "probe"), allowedRoots, { mustExist: false })
-        if (!probe.ok) return fail(probe.error)
-        outputDir = dirname(probe.path)
       }
 
       const prefs: VoicePreferences =
@@ -195,9 +201,16 @@ export function registerVoiceSpeakTool(
 
       const language = args.language ?? prefs.uses?.synthesis?.language ?? prefs.language
       const voiceId = args.voice ?? prefs.uses?.synthesis?.voice ?? prefs.defaultVoice
+      // Only a language this kit knows may drive number, date and money
+      // rewriting. Anything else (no language, de, es, ...) keeps its digits:
+      // stripping the tokens is enough, and reading "5" as "cinq" or "five"
+      // would mangle the sentence in the language it was written in.
       const base = (language ?? "").toLowerCase().split("-")[0]
-      const locale: SpokenLocale = base === "en" ? "en" : "fr"
-      const text = args.spokenText ? toSpokenText(raw, locale) : raw.trim()
+      const knownLocale = base === "fr" || base === "en"
+      const locale: SpokenLocale = base === "fr" ? "fr" : "en"
+      const text = args.spokenText
+        ? toSpokenText(raw, locale, { writtenForms: knownLocale })
+        : raw.trim()
       if (text.trim() === "") {
         return fail("text has nothing to speak once markdown, links and emoji are removed")
       }
