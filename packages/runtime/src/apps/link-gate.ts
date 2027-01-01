@@ -47,7 +47,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { verifyAppLinkSessionToken, extractAppLinkBearer, type VerifiedAppLinkToken } from "./link-token.js"
-import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
+import { APPROVALS_PANEL_APP_ID, isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { readLinkPolicySync } from "../links/read-settings.js"
 import { telegramPolicyRefusal } from "../links/settings.js"
 import { resolvePublicBase } from "../public-origins.js"
@@ -415,6 +415,23 @@ export const BUILTIN_APPROVAL_PAGE_APP = "@agentproto/session-chat"
 const APP_PAGE_PATH_RE = /^(?:\/d\/[^/]+)?\/apps\/(@[^/]+\/[^/]+|[^/@][^/]*)\/ui(?:\/|$)/
 
 /** The app that serves the approval page: the one `approvals.uiBaseUrl` names (`/apps/<id>/ui`, or `/d/<route>/apps/<id>/ui`), else the built-in one (also when the setting is absent or unreadable). */
+/**
+ * Why a card must not carry a `?approval=<id>` link built on `approvals.uiBaseUrl`: the address names the page of an app
+ * that does not show approvals, so the link would open that app instead of the request. The two apps that do serve the
+ * approval page are known (`@agentproto/approvals` and the built-in one); an address that is not an app page at all (an
+ * external console) is left alone, and an unreadable one is not judged here.
+ */
+export function pageNamesAnotherApp(uiBaseUrl: string | undefined): string | undefined {
+  if (uiBaseUrl === undefined) return undefined
+  try {
+    const id = APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]
+    if (id === undefined || id === "" || id === APPROVALS_PANEL_APP_ID || id === BUILTIN_APPROVAL_PAGE_APP) return undefined
+    return `approvals.uiBaseUrl names the page of ${id}, which does not show approvals: set it to the approvals page instead, and this request opens there`
+  } catch {
+    return undefined
+  }
+}
+
 export function approvalPageAppOf(uiBaseUrl: string | undefined): string {
   try {
     const id = uiBaseUrl === undefined ? undefined : APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]

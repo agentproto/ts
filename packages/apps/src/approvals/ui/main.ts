@@ -1,7 +1,7 @@
 import "./style.css"
 import { poll } from "@agentproto/app-client/poll"
-import { inboxUnavailable, readInbox } from "@agentproto/approval-ui/read"
-import { emptyText, HISTORY_NOTE, MORE_NOTE, problemText, renderEntry, unreadableText, type Tab } from "./render.js"
+import { approvalIdFromSearch, inboxUnavailable, readInbox, singleRequestView, type SingleRequestView } from "@agentproto/approval-ui/read"
+import { emptyText, HISTORY_NOTE, MORE_NOTE, problemText, renderEntry, renderSingle, unreadableText, type Tab } from "./render.js"
 import { createStore, sourceOf, type Outcome, type Source } from "./state.js"
 import { createRulesClient, takeCode, type Problem } from "./rules-client.js"
 import { GRANT_NOTE, problemTextFor, renderPreview, renderRules } from "./rules-render.js"
@@ -15,6 +15,9 @@ import type { Verdict } from "./draft-read.js"
 const INBOX = "/approvals/inbox"
 type Shown = Tab | "rules"
 const TABS: readonly Shown[] = ["pending", "questions", "history", "rules"]
+
+/** The one request a card's link names (`?approval=<id>`), if any: that page shows it instead of the list. */
+const SINGLE = approvalIdFromSearch(window.location.search)
 
 // The one-time code of the address is taken, and the fragment erased, before anything else runs: it never stays in the address bar or the history.
 const CODE = takeCode(window.location, window.history)
@@ -33,6 +36,11 @@ function boot(): void {
   const noteEl = getEl("note")
   const statusEl = getEl("statusbar")
   const moreEl = getEl("more-btn") as HTMLButtonElement
+  // A card's "Voir" names ONE request: that page shows it and what became of it, never the list (and never a blank page).
+  if (SINGLE !== undefined) {
+    showSingle(listEl, noteEl, statusEl, moreEl, SINGLE)
+    return
+  }
   const store = createStore()
   let tab: Shown = CODE !== undefined ? "rules" : "pending"
   const rulesEl = getEl("rules")
@@ -216,6 +224,23 @@ function boot(): void {
     if (!store.mayAutoRefresh("waiting")) return
     if (!(await load("waiting"))) throw new Error("the approvals list could not be read")
   }, { intervalMs: 5000, backoff: true })
+}
+
+/**
+ * The page of one request: what a card's "Voir" opens. It reads the request the link names from the daemon and says what
+ * became of it; a refusal, a missing request and an unreadable answer each get their own sentence, never an empty list.
+ * It never decides: the answer belongs where the request was sent, and nothing here builds a decision route.
+ */
+function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElement, moreEl: HTMLButtonElement, id: string): void {
+  getEl("toolbar").hidden = true
+  noteEl.textContent = ""
+  statusEl.textContent = ""
+  moreEl.hidden = true
+  const show = (view: SingleRequestView): void => { listEl.innerHTML = renderSingle(view) }
+  show({ kind: "error" })
+  fetch(`/approvals/${encodeURIComponent(id)}`, { headers: { accept: "application/json" }, cache: "no-store" })
+    .then(async res => show(singleRequestView(res.status, res.ok ? await res.json() : undefined)))
+    .catch(() => show({ kind: "error" }))
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot)

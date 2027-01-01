@@ -29,7 +29,7 @@ import type { ApprovalRecord } from "../approvals/types.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
-import { appLinkTunnelBypass, approvalPageAppOf, installApprovalPageApp } from "../apps/link-gate.js"
+import { appLinkTunnelBypass, approvalPageAppOf, installApprovalPageApp, pageNamesAnotherApp } from "../apps/link-gate.js"
 import { openAnswering } from "./helpers/open-answering.js"
 
 function freePort(): Promise<number> {
@@ -543,6 +543,15 @@ describe("approval link: the token must come from the approval page app", () => 
     expect(approvalPageAppOf("https://host.example/d/route1/apps/@acme/browser/ui/")).toBe("@acme/browser")
     expect(approvalPageAppOf("https://host.example/d/route1/apps/@agentproto/session-chat/ui/")).toBe(PAGE_APP)
     expect(approvalPageAppOf("https://host.example/x/y/apps/@acme/browser/ui/")).toBe(PAGE_APP)
+  })
+
+  it("refuses a card's link on an address that names another app's page, and leaves every other address alone", () => {
+    // A "View" button on such an address opens that app, never the request: the card then keeps its text, and no dead link.
+    expect(pageNamesAnotherApp("https://host.example/apps/@acme/browser/ui")).toMatch(/@acme\/browser/)
+    expect(pageNamesAnotherApp("https://host.example/d/route1/apps/%40acme%2Fbrowser/ui/")).toMatch(/@acme\/browser/)
+    for (const ok of [undefined, "not a url", "https://console.example/approvals", "https://console.example/x/y/apps/@acme/browser/ui/", "https://host.example/apps/@agentproto/approvals/ui", "https://host.example/apps/@agentproto/session-chat/ui/"]) {
+      expect(pageNamesAnotherApp(ok), String(ok)).toBeUndefined()
+    }
   })
 
   it("reads the setting at each use: a change between two calls is followed, both ways, with no restart; a reader that fails leaves the built-in app alone", async () => {

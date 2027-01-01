@@ -16,7 +16,7 @@
  */
 import { startGatewayGithubGrants } from "./sandbox/github/gateway-wiring.js"
 import { ensureGithubDeliveryRulesRegistered } from "./git/github-delivery-wiring.js"
-import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
+import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp, pageNamesAnotherApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
@@ -5894,7 +5894,7 @@ export async function createGateway(
         ownerUserIds: approvalsHumanTelegramIds,
         sendAttachments: permissionTelegramCfg?.telegramAttachments === true,
         pageUrl: async (approvalId: string) => {
-          const refusal = await legacyApprovalLinkRefusal()
+          const refusal = (await legacyApprovalLinkRefusal()) ?? pageNamesAnotherApp(daemonConfig.approvals?.uiBaseUrl)
           return refusal ? { refusal } : buildApprovalUrl(daemonConfig.approvals?.uiBaseUrl, approvalId)
         },
         // `preview.attachments` is only resolved for an approval opened by an

@@ -494,3 +494,21 @@ describe("one live presentation, answers always routed to the subject", () => {
     expect(await applyReachAnswer(judges, { channel: WEB_CLICK_CHANNEL }, answerOf("drop"))).toEqual({ ok: false, reason: "not_pending" })
   })
 })
+
+describe("the buttons a card offers", () => {
+  it("never offers a \"later\" that lands after the request is gone", () => {
+    boot()
+    const apr = engine.request(
+      { kind: "start", title: "Run the emulator server", preview: {}, payload: { n: 1 }, expiresAt: new Date(T0 + 10 * 60_000).toISOString() },
+      { sessionId: "sess_1" },
+    )
+    // Every configured "later" (a day, three days, a week) lands after a request that dies in ten minutes.
+    expect(rep!.optionsFor(waitOf(apr.id).id).map(o => o.id)).toEqual(["drop"])
+  })
+
+  it("keeps every \"later\" that still fits in the request's life", () => {
+    boot()
+    const apr = ask()
+    expect(rep!.optionsFor(waitOf(apr.id).id).map(o => o.id)).toEqual(["snooze:tomorrow", "snooze:3d", "snooze:1w", "drop"])
+  })
+})
