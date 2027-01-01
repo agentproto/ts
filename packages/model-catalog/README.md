@@ -219,11 +219,22 @@ const evaluation = evaluateHosts({
 // evaluation.hosts[i].retention  → { kind: "zero", source: { url, readAt } }
 ```
 
+A host's retention is read in this order: a fresh zero-retention row for that
+endpoint (the most specific fact anyone publishes), then the entry's own
+retention when the entry is about that host (pinned to it, or a single-operator
+access), then `unknown`. A row that exists but carries safety retention is not
+overridden by the entry — that endpoint has a documented extra copy, and the
+entry's standard terms would understate it.
+
 `satisfiesRequirement(facts, requirement)` is the single-value form. Only the
 fields a requirement names are judged: a caller that asks nothing about training
 gets `training: unknown` on the host rather than a refusal, and prints it as
 such with its source and date. A router's own setting is reported apart, as
-`accessTraining` — it says nothing about the host the router picks.
+`accessTraining` — it says nothing about the host the router picks. Reasons stay
+honest about which of the two happened: a record kept until deletion is
+`retention_above_cap` (it is kept now, whatever tail is published), while a
+geography that was cited but never normalized into codes is `region_unknown`,
+never `region_not_permitted`.
 
 ## License
 

@@ -307,6 +307,88 @@ describe("per-host evaluation", () => {
     )
   })
 
+  it("counts the retention a direct-provider entry attests", () => {
+    // A host that is the whole access (a direct provider) publishes its own
+    // duration. Reporting it as unknown would refuse every cap for a fact we
+    // hold — the false negative the entry exists to prevent.
+    const direct = DATA_POLICY_REGISTRY.entries.find((entry) => entry.id === "anthropic-direct")!
+    const withinCap = evaluateHosts({
+      model: "anthropic/claude-sonnet-5",
+      hosts: [{ operator: "Anthropic" }],
+      requirement: { maxRetentionDays: 30 },
+      entry: direct,
+      zdr: layer,
+      today: "2027-01-02",
+    })
+    expect(withinCap.hosts[0]?.retention.kind).toBe("days")
+    expect(withinCap.hosts[0]?.retention.days).toBe(30)
+    expect(withinCap.hosts[0]?.retention.source?.url).toContain("privacy.claude.com")
+    expect(withinCap.hosts[0]?.allowed).toBe(true)
+
+    // The same fact under a zero-retention cap is still refused, with the reason
+    // that says "too long" rather than "unknown".
+    const underZeroCap = evaluateHosts({
+      model: "anthropic/claude-sonnet-5",
+      hosts: [{ operator: "Anthropic" }],
+      requirement: { maxRetentionDays: 0 },
+      entry: direct,
+      zdr: layer,
+      today: "2027-01-02",
+    })
+    expect(underZeroCap.hosts[0]?.allowed).toBe(false)
+    expect(underZeroCap.hosts[0]?.unmet).toEqual(["retention_above_cap"])
+    expect(underZeroCap.refusedByReason).toEqual({ retention_above_cap: 1 })
+  })
+
+  it("still refuses a host whose entry publishes no duration", () => {
+    // The fallback must not turn "not published" into a pass: an entry whose
+    // retention is unknown keeps the host unknown under any cap.
+    const unknownEntry = DATA_POLICY_REGISTRY.entries.find((entry) => entry.id === "opencode-direct")!
+    const evaluation = evaluateHosts({
+      model: "acme/not-a-model",
+      hosts: [{ operator: "Configured provider" }],
+      requirement: { maxRetentionDays: 30 },
+      entry: unknownEntry,
+      zdr: layer,
+      today: "2027-01-02",
+    })
+    expect(evaluation.hosts[0]?.retention.kind).toBe("unknown")
+    expect(evaluation.hosts[0]?.retention.source).toBeNull()
+    expect(evaluation.hosts[0]?.allowed).toBe(false)
+    expect(evaluation.hosts[0]?.unmet).toEqual(["retention_unknown"])
+  })
+
+  it("labels a record kept until deletion as above the cap, published tail or not", () => {
+    const verdict = satisfiesRequirement(
+      facts({ retention: { kind: "until-deletion", days: 30, source: SOURCE } }),
+      { maxRetentionDays: 30 },
+    )
+    expect(verdict.ok).toBe(false)
+    expect(verdict.unmet).toEqual(["retention_above_cap"])
+
+    const noTail = satisfiesRequirement(
+      facts({ retention: { kind: "until-deletion", source: SOURCE } }),
+      { maxRetentionDays: 30 },
+    )
+    expect(noTail.unmet).toEqual(["retention_above_cap"])
+  })
+
+  it("calls a cited-but-unnormalized geography unknown, not not-permitted", () => {
+    // A region page was read but its geography never became codes: the answer is
+    // "we cannot evaluate this", not "this geography was refused".
+    const cited = satisfiesRequirement(
+      facts({ regions: { source: SOURCE } }),
+      { regions: ["eu"] },
+    )
+    expect(cited.unmet).toEqual(["region_unknown"])
+
+    const halfCited = satisfiesRequirement(
+      facts({ regions: { inference: ["eu"], source: SOURCE } }),
+      { regions: ["eu"] },
+    )
+    expect(halfCited.unmet).toEqual(["region_unknown"])
+  })
+
   it("never lets an unknown pass a requirement it was not asked about", () => {
     const verdict = satisfiesRequirement(facts(), {})
     expect(verdict.ok).toBe(true)

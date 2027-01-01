@@ -182,13 +182,6 @@ export function hostFactsFor(
       ? { url: lookup.sourceUrl, readAt: lookup.fetchedAt }
       : null
 
-  const retention: HostFacts["retention"] =
-    zdrSource !== null && listed !== undefined && !listed.safetyRetention
-      ? { kind: "zero", source: zdrSource }
-      : // Listed with safety retention, or not listed at all: nothing is attested
-        // about a duration, so the honest answer is unknown.
-        { kind: "unknown", source: null }
-
   const zdr =
     listed === undefined
       ? { listed: false, safetyRetention: false, source: zdrSource }
@@ -204,6 +197,37 @@ export function hostFactsFor(
     entryIsAboutThisHost && entry !== undefined ? entrySourceOf(entry, "training", sources) : null
   const regionSource: FactSource | null =
     entryIsAboutThisHost && entry !== undefined ? entrySourceOf(entry, "region", sources) : null
+
+  /**
+   * Retention, in the order the facts deserve:
+   *
+   *   1. a FRESH zero-retention row for this endpoint — a fact about the
+   *      ENDPOINT, the most specific thing anyone publishes;
+   *   2. otherwise the entry's own retention, but ONLY when the entry is about
+   *      this host (pinned to it, or a single-operator access) — a direct
+   *      provider that publishes 30 days is not an unknown, and refusing every
+   *      cap for it would be a false negative;
+   *   3. otherwise unknown.
+   *
+   * A row that exists but carries safety retention is NOT overridden by the
+   * entry: the endpoint has a documented extra copy, so the entry's standard
+   * terms would understate what happens to the request.
+   */
+  const zdrRetention: HostFacts["retention"] | undefined =
+    zdrSource !== null && listed !== undefined && !listed.safetyRetention
+      ? { kind: "zero", source: zdrSource }
+      : undefined
+
+  const entryRetention: HostFacts["retention"] | undefined =
+    listed === undefined && entryIsAboutThisHost && entry !== undefined && entry.retention.kind !== "unknown"
+      ? {
+          kind: entry.retention.kind,
+          ...(entry.retention.days !== undefined ? { days: entry.retention.days } : {}),
+          source: entrySourceOf(entry, "retention", sources),
+        }
+      : undefined
+
+  const retention: HostFacts["retention"] = zdrRetention ?? entryRetention ?? { kind: "unknown", source: null }
 
   return {
     operator: candidate.operator,
@@ -273,10 +297,10 @@ export function satisfiesRequirement(
     if (facts.retention.kind === "unknown" || facts.retention.kind === "per-setting") {
       unmet.push("retention_unknown")
     } else if (facts.retention.kind === "until-deletion") {
-      // A record that lives until deletion is kept today, cap or no cap.
-      unmet.push(facts.retention.days !== undefined && facts.retention.days <= cap
-        ? "retention_unknown"
-        : "retention_above_cap")
+      // A record that lives until deletion is kept today, cap or no cap — even
+      // when a bounded tail is published, that tail is not what "kept" means.
+      // Labelled `above_cap` so the count means "too long", not "we don't know".
+      unmet.push("retention_above_cap")
     } else {
       const days = facts.retention.kind === "zero" ? 0 : facts.retention.days
       if (days === undefined) unmet.push("retention_unknown")
@@ -294,7 +318,15 @@ export function satisfiesRequirement(
 
   if (requirement.regions !== undefined) {
     const permitted = requirement.regions
-    if (facts.regions.source === null) {
+    // A cited page that was not normalized into codes is still UNKNOWN for
+    // evaluation: it must not be reported as "not permitted", which would claim
+    // the geography was read and refused.
+    const evaluable =
+      facts.regions.inference !== undefined &&
+      facts.regions.inference.length > 0 &&
+      facts.regions.storage !== undefined &&
+      facts.regions.storage.length > 0
+    if (!evaluable) {
       unmet.push("region_unknown")
     } else if (
       !withinRegions(facts.regions.inference, permitted) ||
