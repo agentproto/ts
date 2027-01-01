@@ -1232,9 +1232,7 @@ describe.skipIf(process.platform === "win32")("runCommand: command guard", () =>
   it("never raises a shorter max wait, and leaves the command alone when the guard is off", async () => {
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_MAX_WAIT", "7")
     expect((await probe(60_000)).stdout).toContain("command-execute 7 sess_cmd")
-    const guardDir = join(root, "home", "command-guard")
-    mkdirSync(guardDir, { recursive: true })
-    writeFileSync(join(guardDir, "mode"), "off\n")
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "off")
     expect((await probe(60_000)).stdout.trim().split("\n")).toEqual([join(realDir, "pnpm"), " 7 sess_cmd"])
   })
 

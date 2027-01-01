@@ -54,7 +54,7 @@ describe("command guard in daemon terminals", () => {
     return { env, ptyResumeEnv: desc.ptyResumeEnv }
   }
 
-  it("puts the shims first, observed, with its own caller and no bound of an agent session", async () => {
+  it("puts the shims first, with its own caller and no bound of an agent session", async () => {
     await install()
     // Left in the daemon's env by the session it was started from.
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_TOP_WAIT", "90")
@@ -62,30 +62,33 @@ describe("command guard in daemon terminals", () => {
     const { env } = open()
     expect(env.PATH).toBe([shimDir, realDir, "/usr/bin", "/bin"].join(delimiter))
     expect(env).toMatchObject({
-      AGENTPROTO_COMMAND_GUARD: "observe",
       AGENTPROTO_COMMAND_GUARD_CALLER: "terminal",
       AGENTPROTO_COMMAND_GUARD_ADMITTED: "0",
       AGENTPROTO_GH_PROVENANCE: "0",
     })
+    // Mode is read from host config, not from the session env.
+    expect(env).not.toHaveProperty("AGENTPROTO_COMMAND_GUARD")
     expect(env).not.toHaveProperty("AGENTPROTO_COMMAND_GUARD_TOP_WAIT")
     expect(env).not.toHaveProperty("AGENTPROTO_COMMAND_GUARD_MAX_WAIT")
   })
 
-  it("keeps a PATH and a mode the caller gives, and does not record its own env on the session", async () => {
+  it("keeps a PATH the caller gives and does not record its own env on the session", async () => {
     await install()
     const given = { PATH: ["/caller/bin", realDir].join(delimiter), AGENTPROTO_COMMAND_GUARD: "active" }
     const { env, ptyResumeEnv } = open({ env: given })
     expect(env.PATH).toBe([shimDir, "/caller/bin", realDir].join(delimiter))
-    expect(env.AGENTPROTO_COMMAND_GUARD).toBe("active")
+    // Mode is host-config only; the terminal env does not carry it.
+    expect(env).not.toHaveProperty("AGENTPROTO_COMMAND_GUARD")
     expect(ptyResumeEnv).toEqual(given)
   })
 
-  it("keeps the mode of the daemon's env; an unreadable one is observed", async () => {
+  it("does not inject a mode env; host config is the source of truth", async () => {
     await install()
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "active")
-    expect(open().env).toMatchObject({ AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_CALLER: "terminal" })
+    expect(open().env).toMatchObject({ AGENTPROTO_COMMAND_GUARD_CALLER: "terminal" })
+    expect(open().env).not.toHaveProperty("AGENTPROTO_COMMAND_GUARD")
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "")
-    expect(open().env.AGENTPROTO_COMMAND_GUARD).toBe("observe")
+    expect(open().env).not.toHaveProperty("AGENTPROTO_COMMAND_GUARD")
   })
 
   it("treats a native agent TUI like any terminal", async () => {

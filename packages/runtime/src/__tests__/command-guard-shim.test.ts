@@ -416,6 +416,7 @@ describe("mode sources", () => {
         AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
         AGENTPROTO_COMMAND_GUARD_LOAD: "1,8",
         AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
+        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
         AGENTPROTO_COMMAND_GUARD: "off",
       },
     })
@@ -441,6 +442,7 @@ describe("mode sources", () => {
         AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
         AGENTPROTO_COMMAND_GUARD_LOAD: "1,8",
         AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
+        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
         AGENTPROTO_COMMAND_GUARD_HOME: forged,
       },
     })
