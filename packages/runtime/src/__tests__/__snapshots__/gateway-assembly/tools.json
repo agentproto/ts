@@ -15851,19 +15851,19 @@
   },
   {
     "name": "voice_transcribe",
-    "description": "Transcribe one audio clip to text with a configured voice provider (file STT). Pass the clip base64-encoded with its MIME type. Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. Credentials come from the configured voice profile or the host environment (transition fallback).",
+    "description": "Transcribe audio to text with a configured voice provider (file STT). Extract mode (synchronous): pass `audioBase64` and `mimeType`. File mode (tracked job): pass `filePath` to transcribe an authorized local file; returns a job with `jobId` (resume/status). Pass `jobId` to read job status/result, or `jobId` + `action: \"cancel\"` to cancel. Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. Credentials come from the configured voice profile or the host environment (transition fallback).",
     "inputSchema": {
       "type": "object",
       "properties": {
         "audioBase64": {
+          "description": "Extract mode: the audio clip, base64-encoded (no data: prefix).",
           "type": "string",
-          "minLength": 1,
-          "description": "The audio clip, base64-encoded (no data: prefix)."
+          "minLength": 1
         },
         "mimeType": {
+          "description": "Container type, e.g. audio/webm, audio/mp4, audio/wav. Required for extract mode; inferred from file extension in file mode when possible.",
           "type": "string",
-          "minLength": 1,
-          "description": "Container type, e.g. audio/webm, audio/mp4, audio/wav."
+          "minLength": 1
         },
         "language": {
           "description": "BCP-47 or ISO-639 hint, e.g. fr or fr-FR.",
@@ -15872,12 +15872,27 @@
         "provider": {
           "description": "Voice provider slug; default: first ready file-STT provider.",
           "type": "string"
+        },
+        "filePath": {
+          "description": "File mode: absolute path to an authorized local audio file. Creates a tracked transcription job.",
+          "type": "string",
+          "minLength": 1
+        },
+        "jobId": {
+          "description": "Tracked job id returned by file mode. Use to read status/result or to cancel.",
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "description": "Job action. Default: start when filePath is given, status when jobId is given.",
+          "type": "string",
+          "enum": [
+            "start",
+            "status",
+            "cancel"
+          ]
         }
       },
-      "required": [
-        "audioBase64",
-        "mimeType"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },
