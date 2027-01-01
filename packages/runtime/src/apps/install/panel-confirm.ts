@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
+import { APP_INSTALL_NOTICE_EN, formatInstallSourceLine } from "@agentproto/app"
 import { isAgentappUrl, pickAppInstallSourceFields } from "../remote-install.js"
 
 /**
@@ -54,6 +55,10 @@ export interface AppInstallPreview {
   ref?: string
   subdir?: string
   runsBuildCommand?: boolean
+  /** Shared install notice shown before confirmation. */
+  notice: string
+  /** Human-readable source (publisher declared, not verified; address/package). */
+  sourceLabel: string
 }
 
 /** Canonical-JSON sha256 of the previewed fields — the payload's
@@ -177,16 +182,22 @@ export function appInstallConfirmationClass(args: Record<string, unknown>):
 export function buildAppInstallPreview(args: Record<string, unknown>): AppInstallPreview {
   const url = typeof args.url === "string" ? args.url : ""
   const isAgentapp = isAgentappUrl(url)
+  const kind = isAgentapp ? "agentapp" : "git"
   return {
     needsConfirmation: true,
     confirm: issueInstallNonce(args),
-    kind: isAgentapp ? "agentapp" : "git",
+    kind,
     url,
     ...(typeof args.sha256 === "string" ? { sha256: args.sha256 } : {}),
     ...(typeof args.sha === "string" ? { sha: args.sha } : {}),
     ...(typeof args.ref === "string" ? { ref: args.ref } : {}),
     ...(typeof args.subdir === "string" ? { subdir: args.subdir } : {}),
     runsBuildCommand: !isAgentapp && args.allowBuild === true,
+    notice: APP_INSTALL_NOTICE_EN,
+    sourceLabel: formatInstallSourceLine({
+      kind: isAgentapp ? "package" : "git",
+      ref: url,
+    }),
   }
 }
 
@@ -208,6 +219,8 @@ export interface PlanApplyPreview {
   kind: "plan"
   planToken: string
   runsBuildCommand: boolean
+  /** Shared install notice shown before confirmation. */
+  notice: string
 }
 
 const planFingerprint = (planToken: string, allowBuild: boolean): string =>
@@ -228,6 +241,7 @@ export function buildPlanApplyPreview(args: Record<string, unknown>): PlanApplyP
     kind: "plan",
     planToken,
     runsBuildCommand: args.allowBuild === true,
+    notice: APP_INSTALL_NOTICE_EN,
   }
 }
 

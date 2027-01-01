@@ -160,11 +160,13 @@ export async function resyncLocalApp(
     const ownerOpens = ownerOpensNote(app, result.record)
     // An update that opens one more tool to the owner says so, here and in the answer (the startup pass has no one to answer to).
     if (ownerOpens.ownerOpensAdded !== undefined) console.warn(`app_resync: ${app.appId}: this update opens more tools to the owner from a messaging client (ui.remote.open): ${ownerOpens.ownerOpensAdded.join(", ")}.`)
+    const changed = recordFingerprint(result.record) !== before
+    const whatsNew = changed ? whatsNewInUpdate(app, result.record) : []
     return {
       ok: true,
       payload: {
         appId: result.record.appId,
-        changed: recordFingerprint(result.record) !== before,
+        changed,
         dir: app.dir,
         ...(result.record.version !== undefined ? { version: result.record.version } : {}),
         ...(result.services !== undefined ? { services: result.services } : {}),
@@ -173,6 +175,7 @@ export async function resyncLocalApp(
         ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}),
         ...ownerOpens,
         ...(result.linkRouteAdded !== undefined ? { linkRouteAdded: result.linkRouteAdded } : {}),
+        ...(whatsNew.length > 0 ? { whatsNew } : {}),
       },
     }
   } catch (err) {

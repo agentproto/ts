@@ -3,6 +3,7 @@
  * deps) so jsdom can execute the bundle and its tests can assert on the
  * exact emitted markup without a shadow DOM.
  */
+import { APP_INSTALL_NOTICE_EN } from "@agentproto/app/install-notice"
 import type { AppSourceRow, CatalogRow, InstalledRow, InstallPlanRow, PlanApplyFailureRow, RunRow, StoreSnapshot, UpdateRow, ViewState } from "./types.js"
 
 export function esc(value: string): string {
@@ -638,6 +639,7 @@ export function describePlan(plan: InstallPlanRow): string {
   }
   const last = plan.steps[plan.steps.length - 1]
   const others = plan.steps.slice(0, -1)
+  lines.push(APP_INSTALL_NOTICE_EN, "Publishers are declared, not verified.", "")
   lines.push(`Install ${plan.steps.length} apps?`, "")
   if (last !== undefined) {
     lines.push(stepLabel(last))

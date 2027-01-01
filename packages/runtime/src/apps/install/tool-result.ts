@@ -2,6 +2,7 @@ import type { StagedApp } from "../remote-install.js"
 import type { AppServiceInstallReport } from "../tools.js"
 import type { UnmetRequirement } from "../../tools/exposed-tools-policy.js"
 import type { LinkRouteNote } from "./owner-opens.js"
+import type { InstalledApp } from "../registry.js"
 
 /** MCP tool results shared by the app tools. */
 
@@ -45,4 +46,19 @@ export function insteadOfPayload({ insteadOf }: Pick<StagedApp, "insteadOf">): R
     insteadOf: { version, reason: "The license does not cover the listed version; the latest version it covers was installed." },
     ...(renewal !== undefined ? { renewal } : {}),
   }
+}
+
+/** What changed in an update that matters to trust: new UI tools or new access to other apps. */
+export function whatsNewInUpdate(oldApp: InstalledApp, next: InstalledApp): string[] {
+  const out: string[] = []
+  const oldTools = new Set(oldApp.ui?.tools ?? [])
+  const addedTools = (next.ui?.tools ?? []).filter(t => !oldTools.has(t))
+  if (addedTools.length > 0) out.push(`New UI tools: ${addedTools.join(", ")}`)
+  const oldApps = new Set((oldApp.requiresApps ?? []).map(r => r.id))
+  const addedApps = (next.requiresApps ?? []).map(r => r.id).filter(id => !oldApps.has(id))
+  if (addedApps.length > 0) out.push(`New access to other apps: ${addedApps.join(", ")}`)
+  const oldCross = new Set((oldApp.ui?.crossApp ?? []).flatMap(c => c.tools.map(t => `${c.app}:${t}`)))
+  const addedCross = (next.ui?.crossApp ?? []).flatMap(c => c.tools.map(t => `${c.app}:${t}`)).filter(x => !oldCross.has(x))
+  if (addedCross.length > 0) out.push(`New cross-app access: ${addedCross.join(", ")}`)
+  return out
 }

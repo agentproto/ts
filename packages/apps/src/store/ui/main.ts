@@ -1,4 +1,5 @@
 import "./style.css"
+import { APP_INSTALL_NOTICE_EN, formatInstallSourceLine } from "@agentproto/app/install-notice"
 import {
   availableCount,
   buildInstallPayload,
@@ -79,7 +80,7 @@ function runInstallConfirm(
     .catch((e: Error) => setStatus(`Install failed: ${e.message}`))
 }
 
-function describePreview(preview: InstallConfirmationRequest): string {
+function describePreview(preview: InstallConfirmationRequest, publisher?: string): string {
   const sha =
     preview.kind === "agentapp"
       ? preview.sha256
@@ -91,8 +92,17 @@ function describePreview(preview: InstallConfirmationRequest): string {
   const buildLine = preview.runsBuildCommand
     ? "It WILL run the app's ui.build command."
     : "It will not run any build command."
+  const notice = preview.notice ?? APP_INSTALL_NOTICE_EN
+  const sourceLine = preview.sourceLabel ?? formatInstallSourceLine({
+    kind: preview.kind === "agentapp" ? "package" : "git",
+    ref: preview.url,
+    publisher,
+  })
+  const sourceWithPublisher = publisher && !/Publisher:/.test(sourceLine)
+    ? formatInstallSourceLine({ kind: preview.kind === "agentapp" ? "package" : "git", ref: preview.url, publisher })
+    : sourceLine
   return (
-    `Install ${preview.url}? (${preview.kind}; ${sha})\n\n${buildLine}\n\nConfirm to proceed.`
+    `${notice}\n${sourceWithPublisher}\n\nInstall ${preview.url}? (${preview.kind}; ${sha})\n${buildLine}\n\nConfirm to proceed.`
   )
 }
 
@@ -102,7 +112,7 @@ function armInstall(entry: CatalogRow): void {
     setStatus("Catalog entry has no remote source — cannot install.")
     return
   }
-  const usual = (): void => runInstallConfirm(payload, preview => window.confirm(describePreview(preview)))
+  const usual = (): void => runInstallConfirm(payload, preview => window.confirm(describePreview(preview, entry.publisher)))
   // An app that requires others installs through the plan the daemon computed: one dialog lists
   // everything, and the agreement installs exactly that list. An app that adds nothing, or a
   // daemon without the plan tools, keeps the flow above.
@@ -179,9 +189,10 @@ function installFromUrl(url: string, sha256?: string, ref?: string, subdir?: str
 }
 
 function resync(appId: string): void {
-  callTool<{ appId: string }, { changed: boolean }>("app_resync", { appId })
+  callTool<{ appId: string }, { changed: boolean; whatsNew?: string[] }>("app_resync", { appId })
     .then(result => {
-      setStatus(result.changed ? `${appId} updated` : `${appId} already up to date`)
+      const extra = result.whatsNew && result.whatsNew.length > 0 ? ` What's new: ${result.whatsNew.join("; ")}` : ""
+      setStatus(result.changed ? `${appId} updated.${extra}` : `${appId} already up to date`)
       return refresh()
     })
     .catch((e: Error) => setStatus(`Update failed: ${e.message}`))

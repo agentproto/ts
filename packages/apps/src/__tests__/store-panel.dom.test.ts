@@ -178,6 +178,28 @@ describe("store panel — render (real panel script, fake bridge)", () => {
     expect(html).toContain("agentapp")
   })
 
+  it("the install confirmation shows the shared notice and source before installing", async () => {
+    let confirmText = ""
+    const { window } = renderPanel({
+      handlers: {
+        app_install: args => {
+          if (typeof args.confirm !== "string") {
+            return ok({ needsConfirmation: true, confirm: "tok-" + args.url, kind: "agentapp", url: args.url, sha256: "e".repeat(64), runsBuildCommand: false })
+          }
+          return ok({ appId: "@acme/greeter" })
+        },
+      },
+    })
+    await settle()
+    ;(window.confirm as unknown as ReturnType<typeof vi.fn>).mockImplementation((msg: string) => { confirmText = String(msg); return true })
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    expect(confirmText).toContain("This app runs programs on this computer with your permissions. Install it only if you trust where it comes from.")
+    expect(confirmText).toContain("not verified")
+    expect(confirmText).toContain(String(CATALOG_ENTRY.source.url))
+    expect(confirmText).toContain("package")
+  })
+
   it("the catalog Install button calls app_install with the entry's OWN sha256 (url + sha256 + catalogUrl)", async () => {
     const confirmed: ToolCall[] = []
     const { window, calls } = renderPanel({
