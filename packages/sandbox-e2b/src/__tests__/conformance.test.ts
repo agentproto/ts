@@ -67,12 +67,13 @@ const fake = vi.hoisted(() => {
 
 // The provider records egress state under this directory, resolved when it is
 // imported: keep it away from the developer's real one.
-const home = await vi.hoisted(async () => {
+const { home, previousHome } = await vi.hoisted(async () => {
   const { mkdtempSync } = await import("node:fs")
   const { tmpdir } = await import("node:os")
   const dir = mkdtempSync(`${tmpdir()}/e2b-conformance-`)
+  const previousHome = process.env.AGENTPROTO_HOME
   process.env.AGENTPROTO_HOME = dir
-  return dir
+  return { home: dir, previousHome }
 })
 
 vi.mock("e2b", () => ({
@@ -87,7 +88,11 @@ import { e2bSandboxProvider } from "../provider.js"
 const SPEC: SandboxSpec = { provider: "e2b", config: { healthProbeTimeoutMs: 0 } }
 
 describe("e2b provider conformance", () => {
-  afterAll(() => rmSync(home, { recursive: true, force: true }))
+  afterAll(() => {
+    if (previousHome === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = previousHome
+    rmSync(home, { recursive: true, force: true })
+  })
 
   runProviderConformance({
     name: "e2b",
@@ -96,9 +101,8 @@ describe("e2b provider conformance", () => {
       // A healthy daemon that refuses unauthenticated calls.
       vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
         const headers = init?.headers as Record<string, string> | undefined
-        return String(url).includes("/sessions") && !headers?.Authorization
-          ? { ok: false, status: 401 }
-          : { ok: true, status: 200 }
+        const refused = String(url).includes("/sessions") && !headers?.Authorization
+        return new Response("{}", { status: refused ? 401 : 200 })
       })
       return {
         provider: e2bSandboxProvider,
