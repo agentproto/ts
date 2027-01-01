@@ -13,7 +13,7 @@ import { OS_PERMISSION_KIND } from "../../../approvals/os-permission-kind.js"
 import { ownerProofFromHumans } from "../../../approvals/owner-proof.js"
 import { createSessionEventBus, type SessionEventBus } from "../../../sessions/event-bus.js"
 import type { SessionDescriptor } from "../../../sessions/types.js"
-import { createOwnerCard, describeBlockedAgent, type OwnerCard, type OwnerCardDeps } from "../card.js"
+import { createOwnerCard, describeBlockedAgent, MAX_CARDS_PER_DAY, MAX_PENDING_PER_SESSION, type OwnerCard, type OwnerCardDeps } from "../card.js"
 import { createDenialMemory } from "../memory.js"
 import { SETTINGS_PANES } from "../settings-pane.js"
 import { BLOCKING_SERVICES, granteeKeyOfDenial, granteeOfDenial, programOfDenial } from "../triage.js"
@@ -177,6 +177,27 @@ describe("the card", () => {
     expect(await card.request(candidate("sess_b", from("/tmp/two/tool")))).toBe("asked")
     expect(pending()).toHaveLength(1)
     expect((pending()[0]!.preview as { summary: string }).summary).not.toMatch(/tmp|tool/)
+  })
+
+  it("bounds new cards: a few pending per session, a few a day for the host", async () => {
+    const other = (n: number): Partial<DenialCandidate> => ({ program: "copy", grantee: "copy", granteeKey: `path-${n}` })
+    for (const id of ["sess_a", "sess_b", "sess_c", "sess_d", "sess_e"]) row(id)
+    let n = 0
+    for (let i = 0; i < MAX_PENDING_PER_SESSION; i++) expect(await card.request(candidate("sess_a", other(n++)))).toBe("asked")
+    expect(await card.request(candidate("sess_a", other(n++)))).toBe("capped")
+    expect(pending()).toHaveLength(MAX_PENDING_PER_SESSION)
+    // Joining a card that is already out sends nothing, so it is not bounded.
+    expect(await card.request(candidate("sess_a", other(0)))).toBe("asked")
+    for (const id of ["sess_b", "sess_c", "sess_d"]) {
+      while (pending().length < MAX_CARDS_PER_DAY && pending().filter(r => r.originSessionId === id).length < MAX_PENDING_PER_SESSION) {
+        await card.request(candidate(id, other(n++)))
+      }
+    }
+    expect(pending()).toHaveLength(MAX_CARDS_PER_DAY)
+    expect(await card.request(candidate("sess_e", other(n++)))).toBe("capped")
+    expect(pending()).toHaveLength(MAX_CARDS_PER_DAY)
+    clock += 25 * 3600_000
+    expect(await card.request(candidate("sess_e", other(n++)))).toBe("asked")
   })
 
   it("says so when System Settings could not be opened", async () => {

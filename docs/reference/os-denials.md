@@ -66,6 +66,9 @@ A refusal that reaches an agent also opens an approval request of the kind
 - Once answered, the same couple is not asked again for 24 hours; an agent
   blocked meanwhile is told the answer. Refused
   twice, not for 30 days. Both survive a restart.
+- New cards are bounded: at most 3 pending per session that raised them, and
+  10 in 24 hours for the whole host. Past that no card is sent and the agent is
+  told to take another way.
 - The pane anchors are Apple's and undocumented; an unknown one opens Privacy &
   Security at its top.
 

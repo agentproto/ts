@@ -16,6 +16,8 @@
  *    lapses or is cancelled with no answer. Nothing grants anything.
  *  - Once answered, the same couple is not asked again for a day; refused
  *    twice, not for thirty days (`memory.ts`).
+ *  - New cards are bounded: a few pending per session, a few a day for the
+ *    whole host. Past that the agent is told, and nothing is sent.
  */
 
 import type { ApprovalsEngine } from "../../approvals/engine.js"
@@ -30,8 +32,8 @@ import { SETTINGS_PANES } from "./settings-pane.js"
 import { KNOWN_PROGRAMS } from "./triage.js"
 import type { DenialCandidate } from "./watcher.js"
 
-/** `asked`: the owner has the question. `approved` / `refused`: already answered. `none`: nobody was asked. */
-export type OwnerAsk = "asked" | "approved" | "refused" | "none"
+/** `asked`: the owner has the question. `approved` / `refused`: already answered. `capped`: too many cards. `none`: nobody was asked. */
+export type OwnerAsk = "asked" | "approved" | "refused" | "capped" | "none"
 
 export type OwnerCardApprovals = Pick<
   ApprovalsEngine,
@@ -71,6 +73,8 @@ const KNOWN_ADAPTERS: ReadonlySet<string> = new Set(["claude-code", "claude-sdk"
 const SESSION_ID_RE = /^sess_[a-z0-9]{1,16}$/
 const ASK_AGAIN_MS = 24 * 3600_000
 const MAX_WAITING = 100
+export const MAX_PENDING_PER_SESSION = 3
+export const MAX_CARDS_PER_DAY = 10
 
 const shownProgram = (name: string): string => (KNOWN_PROGRAMS.has(name) ? name : UNKNOWN_PROGRAM)
 const quoted = (program: string): string => (program === UNKNOWN_PROGRAM ? program : `"${program}"`)
@@ -102,6 +106,7 @@ export function createOwnerCard(deps: OwnerCardDeps): OwnerCard {
   const now = deps.now ?? Date.now
   const running = new Set<Promise<void>>()
   let saidNoOwner = false
+  let saidCappedAt = Number.NEGATIVE_INFINITY
 
   const keyOf = (p: CardPayload): string => memory.keyOf("owner-card", p.service, p.programKey ? `${p.program}\0${p.programKey}` : p.program)
 
@@ -118,9 +123,8 @@ export function createOwnerCard(deps: OwnerCardDeps): OwnerCard {
     // The program the right would go to: that is the couple the owner answers about.
     const program = shownProgram(c.grantee ?? c.program)
     const couple: CardPayload = { service: c.service, program, ...(program === UNKNOWN_PROGRAM && c.granteeKey ? { programKey: c.granteeKey } : {}) }
-    const same = approvals
-      .list()
-      .filter(r => r.kind === OS_PERMISSION_KIND)
+    const cards = approvals.list().filter(r => r.kind === OS_PERMISSION_KIND)
+    const same = cards
       .filter(r => {
         const p = payloadOf(approvals, r.id)
         return p?.service === couple.service && p.program === couple.program && p.programKey === couple.programKey
@@ -136,6 +140,17 @@ export function createOwnerCard(deps: OwnerCardDeps): OwnerCard {
     if (last && now() - Date.parse(last.decision?.decidedAt ?? last.requestedAt) < ASK_AGAIN_MS) {
       if (last.status === "denied") return "refused"
       return last.status === "approved" || last.status === "consumed" ? "approved" : "none"
+    }
+    // Counted on the approval records themselves, so a restart does not reset either bound.
+    if (
+      cards.filter(r => r.status === "pending" && r.originSessionId === c.sessionId).length >= MAX_PENDING_PER_SESSION ||
+      cards.filter(r => now() - Date.parse(r.requestedAt) < ASK_AGAIN_MS).length >= MAX_CARDS_PER_DAY
+    ) {
+      if (now() - saidCappedAt >= ASK_AGAIN_MS) {
+        saidCappedAt = now()
+        deps.log(`[os-denials] no card: the bound of ${MAX_PENDING_PER_SESSION} pending per session or ${MAX_CARDS_PER_DAY} a day is reached`)
+      }
+      return "capped"
     }
     const who = describeBlockedAgent(c.sessionId, id => registry.get(id))
     try {

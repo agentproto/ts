@@ -5,6 +5,7 @@ const OWNER_LINE: Readonly<Record<OwnerAsk, readonly string[]>> = {
   asked: ["The owner has been asked."],
   approved: ["The owner already approved this one and System Settings was opened: still refused means the switch was not turned on."],
   refused: ["The owner already refused this one."],
+  capped: ["The owner was not asked: too many of these requests are already waiting or were sent today."],
   none: [],
 }
 
