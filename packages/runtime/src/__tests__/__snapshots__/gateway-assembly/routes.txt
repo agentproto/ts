@@ -189,6 +189,7 @@ POST /^\/approvals\/[^/]+\/cancel$/
 POST /^\/approvals\/[^/]+\/decision$/
 POST /^\/approvals\/[^/]+\/decision\/[^/]+$/
 POST /^\/approvals\/routing\/([^/]+)$/
+POST /^\/approvals\/rules\/request$/
 POST /^\/approvals\/rules\/request\/[^/]+\/decision$/
 POST /^\/apps\/(.+)\/(tool-call|link-auth|external-blob)(\/|$)/
 POST /^\/apps\/(.+)\/link-auth$/
