@@ -50,7 +50,11 @@ and 2000 entries at most). The package refuses what it may not carry rather than
 skipping it: symlinks, hard links, paths needing a PAX extension, absolute
 paths, `..`, backslashes, control characters, duplicate entries, and the entries
 a hosting machine must never receive (`.git`, `.ssh`, `.aws`, `.config`,
-`.npmrc`, `.netrc`, `.env*`, `id_*`, `*.pem`, `*.key`), matched on the
-lower-cased name. The service owns the site id (opaque, `s_` followed by 20
+`.npmrc`, `.netrc`, `.env*`, `id_rsa`/`id_dsa`/`id_ecdsa`/`id_ed25519`,
+`*.pem`, `*.key`), matched on the lower-cased name. Path characters are held to
+the packer's own rule — ASCII letters, digits, dot, underscore, hyphen and
+slash, starting with a letter or a digit — so `été.txt`, `mon fichier.txt`,
+`_app/x.js`, `.well-known/x.txt` and `a/[id].js` are refused here, before a card
+is opened, rather than after a person approved them. The service owns the site id (opaque, `s_` followed by 20
 hex), the hostname and the zone; a `202` is reported as in progress, never as
 success.

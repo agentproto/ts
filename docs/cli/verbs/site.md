@@ -170,10 +170,20 @@ link, a hard link, a device, a pipe, an absolute path, a `..`, a backslash, a
 control character, a duplicate path, or anything a portable tar header would
 have to describe with a PAX extension. The same goes for the entries a hosting
 machine must never receive: `.git`, `.ssh`, `.aws`, `.config`, `.npmrc`,
-`.netrc`, `.env*`, `id_*`, and any `*.pem` or `*.key` — matched on the
-lower-cased name, so `.ENV` and `ID_RSA` are caught too. A source inside the
-daemon's own home, or one that contains it, is refused: that tree holds
-provider credentials. Bounds are 20 MiB and 2000 entries, and
+`.netrc`, `.env*`, the four private-key names (`id_rsa`, `id_dsa`, `id_ecdsa`,
+`id_ed25519`) and any `*.pem` or `*.key` — matched on the lower-cased name, so
+`.ENV` and `ID_RSA` are caught too. A file that merely starts with `id_`, like
+`id_map.js`, is nobody's key and passes.
+
+Path **characters** are checked here too, because the packer on the other side
+rejects anything outside the same set and the daemon refuses to open a card for
+a package that will be refused afterwards: a path uses ASCII letters, digits,
+dot, underscore, hyphen and slash only, and starts with a letter or a digit. So
+`été.txt`, `mon fichier.txt`, `_app/x.js`, `.well-known/x.txt` and `a/[id].js`
+are refused here, by name, with no approval spent.
+
+A source inside the daemon's own home, or one that contains it, is refused:
+that tree holds provider credentials. Bounds are 20 MiB and 2000 entries, and
 they are checked while reading, so an oversized tree fails before anything is
 built.
 

@@ -15697,9 +15697,8 @@
         },
         "slug": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 63,
-          "description": "Readable site name, unique per account. Required: the approval pins it."
+          "maxLength": 40,
+          "description": "Readable site name, unique per account: 2 to 40 lower-case ASCII letters, digits or inner hyphens. Leave it EMPTY for an account's first site, which then takes the account's own address with no name in front of it. Pinned by the approval, and refused as written, never corrected."
         },
         "expectedVersion": {
           "type": "integer",
@@ -15975,7 +15974,7 @@
   },
   {
     "name": "setup_site_provider",
-    "description": "Configure the hosting service this daemon publishes to. `baseUrl` is its root (https, or loopback). The bearer comes from one of: `sessionFrom` (\"tunnel:<slug>\", reusing a tunnel provider's OIDC session, with `oidcIssuer` + `oidcClientId` saying what that session must be), `apiKey`, or this provider's own device login (`oidcIssuer` + `oidcClientId`). Fields are stored owner-only (0600) and never echoed back.",
+    "description": "Configure the hosting service this daemon publishes to. `baseUrl` is its root (https, or loopback). The bearer comes from one of: `sessionFrom` (\"tunnel:<slug>\", reusing a tunnel provider's OIDC session, with `oidcIssuer` + `oidcClientId` saying what that session must be), `apiKey`, or this provider's own device login (`oidcIssuer` + `oidcClientId`). `oidcAudience` names the audience a token must carry when it differs from `oidcClientId`. The token's issuer, audience and expiry are checked before an approval is spent, so a wrong sign-in costs nothing. Fields are stored owner-only (0600) and never echoed back.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -16001,6 +16000,10 @@
         },
         "oidcClientId": {
           "description": "Public (native) OIDC client id this provider expects — not a secret. With `sessionFrom`, the reused session must be for it.",
+          "type": "string"
+        },
+        "oidcAudience": {
+          "description": "Audience(s) a token must carry, space- or comma-separated, when the service checks an audience that differs from `oidcClientId`. Optional: leave it out and `oidcClientId` is the expected audience.",
           "type": "string"
         },
         "oidcScopes": {

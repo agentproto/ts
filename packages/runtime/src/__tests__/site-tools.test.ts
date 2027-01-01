@@ -737,6 +737,19 @@ describe("site_publish: what it sends, and what it never invents", () => {
     expect(() => buildArchive([{ path, content: new Uint8Array([1]) }])).toThrow(SiteError)
   })
 
+  it.each([
+    ["été.txt"],
+    ["mon fichier.txt"],
+    ["_app/x.js"],
+    [".well-known/x.txt"],
+    ["a/[id].js"],
+  ])("refuses the path %j with the packer's own character rule", path => {
+    // A person must not approve a package the receiving packer will reject.
+    expect(() => buildArchive([{ path, content: new Uint8Array([1]) }])).toThrow(
+      /characters a package may not carry/,
+    )
+  })
+
   it("refuses a package carrying the same path twice", () => {
     expect(() =>
       buildArchive([
@@ -1071,6 +1084,13 @@ describe("action:site:publish refuses a card whose action and version disagree",
 // ── what a package may not carry, in the review's own cases ───────────
 
 describe("the package refuses the credential files a brain could reach", () => {
+  it("refuses the four private-key names, and nothing that merely starts with id_", () => {
+    for (const name of ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "ID_ED25519"]) {
+      expect(() => buildArchive([{ path: name, content: new Uint8Array([1]) }])).toThrow(/SSH private key/)
+    }
+    expect(() => buildArchive([{ path: "id_map.js", content: new Uint8Array([1]) }])).not.toThrow()
+  })
+
   it.each([
     ["ID_RSA", "file"],
     [".Netrc", "file"],
@@ -1250,10 +1270,13 @@ describe("the bearer can be reused from a tunnel session, and is checked first",
     }
   })
 
-  it("says which path it looked at when there is no session to reuse", async () => {
+  it("names the session it looked for, and not where this machine keeps it", async () => {
     const { home, token: read } = await withSession(null, creds)
     try {
-      await expect(read()).rejects.toThrow(/nothing is stored at .*tunnel-sessions.*\.json/)
+      const err = (await read().catch((e: unknown) => e)) as Error
+      expect(err.message).toMatch(/nothing is stored at .*tunnel-sessions.*\.json/)
+      // A full path in an error says more about this machine than it needs to.
+      expect(err.message).not.toContain(home)
     } finally {
       await rm(home, { recursive: true, force: true })
     }

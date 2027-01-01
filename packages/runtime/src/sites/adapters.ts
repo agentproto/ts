@@ -371,22 +371,21 @@ function makeHandle(creds: Record<string, string> | null, deps: SiteFamilyDeps):
     }
   }
 
-  /** A session file this provider may spend, or a refusal with its path. */
-  const sessionFile = (sessionPath: string, providerOf: string): string => {
+  /** A session file this provider may spend, or a refusal naming it. */
+  const sessionFile = (sessionPath: string, providerOf: string, label: string): void => {
     if (!existsSync(sessionPath)) {
       throw new SiteError(
         "unauthenticated",
-        `no session to reuse for ${providerOf}: nothing is stored at ${sessionPath}. Run that provider's device login (it writes that file), or configure another \`sessionFrom\``,
+        `no session to reuse for ${providerOf}: nothing is stored at ${label} under the agentproto home. Run that provider's device login (it writes that file), or configure another \`sessionFrom\``,
       )
     }
-    return sessionPath
   }
 
-  const renewFailure = (err: unknown, sessionPath: string, providerOf: string): never => {
+  const renewFailure = (err: unknown, label: string, providerOf: string): never => {
     if (err instanceof OidcError) {
       throw new SiteError(
         "unauthenticated",
-        `the session at ${sessionPath} could not be renewed (${err.message}): run ${providerOf} device login again, or configure another credential`,
+        `the session ${label} could not be renewed (${err.message}): run ${providerOf} device login again, or configure another credential`,
       )
     }
     throw err
@@ -396,14 +395,18 @@ function makeHandle(creds: Record<string, string> | null, deps: SiteFamilyDeps):
   const reusedSessionToken = async (): Promise<string> => {
     const slug = tunnelSlugOf(config!.sessionFrom!)
     const providerOf = JSON.stringify(config!.sessionFrom)
-    const sessionPath = sessionFile(join(homeOf(deps), TUNNEL_SESSIONS_DIR, `${slug}.json`), providerOf)
+    const sessionPath = join(homeOf(deps), TUNNEL_SESSIONS_DIR, `${slug}.json`)
+    // Messages name the session the way a person reads it, not by its full
+    // path on this machine: a path in an error says more than it needs to.
+    const label = join(TUNNEL_SESSIONS_DIR, `${slug}.json`)
+    sessionFile(sessionPath, providerOf, label)
     let token: string
     try {
       token = await deviceClient(sessionPath).accessToken()
     } catch (err) {
-      return renewFailure(err, sessionPath, providerOf)
+      return renewFailure(err, label, providerOf)
     }
-    assertTokenForProvider(token, sessionPath)
+    assertTokenForProvider(token, label)
     return token
   }
 
@@ -453,17 +456,16 @@ function makeHandle(creds: Record<string, string> | null, deps: SiteFamilyDeps):
       if (config.sessionFrom) return await reusedSessionToken()
       if (config.apiKey) return config.apiKey
       if (config.oidcIssuer && config.oidcClientId) {
-        const sessionPath = sessionFile(
-          join(homeOf(deps), "site-sessions", `${SITE_PROVIDER_SLUG}.json`),
-          "this site provider",
-        )
+        const label = join("site-sessions", `${SITE_PROVIDER_SLUG}.json`)
+        const sessionPath = join(homeOf(deps), label)
+        sessionFile(sessionPath, "this site provider", label)
         let token: string
         try {
           token = await deviceClient(sessionPath).accessToken()
         } catch (err) {
-          return renewFailure(err, sessionPath, "this site provider's")
+          return renewFailure(err, label, "this site provider's")
         }
-        assertTokenForProvider(token, sessionPath)
+        assertTokenForProvider(token, label)
         return token
       }
       throw new SiteError(

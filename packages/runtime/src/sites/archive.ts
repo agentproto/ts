@@ -79,6 +79,17 @@ const REFUSED_NAMES: Readonly<Record<string, string>> = {
  * on the lower-cased name: `.ENV`, `.Netrc` and `ID_RSA` are the same file to
  * a hosting machine as their lower-case spelling.
  */
+/**
+ * The characters a packaged path may use, and where it may start: the rule the
+ * receiving packer enforces on its side. A path outside it is refused HERE,
+ * before a card is opened, because the person who approves a package must not
+ * approve one that the packer will reject afterwards.
+ */
+/** The four private-key file names, and nothing else that begins with `id_`. */
+const SSH_KEY_NAMES: ReadonlySet<string> = new Set(["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"])
+
+const PORTABLE_PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+
 function refusedName(name: string): string | undefined {
   const lower = name.toLowerCase()
   const known = REFUSED_NAMES[lower]
@@ -88,7 +99,7 @@ function refusedName(name: string): string | undefined {
     return `a ${lower.endsWith(".pem") ? ".pem" : ".key"} file`
   }
   if (lower === ".netrc" || lower === "_netrc") return "a credential file"
-  if (lower.startsWith("id_")) return "an SSH private key"
+  if (SSH_KEY_NAMES.has(lower)) return "an SSH private key"
   return undefined
 }
 
@@ -124,6 +135,12 @@ function assertArchivePath(path: string): string {
     }
     const refused = refusedName(segment)
     if (refused) refuse(path, `it is ${refused}`)
+  }
+  if (!PORTABLE_PATH.test(path)) {
+    refuse(
+      path,
+      "its path uses characters a package may not carry: ASCII letters, digits, dot, underscore, hyphen and slash only, starting with a letter or a digit",
+    )
   }
   if (Buffer.byteLength(path, "utf8") > 255) refuse(path, "its path is longer than 255 bytes")
   return path
