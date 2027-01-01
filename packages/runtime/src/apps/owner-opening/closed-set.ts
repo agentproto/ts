@@ -106,7 +106,7 @@ export const OPEN_READ_ARGS: Readonly<Record<string, readonly string[]>> = {
   harness_list: ["harness", "adapter", "limit", "cursor", "fields"],
   adapter_models: ["harness", "adapter", "limit", "cursor"],
   harness_models: ["harness", "adapter", "limit", "cursor"],
-  catalog_models: ["harness", "adapter", "vendor", "route", "runnableOnly", "limit", "cursor", "fields"],
+  catalog_models: ["harness", "adapter", "vendor", "route", "runnableOnly", "providers", "limit", "cursor", "fields"],
   harness_capabilities: ["harness", "adapter"],
   harness_preset_list: ["harnessSlug"],
   // The run or session of the route's OWN app only (`own-app.ts`): the id must belong to the app by the host's own record.

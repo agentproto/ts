@@ -29,6 +29,7 @@ import {
   clearCustomRoutes,
   diagnoseModelRef,
   listRouterLlmRoutes,
+  resolveRoutePricingRow,
   OPENROUTER_VARIANTS,
   type ModelRef,
   type CustomRouteConfig,
@@ -874,5 +875,31 @@ describe("diagnoseModelRef", () => {
   it("returns undefined for unknown bare id", () => {
     const diag = diagnoseModelRef("unknown-model-xyz")
     expect(diag).toBeUndefined()
+  })
+})
+
+describe("resolveRoutePricingRow — the pricing row behind any spelling of an id", () => {
+  // Picked from the committed table, never named: the syncs rewrite it.
+  const [id] = firstWhere(
+    Object.entries(OPENROUTER_ROUTES),
+    ([, row]) => (row.endpoints?.length ?? 0) > 0,
+    "OpenRouter route with per-host endpoints"
+  )
+
+  it("resolves the canonical `vendor/product@route` form", () => {
+    expect(resolveRoutePricingRow(`${id}@openrouter`)).toBe(OPENROUTER_ROUTES[id])
+  })
+
+  it("resolves the router-prefixed `<router>/<vendor>/<product>` form adapters declare", () => {
+    // A gateway adapter declares a router model as `openrouter/z-ai/glm-5.2`,
+    // which the strict parser rejects (a product may not carry a slash), so
+    // the helper retries it as `vendor/product@route` rather than answering
+    // "unknown".
+    expect(resolveRoutePricingRow(`openrouter/${id}`)).toBe(OPENROUTER_ROUTES[id])
+  })
+
+  it("returns undefined (never throws) for an id no route knows", () => {
+    expect(resolveRoutePricingRow("openrouter/zz/nope-nope")).toBeUndefined()
+    expect(resolveRoutePricingRow("")).toBeUndefined()
   })
 })

@@ -143,6 +143,13 @@ providers). Emits
   relative to that endpoint's own input, `quantization`, `available` (status
   0) and the raw `status`. This is additive metadata: the flat route-level
   fields above still drive existing cost calculations.
+- `endpointsAsOf` (ISO date) accompanies those rows: the date they were last
+  observed to CHANGE, stamped per route through the `fetched-at` ledger
+  (`ledger/llm-openrouter-endpoints.json`; see
+  `packages/catalog-sync/src/fetched-at.mjs`). A refresh that reads the same
+  rates keeps the committed date, so the value tells a consumer how old a
+  panel really is instead of echoing the last sync run. Absent means "date
+  unknown", never "fresh".
 - `--refresh` fetches the main list once through the pinned source, then each
   model's `/endpoints` route in a bounded worker pool (per-request timeout,
   retrying transient 429/5xx/network failures) and writes the refreshed

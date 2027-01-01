@@ -735,6 +735,51 @@ export function resolveLlmModelRoute(
   )
 }
 
+/**
+ * The pricing row behind a model id in ANY of the spellings a caller holds it
+ * in — canonical `vendor/product[@route]`, a bare legacy id, or the
+ * router-prefixed `<router>/<vendor>/<product>` form gateway adapters declare
+ * (`openrouter/z-ai/glm-5.2`). Used by read-only surfaces that want the row's
+ * per-hosting-provider `endpoints` rather than a billable route: the MCP/CLI
+ * catalog views, which must show the same rows for an id regardless of how
+ * the adapter happened to spell it.
+ *
+ * The prefixed rewrite is parser-driven, not a router list: when the direct
+ * resolution finds nothing and the id still carries TWO slashes and no `@`,
+ * its first segment can only be the route and the rest the upstream
+ * `vendor/product` — so it is retried as `vendor/product@route`. Nothing is
+ * guessed for other shapes. Returns `undefined` (never throws) when no route
+ * knows the id.
+ */
+export function resolveRoutePricingRow(raw: string): LLMPricing | undefined {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return undefined
+  const direct = tryResolveLlmModelRouteLenient(trimmed)
+  if (direct?.pricing) return direct.pricing
+  const firstSlash = trimmed.indexOf("/")
+  if (firstSlash !== -1 && !trimmed.includes("@")) {
+    const rest = trimmed.slice(firstSlash + 1)
+    if (rest.includes("/")) {
+      const rewritten = tryResolveLlmModelRouteLenient(`${rest}@${trimmed.slice(0, firstSlash)}`)
+      if (rewritten?.pricing) return rewritten.pricing
+    }
+  }
+  return undefined
+}
+
+/** {@link resolveLlmModelRoute} that never throws — `parseModelRef` is strict
+ *  about segment contents, and a caller holding an arbitrary adapter-declared
+ *  id must get `undefined`, not an exception. */
+function tryResolveLlmModelRouteLenient(
+  raw: string
+): ResolvedLlmModelRoute | undefined {
+  try {
+    return resolveLlmModelRoute(raw)
+  } catch {
+    return undefined
+  }
+}
+
 /** The keys a router's generated route table carries — bare `vendor/product`
  *  for the vendor-namespacing routers, `<provider>/<bare-id>` for the two
  *  OpenCode endpoints. Unknown routers (or non-router providers) yield an

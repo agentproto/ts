@@ -14,15 +14,22 @@ import type { LlmBatchFacet } from "../schema/llm.js"
 import { getProviderBatchFacet, isDiscountedXaiBatchModel } from "./batch.js"
 
 /**
- * One hosting provider's rate for an OpenRouter route, from OpenRouter's
- * public `GET /api/v1/models/{id}/endpoints` payload. Prices are USD per 1M
- * tokens; cache multipliers are ratios against this endpoint's own
- * `inputPer1M` (same convention as the route-level fields above).
+ * One hosting provider's rate for a route, from the source's own per-host
+ * price panel (OpenRouter's public `GET /api/v1/models/{id}/endpoints` today).
+ * Prices are USD per 1M tokens; cache multipliers are ratios against this
+ * endpoint's own `inputPer1M` (same convention as the route-level fields
+ * above). Route-agnostic on purpose: any source that publishes per-host rates
+ * fills the same rows, so consumers never special-case a provider name.
  */
 export interface LLMPricingEndpoint {
   /** Hosting provider name (OpenRouter `provider_name`, e.g. "DeepInfra"). */
   providerName: string
-  /** OpenRouter routing tag for this endpoint (e.g. "deepinfra/fp4"). */
+  /**
+   * The source's routing tag for this endpoint (e.g. "deepinfra/fp4") — the
+   * HOST KEY every consumer joins on: it is what the router accepts as a pin
+   * and what a per-host data-policy entry matches. `providerName` is the
+   * fallback when a source publishes no tag, and display text otherwise.
+   */
   tag?: string
   /** Provider cost: $ per 1M input tokens */
   inputPer1M: number
@@ -152,13 +159,23 @@ export interface LLMPricing {
    */
   cacheWrite1hMultiplier?: number
   /**
-   * Per-hosting-provider rates for OpenRouter routes, from the provider's
-   * per-model `/endpoints` route. Additive/optional: the flat fields above
-   * stay the route-level rate every existing consumer reads. Each row carries
-   * its own input/output prices, cache multipliers, quantization and
-   * availability.
+   * Per-hosting-provider rates for this route, from the source's per-model
+   * price panel. Additive/optional: the flat fields above stay the route-level
+   * rate every existing consumer reads. Each row carries its own input/output
+   * prices, cache multipliers, quantization and availability.
    */
   endpoints?: readonly LLMPricingEndpoint[]
+  /**
+   * ISO date (`YYYY-MM-DD`) at which this route's `endpoints` rows were last
+   * observed to CHANGE — the date of the read, not of the sync run.
+   * Generator-owned: stamped from a hash of the rows through
+   * `packages/catalog-sync/src/fetched-at.mjs`, so an unchanged panel keeps
+   * its committed date and `catalog-sync generate --check` stays green between
+   * real moves. Absent when the source publishes no per-host rates for the
+   * route, or when the rows predate this field: treat absent as "date
+   * unknown", never as "fresh".
+   */
+  endpointsAsOf?: string
   /**
    * Prompt-length price tiers, ascending by `aboveInputTokens`. The flat
    * fields above are the base tier (short prompts); a request whose prompt

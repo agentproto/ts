@@ -31,6 +31,7 @@ function offlineCtx(): GeneratorContext {
 
 const OUTPUT_PATH = "packages/model-catalog/src/llm/openrouter-routes.generated.ts"
 const LEDGER_PATH = "packages/catalog-sync/ledger/llm-openrouter.json"
+const ENDPOINTS_LEDGER_PATH = "packages/catalog-sync/ledger/llm-openrouter-endpoints.json"
 
 interface SnapshotRoute {
   id: string
@@ -73,9 +74,29 @@ function entryBlock(src: string, id: string): string {
 }
 
 describe("llm:openrouter generator", () => {
-  it("emits the drop-in file plus its addedAt ledger", async () => {
+  it("emits the drop-in file plus its addedAt and fetched-at ledgers", async () => {
     const files = await llmOpenRouterGenerator.generate(offlineCtx())
-    expect(Object.keys(files).sort()).toEqual([LEDGER_PATH, OUTPUT_PATH].sort())
+    expect(Object.keys(files).sort()).toEqual(
+      [LEDGER_PATH, ENDPOINTS_LEDGER_PATH, OUTPUT_PATH].sort()
+    )
+  })
+
+  it("stamps the per-host rows with the date they last changed", async () => {
+    const files = await llmOpenRouterGenerator.generate(offlineCtx())
+    const src = files[OUTPUT_PATH]!
+    // Every route that publishes a provider panel carries its date, and the
+    // date only advances when those rows move (see fetched-at.mjs).
+    const withEndpoints = src.split('\n  "').slice(1).filter(block => block.includes("endpoints: ["))
+    expect(withEndpoints.length).toBeGreaterThan(0)
+    for (const block of withEndpoints) {
+      expect(block).toMatch(/endpointsAsOf: "\d{4}-\d{2}-\d{2}"/)
+    }
+    const ledger = JSON.parse(files[ENDPOINTS_LEDGER_PATH]!)
+    expect(Object.keys(ledger).length).toBeGreaterThan(0)
+    for (const entry of Object.values(ledger) as Array<{ hash: string; fetchedAt: string }>) {
+      expect(entry.hash).toMatch(/^[0-9a-f]{64}$/)
+      expect(entry.fetchedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    }
   })
 
   it("emits a parseable OPENROUTER_ROUTES map with ≥1 entry", async () => {

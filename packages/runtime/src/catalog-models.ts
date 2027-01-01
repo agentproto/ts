@@ -114,6 +114,15 @@ export interface CatalogModelsQuery {
   route?: string
   /** Drop every route with `runnable: false`. */
   runnableOnly?: boolean
+  /**
+   * Attach each route's per-hosting-provider rows (`endpoints`) and the date
+   * they were last observed to change (`endpointsAsOf`). Off by default: the
+   * rows answer "who else serves this model, and at what price", and a router
+   * route can carry a dozen of them, so the catalog stays lean unless the
+   * caller asks. Provider-agnostic — every source that publishes per-host
+   * rates fills the same rows.
+   */
+  providers?: boolean
 }
 
 export interface CatalogPricing {
@@ -124,6 +133,32 @@ export interface CatalogPricing {
   cacheWrite1hMultiplier?: number
   variablePricing?: boolean
   reasoning?: boolean
+}
+
+/** One hosting provider's rate on a route, mirrored from the catalog's
+ *  `LLMPricingEndpoint` (`@agentproto/model-catalog/llm`) into this response's
+ *  naming (`inPer1M` / `outPer1M`, as in {@link CatalogPricing}). */
+export interface CatalogEndpoint {
+  /** Hosting provider name as the source spells it (e.g. `"DeepInfra"`). */
+  provider: string
+  /**
+   * The source's routing tag for this host (`"deepinfra/fp4"`) — the HOST KEY
+   * to join on, and what the router accepts as a pin. Two rows can share a
+   * `provider` and differ only by tag, so `provider` alone is display text:
+   * a consumer keying on hosts reads `tag`, and falls back to `provider` only
+   * for a row whose source publishes no tag.
+   */
+  tag?: string
+  inPer1M: number
+  outPer1M: number
+  /** Cache prices as ratios of THIS host's `inPer1M`. */
+  cacheReadMultiplier?: number
+  cacheWriteMultiplier?: number
+  cacheWrite1hMultiplier?: number
+  /** Quantization the host serves (`"fp8"`, `"bf16"`, …) when published. */
+  quantization?: string
+  /** False when the source reports the host as degraded or down. */
+  available: boolean
 }
 
 export interface CatalogRoute {
@@ -156,6 +191,20 @@ export interface CatalogRoute {
    * the same route reports the same `multiModel` in a filtered response.
    */
   multiModel: boolean
+  /**
+   * Per-hosting-provider rates for this route — present only when the caller
+   * asked for them (`CatalogModelsQuery.providers`) and the route's source
+   * publishes them. One row per host, with that host's own prices: a router
+   * route served by a dozen hosts can be several times more expensive on one
+   * than another, which the single route-level `pricing` cannot express.
+   */
+  endpoints?: CatalogEndpoint[]
+  /**
+   * ISO date (`YYYY-MM-DD`) at which those rows were last observed to change;
+   * present exactly when `endpoints` is, `null` when the source publishes no
+   * date. `null` means "age unknown", never "fresh".
+   */
+  endpointsAsOf?: string | null
 }
 
 /**
@@ -213,6 +262,12 @@ interface ResolvedModel {
   ref: string
   baseUrl: string | null
   pricing: CatalogPricing | null
+  /** Per-hosting-provider rates the route's source publishes, already
+   *  projected — attached to the response only when the caller asks
+   *  (`CatalogModelsQuery.providers`). */
+  endpoints?: CatalogEndpoint[]
+  /** ISO date those rows last changed, from the source's generated table. */
+  endpointsAsOf?: string | null
 }
 
 
@@ -261,6 +316,35 @@ function catalogPricingOf(pricing: LLMPricing): CatalogPricing {
   }
 }
 
+/** Project a route's per-host rows into the response shape — `undefined` when
+ *  the source publishes none, so a caller can attach the fields only on demand
+ *  without re-checking emptiness here. */
+function catalogEndpointsOf(
+  pricing: LLMPricing,
+): { endpoints: CatalogEndpoint[]; endpointsAsOf: string | null } | undefined {
+  if (!pricing.endpoints || pricing.endpoints.length === 0) return undefined
+  return {
+    endpoints: pricing.endpoints.map(endpoint => ({
+      provider: endpoint.providerName,
+      ...(endpoint.tag === undefined ? {} : { tag: endpoint.tag }),
+      inPer1M: endpoint.inputPer1M,
+      outPer1M: endpoint.outputPer1M,
+      ...(endpoint.cacheReadMultiplier === undefined
+        ? {}
+        : { cacheReadMultiplier: endpoint.cacheReadMultiplier }),
+      ...(endpoint.cacheWriteMultiplier === undefined
+        ? {}
+        : { cacheWriteMultiplier: endpoint.cacheWriteMultiplier }),
+      ...(endpoint.cacheWrite1hMultiplier === undefined
+        ? {}
+        : { cacheWrite1hMultiplier: endpoint.cacheWrite1hMultiplier }),
+      ...(endpoint.quantization === undefined ? {} : { quantization: endpoint.quantization }),
+      available: endpoint.available,
+    })),
+    endpointsAsOf: pricing.endpointsAsOf ?? null,
+  }
+}
+
 /** Resolve a model id to its vendor/product/route/pricing, in three tiers:
  *  the route-identity resolver (handles both `vendor/product[@route]` and
  *  legacy bare ids with pricing), then a bare vendor/product parse with no
@@ -280,6 +364,7 @@ function resolveModelId(id: string): ResolvedModel {
       ref: formatModelRef(resolved.ref),
       baseUrl: resolved.transport.baseUrl ?? null,
       pricing: catalogPricingOf(resolved.pricing),
+      ...catalogEndpointsOf(resolved.pricing),
     }
   }
   const parsed = tryParseModelRef(normalized)
@@ -346,6 +431,9 @@ interface RouteContribution {
   ref: string
   baseUrl: string | null
   pricing: CatalogPricing | null
+  /** Per-host rows the route's source publishes, projected. */
+  endpoints?: CatalogEndpoint[]
+  endpointsAsOf?: string | null
   curated: boolean
   adapterSlug?: string
   adapterMode?: string
@@ -371,6 +459,8 @@ function curatedContributions(
         ref: resolved.ref,
         baseUrl: resolved.baseUrl,
         pricing: resolved.pricing,
+        ...(resolved.endpoints ? { endpoints: resolved.endpoints } : {}),
+        ...(resolved.endpointsAsOf === undefined ? {} : { endpointsAsOf: resolved.endpointsAsOf }),
         curated: true,
         adapterSlug: adapter.slug,
         ...(model.mode ? { adapterMode: model.mode } : {}),
@@ -424,6 +514,7 @@ function widenedContributions(
           ref: formatModelRef(resolved.ref),
           baseUrl: resolved.transport.baseUrl ?? null,
           pricing: catalogPricingOf(resolved.pricing),
+          ...catalogEndpointsOf(resolved.pricing),
           curated: false,
           adapterSlug,
           methods: ["api-key"],
@@ -481,6 +572,7 @@ function compatibilityContributions(
         ref,
         baseUrl,
         pricing: catalogPricingOf(direct.pricing),
+        ...catalogEndpointsOf(direct.pricing),
         curated: false,
         methods: ["api-key"],
       }
@@ -503,6 +595,8 @@ interface MergedRow {
   ref: string
   baseUrl: string | null
   pricing: CatalogPricing | null
+  endpoints?: CatalogEndpoint[]
+  endpointsAsOf?: string | null
   curated: boolean
   adapters: string[]
   adapterModes: string[]
@@ -527,6 +621,8 @@ function mergeContributions(
         ref: c.ref,
         baseUrl: c.baseUrl,
         pricing: c.pricing,
+        ...(c.endpoints ? { endpoints: c.endpoints } : {}),
+        ...(c.endpointsAsOf === undefined ? {} : { endpointsAsOf: c.endpointsAsOf }),
         curated: c.curated,
         adapters: c.adapterSlug ? [c.adapterSlug] : [],
         adapterModes: c.adapterMode ? [c.adapterMode] : [],
@@ -537,6 +633,12 @@ function mergeContributions(
     existing.curated = existing.curated || c.curated
     existing.baseUrl = existing.baseUrl ?? c.baseUrl
     existing.pricing = existing.pricing ?? c.pricing
+    // First non-empty panel wins: every contribution for one (vendor, product,
+    // route) key reads the SAME pricing row, so the rows are identical.
+    if (existing.endpoints === undefined && c.endpoints !== undefined) {
+      existing.endpoints = c.endpoints
+      existing.endpointsAsOf = c.endpointsAsOf ?? null
+    }
     if (c.adapterSlug && !existing.adapters.includes(c.adapterSlug)) {
       existing.adapters.push(c.adapterSlug)
     }
@@ -746,6 +848,13 @@ export function buildCatalogModels(
       adapters: row.adapters,
       curated: row.curated,
       multiModel: isMultiModel(row.route),
+      // Per-host rows are opt-in (`query.providers`): with them on, a route
+      // reports every hosting provider the source lists and the date that
+      // panel last changed; off, the row is exactly the pre-existing shape,
+      // so every current consumer keeps its payload.
+      ...(query.providers && row.endpoints
+        ? { endpoints: row.endpoints, endpointsAsOf: row.endpointsAsOf ?? null }
+        : {}),
     }
 
     const products = vendors.get(row.vendor) ?? new Map<string, CatalogRoute[]>()
