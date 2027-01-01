@@ -25,8 +25,10 @@ export interface RulesChangeSource {
   proposedBy: string
   /** Texts shown first on the approval page. */
   notes?: readonly string[]
-  /** The proposing agent's own words, shown as such. */
+  /** The proposer's own words, shown as such. */
   reason?: string
+  /** Who wrote them, when it is not an agent. */
+  reasonBy?: string
 }
 
 export interface RulesChangeRequest {
@@ -58,7 +60,7 @@ export function rulesChangeRequest(s: RulesChangeSource): RulesChangeRequest {
       block: s.block,
       replaces: s.baseHash === NO_SEAL ? "no sealed rules" : `sealed rules ${s.baseHash.slice(0, 12)}`,
       // The agent's own words, said to be so: nothing in them is checked.
-      ...(s.reason !== undefined ? { agentText: { writtenBy: "the proposing agent, not checked", text: s.reason } } : {}),
+      ...(s.reason !== undefined ? { agentText: { writtenBy: s.reasonBy ?? "the proposing agent, not checked", text: s.reason } } : {}),
     },
   }
 }
