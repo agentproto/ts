@@ -15,6 +15,7 @@ import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import type { AppRegistry, InstalledApp } from "./registry.js"
 import type { PerformInstallOptions, performInstall } from "./tools.js"
 import { ownerOpensNote } from "./install/owner-opens.js"
+import { whatsNewInUpdate } from "./install/tool-result.js"
 
 type InstallResult = Awaited<ReturnType<typeof performInstall>>
 export type LocalInstaller = (dir: string, opts: PerformInstallOptions) => Promise<InstallResult>
