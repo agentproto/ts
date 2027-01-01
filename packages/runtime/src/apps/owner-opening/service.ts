@@ -19,7 +19,7 @@ import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import type { KeyObject } from "node:crypto"
 
 import type { IsolationInput } from "../../http/edge.js"
-import { telegramChannelAdapter } from "../../messaging/telegram-channel-adapter.js"
+import { telegramChannelAdapter, TELEGRAM_PROVIDER } from "../../messaging/telegram-channel-adapter.js"
 import { proofIdentity, type verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
 import { BUTTON_MAX_TTL_SECONDS, checkButtonValue, mintButtonValue } from "./button-value.js"
 import { doorSwitchOfFile, readDoorState, type DoorAudit, type DoorReaders, type DoorState, type DoorSwitch } from "./access-door.js"
@@ -209,6 +209,10 @@ export interface OwnerOpening {
   postLimiter: RateLimiter
   /** The per-client count of the session link route alone: opening sessions never uses up the openings' budget. */
   sessionLinkClientLimiter: RateLimiter
+  /** The per-client count of the capability list alone: re-reading it never uses up the openings' budget. */
+  capabilitiesClientLimiter: RateLimiter
+  /** The channel whose proof opened every key of this host. */
+  readonly channel: string
   pageLimiter: RateLimiter
   now(): number
 }
@@ -291,6 +295,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   }
   const postLimiter = new RateLimiter(deps.postLimits?.perClient ?? 20)
   const sessionLinkClientLimiter = new RateLimiter(deps.postLimits?.sessionLinkPerClient ?? 60)
+  const capabilitiesClientLimiter = new RateLimiter(120)
   const pageLimiter = new RateLimiter(120)
   const running = new Map<string, number>()
   const maxRunning = deps.callSlotsPerKey ?? 8
@@ -718,6 +723,8 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     chargeRefusal: () => refusals.charge(now()),
     postLimiter,
     sessionLinkClientLimiter,
+    capabilitiesClientLimiter,
+    channel: TELEGRAM_PROVIDER,
     pageLimiter,
     now,
   }
