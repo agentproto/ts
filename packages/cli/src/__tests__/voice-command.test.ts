@@ -50,8 +50,10 @@ describe("agentproto voice", () => {
 
   it("returns 2 (not stack) on parse error", async () => {
     expect(await runVoice(["list", "--bogus"])).toBe(2)
-    expect(err.join("")).toContain("ERR_PARSE_ARGS_UNKNOWN_OPTION")
-    expect(err.join("")).toContain("Usage:")
+    const msg = err.join("")
+    expect(msg).toContain("Unknown option")
+    expect(msg).toContain("Usage:")
+    expect(msg).not.toContain(" at ")
   })
 
   it("refuses setup local with explanation", async () => {
