@@ -55,10 +55,12 @@ function isControl(value: string): boolean {
   return /[\x00-\x1f\x7f]/.test(value)
 }
 
+const ALLOW_TOOL = /^[A-Za-z0-9][A-Za-z0-9._:*?-]*$/
+
 function parseAllowTools(value: string): string[] | { error: string } {
   const items = value.split(",").map(s => s.trim()).filter(Boolean)
   if (items.length === 0) return { error: "--allow-tools needs at least one tool name" }
-  if (items.some(item => isControl(item) || item.includes(","))) {
+  if (items.some(item => isControl(item) || !ALLOW_TOOL.test(item))) {
     return { error: "--allow-tools contains an invalid tool name" }
   }
   return [...new Set(items)]
@@ -94,6 +96,15 @@ export function parseAddLocalArgs(argv: readonly string[]): AddLocalArgs | { err
   return { alias, from, ...(allowTools ? { allowTools } : {}) }
 }
 
+const SECRET_NAME = /token|secret|passw(or)?d|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|bearer/i
+const SECRET_SHAPE =
+  /^(sk[-_][\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|glpat-[\w-]{8,}|xox[abposr]-[\w-]{8,}|AKIA[0-9A-Z]{16}|AIza[\w-]{20,}|r8_\w{8,}|hf_\w{8,}|npm_\w{8,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)|^bearer\s+[^$\s]/i
+const isPlaceholder = (v: string): boolean => v.includes("${")
+const isSecretParam = (k: string): boolean => SECRET_NAME.test(k) || /^(key|sig|signature|auth)$/i.test(k)
+function urlHoldsSecret(url: URL): boolean {
+  return [...url.searchParams].some(([k, v]) => !isPlaceholder(v) && v !== "" && (isSecretParam(k) || SECRET_SHAPE.test(v)))
+}
+
 function parseLoopbackHttpUrl(raw: unknown): string | { error: string } {
   if (typeof raw !== "string" || raw.length === 0) return { error: "the source config URL is invalid" }
   let url: URL
@@ -106,6 +117,9 @@ function parseLoopbackHttpUrl(raw: unknown): string | { error: string } {
     !["127.0.0.1", "[::1]"].includes(url.hostname) ||
     url.username || url.password) {
     return { error: "the source config URL must be a literal http(s) loopback URL" }
+  }
+  if (urlHoldsSecret(url)) {
+    return { error: "the source config URL must not contain secrets; use the Authorization header instead" }
   }
   return url.href
 }
@@ -170,6 +184,13 @@ export function extractLocalSource(config: unknown, alias: string): AddLocalSour
     return { error: "the source config has no mcpServers entry for this alias" }
   }
   const record = server as Record<string, unknown>
+  const type = record.type
+  if (type !== undefined && type !== "http") {
+    return { error: "the source config must use an http transport" }
+  }
+  if ("env" in record && record.env !== undefined) {
+    return { error: "the source config must not include env values" }
+  }
   const url = parseLoopbackHttpUrl(record.url)
   if (typeof url !== "string") return url
   const headers = record.headers
@@ -179,8 +200,10 @@ export function extractLocalSource(config: unknown, alias: string): AddLocalSour
   let authValue: unknown = undefined
   for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
     if (key.toLowerCase() === "authorization") {
+      if (authValue !== undefined) return { error: "the source config Authorization header is invalid" }
       authValue = value
-      break
+    } else {
+      return { error: "the source config contains unsupported headers; only Authorization is supported" }
     }
   }
   const authorization = parseAuthorization(authValue)

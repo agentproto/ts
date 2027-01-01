@@ -2,8 +2,8 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadImportedMcps, saveImportedMcps, withImportsLock } from "@agentproto/runtime/mcp-imports"
-import { resolveImportConnection } from "@agentproto/runtime/mcp-import-resolve"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { resolveImportConnection } from "../../../../runtime/src/mcp/import-resolve.js"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mcpAddLocal, parseAddLocalArgs, type McpAddLocalDeps } from "../mcp-add-local.js"
 
 const SECRET = "Bearer test-local-secret-0123456789"
@@ -60,10 +60,12 @@ beforeEach(async () => {
   sourcePath = join(cwd, "source.json")
   output = []
   keychainCalls = 0
+  vi.stubEnv("AGENTPROTO_HOME", home)
   await writeSource(makeSource())
 })
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await rm(home, { recursive: true, force: true })
   await rm(cwd, { recursive: true, force: true })
 })
@@ -163,6 +165,26 @@ describe("mcp add-local", () => {
         name: "localhost url",
         prepare: async () => writeSource(makeSource({ url: "http://localhost:43123/mcp" })),
         message: /loopback/,
+      },
+      {
+        name: "secret query param in url",
+        prepare: async () => writeSource(makeSource({ url: "http://127.0.0.1:43123/mcp?access_token=abc123secret" })),
+        message: /must not contain secrets/,
+      },
+      {
+        name: "non-http transport type",
+        prepare: async () => writeSource({ mcpServers: { demo: { type: "sse", url: "http://127.0.0.1:43123/mcp", headers: { Authorization: SECRET } } } }),
+        message: /http transport/,
+      },
+      {
+        name: "extra headers",
+        prepare: async () => writeSource({ mcpServers: { demo: { type: "http", url: "http://127.0.0.1:43123/mcp", headers: { Authorization: SECRET, "X-Api-Key": "x" } } } }),
+        message: /unsupported headers/,
+      },
+      {
+        name: "env present",
+        prepare: async () => writeSource({ mcpServers: { demo: { type: "http", url: "http://127.0.0.1:43123/mcp", headers: { Authorization: SECRET }, env: { A: "1" } } } }),
+        message: /must not include env/,
       },
       {
         name: "missing bearer",

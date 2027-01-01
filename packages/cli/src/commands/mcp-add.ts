@@ -10,6 +10,7 @@
  */
 
 import { existsSync } from "node:fs"
+import { rm } from "node:fs/promises"
 import { basename, isAbsolute, resolve as resolvePath } from "node:path"
 import { KeychainStore } from "@agentproto/auth"
 import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
@@ -23,6 +24,7 @@ import {
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { mcpOAuthClientRef, mcpOAuthRef } from "@agentproto/runtime/mcp-oauth"
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
 
@@ -410,6 +412,21 @@ export interface McpRemoveDeps extends Pick<McpAddDeps, "load" | "save" | "lock"
   sessionsUsing: (id: string) => Promise<string[]>
 }
 
+function localCredentialRefPath(entry: ImportedMcpEntry, home = agentprotoHome()): string | undefined {
+  const refs = entry.secretRefs?.headers ?? {}
+  for (const [key, ref] of Object.entries(refs)) {
+    if (key.toLowerCase() !== "authorization" || typeof ref !== "string" || !ref.startsWith("host-file:")) continue
+    const alias = ref.slice("host-file:".length)
+    if (alias !== entry.alias || !/^[a-z0-9][a-z0-9_-]{0,80}$/.test(alias)) continue
+    const dir = resolvePath(home, "mcp-credentials")
+    const path = resolvePath(dir, `${alias}.json`)
+    const prefix = dir.endsWith("/") ? dir : dir + "/"
+    if (!path.startsWith(prefix)) continue
+    return path
+  }
+  return undefined
+}
+
 export async function mcpRemove(key: string, opts: { force: boolean }, deps: McpRemoveDeps): Promise<void> {
   const find = (config: ImportedMcpsConfig): ImportedMcpEntry => {
     const byId = config.imports.filter(e => e.id === key)
@@ -433,7 +450,6 @@ export async function mcpRemove(key: string, opts: { force: boolean }, deps: Mcp
   })
   deps.print(`Removed '${removed.alias}' (${removed.id}).`)
   const refs = [...Object.values(removed.secretRefs?.env ?? {}), ...Object.values(removed.secretRefs?.headers ?? {})]
-    // A `host-file:` reference is the operator's own file, never ours to delete.
     .filter(ref => ref.startsWith("agentproto/mcp-import/"))
   if (removed.auth?.type === "oauth") refs.push(mcpOAuthRef(removed.id), mcpOAuthClientRef(removed.id))
   for (const ref of refs) {
@@ -442,6 +458,17 @@ export async function mcpRemove(key: string, opts: { force: boolean }, deps: Mcp
       deps.print(`  removed from the OS keychain: ${ref}`)
     } catch {
       deps.print(`  warning: could not remove this OS keychain entry: ${ref}`)
+    }
+  }
+  const localCred = localCredentialRefPath(removed)
+  if (localCred) {
+    try {
+      await rm(localCred, { force: false })
+      deps.print(`  removed local credential file: ${localCred}`)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === "ENOENT") deps.print(`  local credential file already absent: ${localCred}`)
+      else deps.print(`  warning: could not remove local credential file: ${localCred}`)
     }
   }
 }
