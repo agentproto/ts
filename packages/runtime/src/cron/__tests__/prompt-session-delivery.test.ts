@@ -239,6 +239,9 @@ describe("prompt-session cron delivery (real registry)", () => {
     expect(cronJobHealth(paused).pausedReason).toMatch(/auto-paused after 2 consecutive/)
     await vi.waitFor(() =>
       expect(registry.get(creator.id)?.inbox).toMatchObject([
+        // Each undelivered reminder is told, then the pause.
+        { kind: "notice", data: { jobId: job.id, error: expect.stringContaining("sess_stopped") } },
+        { kind: "notice", data: { jobId: job.id, error: expect.stringContaining("sess_stopped") } },
         { kind: "notice", data: { jobId: job.id, pausedReason: paused.pausedReason } },
       ]),
     )

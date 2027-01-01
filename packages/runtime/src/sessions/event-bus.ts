@@ -245,6 +245,15 @@ export interface SessionTurnEndEvent {
    */
   interrupted?: boolean
   /**
+   * Caller label of the daemon interrupt that cut this turn (`"turn-retry"`,
+   * `"enqueuePrompt"`, `"interruptSession"`, a person's Stop, …). Present
+   * exactly when `interrupted`, and the only way a consumer can tell an
+   * interruption it caused ON PURPOSE from one a person or an agent asked
+   * for: the turn-retry controller must not treat its own cut as "the turn
+   * recovered", while it must still never retry someone else's Stop.
+   */
+  interruptedBy?: string
+  /**
    * Names of the tool calls this turn made, one entry per call (`""` for a
    * call the adapter never named). Absent when the turn made no tool call.
    * Read by the turn-retry controller to refuse re-running a turn that

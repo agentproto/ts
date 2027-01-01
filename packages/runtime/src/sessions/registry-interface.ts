@@ -369,6 +369,13 @@ export interface SessionsRegistry {
        *  inbox or queue. Dropping a waiting item keeps its key. Not
        *  supported together with `envelope`. */
       dedupeKey?: string
+      /** Caller label for the interrupt this prompt's `interrupt: true` arm
+       *  performs (default `"enqueuePrompt"`). It rides the turn-end as
+       *  `interruptedBy`, which is how a daemon subsystem tells the
+       *  interruption IT caused on purpose from a person's Stop or an agent's
+       *  redirect — `turn-retry` must not mistake its own cut for a turn that
+       *  recovered. */
+      interruptBy?: string
       /** Digest payload for a freshly queued item (follow digests). */
       digest?: QueuedDigest
       /** On replacement only: synchronously merge with the item actually
@@ -590,8 +597,20 @@ export interface SessionsRegistry {
    *  (exited/killed/error) all resolve `{ wasBusy: false }` rather than
    *  throwing — a no-op interrupt is not an error. Throws only when the
    *  id is unknown, or when `cancel()` itself rejects ("does not support
-   *  interrupt", propagated from `interruptInFlightTurn`). */
-  interruptSession(id: string): Promise<{ wasBusy: boolean }>
+   *  interrupt", propagated from `interruptInFlightTurn`).
+   *
+   *  `opts.by` is the caller label that rides the resulting turn-end as
+   *  `interruptedBy` (default `"interruptSession"`). A daemon subsystem that
+   *  cuts a turn on purpose names itself there — `turn-retry` passes its own
+   *  label so the retry can tell its own interruption from an operator's
+   *  Stop or an agent's redirect, which it must still never retry. */
+  interruptSession(id: string, opts?: { by?: string }): Promise<{ wasBusy: boolean }>
+  /** Tell the sender of a session's last instruction that its retries are
+   *  over — a typed `notice` into that sender's inbox, so a console that was
+   *  told `delivered` is never left with silence. A row with no parent session
+   *  (a human's own session) has no inbox to reach: no-op, and the transcript
+   *  notice stays the record. Never throws; a failed send only logs. */
+  notifyPromptSender(id: string, text: string): Promise<void>
   /**
    * Switch the model on a LIVE agent-cli session without restarting it —
    * the mid-session counterpart to `spawnAgent`'s `input.model` (which

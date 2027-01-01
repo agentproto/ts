@@ -46,7 +46,11 @@ function resetBoxApiMock() {
   boxApiMock.create.mockReset()
   boxApiMock.get.mockReset()
   boxApiMock.resume.mockReset()
-  boxApiMock.command.mockReset().mockResolvedValue({ exitCode: 0 })
+  boxApiMock.command.mockReset().mockImplementation(async (req: { boxId: string; commandRequest: { command: string } }) => {
+    const cmd = req.commandRequest?.command ?? ""
+    if (cmd.includes("awk") && cmd.includes("AGENTPROTO_AUTH_TOKEN")) return { exitCode: 0, stdout: "recovered-token\n", stderr: "" }
+    return { exitCode: 0, stdout: "", stderr: "" }
+  })
   boxApiMock.writeFile.mockReset().mockResolvedValue({})
   boxApiMock.remove.mockReset().mockResolvedValue({})
   boxApiMock.stop.mockReset().mockResolvedValue({})
@@ -300,7 +304,9 @@ describe("boxSandboxProvider.boot", () => {
     const { boxSandboxProvider } = await import("../provider.js")
     await boxSandboxProvider.boot(spec, { env: {} })
 
-    expect(boxApiMock.command).not.toHaveBeenCalled()
+    // Only the token recovery read is allowed on an already-healthy box.
+    const commands = boxApiMock.command.mock.calls.map((c: any) => c[0]?.commandRequest?.command ?? "")
+    expect(commands.every((c: string) => c.includes("awk") && c.includes("AGENTPROTO_AUTH_TOKEN"))).toBe(true)
   })
 
   it("still runs config.setupCommands when the daemon was already up", async () => {
@@ -313,7 +319,8 @@ describe("boxSandboxProvider.boot", () => {
       boxId: "bx_abc",
       commandRequest: expect.objectContaining({ command: "install-hook-a" }),
     })
-    expect(boxApiMock.command).toHaveBeenCalledTimes(1)
+    // Token recovery read + the setup command.
+    expect(boxApiMock.command).toHaveBeenCalledTimes(2)
   })
 
   it("uses config.port/workspace overrides from the spec", async () => {

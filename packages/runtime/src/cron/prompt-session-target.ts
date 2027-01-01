@@ -10,7 +10,15 @@ import type { SessionDescriptor, SessionsRegistry } from "../sessions/contract.j
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import { restartAgentSession, type RestartAgentSessionOptions } from "../lifecycle/restart-core.js"
 import { cronRestartOptions } from "../automation/cron-restart-options.js"
-import { isRetired, resolveSuccessor } from "../automation/session-retirement.js"
+import { isRetired } from "../automation/session-retirement.js"
+import { appOfJob } from "../apps/session-refusals/cron.js"
+import { agentIdentityOf } from "../agent-identity.js"
+import {
+  isLiveTarget as isLive,
+  liveHoldersOf,
+  namedAgentOf,
+  resolveTargetSuccessor,
+} from "./named-target.js"
 import { CRON_AGENT_TARGET_PREFIX, type CronAction } from "../automation/cron-action.js"
 import type { CronJob } from "../automation/cron-scheduler.js"
 
@@ -67,9 +75,6 @@ const labelMatches = (desc: SessionDescriptor, want: string): boolean => {
 const byStartedDesc = (a: SessionDescriptor, b: SessionDescriptor): number =>
   (b.startedAt ?? "").localeCompare(a.startedAt ?? "") || b.id.localeCompare(a.id)
 
-const isLive = (desc: SessionDescriptor | undefined): desc is SessionDescriptor =>
-  !!desc && !isRetired(desc) && (desc.status === "running" || desc.status === "starting")
-
 /** Why a target that was stopped, archived or replaced is left alone, and what
  *  to do about it. A cron never wakes such a session by itself. */
 const retiredTargetMessage = (desc: SessionDescriptor, successorId?: string): string => {
@@ -94,6 +99,8 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
     return all.filter(d => labelMatches(d, label)).sort(byStartedDesc)
   }
 
+  const successorOf = (id: string): string | undefined => resolveTargetSuccessor(registry, id)
+
   /**
    * Resolve an agent label to the session the job should prompt, at FIRE
    * time:
@@ -109,15 +116,32 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
    *      An older one is never revived instead of a newest that was stopped
    *      on purpose;
    *   4. otherwise the tick fails, naming the label and the reason.
+   *
+   * With `from` (a label recorded in place of a session id) only sessions
+   * holding that AGENT IDENTITY count, the session `from` leads to wins, and
+   * two unrelated live holders fail the tick instead of picking one.
    */
-  const resolveLabelTarget = (label: string, jobId: string): LabelTarget => {
-    const candidates = sessionsWithLabel(label)
+  const resolveLabelTarget = (label: string, jobId: string, from?: string): LabelTarget => {
+    const w = label.trim().toLowerCase()
+    const candidates = sessionsWithLabel(label).filter(d => from === undefined || agentIdentityOf(d) === w)
+    if (from !== undefined) {
+      const heirId = successorOf(from) ?? from
+      const heir = registry.get(heirId)
+      if (isLive(heir) && heir.processAlive !== false) return { kind: "live", desc: heir }
+      const holders = liveHoldersOf(registry, label)
+      if (holders.length > 1) {
+        throw new Error(
+          `cron job '${jobId}': ${holders.length} live sessions hold agent label '${label}' ` +
+            `(${holders.map(d => d.id).join(", ")}): none was prompted. Point the job at one with cron_update`,
+        )
+      }
+    }
     const live = candidates.find(d => isLive(d))
     if (live) return { kind: "live", desc: live }
 
     for (const d of candidates) {
       if (!isRetired(d)) continue
-      const successorId = resolveSuccessor(id => registry.get(id), d.id)
+      const successorId = successorOf(d.id)
       const successor = successorId ? registry.get(successorId) : undefined
       if (isLive(successor)) {
         return { kind: "successor", desc: successor, from: d }
@@ -136,7 +160,7 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
           ? " (no session carries that label)"
           : ` (${candidates.length} session(s) carry it, none alive)` +
             (isRetired(newest)
-              ? `: ${retiredTargetMessage(newest, resolveSuccessor(id => registry.get(id), newest.id))}`
+              ? `: ${retiredTargetMessage(newest, successorOf(newest.id))}`
               : "")),
     )
   }
@@ -200,7 +224,7 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
     // does not.
     const label = promptSessionLabel(action)
     if (label) {
-      const target = resolveLabelTarget(label, job.id)
+      const target = resolveLabelTarget(label, job.id, action.fromSessionId)
       if (target.kind === "restart") {
         // Same restart path the id path uses for a dead process: the
         // agent is revived (agent-cli resume, never a PTY-native one —
@@ -261,17 +285,30 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
       }
     }
 
-    // ── Session-id target (unchanged) ────────────────────────────
+    // ── Session-id target ────────────────────────────────────────
     const desc = registry.get(action.sessionId!)
+    // An older job naming the id of a named agent whose session is gone: when
+    // no successor of that id is alive, the job takes the agent's name.
+    if (desc && (!isLive(desc) || desc.processAlive === false) && !appOfJob(job, registry)) {
+      const heirId = successorOf(desc.id)
+      const name = heirId && isLive(registry.get(heirId)) ? undefined : namedAgentOf(registry, desc)
+      if (name && liveHoldersOf(registry, name).length > 0) {
+        const byName: PromptSessionAction = { kind: "prompt-session", agent: name, fromSessionId: desc.id, prompt: action.prompt }
+        const result = await run(job, byName)
+        job.action = byName
+        return result
+      }
+    }
     if (!desc) {
       throw new Error(
         `cron job '${job.id}': session '${action.sessionId}' not found`,
       )
     }
-    if (desc.status !== "running" && desc.status !== "starting" && isRetired(desc)) {
-      // A retired session is never revived — in place or under a new id.
-      // Follow its successor when it is alive; otherwise fail the tick.
-      const successorId = resolveSuccessor(sid => registry.get(sid), desc.id)
+    const dead = desc.status !== "running" && desc.status !== "starting"
+    const successorId = dead ? successorOf(desc.id) : undefined
+    if (dead && (successorId !== undefined || isRetired(desc))) {
+      // A gone session with a successor is never revived: follow it when it is
+      // alive. A retired one without is never revived either: fail the tick.
       const successor = successorId ? registry.get(successorId) : undefined
       if (
         successorId &&
@@ -285,7 +322,7 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
           summary: `session '${desc.id}' is retired — ${queued ?? `re-prompted its successor '${successorId}'`}`,
         }
       }
-      throw new Error(`cron job '${job.id}': ${retiredTargetMessage(desc, successorId)}`)
+      if (isRetired(desc)) throw new Error(`cron job '${job.id}': ${retiredTargetMessage(desc, successorId)}`)
     }
     if (desc.processAlive === false) {
       if (!resolveAgentAdapter) {
@@ -339,7 +376,7 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
     const label = promptSessionLabel(action)
     if (!label) return action.sessionId
     try {
-      const target = resolveLabelTarget(label, job.id)
+      const target = resolveLabelTarget(label, job.id, action.fromSessionId)
       return target.kind === "restart" || target.kind === "resume" ? undefined : target.desc.id
     } catch {
       return undefined

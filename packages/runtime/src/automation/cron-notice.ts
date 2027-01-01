@@ -92,7 +92,7 @@ export function createCronNotices(deps: CronNoticeDeps): {
         { pausedReason: reason },
       ),
     /**
-     * `notify: "onFailure"` on a `tool` or `command` job: tell the owner or
+     * `prompt-session` jobs, and `notify: "onFailure"` on a `tool` or `command` job: tell the owner or
      * creator that a run failed (called once per run, so after the last retry).
      * Without it a failing job is only visible in `cron_list` and the
      * `cron:failed` event. Returns `false` when the job asked to be told and
@@ -100,7 +100,11 @@ export function createCronNotices(deps: CronNoticeDeps): {
      * can hand the failure to the operator channel; `true` otherwise.
      */
     notifyRunFailure: (job, error) => {
-      if (job.notify !== "onFailure" || (job.action.kind !== "tool" && job.action.kind !== "command")) return true
+      // A `prompt-session` that fails is a reminder nobody received: always told.
+      const reminder = job.action.kind === "prompt-session"
+      if (!reminder && (job.notify !== "onFailure" || (job.action.kind !== "tool" && job.action.kind !== "command"))) return true
+      // The target of a reminder that failed is no one to tell: the operator is.
+      if (reminder && !job.notifyTo && !job.ownedBy && job.createdBy?.kind !== "session") return false
       // A job whose output belongs to an isolated app: say that it failed, not what the tool said.
       const kept = deps.keepOutput?.(job.id) === true
       return sendJobNotice(
