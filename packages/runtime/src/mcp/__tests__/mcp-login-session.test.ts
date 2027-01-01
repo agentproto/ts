@@ -271,4 +271,186 @@ describe("McpLoginSessions", () => {
     expect(JSON.stringify([done, sessions.list()])).not.toContain(started.authorizationUrl)
     expect(JSON.stringify([done, sessions.list()])).not.toContain("127.0.0.1")
   })
+
+  it("creates and connects an unknown https MCP in one start when url is provided", async () => {
+    const seenUrls: string[] = []
+    const sessions2 = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => { entries = config.imports },
+      markOAuth: async (id, scope) => void marked.push({ id, scope }),
+      io: () => io,
+      now: () => clock,
+      callbackPort: 40_000 + Math.floor(Math.random() * 20_000),
+      login: async opts => {
+        seenUrls.push(opts.serverUrl)
+        const { loginMcpOAuth } = await import("../oauth.js")
+        return loginMcpOAuth({ ...opts, serverUrl: shop.url })
+      },
+    })
+    const started = await sessions2.start(
+      { alias: "newshop", url: "https://shop.example.com/mcp", scope: "catalog.read", allowTools: ["search_*"], authorizationParams: { prompt: "consent" } },
+      { proxy }
+    )
+    expect(started.status).toBe("pending")
+    const created = entries.find(e => e.alias === "newshop")
+    expect(created?.snapshot.url).toBe("https://shop.example.com/mcp")
+    expect(created?.auth).toMatchObject({ type: "oauth", scope: "catalog.read", authorizationParams: { prompt: "consent" } })
+    expect(created?.allowTools).toEqual(["search_*"])
+    expect(created?.origin?.kind).toBe("manual")
+    const pasted = await browserApproves(started.authorizationUrl)
+    const done = await sessions2.complete({ loginId: started.loginId, callbackUrl: pasted, waitMs: 10_000 })
+    expect(done.status).toBe("connected")
+    expect(seenUrls[0]).toBe("https://shop.example.com/mcp")
+  })
+
+  it("refuses a url that is not https", async () => {
+    const sessions = make()
+    const err = await errorOf(sessions.start({ alias: "x", url: "http://shop.example.com/mcp" }))
+    expect(err.code).toBe("invalid_input")
+    expect(err.message).toMatch(/https/)
+  })
+
+  it("refuses a url when the alias is already taken by another import", async () => {
+    const sessions = make()
+    const err = await errorOf(sessions.start({ alias: "shop", url: "https://other.example.com/mcp" }))
+    expect(err.code).toBe("invalid_input")
+    expect(err.message).toMatch(/already exists/)
+  })
+
+  it("passes an own client through to the OAuth login", async () => {
+    let seenOpts: Record<string, unknown> | undefined
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      callbackPort: 40_000 + Math.floor(Math.random() * 20_000),
+      login: async opts => {
+        seenOpts = opts as unknown as Record<string, unknown>
+        const { loginMcpOAuth } = await import("../oauth.js")
+        return loginMcpOAuth({ ...opts, serverUrl: shop.url })
+      },
+    })
+    const started = await sessions.start({ alias: "shop", scope: "catalog.read", client: { clientId: "cid", clientSecret: "sec" } })
+    const back = await browserApproves(started.authorizationUrl)
+    await sessions.complete({ loginId: started.loginId, callbackUrl: back, waitMs: 10_000 })
+    expect(seenOpts?.clientId).toBe("cid")
+    expect(seenOpts?.clientSecret).toBe("sec")
+  })
+
+  it("rejects invalid aliases for url-created imports", async () => {
+    const sessions = make()
+    const err = await errorOf(sessions.start({ alias: "bad name", url: "https://shop.example.com/mcp" }))
+    expect(err).toMatchObject({ code: "invalid_input" })
+    expect(entries.find(e => e.alias === "bad name")).toBeUndefined()
+  })
+
+  it("rejects urls with embedded secrets before persisting", async () => {
+    const sessions = make()
+    const err = await errorOf(sessions.start({ alias: "newshop", url: "https://shop.example.com/mcp?token=secret123" }))
+    expect(err).toMatchObject({ code: "invalid_input" })
+    expect(entries.find(e => e.alias === "newshop")).toBeUndefined()
+  })
+
+  it("rejects reserved authorizationParams before persisting", async () => {
+    const sessions = make()
+    const err = await errorOf(sessions.start({ alias: "newshop", url: "https://shop.example.com/mcp", authorizationParams: { state: "x" } }))
+    expect(err).toMatchObject({ code: "invalid_input" })
+    expect(entries.find(e => e.alias === "newshop")).toBeUndefined()
+  })
+
+  it("rejects invalid clientMetadataUrl before persisting", async () => {
+    const sessions = make()
+    const err = await errorOf(sessions.start({ alias: "newshop", url: "https://shop.example.com/mcp", client: { clientMetadataUrl: "https://example.com/" } }))
+    expect(err).toMatchObject({ code: "invalid_input" })
+    expect(entries.find(e => e.alias === "newshop")).toBeUndefined()
+  })
+
+  it("rolls back a newly created import when start fails before the authorization URL", async () => {
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => { entries = config.imports },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      login: async () => { throw new Error("discovery failed") },
+    })
+    const err = await errorOf(sessions.start({ alias: "newshop", url: "https://shop.example.com/mcp" }))
+    expect(err).toMatchObject({ code: "start_failed" })
+    expect(entries.find(e => e.alias === "newshop")).toBeUndefined()
+  })
+
+  it("rolls back an updated existing import when start fails before the authorization URL", async () => {
+    const original = entries.find(e => e.alias === "shop")!
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => { entries = config.imports },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      login: async () => { throw new Error("discovery failed") },
+    })
+    const err = await errorOf(sessions.start({ alias: "shop", scope: "new.scope", authorizationParams: { prompt: "consent" } }))
+    expect(err).toMatchObject({ code: "start_failed" })
+    expect(entries.find(e => e.alias === "shop")).toEqual(original)
+  })
+
+  it("applies authorizationParams and allowTools to an existing import without url", async () => {
+    let seenOpts: Record<string, unknown> | undefined
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => { entries = config.imports },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      callbackPort: 40_000 + Math.floor(Math.random() * 20_000),
+      login: async opts => {
+        seenOpts = opts as unknown as Record<string, unknown>
+        const { loginMcpOAuth } = await import("../oauth.js")
+        return loginMcpOAuth({ ...opts, serverUrl: shop.url })
+      },
+    })
+    const started = await sessions.start({ alias: "shop", authorizationParams: { prompt: "consent" }, allowTools: ["search_*"] })
+    const back = await browserApproves(started.authorizationUrl)
+    await sessions.complete({ loginId: started.loginId, callbackUrl: back, waitMs: 10_000 })
+    expect(entries.find(e => e.alias === "shop")?.allowTools).toEqual(["search_*"])
+    expect(entries.find(e => e.alias === "shop")?.auth).toMatchObject({ type: "oauth", authorizationParams: { prompt: "consent" } })
+    expect(seenOpts?.authorizationParams).toEqual({ prompt: "consent" })
+  })
+
+  it("serializes concurrent url-created imports without losing one", async () => {
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => {
+        await new Promise(r => setTimeout(r, 5))
+        entries = config.imports
+      },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      callbackPort: 40_000 + Math.floor(Math.random() * 20_000),
+      login: async opts => {
+        const { loginMcpOAuth } = await import("../oauth.js")
+        return loginMcpOAuth({ ...opts, serverUrl: shop.url })
+      },
+    })
+    const [a, b] = await Promise.all([
+      sessions.start({ alias: "alpha", url: "https://shop.example.com/alpha" }),
+      sessions.start({ alias: "beta", url: "https://shop.example.com/beta" }),
+    ])
+    expect(a.status).toBe("pending")
+    expect(b.status).toBe("pending")
+    expect(entries.map(e => e.alias)).toContain("alpha")
+    expect(entries.map(e => e.alias)).toContain("beta")
+  })
+
+  it("does not mutate an existing import when another login is already in progress", async () => {
+    const original = entries.find(e => e.alias === "shop")!
+    const sessions = make()
+    const started = await sessions.start({ alias: "shop" })
+    expect(started.status).toBe("pending")
+    const err = await errorOf(sessions.start({ alias: "shop", scope: "changed.scope", allowTools: ["other_*"] }))
+    expect(err).toMatchObject({ code: "login_in_progress" })
+    expect(entries.find(e => e.alias === "shop")).toEqual(original)
+  })
 })

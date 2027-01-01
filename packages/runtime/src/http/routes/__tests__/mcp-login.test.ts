@@ -7,6 +7,7 @@ import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { httpReservedActOf } from "../../../operator-proof/http-routes.js"
+import type { ImportedMcpEntry, ImportedMcpsConfig } from "../../../mcp/imports.js"
 import { McpLoginSessions } from "../../../mcp/login-session.js"
 import { browserApproves, startFakeOAuthServer, type FakeOAuthServer } from "../../../mcp/__tests__/fake-oauth-server.js"
 import { handleMcpLoginRoutes } from "../mcp-login.js"
@@ -104,6 +105,49 @@ describe("/mcps/login", () => {
     const busy = await post(base, { alias: "shop" })
     expect(busy.status).toBe(409)
     expect(await busy.json()).toMatchObject({ error: "login_in_progress", loginId: first.login.loginId })
+  })
+
+  it("creates and connects a new https import in one call (no terminal flow)", async () => {
+    // build a fresh server where the import does not exist yet
+    const store2 = new Map<string, string>()
+    const entries: ImportedMcpEntry[] = []
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async (config: ImportedMcpsConfig) => { entries.splice(0, entries.length, ...config.imports) },
+      markOAuth: async () => {},
+      io: () => ({ read: async (ref: string) => store2.get(ref), write: async (ref: string, v: string) => void store2.set(ref, v) }),
+      callbackPort: 40_000 + Math.floor(Math.random() * 20_000),
+      login: async opts => {
+        const { loginMcpOAuth } = await import("../../../mcp/oauth.js")
+        return loginMcpOAuth({ ...opts, serverUrl: oauth.url })
+      },
+    })
+    const server2 = createServer((req, res) => {
+      const refuse = (): boolean => false
+      const guards: ProviderCredentialGuards = { refuseToken: refuse, refuseWrite: refuse, presentsDaemonToken: () => true, isSessionPrincipal: () => false }
+      void handleMcpLoginRoutes(req, res, req.url!, guards, { sessions }).then(handled => { if (!handled) res.writeHead(404).end("{}") })
+    })
+    await new Promise<void>(r => server2.listen(0, "127.0.0.1", r))
+    const base2 = `http://127.0.0.1:${(server2.address() as AddressInfo).port}/mcps/login`
+    try {
+      const started = await post(base2, { alias: "newshop", url: "https://shop.example.com/mcp", scope: "catalog.read", allowTools: ["search_*"], authorizationParams: { prompt: "consent" } })
+      expect(started.status).toBe(202)
+      const { login, authorizationUrl } = (await started.json()) as { login: { loginId: string; status: string }; authorizationUrl: string }
+      expect(login.status).toBe("pending")
+      expect(entries[0]).toMatchObject({ alias: "newshop", snapshot: { url: "https://shop.example.com/mcp", type: "http" }, allowTools: ["search_*"] })
+      expect(entries[0]?.auth).toMatchObject({ type: "oauth", scope: "catalog.read", authorizationParams: { prompt: "consent" } })
+      const pasted = await browserApproves(authorizationUrl)
+      const done = await post(`${base2}/${login.loginId}/complete`, { callbackUrl: pasted, waitMs: 10_000 })
+      expect(((await done.json()) as { login: unknown }).login).toMatchObject({ alias: "newshop", status: "connected" })
+    } finally {
+      await new Promise(r => server2.close(r))
+    }
+  })
+
+  it("rejects a non-https url", async () => {
+    const res = await post(base, { alias: "shop", url: "http://example.com/mcp" })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ error: "invalid_input" })
   })
 
   it("counts as a host-auth act for the operator proof", () => {
