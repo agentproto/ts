@@ -49,7 +49,7 @@ import { runAsTask } from "../messaging/turn-origin.js"
 import { assertCreatorMayCall, principalOfCreator, taskProofOfCreator } from "../tools/guarded-call/principal.js"; import { admitFire, appOfCreator, appOfJob, assertAppJob } from "../apps/session-refusals/cron.js"; import type { AppBoundary } from "../apps/boundary.js"; import { withInheritedBoundary } from "../apps/session-refusals/lookup.js"; import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { fireByHand } from "../operator-proof/context.js"
-import { planMissedFire } from "../cron/missed-fire.js"
+import { applyMissedFireOnLoad, markRunStart, nextFireDate } from "./cron-late-run.js"
 export { DEFAULT_CATCH_UP_WINDOW_MS, shouldCatchUpMissedFire, planMissedFire, type MissedFirePlan } from "../cron/missed-fire.js"
 import { randomUUID } from "node:crypto"
 import { writeFileDurableSync } from "../durable-file.js"
@@ -158,6 +158,10 @@ export interface CronJob {
   /** A one-shot job has fired and will not fire again unless explicitly resumed. */
   finished?: boolean
   nextRunAt?: string
+  /** The schedule slot the last run was for (the `nextRunAt` before advancement). Left unchanged by a manual run. */
+  lastScheduledAt?: string
+  /** How the last run was triggered. */
+  lastTrigger?: CronRunTrigger
   lastRunAt?: string
   lastResult?: { ok: boolean; summary: string }
   /**
@@ -513,9 +517,6 @@ function summarizeToolResult(result: unknown): { ok: boolean; summary: string } 
   return { ok: true, summary: JSON.stringify(result ?? null) }
 }
 
-function nextFireDate(cronInstance: Cron): Date | null {
-  return cronInstance.nextRun() ?? null
-}
 
 // ── Factory function ─────────────────────────────────────────────────
 
@@ -600,31 +601,7 @@ export function createCronScheduler(opts: {
     if (!state.job.active) continue
     try {
       const inst = parseCron(state.job.schedule, state.job.timezone)
-      state.cronInstance = inst
-      // If the stored nextRunAt is in the past (daemon was down), recompute
-      // from the cron schedule — this gives the next scheduled occurrence
-      // *after now*, not an immediate fire. Skipped executions during
-      // downtime are intentionally not backfilled (documented behaviour).
-      const storedNext = state.job.nextRunAt ? new Date(state.job.nextRunAt) : null
-      const loadedAt = new Date()
-      if (storedNext && storedNext <= loadedAt) {
-        const plan = planMissedFire(state.job, storedNext, loadedAt)
-        if (plan.action === "fire") {
-          // Keep the overdue slot: the first tick fires it once, `fireJob`
-          // then advances `nextRunAt` (recurring) or retires it (one-shot).
-        } else if (plan.action === "advance") {
-          state.job.nextRunAt = nextFireDate(inst)?.toISOString()
-        } else {
-          state.job.active = false
-          state.job.finished = true
-          state.job.pausedReason = plan.reason
-          state.job.nextRunAt = undefined
-          state.cronInstance?.stop()
-          state.cronInstance = undefined
-        }
-      } else if (!storedNext) {
-        state.job.nextRunAt = nextFireDate(inst)?.toISOString()
-      }
+      state.cronInstance = applyMissedFireOnLoad(state.job, inst, new Date())
     } catch {
       // Bad stored schedule — deactivate the job so it doesn't block boot.
       state.job.active = false
@@ -864,6 +841,7 @@ export function createCronScheduler(opts: {
     fallbackSummary: string | undefined,
     runId: string,
     trigger: CronRunTrigger,
+    scheduledAt: string | undefined,
   ): void => {
     // The run is over: nothing in flight for `runState()` to report anymore.
     state.runningSessionId = undefined
@@ -881,6 +859,7 @@ export function createCronScheduler(opts: {
     appendRun({
       runId,
       trigger,
+      ...(scheduledAt ? { scheduledAt } : {}),
       jobId: job.id,
       startedAt,
       endedAt,
@@ -1130,9 +1109,8 @@ export function createCronScheduler(opts: {
 
     const { job } = state
     const startedAt = new Date().toISOString()
-    // Names this pass in the ledger, so a late declaration finds its own row.
     const runId = `run_${randomUUID()}`
-    job.lastRunAt = startedAt
+    const scheduledAt = markRunStart(job, trigger, startedAt)
     sessionEvents.emit({ type: "cron:fired", trigger, jobId: job.id, label: job.label, ts: startedAt })
 
     let result: { ok: boolean; summary: string; sessionId?: string; observe?: boolean; reused?: boolean }
@@ -1140,7 +1118,10 @@ export function createCronScheduler(opts: {
     let finalTrigger: CronRunTrigger = trigger
     try {
       result = await retries.run(retryOf(job), attempt => {
-        if (attempt > 0) finalTrigger = "retry"
+        if (attempt > 0) {
+          finalTrigger = "retry"
+          job.lastTrigger = "retry"
+        }
         return executeAction(job)
       })
       // Known as soon as the spawn returns; `cron_get` reads it while the
@@ -1202,7 +1183,7 @@ export function createCronScheduler(opts: {
         if (declared && obs.reason !== "stopped") {
           obs = { ...obs, outcome: "errored", reason: DECLARED_FAILURE_REASON, error: declared.text }
         }
-        finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error, undefined, runId, finalTrigger)
+        finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error, undefined, runId, finalTrigger, scheduledAt)
       })()
       return { fired: true, sessionId, done }
     }
@@ -1221,6 +1202,7 @@ export function createCronScheduler(opts: {
       result.summary,
       runId,
       finalTrigger,
+      scheduledAt,
     )
     return { fired: true, ...(sessionId ? { sessionId } : {}), done: Promise.resolve() }
   }
