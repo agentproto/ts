@@ -494,3 +494,114 @@ describe("the schema's own guardrails", () => {
     expect(() => DataPolicyRegistrySchema.parse(registry)).toThrow()
   })
 })
+
+describe("a host pinned on a model", () => {
+  /**
+   * The registry publishes no provider-pinned entry yet: the pages read state a
+   * policy per endpoint, not per hosting provider, so pinning one would be a
+   * fact without a source. The MATCH still has to work, because a routing
+   * change that filters on retention, training or region will key on the pair.
+   * So the pair is pinned here on a copy of a real entry, keeping its sources.
+   */
+  const withPinnedHost = (): DataPolicyRegistry => {
+    const registry = clone()
+    const base = registry.entries.find((entry) => entry.id === "opencode-zen")!
+    const pinned = structuredClone(base)
+    pinned.id = "opencode-zen-cerebras"
+    pinned.match = {
+      route: "opencode",
+      accessKind: "relay",
+      tier: "paid",
+      modelRef: "opencode/glm-5.3",
+      inferenceProvider: "cerebras",
+    }
+    registry.entries.push(pinned)
+    return registry
+  }
+
+  it("accepts a provider-pinned match as a distinct access", () => {
+    expect(validateDataPolicyRegistry(withPinnedHost())).toEqual([])
+  })
+
+  it("resolves the pinned entry from the host AND the model together", () => {
+    const registry = withPinnedHost()
+    const resolution = resolveDataPolicy(
+      {
+        model: "opencode/glm-5.3",
+        route: "opencode",
+        accessKind: "relay",
+        tier: "paid",
+        inferenceProvider: "cerebras",
+      },
+      { registry },
+    )
+    expect(resolution.entry?.id).toBe("opencode-zen-cerebras")
+    expect(resolution.matchedBy).toEqual(
+      expect.arrayContaining(["modelRef", "inferenceProvider"]),
+    )
+  })
+
+  it("excludes the pinned entry for another host instead of ranking it lower", () => {
+    const registry = withPinnedHost()
+    const otherHost = resolveDataPolicy(
+      {
+        model: "opencode/glm-5.3",
+        route: "opencode",
+        accessKind: "relay",
+        tier: "paid",
+        inferenceProvider: "groq",
+      },
+      { registry },
+    )
+    expect(otherHost.entry?.id).toBe("opencode-zen")
+
+    const noHost = resolveDataPolicy(
+      { model: "opencode/glm-5.3", route: "opencode", accessKind: "relay", tier: "paid" },
+      { registry },
+    )
+    expect(noHost.entry?.id).toBe("opencode-zen")
+
+    const noModel = resolveDataPolicy(
+      { route: "opencode", accessKind: "relay", tier: "paid", inferenceProvider: "cerebras" },
+      { registry },
+    )
+    expect(noModel.entry?.id).toBe("opencode-zen")
+  })
+
+  it("reads the host off the model id a caller picked", () => {
+    const pinnedId = dataPolicyQuery({
+      model: "meta-llama/Llama-3.1-8B:cerebras@huggingface",
+      route: "huggingface",
+      authMode: "api-key",
+    })
+    expect(pinnedId.inferenceProvider).toBe("cerebras")
+    expect(pinnedId.accessKind).toBe("relay")
+    // No Hugging Face entry pins a provider, so the router entry answers.
+    expect(resolveDataPolicy(pinnedId).entry?.id).toBe("hf-router")
+
+    // An explicit argument wins over the id.
+    const overridden = dataPolicyQuery({
+      model: "meta-llama/Llama-3.1-8B:cerebras@huggingface",
+      route: "huggingface",
+      inferenceProvider: "together",
+    })
+    expect(overridden.inferenceProvider).toBe("together")
+  })
+
+  it("reads a free variant off the model id too", () => {
+    const free = dataPolicyQuery({ model: "z-ai/glm-5.3:free@openrouter", route: "openrouter" })
+    expect(free.tier).toBe("free")
+    expect(free.inferenceProvider).toBeUndefined()
+    expect(resolveDataPolicy(free).entry?.id).toBe("openrouter-free")
+
+    // On a router, only a pin outside the routing-variant list is a provider.
+    const azure = dataPolicyQuery({ model: "z-ai/glm-5.3:azure@openrouter", route: "openrouter", authMode: "api-key" })
+    expect(azure.inferenceProvider).toBe("azure")
+    expect(azure.tier).toBeUndefined()
+
+    // `nitro` is a routing variant, not a host: it names neither a tier nor a provider.
+    const nitro = dataPolicyQuery({ model: "z-ai/glm-5.3:nitro@openrouter", route: "openrouter", authMode: "api-key" })
+    expect(nitro.inferenceProvider).toBeUndefined()
+    expect(nitro.tier).toBeUndefined()
+  })
+})

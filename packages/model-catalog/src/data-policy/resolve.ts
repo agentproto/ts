@@ -339,11 +339,18 @@ export interface EffectiveAccess {
  *     `tier: "free"` when the caller passed none. Without it every free entry
  *     this registry publishes (a key on an unpaid quota, a `:free` router
  *     variant) would be unreachable through this helper. An explicit `tier`
- *     always wins.
+ *     always wins;
+ *   - the model id itself carries two of the facts an entry can be keyed on: a
+ *     `:pin` is the hosting provider (`meta-llama/Llama-3.1-8B:cerebras@huggingface`
+ *     → `inferenceProvider: "cerebras"`) or, on a router, the `free` variant
+ *     (`z-ai/glm-5.3:free@openrouter` → `tier: "free"`). Both are read here so
+ *     a host × model entry resolves from the id a caller actually picked, and
+ *     an explicit argument still wins over the id.
  */
 export function dataPolicyQuery(access: EffectiveAccess): DataPolicyQuery {
   const attested = access.localInferenceAttested === true
   const loopback = access.endpointBaseUrl !== undefined && isLoopbackBaseUrl(access.endpointBaseUrl)
+  const parsed = access.model !== undefined ? tryParseModelRef(access.model) : undefined
 
   const route =
     access.route ?? (attested ? "local" : loopback || access.endpointBaseUrl !== undefined ? "llm-endpoint" : "")
@@ -353,7 +360,9 @@ export function dataPolicyQuery(access: EffectiveAccess): DataPolicyQuery {
     ? "local"
     : inferAccessKind({ route, ...(access.authMode ? { authMode: access.authMode } : {}) })
 
-  const tier: DataTier | undefined = access.tier ?? (access.authMode === "free" ? "free" : undefined)
+  const freeFromId = parsed?.variant === "free"
+  const tier: DataTier | undefined = access.tier ?? (access.authMode === "free" || freeFromId ? "free" : undefined)
+  const inferenceProvider = access.inferenceProvider ?? parsed?.inferenceProvider
 
   return {
     ...(access.model !== undefined ? { model: access.model } : {}),
@@ -361,7 +370,7 @@ export function dataPolicyQuery(access: EffectiveAccess): DataPolicyQuery {
     accessKind,
     ...(tier !== undefined ? { tier } : {}),
     ...(access.endpointId !== undefined ? { endpointId: access.endpointId } : {}),
-    ...(access.inferenceProvider !== undefined ? { inferenceProvider: access.inferenceProvider } : {}),
+    ...(inferenceProvider !== undefined ? { inferenceProvider } : {}),
     ...(access.region !== undefined ? { region: access.region } : {}),
     ...(attested ? { localInferenceAttested: true } : {}),
   }

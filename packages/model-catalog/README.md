@@ -156,7 +156,11 @@ anywhere. `dataPolicyQuery()` looks such an endpoint up as a relay of unknown
 provenance instead, keeps the more specific `local-inference-not-attested`
 answer when the `local` route is selected without that attestation, and turns
 a resolved `auth.mode` of `free` into `tier: "free"` so the free entries are
-reachable — an explicit `tier` always wins.
+reachable — an explicit `tier` always wins. It also reads two facts off the
+model id it is given, because an entry may be keyed on the host × model pair:
+a `:pin` naming a host becomes `inferenceProvider`
+(`meta-llama/Llama-3.1-8B:cerebras@huggingface`), and the `free` router variant
+becomes `tier: "free"`. An explicit argument always wins over the id.
 
 To add or refresh an entry: read the operator's own page, add or update the
 source in `src/data-policy/sources.ts` with the day it was read, then the entry
