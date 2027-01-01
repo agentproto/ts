@@ -63,6 +63,7 @@ const GUARDED: Record<string, string> = {
 /** Opens or copies what is at the path, and refuses a secret. The note says where that is shown. */
 const READ_GUARDED: Record<string, string> = {
   "file_read:path": "here",
+  "voice_transcribe:filePath": "here",
   "file_info:path": "here",
   "app_data_read:path": "here",
   "app_external_read:path": "here",
@@ -404,6 +405,41 @@ describe("each tool that opens a path refuses a secret", () => {
     }
     writeFileSync(join(root, "work", "notes.txt"), "x")
     expect((await client.callTool({ name: "file_read", arguments: { path: "notes.txt" } })).isError).toBeFalsy()
+  })
+
+  it("voice_transcribe refuses a protected file path and a symlink to it with zero bytes sent", async () => {
+    const { registerVoiceBillingTools } = await import("../voice-billing-adapters.js")
+    const { defineVoiceProvider, makeVoiceRegistry } = await import("@agentproto/voice")
+    const { makeBillingRegistry } = await import("@agentproto/billing")
+
+    const dir = mkdtempSync(join(tmpdir(), "vt-protected-"))
+    try {
+      const secretFile = join(agentprotoHome(), "config.json")
+      const link = join(dir, "leak.webm")
+      symlinkSync(secretFile, link)
+
+      let transcribeCalls = 0
+      const stt = {
+        slug: "groq",
+        capabilities: { streaming: false, file: true, partials: false, serverEndpointing: false, manualCommit: false, languages: [], sampleRates: [] },
+        async openStream() { throw new Error("no") },
+        async transcribe() { transcribeCalls++; return { text: "leak" } },
+      }
+      const groq = defineVoiceProvider({ slug: "groq", name: "Groq", env: { apiKey: "GROQ_API_KEY" }, stt: stt as any })
+      const server = new McpServer({ name: "voice", version: "0.0.0" })
+      await registerVoiceBillingTools(server, {
+        voiceRegistry: makeVoiceRegistry({ providers: [groq], env: { GROQ_API_KEY: "k" }, importPackage: async () => ({}) }),
+        billingRegistry: makeBillingRegistry({ env: {}, importPackage: async () => ({}) }),
+        getAllowedRoots: () => [dir, agentprotoHome()],
+      })
+      const client = await connect(server)
+
+      await refuses(client, "voice_transcribe", { filePath: secretFile })
+      await refuses(client, "voice_transcribe", { filePath: link })
+      expect(transcribeCalls).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it("app_data_read and app_external_read", async () => {

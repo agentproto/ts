@@ -1376,7 +1376,7 @@ import {
   registerTunnelAdapterTools,
   makeTunnelCredsStore,
 } from "./tunnels/adapters.js"
-import { loadVoiceTranscribeJobStore, registerVoiceBillingTools } from "./voice-billing-adapters.js"
+import { registerVoiceBillingTools } from "./voice-billing-adapters.js"
 import {
   registerSentinelAdapterTools,
   makeSentinelCredsStore,
@@ -4256,8 +4256,6 @@ export async function createGateway(
   // captures it so each /mcp request reuses the same upstream
   // sessions instead of re-spawning stdio children.
   const mcpProxy = new McpProxyRegistry(); mcpProxy.setAllowedRootsResolver((ctx) => [ctx?.callerSessionId ? sessions.get(ctx.callerSessionId)?.cwd : undefined, workspace].filter((v): v is string => typeof v === "string"))
-  const voiceTranscribeJobsPath = join(workspace, ".agentproto", "voice-transcribe-jobs.json")
-  const voiceTranscribeJobs = loadVoiceTranscribeJobStore(voiceTranscribeJobsPath)
   // AIP-59 section 8: imports that opt in with `subsession: "aip-59"` get a
   // per-session token minted from the device credential they already carry,
   // instead of the spoofable `x-agentproto-caller-session` header. Built once
@@ -5623,12 +5621,7 @@ export async function createGateway(
     // Voice and billing provider families (list_voice_providers,
     // setup_voice_provider, list_billing_providers, setup_billing_provider),
     // built by the families' own registries on the same kit factory.
-    await registerVoiceBillingTools(server, {
-      ...(callerSessionId ? { callerSessionId } : {}),
-      getAllowedRoots: () => [callerSessionId ? sessions.get(callerSessionId)?.cwd : undefined, workspace].filter((v): v is string => typeof v === "string"),
-      transcribeJobs: voiceTranscribeJobs,
-      persistPath: voiceTranscribeJobsPath,
-    })
+    await registerVoiceBillingTools(server, { ...(callerSessionId ? { callerSessionId } : {}), getAllowedRoots: () => [callerSessionId ? sessions.get(callerSessionId)?.cwd : undefined, workspace].filter((v): v is string => typeof v === "string"), workspace })
     // Sentinel adapter introspection/setup, riding on @agentproto/provider-kit
     // (list_sentinel_adapters + setup_sentinel_provider) — same resolver
     // `sentinelRuntime` above resolves slugs through.

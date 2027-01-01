@@ -18,7 +18,7 @@
 
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream, promises as fs } from "node:fs"
-import { extname } from "node:path"
+import { extname, join } from "node:path"
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { makeBillingRegistry, type BillingRegistry } from "@agentproto/billing"
@@ -27,6 +27,7 @@ import { z } from "zod"
 
 import { importProviderModule } from "./first-party-modules.js"
 import { resolveAllowedLocalPath, type LocalFileFingerprint } from "./mcp/local-file-transfer.js"
+import { refuseSecretRead } from "./access/protected-files.js"
 
 
 type TranscribeJobState = "queued" | "running" | "done" | "failed" | "cancelled"
@@ -119,7 +120,11 @@ export interface RegisterVoiceBillingToolsOptions {
   maxFileBytes?: number
   /** Persist job state for restart safety. */
   persistPath?: string
+  /** Workspace root used for default job-store persistence. */
+  workspace?: string
 }
+
+const voiceTranscribeStores = new Map<string, VoiceTranscribeJobStore>()
 
 export async function registerVoiceBillingTools(
   server: McpServer,
@@ -201,12 +206,14 @@ export async function registerVoiceBillingTools(
     },
   )
 
+  const persistPath = opts.persistPath ?? (opts.workspace ? join(opts.workspace, ".agentproto", "voice-transcribe-jobs.json") : undefined)
+  const transcribeJobs = opts.transcribeJobs ?? (persistPath ? (voiceTranscribeStores.get(persistPath) ?? (() => { const s = loadVoiceTranscribeJobStore(persistPath); voiceTranscribeStores.set(persistPath, s); return s })()) : undefined)
   registerVoiceTranscribeTool(server, voice, {
     ...(opts.callerSessionId ? { callerSessionId: opts.callerSessionId } : {}),
     ...(opts.getAllowedRoots ? { getAllowedRoots: opts.getAllowedRoots } : {}),
-    ...(opts.transcribeJobs ? { store: opts.transcribeJobs } : {}),
+    ...(transcribeJobs ? { store: transcribeJobs } : {}),
     ...(typeof opts.maxFileBytes === "number" ? { maxFileBytes: opts.maxFileBytes } : {}),
-    ...(opts.persistPath ? { persistPath: opts.persistPath } : {}),
+    ...(persistPath ? { persistPath } : {}),
   })
 
   const billing =
@@ -426,6 +433,11 @@ export function registerVoiceTranscribeTool(
         const resolved = await resolveAllowedLocalPath(args.filePath!, allowedRoots, { mustExist: true })
         if (!resolved.ok) return fail(resolved.error)
         const filePath = resolved.path
+        try {
+          refuseSecretRead(filePath)
+        } catch (err) {
+          return fail(err instanceof Error ? err.message : "path is not readable")
+        }
 
         let st: Awaited<ReturnType<typeof fs.stat>>
         try {
