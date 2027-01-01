@@ -5,8 +5,8 @@ refuses most protected accesses without asking anyone. The agent only sees
 `EPERM` / "Operation not permitted".
 
 The daemon watches for the refusals that really block an agent's work and
-tells that agent. It never grants anything: only the owner can change a macOS
-privacy setting, on the Mac itself.
+tells that agent and asks the owner. It never grants anything: only the owner
+can change a macOS privacy setting, on the Mac itself.
 
 ## How it works
 
@@ -40,6 +40,30 @@ privacy setting, on the Mac itself.
   only. An old denial can no longer be matched with a tool result.
 - The notice shows a fixed label for the service and a file name only (no
   directory), reduced to a safe alphabet and bounded.
+
+## The owner's card
+
+A refusal that reaches an agent also opens an approval request of the kind
+`os-permission`, delivered by whatever channels the host enabled for approvals.
+
+- The daemon writes it. It shows who is blocked (the operator-assigned identity
+  of the session or of the session that spawned it, else the session id, never
+  a session label), the service, and the program file names reduced as above.
+  The kind is reserved: the approval tools and `POST /approvals` cannot open it.
+- It is `personal`: only the owner, on a channel that verifies who answers, can
+  decide it. Without such a channel (see `approvals.humanTelegramIds` and
+  [approvals](./approvals-aip7.md)) no card is opened, and the daemon log says
+  why once. No session can answer, consume or cancel it as its own.
+- One card per (program, service), the program being the one macOS holds
+  responsible. Every agent blocked by the same couple waits on that card and
+  hears the answer.
+- **Approve** opens the matching System Settings pane on the Mac and tells the
+  waiting agents. Nothing is ticked: the switch is turned on by hand.
+- **Refuse** tells them to find another way.
+- Once answered, the same couple is not asked again for 24 hours. Refused
+  twice, not for 30 days. Both survive a restart.
+- The pane anchors are Apple's and undocumented; an unknown one opens Privacy &
+  Security at its top.
 
 ## Settings
 

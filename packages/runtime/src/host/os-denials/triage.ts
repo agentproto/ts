@@ -98,3 +98,9 @@ export function safeProgramName(raw: string | undefined, max = 40): string {
 export function programOfDenial(d: OsDenial): string {
   return safeProgramName(d.accessing?.path ?? d.accessing?.identifier)
 }
+
+/** The program that would need the right: the one macOS holds responsible (an agent's `find` runs under `node`). */
+export function granteeOfDenial(d: OsDenial): string {
+  const who = d.responsible ?? d.accessing
+  return safeProgramName(who?.path ?? who?.identifier)
+}

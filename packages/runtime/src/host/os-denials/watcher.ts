@@ -19,7 +19,7 @@ import { attributeToSession, type AttributeDeps } from "./attribute.js"
 import { denialMemory, type DenialMemory } from "./memory.js"
 import { createDenialDigest, type DenialDigest } from "./digest.js"
 import type { OsDenial } from "./parse.js"
-import { BLOCKED_TOOL_RE, programOfDenial, triageDenial, type ServiceInfo } from "./triage.js"
+import { BLOCKED_TOOL_RE, granteeOfDenial, programOfDenial, triageDenial, type ServiceInfo } from "./triage.js"
 
 export interface DenialCandidate {
   sessionId: string
@@ -29,6 +29,8 @@ export interface DenialCandidate {
   serviceInfo: ServiceInfo
   /** File name of the program that was refused (never a directory). */
   program: string
+  /** File name of the program macOS holds responsible, when it is another one: the one that would need the right. */
+  grantee?: string
   /** How many refusals of the same kind were folded into this one while it was checked. */
   count: number
   at: number
@@ -100,6 +102,7 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
     if (sessionId === undefined) { digest.count("no-session"); return }
     const program = programOfDenial(d)
     const agent = deps.agentName?.(sessionId)
+    const grantee = granteeOfDenial(d)
     const key = memory.keyOf(deps.agentIdentity?.(sessionId) ?? sessionId, d.service, program)
     if (memory.isMuted(key)) { digest.count("muted"); return }
     if (memory.raisedWithin(key, cooldownMs)) { digest.count("already-raised"); return }
@@ -121,6 +124,7 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
         service: d.service,
         serviceInfo: verdict.service,
         program,
+        ...(grantee !== program ? { grantee } : {}),
         count: 1 + state.extra,
         at: d.at,
       })
