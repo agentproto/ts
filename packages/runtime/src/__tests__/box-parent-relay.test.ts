@@ -63,6 +63,7 @@ import { bootSandboxAgentSession } from "../spawn/session-spawn.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import {
+  attachParentRelayStore,
   clearParentRelayGrants,
   deliverParentRelayMessage,
   mintParentRelayGrant,
@@ -71,6 +72,8 @@ import {
   PARENT_RELAY_TOKEN_HEADER,
   pruneExpiredParentRelayGrants,
   resolveParentRelayGrant,
+  revokeParentRelayGrantsForUnprovenAddress,
+  sweepParentRelayGrants,
   type ParentRelayRegistry,
 } from "../orchestration/parent-relay.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
@@ -849,5 +852,139 @@ describe("parent relay: expired grants are pruned and a used grant slides", () =
     const slid = resolveParentRelayGrant(remote.token, now + 1200)
     expect(slid).toBeDefined()
     expect(slid?.expiresAt).toBe(now + 500 + 1000)
+  })
+})
+
+
+describe("parent relay: public-origin grants are revoked when the address is no longer proven", () => {
+  const savedEnv = {
+    relay: process.env.AGENTPROTO_PARENT_RELAY_URL,
+    publicUrl: process.env.AGENTPROTO_PUBLIC_URL,
+    publicHttp: process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN,
+  }
+
+  beforeEach(() => {
+    clearParentRelayGrants()
+    delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    delete process.env.AGENTPROTO_PUBLIC_URL
+    delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
+    setSentinelPublicUrlSource(undefined)
+    setSentinelIngress(undefined)
+  })
+
+  afterEach(() => {
+    clearParentRelayGrants()
+    setSentinelPublicUrlSource(undefined)
+    setSentinelIngress(undefined)
+    if (savedEnv.relay === undefined) delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    else process.env.AGENTPROTO_PARENT_RELAY_URL = savedEnv.relay
+    if (savedEnv.publicUrl === undefined) delete process.env.AGENTPROTO_PUBLIC_URL
+    else process.env.AGENTPROTO_PUBLIC_URL = savedEnv.publicUrl
+    if (savedEnv.publicHttp === undefined) delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
+    else process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN = savedEnv.publicHttp
+  })
+
+  it("keeps a grant valid while the same public origin stays proven", async () => {
+    process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+    proveOrigin("https://hooks.example.com")
+    const remote = mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" })
+    expect(remote).toBeDefined()
+    expect(resolveParentRelayGrant(remote!.token)?.publicOrigin).toBe("https://hooks.example.com")
+    const fakeRegistry: ParentRelayRegistry = {
+      get: (id: string) => ({ id, status: "running" }),
+      sendMessage: async envelope => ({ messageId: envelope.id, queued: false, urgencyApplied: envelope.urgency }),
+    }
+    const result = await deliverParentRelayMessage({
+      token: remote!.token,
+      payload: { message: "still here", kind: "report", urgency: "next-turn" },
+      registry: fakeRegistry,
+    })
+    expect(result.ok).toBe(true)
+  })
+
+  it.each(["unproven", "conflict", "unready"] as const)(
+    "revokes the grant and refuses delivery when the address proof becomes %s",
+    async state => {
+      process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+      proveOrigin("https://hooks.example.com")
+      const remote = mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" })!
+      proveOrigin("https://hooks.example.com", state)
+      expect(resolveParentRelayGrant(remote.token)).toBeUndefined()
+      // A re-proved but DIFFERENT address is not the one this grant was minted for.
+      proveOrigin("https://hooks.example.com", "proven", "https://other.example.com")
+      const registry: ParentRelayRegistry = {
+        get: () => ({ id: "sess_parent", status: "running" }),
+        sendMessage: async () => {
+          throw new Error("must not be called")
+        },
+      }
+      const result = await deliverParentRelayMessage({
+        token: remote.token,
+        payload: { message: "report", kind: "report", urgency: "next-turn" },
+        registry,
+      })
+      expect(result.ok).toBe(false)
+      if (result.ok) throw new Error("expected a refusal")
+      expect(result.code).toBe("relay_token_unknown")
+    },
+  )
+
+  it("revokes the grant when the address changes to another proven origin", () => {
+    process.env.AGENTPROTO_PUBLIC_URL = "https://old.example.com"
+    proveOrigin("https://old.example.com")
+    const remote = mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" })!
+    proveOrigin("https://new.example.com")
+    expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(1)
+    expect(resolveParentRelayGrant(remote.token)).toBeUndefined()
+  })
+
+  it("the sweep revokes an unproven-address grant instead of renewing it, even with live sessions", () => {
+    const dir = mkdtempSync(join(tmpdir(), "parent-relay-address-sweep-"))
+    try {
+      attachParentRelayStore({ dir, liveness: () => "live" })
+      const now = 1_000_000
+      process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+      proveOrigin("https://hooks.example.com")
+      const short = mintParentRelayGrant({
+        parentSessionId: "sess_p",
+        boxSessionId: "sess_b",
+        url: "https://hooks.example.com",
+        publicOrigin: "https://hooks.example.com",
+        ttlMs: 1000,
+        nowMs: now,
+      })
+      // The address proof is gone before the grant's renewal window.
+      proveOrigin("https://hooks.example.com", "unproven")
+      expect(sweepParentRelayGrants(now + 600)).toEqual({ pruned: 0, revoked: 1, renewed: 0 })
+      expect(resolveParentRelayGrant(short.token, now + 600)).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("a persisted public-origin grant is still bound after a daemon restart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "parent-relay-address-restart-"))
+    try {
+      process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+      proveOrigin("https://hooks.example.com")
+      attachParentRelayStore({ dir })
+      const remote = mintRemoteParentForBox({ parentSessionId: "sess_p", boxSessionId: "sess_b" })!
+      clearParentRelayGrants()
+      attachParentRelayStore({ dir })
+      proveOrigin("https://hooks.example.com")
+      expect(resolveParentRelayGrant(remote.token)?.publicOrigin).toBe("https://hooks.example.com")
+      // On the restarted daemon the public address is no longer proven.
+      proveOrigin("https://hooks.example.com", "unready")
+      expect(resolveParentRelayGrant(remote.token)).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("an explicit AGENTPROTO_PARENT_RELAY_URL grant does not depend on ingress proof", () => {
+    process.env.AGENTPROTO_PARENT_RELAY_URL = "https://host.example"
+    const remote = mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" })!
+    expect(resolveParentRelayGrant(remote.token)?.publicOrigin).toBeUndefined()
+    expect(resolveParentRelayGrant(remote.token)).toBeDefined()
   })
 })

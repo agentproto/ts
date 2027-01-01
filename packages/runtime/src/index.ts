@@ -263,6 +263,7 @@ import { createSentinelRuntime, getSharedFeedRegistry } from "@agentproto/sentin
 import { resolveSentinelProvider, configureSessionSentinelProvider } from "@agentproto/sentinel"
 import { makePublicUrlResolver, setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
 import { bindIngressRefresh, createIngressGuard, createProbeResponder, loadIngressIdentity } from "./ingress-guard.js"
+import { revokeParentRelayGrantsForUnprovenAddress } from "./orchestration/parent-relay.js"
 import { builtinProviderCapabilities } from "./remote-providers/registry.js"
 import { LOCAL_GH_SLUG } from "@agentproto/sentinel"
 import { sentinelRoutesConfigFrom, type SentinelRoutingDeps } from "@agentproto/sentinel"
@@ -2744,6 +2745,7 @@ export async function createGateway(
             line: `[ingress] ${status.state}${status.origin ? ` ${status.origin}` : ""}${status.reason ? ` — ${status.reason}` : ""}`,
           })
           void continuityEvaluate?.()
+          revokeParentRelayGrantsForUnprovenAddress()
           if (status.state !== "proven") return
           void resolveSentinelProviderResolved("webhook")
             .then(provider => (provider as { repointAll?: () => Promise<unknown> } | null)?.repointAll?.())
@@ -2753,12 +2755,12 @@ export async function createGateway(
     : undefined
   if (ingressGuard) {
     setSentinelIngress(() => ingressGuard)
-    bindIngressRefresh({
-      tunnels,
-      events,
-      refresh: () => readIngressConfig().then(() => ingressGuard.refresh()),
-    })
-    void readIngressConfig().then(() => ingressGuard.refresh()).catch(() => {})
+    const refreshIngress = (): Promise<unknown> =>
+      readIngressConfig()
+        .then(() => ingressGuard.refresh())
+        .then(status => (revokeParentRelayGrantsForUnprovenAddress(), status))
+    bindIngressRefresh({ tunnels, events, refresh: refreshIngress })
+    void refreshIngress().catch(() => {})
     ingressGuard.start()
   }
 
@@ -2823,7 +2825,6 @@ export async function createGateway(
         await llmEndpoint.start()
       }
     : undefined
-
   // Build a server once eagerly so we can capture `registered` for
   // `/health`. The server is NOT used for serving — every `/mcp`
   // request gets its own freshly-constructed pair, mirroring the
@@ -2835,7 +2836,6 @@ export async function createGateway(
     name: opts.name ?? "agentproto-runtime",
     version: opts.version ?? "0.1.0-alpha",
   })
-
   // Event bus + ring for orchestration tools (session_events_poll / session_monitor).
   // Declared before the sessions registry so we can pass the bus into it.
   const sessionEvents = createSessionEventBus()
