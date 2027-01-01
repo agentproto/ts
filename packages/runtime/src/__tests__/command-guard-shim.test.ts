@@ -524,16 +524,16 @@ describe("mode sources", () => {
     writeFileSync(join(home, "command-guard", "max-wait"), "0\n")
     const calls = join(root, "calls.log")
     if (existsSync(calls)) rmSync(calls)
+    writeGuardFile("memory", "10,60")
+    writeGuardFile("load", "80,8")
+    writeGuardFile("poll-ms", "50")
     const r = spawnSync(join(shimDir, "pnpm"), ["build"], {
       encoding: "utf8",
       env: {
         PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
         HOME: home,
         AGENTPROTO_SESSION_ID: "sess_test",
-        AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
-        AGENTPROTO_COMMAND_GUARD_LOAD: "80,8",
-        AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
-        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+        // Session tries to disable via env; shim must ignore it.
         AGENTPROTO_COMMAND_GUARD: "off",
       },
     })
@@ -550,16 +550,16 @@ describe("mode sources", () => {
     writeFileSync(join(forged, "command-guard", "mode"), "off\n")
     const calls = join(root, "calls.log")
     if (existsSync(calls)) rmSync(calls)
+    writeGuardFile("memory", "10,60")
+    writeGuardFile("load", "80,8")
+    writeGuardFile("poll-ms", "50")
     const r = spawnSync(join(shimDir, "pnpm"), ["build"], {
       encoding: "utf8",
       env: {
         PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
         HOME: home,
         AGENTPROTO_SESSION_ID: "sess_test",
-        AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
-        AGENTPROTO_COMMAND_GUARD_LOAD: "80,8",
-        AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
-        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+        // Session tries to redirect guard home to forged config; shim must ignore it.
         AGENTPROTO_COMMAND_GUARD_HOME: forged,
       },
     })
@@ -821,6 +821,10 @@ describe("queue", () => {
       const otherHome = join(root, "other-guard")
       mkdirSync(join(otherHome, "command-guard"), { recursive: true })
       writeFileSync(join(otherHome, "command-guard", "mode"), "active\n")
+      writeFileSync(join(otherHome, "command-guard", "load"), "1,8\n")
+      writeFileSync(join(otherHome, "command-guard", "memory"), "10,60\n")
+      writeFileSync(join(otherHome, "command-guard", "poll-ms"), "50\n")
+      writeFileSync(join(otherHome, "command-guard", "max-wait"), "0\n")
       const otherShim = await ensureCommandGuardShims({ baseDir: join(root, "shims-other"), nodePath: process.execPath, home: otherHome })
       const calls = join(root, "calls.log")
       if (existsSync(calls)) rmSync(calls)
@@ -830,10 +834,6 @@ describe("queue", () => {
           PATH: [otherShim, realDir, "/usr/bin", "/bin"].join(delimiter),
           HOME: home,
           AGENTPROTO_SESSION_ID: "sess_test",
-          AGENTPROTO_COMMAND_GUARD_LOAD: "1,8",
-          AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
-          AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
-          AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
         },
       })
       const deniedRes = { status: denied.status, stderr: denied.stderr }
@@ -841,7 +841,7 @@ describe("queue", () => {
       expect(deniedRes.stderr).toContain("une installation est déjà en cours")
       expect(existsSync(calls)).toBe(false)
     } finally {
-      if (pid) process.kill(pid, "SIGKILL")
+      if (pid) { try { process.kill(pid, "SIGKILL") } catch { /* already exited */ } }
     }
     expect((await first).status).toBe(0)
     expect(run("npm", ["install"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "3" }).status).toBe(0)
@@ -876,6 +876,10 @@ describe("queue", () => {
       const otherHome2 = join(root, "other-guard2")
       mkdirSync(join(otherHome2, "command-guard"), { recursive: true })
       writeFileSync(join(otherHome2, "command-guard", "mode"), "active\n")
+      writeFileSync(join(otherHome2, "command-guard", "load"), "1,8\n")
+      writeFileSync(join(otherHome2, "command-guard", "memory"), "10,60\n")
+      writeFileSync(join(otherHome2, "command-guard", "poll-ms"), "50\n")
+      writeFileSync(join(otherHome2, "command-guard", "max-wait"), "8\n")
       const otherShim2 = await ensureCommandGuardShims({ baseDir: join(root, "shims-other2"), nodePath: process.execPath, home: otherHome2 })
       const followup: { status: number | null; stderr: string } = await new Promise(resolvePromise => {
         const child = spawn(join(otherShim2, "npm"), ["install"], {
@@ -883,10 +887,6 @@ describe("queue", () => {
             PATH: [otherShim2, realDir, "/usr/bin", "/bin"].join(delimiter),
             HOME: home,
             AGENTPROTO_SESSION_ID: "sess_test",
-            AGENTPROTO_COMMAND_GUARD_LOAD: "1,8",
-            AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
-            AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
-            AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "8",
           },
         })
         let stderr = ""
@@ -911,6 +911,11 @@ describe("queue", () => {
       mkdirSync(join(h, "command-guard"), { recursive: true })
       writeFileSync(join(h, "command-guard", "mode"), "active\n")
       writeFileSync(join(h, "command-guard", "slots"), "2\n")
+      writeFileSync(join(h, "command-guard", "memory"), "10,60\n")
+      writeFileSync(join(h, "command-guard", "poll-ms"), "50\n")
+      writeFileSync(join(h, "command-guard", "max-wait"), "30\n")
+      writeFileSync(join(h, "command-guard", "host-wait"), "30\n")
+      writeFileSync(join(h, "command-guard", "load"), "1,8\n")
       const dir = await ensureCommandGuardShims({ baseDir: join(root, "shims-g" + index), nodePath: process.execPath, home: h })
       return new Promise<{ status: number | null; stderr: string }>(resolvePromise => {
         const child = spawn(join(dir, "pnpm"), ["install"], {
@@ -918,10 +923,6 @@ describe("queue", () => {
             PATH: [dir, realDir, "/usr/bin", "/bin"].join(delimiter),
             HOME: home,
             AGENTPROTO_SESSION_ID: "sess_test",
-            AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60",
-            AGENTPROTO_COMMAND_GUARD_POLL_MS: "50",
-            AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "30",
-            AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "30",
             FAKE_SLEEP: "0.2",
           },
         })
@@ -937,7 +938,7 @@ describe("queue", () => {
     )
     expect(records.some(record => record.decision === "queued")).toBe(true)
     expect(records.filter(record => record.phase === "finished")).toHaveLength(4)
-  })
+  }, 30_000)
 
   it("runs N heavy commands at once and queues the next", async () => {
     const env = { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "1", FAKE_SLEEP: "1" }

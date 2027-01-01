@@ -1240,12 +1240,13 @@ describe.skipIf(process.platform === "win32")("runCommand: command guard", () =>
     const guardDir = join(root, "home", "command-guard")
     mkdirSync(guardDir, { recursive: true })
     writeFileSync(join(guardDir, "mode"), "active\n")
+    writeFileSync(join(guardDir, "load"), "1,12\n")
+    writeFileSync(join(guardDir, "memory"), "10,60\n")
+    writeFileSync(join(guardDir, "slots"), "1\n")
+    writeFileSync(join(guardDir, "poll-ms"), "50\n")
+    writeFileSync(join(guardDir, "max-wait"), "0\n")
     // Left by a parent command that has ended: it must not skip the queue.
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_ADMITTED", "1")
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_LOAD", "1,12")
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_MEMORY", "10,60")
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_SLOTS", "1")
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_POLL_MS", "50")
     const holder = spawn("/bin/sleep", ["60"])
     try {
       const slot = join(guardDir, "slot-locks", "slot")

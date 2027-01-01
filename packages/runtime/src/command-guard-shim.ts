@@ -873,7 +873,9 @@ async function admitAndRun() {
       // session-supplied owner pid (a session could set it to its own ancestor).
       const admissionPid = process.pid > 1 ? process.pid : 0
       const slots = intSetting(SLOTS_ENV, "slots", DEFAULT_SLOTS, 1)
-      const topWaitSec = install ? Infinity : intSetting(TOP_WAIT_ENV, "top-wait", Infinity, 0)
+      // top-wait bounds only the top-level session command (depth 1), not
+      // inner commands started by it.
+      const topWaitSec = (install || depth > 1) ? Infinity : intSetting(TOP_WAIT_ENV, "top-wait", Infinity, 0)
       const maxWaitMs = Math.min(topWaitSec, intSetting(MAX_WAIT_ENV, "max-wait", DEFAULT_MAX_WAIT_SEC, 0)) * 1000
       const hostWaitMs = Math.min(maxWaitMs, intSetting(HOST_WAIT_ENV, "host-wait", DEFAULT_HOST_WAIT_SEC, 0) * 1000)
       const pollMs = intSetting(POLL_MS_ENV, "poll-ms", DEFAULT_POLL_MS, 10)
