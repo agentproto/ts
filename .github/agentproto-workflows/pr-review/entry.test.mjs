@@ -647,9 +647,11 @@ test('agentic-review.json: reviewerTurnRetry keeps the box defaults and adds usa
 
 test('agentic-review.json: every opencode preset with a ladder also keeps the transient classes and Go fallbacks (free then metered)', () => {
   for (const [name] of ladderPresets) {
-    const tr = mergedPreset(name).reviewerTurnRetry
+    const preset = mergedPreset(name)
+    const tr = preset.reviewerTurnRetry
     for (const cls of [...TRANSIENT, 'usage-limit']) assert.equal(tr.on.includes(cls), true, `${name}: ${cls}`)
-    assert.deepEqual(tr.fallback, [{ model: FREE_GO }, { model: FLASH }], name)
+    const expected = [{ model: FREE_GO }, { model: FLASH }].filter(f => f.model !== preset.reviewerModel)
+    assert.deepEqual(tr.fallback, expected, name)
     assert.equal(tr.maxRetries, 6, name)
   }
 })
