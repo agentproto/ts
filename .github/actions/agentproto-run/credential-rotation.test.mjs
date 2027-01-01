@@ -460,7 +460,8 @@ test("ci.yml and the manual review try the Go keys first (HODL, WS01, then the e
     for (const g of go) {
       assert.deepEqual(g.exportAs, ["OPENCODE_GO_API_KEY"], `${id}: the Go provider variable follows the rung`)
     }
-    assert.ok(zen.some(e => e.keyEnv === "OPENCODE_API_KEY_WS02"), `${id}: WS02 Zen key is present`)
+    assert.ok(zen.some(e => e.keyEnv === "OPENCODE_API_KEY_WS03"), `${id}: the WS03 Zen key is present`)
+    assert.ok(!zen.some(e => e.keyEnv === "OPENCODE_API_KEY_WS02"), `${id}: the removed WS02 key is not in the ladder`)
     for (const e of ladder) {
       assert.match(block, new RegExp(`\\n\\s+${e.keyEnv}: \\$\\{\\{ secrets\\.`), `${id}: ${e.keyEnv} comes from a secret`)
     }
