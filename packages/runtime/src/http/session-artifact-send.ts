@@ -1,9 +1,8 @@
 /**
  * `GET /sessions/:id/artifacts/:key/raw`: what is sent for one artifact file.
  *
- * A browser may open an artifact with a credential in the address (`?token=`, `?et=`). The artifact's scripts can read the address of the
- * document they run in, so such a document load gets a small page instead: it takes the credential out of the address, and only then
- * shows the artifact in a sandboxed frame. Every other request gets the file as it is.
+ * A document load with a credential in the address gets a small page that removes it, then shows the artifact in a sandboxed frame.
+ * Every other request gets the file as it is.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -61,6 +60,10 @@ export function sendArtifact(req: IncomingMessage, res: ServerResponse, contentT
     res.end(page)
     return
   }
-  res.writeHead(200, { ...headers, "content-length": String(bytes.length), "cache-control": "public, max-age=31536000, immutable" })
+  res.writeHead(200, {
+    ...headers,
+    "content-length": String(bytes.length),
+    "cache-control": carriesCredential(req) ? "no-store" : "public, max-age=31536000, immutable",
+  })
   res.end(bytes)
 }

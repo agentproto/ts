@@ -236,7 +236,7 @@ describe("/sessions/:id/artifacts*", () => {
         .end()
     })
 
-  it("does not run an artifact at an address that carries a credential", async () => {
+  it("wraps a document load whose address carries a credential", async () => {
     const { port, sessionId, stop } = await startServer()
     const markup = "<script>/* artifact */</script>"
     try {
@@ -268,7 +268,10 @@ describe("/sessions/:id/artifacts*", () => {
         [raw("page", ""), { ...navigation, authorization: `Bearer ${TOKEN}` }],
         [raw("note", `?token=${TOKEN}`), navigation],
       ] as Array<[string, Record<string, string>]>) {
-        expect((await load(url, headers)).text).toBe(markup)
+        const res = await load(url, headers)
+        expect(res.text).toBe(markup)
+        // Only an address with no credential is kept by the browser.
+        expect(res.headers["cache-control"]).toBe(url.includes("token=") ? "no-store" : "public, max-age=31536000, immutable")
       }
     } finally {
       await stop()
