@@ -381,6 +381,8 @@ export type CronRunTrigger = "schedule" | "manual" | "retry"
 export interface CronRun {
   /** Source of the final attempt. Older ledger entries omit it. */
   trigger?: CronRunTrigger
+  /** The schedule slot this run was for (the `nextRunAt` before advancement). Absent for manual runs and older ledger entries. */
+  scheduledAt?: string
   runId: string
   jobId: string
   startedAt: string
