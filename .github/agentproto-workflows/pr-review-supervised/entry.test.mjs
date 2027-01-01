@@ -304,7 +304,20 @@ const FREE_GO = 'opencode-go/iceman-contributor-free'
 const rawReviewConfig = JSON.parse(readFileSync(new URL('../../agentic-review.json', import.meta.url), 'utf8'))
 // The CI review lane resolves the primary OpenCode preset over the top-level
 // subscription lane; use that resolved config for the host-step policy tests.
-const reviewConfig = { ...rawReviewConfig, ...rawReviewConfig.agentPresets['opencode-deepseek-free'] }
+const shippedConfig = { ...rawReviewConfig, ...rawReviewConfig.agentPresets['opencode-deepseek-free'] }
+const TRANSIENT = ['rate-limit', 'upstream-5xx', 'no-output-stall']
+// The shipped policy has no rotation and no fallback. The library still supports
+// both (gated on the metered allowlist), so the tests of that machinery run on a
+// fixture that adds them.
+const reviewConfig = {
+  ...shippedConfig,
+  reviewerTurnRetry: {
+    ...shippedConfig.reviewerTurnRetry,
+    rotate: [{ model: 'opencode/deepseek-v4.1-flash-free' }, { model: 'opencode-go/glm-5.3-flash' }],
+    rotateOn: TRANSIENT,
+    fallback: [{ model: FREE_GO }, { model: FLASH }],
+  },
+}
 const ENV_KEYS = ['OPENCODE_GO_API_KEY', 'AGENT_ALLOWED_METERED_MODELS', 'OPENCODE_CONFIG_CONTENT', 'COMPUTER_CONTROLLER_URL']
 const withEnv = (vars, fn) => {
   const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]))
@@ -320,7 +333,6 @@ const withEnv = (vars, fn) => {
   }
 }
 const GO_ENV = { OPENCODE_GO_API_KEY: 'go-key', AGENT_ALLOWED_METERED_MODELS: FLASH }
-const TRANSIENT = ['rate-limit', 'upstream-5xx', 'no-output-stall']
 const hostSteps = [
   ['review', loop.steps.find((s) => s.id === 'review')],
   ['fix', loop.steps.find((s) => s.id === 'fix')],
@@ -332,7 +344,18 @@ test('every agent step of the supervised workflow declares a turnRetry selector'
   for (const [name, st] of hostSteps) assert.equal(typeof st.turnRetry, 'function', name)
 })
 
-test('host steps get the one policy from agentic-review.json, via the shared helper', () => {
+test('host steps get no fallback from the shipped agentic-review.json, even with the Go key and allowlist', () => {
+  withEnv(GO_ENV, () => {
+    for (const [name, st] of hostSteps) {
+      const policy = st.turnRetry(bindings({ reviewConfig: shippedConfig }))
+      assert.deepEqual(policy, shippedConfig.reviewerTurnRetry, name)
+      assert.equal(policy.fallback, undefined, name)
+      assert.equal(policy.rotate, undefined, name)
+    }
+  })
+})
+
+test('host steps get the one policy from the config, via the shared helper', () => {
   withEnv(GO_ENV, () => {
     const b = bindings({ reviewConfig })
     for (const [name, st] of hostSteps) {
