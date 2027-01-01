@@ -2421,7 +2421,7 @@
   },
   {
     "name": "agent_prompt",
-    "description": "Send a follow-up prompt to a live session (multi-turn, no respawn) and return immediately. Mid-turn it steers when supported, else queues; `interrupt` redirects the same session. Details: tool_help {name:\"agent_prompt\"}.",
+    "description": "Send a follow-up prompt to a live session (multi-turn, no respawn) and return immediately. Mid-turn it steers when supported, else queues (a session never steers into a turn a human opened); `interrupt` redirects the same session. Details: tool_help {name:\"agent_prompt\"}.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2445,11 +2445,11 @@
           "type": "boolean"
         },
         "steer": {
-          "description": "Steer into a running turn when supported (default true); false = queue.",
+          "description": "Steer into a running turn when supported (default true); false = queue. Never into a turn a human opened.",
           "type": "boolean"
         },
         "deliverWithin": {
-          "description": "Seconds; force a still-queued prompt through after this long.",
+          "description": "Seconds; force a still-queued prompt through after this long (never into a turn a human opened, unless via interrupt).",
           "type": "number",
           "exclusiveMinimum": 0
         },
