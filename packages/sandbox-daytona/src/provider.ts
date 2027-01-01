@@ -27,9 +27,13 @@
 
 import { Daytona } from "@daytona/sdk"
 import {
+  bootstrapDaemon,
+  DaemonBootstrapExecError,
+  DaemonBootstrapHealthTimeoutError,
   SandboxBootCancelledError,
   SandboxBoxGoneError,
   type BootedSandbox,
+  type DaemonBootstrapPrimitives,
   type SandboxBootOpts,
   type SandboxExecOpts,
   type SandboxExecResult,
@@ -184,8 +188,6 @@ function makeClient(): DaytonaClientLike {
   }
 }
 
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
-
 /** True for the SDK's not-found error (`NotFoundError`, HTTP 404). */
 export function isNotFound(err: unknown): boolean {
   if (!err || typeof err !== "object") return false
@@ -197,28 +199,6 @@ export function isNotFound(err: unknown): boolean {
 /** Single-quote a value for `sh -c`. */
 function shq(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
-}
-
-async function probeHealth(
-  baseUrl: string,
-  headers: Record<string, string>,
-  timeoutMs: number,
-  pollIntervalMs: number,
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    try {
-      const res = await fetch(`${baseUrl}/health`, {
-        headers,
-        signal: AbortSignal.timeout(HEALTH_FETCH_TIMEOUT_MS),
-      })
-      if (res.ok) return true
-    } catch {
-      // not up yet
-    }
-    if (Date.now() >= deadline) return false
-    await sleep(pollIntervalMs)
-  }
 }
 
 function stripSlash(url: string): string {
@@ -283,21 +263,18 @@ function killTimeout(seconds: number): { executionTimeoutSeconds: number; timeou
   return { executionTimeoutSeconds: kill, timeoutSeconds: kill + EXEC_WAIT_SLACK_SECONDS }
 }
 
-async function runChecked(
-  sandbox: DaytonaSandboxLike,
-  command: string,
-  what: string,
-  timeoutSeconds: number,
-  cwd?: string,
-): Promise<void> {
-  const res = await sandbox.exec(command, { ...killTimeout(timeoutSeconds), ...(cwd ? { cwd } : {}) })
-  if (res.exitCode !== 0) {
-    const detail = (res.stderr || res.stdout).trim().slice(0, 300)
-    throw new Error(`@agentproto/sandbox-daytona: ${what} failed (exit ${res.exitCode ?? res.reason ?? "?"})${detail ? `: ${detail}` : ""}`)
-  }
+const INSTALL_WHAT =
+  "`npm i -g @agentproto/cli` (the image must provide Node.js and npm; set config.image)"
+
+function commandError(what: string, exit: number | string, stdout: string, stderr: string): Error {
+  const detail = (stderr || stdout).trim().slice(0, 300)
+  return new Error(`@agentproto/sandbox-daytona: ${what} failed (exit ${exit})${detail ? `: ${detail}` : ""}`)
 }
 
-/** Probe health; if the daemon is down, update the CLI, run setup hooks and start it. */
+/** Bootstrap through the shared helper (CLI install, setup hooks, health
+ *  probe); Daytona supplies its SDK as the `detached-process` supervisor so
+ *  `process.start` keeps the daemon handle and receives env directly (no init
+ *  system, no env file; unauthenticated behind the preview URL). */
 async function ensureDaemonHealthy(
   sandbox: DaytonaSandboxLike,
   exposure: Exposure,
@@ -306,36 +283,47 @@ async function ensureDaemonHealthy(
   config: DaytonaSandboxConfig,
   env: Record<string, string>,
 ): Promise<boolean> {
-  const probeMs = config.healthProbeTimeoutMs ?? HEALTH_PROBE_TIMEOUT_MS
-  const readyMs = config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS
-  const pollMs = config.pollIntervalMs ?? POLL_INTERVAL_MS
-
-  const alreadyUp = await probeHealth(exposure.baseUrl, exposure.headers, probeMs, pollMs)
-
-  if (!alreadyUp && (config.updateCliOnBoot ?? true)) {
-    const extras = (config.installPackages ?? []).map(s => ` ${shq(s)}`).join("")
-    const cli = shq(`@agentproto/cli@${config.cliVersion ?? "latest"}`)
-    await runChecked(
-      sandbox,
-      `npm i -g ${cli}${extras}`,
-      "`npm i -g @agentproto/cli` (the image must provide Node.js and npm; set config.image)",
-      config.updateCliTimeoutSeconds ?? UPDATE_CLI_TIMEOUT_SECONDS,
-    )
+  const setupCommands = config.setupCommands ?? []
+  const what = (command: string): string =>
+    setupCommands.includes(command) ? `setup command \`${command.slice(0, 60)}\`` : INSTALL_WHAT
+  const primitives: DaemonBootstrapPrimitives = {
+    async exec(command, opts) {
+      const res = await sandbox.exec(command, {
+        ...killTimeout((opts?.timeoutMs ?? 30_000) / 1000),
+        ...(setupCommands.includes(command) ? { cwd: workspace } : {}),
+      })
+      if (res.exitCode === undefined) throw commandError(what(command), res.reason ?? "?", res.stdout, res.stderr)
+      return { exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr }
+    },
+    async writeFile() {
+      throw new Error("detached-process bootstrap writes no files")
+    },
+    resolveUrl: () => exposure.baseUrl,
+    async startDetachedProcess({ command, env: processEnv }) {
+      await sandbox.process.start(command, {
+        cwd: workspace, env: processEnv, name: "agentproto-daemon", keepLogs: "until_cleanup",
+      })
+    },
   }
-
-  // Runs even when the daemon is already up: a caller-declared hook must land.
-  for (const command of config.setupCommands ?? []) {
-    await runChecked(sandbox, command, `setup command \`${command.slice(0, 60)}\``, 60, workspace)
+  try {
+    await bootstrapDaemon(primitives, {
+      port, supervisor: "detached-process", requireAuth: false, workspace, bind: "0.0.0.0",
+      allowOrigin: new URL(exposure.baseUrl).origin, env, setupCommands, healthHeaders: exposure.headers,
+      installCli: config.updateCliOnBoot ?? true, cliVersion: config.cliVersion, cliExtras: config.installPackages,
+      alreadyUpProbeTimeoutMs: config.healthProbeTimeoutMs ?? HEALTH_PROBE_TIMEOUT_MS,
+      healthTimeoutMs: config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS,
+      healthPollIntervalMs: config.pollIntervalMs ?? POLL_INTERVAL_MS,
+      healthFetchTimeoutMs: HEALTH_FETCH_TIMEOUT_MS,
+      installTimeoutMs: (config.updateCliTimeoutSeconds ?? UPDATE_CLI_TIMEOUT_SECONDS) * 1000,
+      setupTimeoutMs: 60_000,
+    })
+    return true
+  } catch (err) {
+    if (err instanceof DaemonBootstrapHealthTimeoutError) return false
+    if (!(err instanceof DaemonBootstrapExecError)) throw err
+    if (err.exitCode === -1 && err.cause instanceof Error) throw err.cause
+    throw commandError(what(err.command), err.exitCode, err.stdout, err.stderr)
   }
-
-  if (alreadyUp) return true
-
-  const origin = new URL(exposure.baseUrl).origin
-  await sandbox.process.start(
-    `agentproto serve --port ${port} --bind 0.0.0.0 --workspace ${shq(workspace)} --allow-origin ${shq(origin)}`,
-    { cwd: workspace, env, name: "agentproto-daemon", keepLogs: "until_cleanup" },
-  )
-  return probeHealth(exposure.baseUrl, exposure.headers, readyMs, pollMs)
 }
 
 async function exposeExtraPorts(
@@ -388,7 +376,11 @@ function boxSeams(
       const slash = path.lastIndexOf("/")
       const dir = slash > 0 ? path.slice(0, slash) : "/"
       await withSandbox(async sandbox => {
-        await runChecked(sandbox, `mkdir -p ${shq(dir)}`, `mkdir ${dir}`, 30)
+        const res = await sandbox.exec(`mkdir -p ${shq(dir)}`, killTimeout(30))
+        if (res.exitCode !== 0) {
+          const detail = (res.stderr || res.stdout).trim().slice(0, 300)
+          throw new Error(`@agentproto/sandbox-daytona: mkdir ${dir} failed (exit ${res.exitCode ?? res.reason ?? "?"})${detail ? `: ${detail}` : ""}`)
+        }
         await sandbox.fs.writeBytes(path, data)
       })
     },

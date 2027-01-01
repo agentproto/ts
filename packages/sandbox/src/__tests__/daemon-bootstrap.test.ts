@@ -351,6 +351,63 @@ describe("bootstrapDaemon — detached-loop", () => {
   })
 })
 
+describe("bootstrapDaemon — detached-process", () => {
+  it("hands the quoted serve command and env to the provider process primitive without writing files", async () => {
+    let healthy = false
+    const fake = fakeSandbox({ healthyAfterStart: false })
+    const started: Array<Parameters<NonNullable<DaemonBootstrapPrimitives["startDetachedProcess"]>>[0]> = []
+    const primitives: DaemonBootstrapPrimitives = {
+      ...fake.primitives,
+      async fetch() {
+        return { ok: healthy }
+      },
+      async startDetachedProcess(spec) {
+        started.push(spec)
+        healthy = true
+      },
+    }
+    const result = await bootstrapDaemon(
+      primitives,
+      baseOptions({
+        supervisor: "detached-process",
+        requireAuth: false,
+        authToken: undefined,
+        workspace: "/work/home",
+        allowOrigin: "https://box.example.test",
+        env: { FOO: "bar" },
+        setupCommands: ["echo hook"],
+      }),
+    )
+
+    expect(result.supervisor).toBe("detached-process")
+    expect(result.token).toBe("")
+    expect(started).toHaveLength(1)
+    expect(started[0]).toEqual({
+      command:
+        "agentproto serve --port 18790 --bind '0.0.0.0' --workspace '/work/home' --allow-origin 'https://box.example.test'",
+      env: { FOO: "bar" },
+      workspace: "/work/home",
+      port: 18790,
+    })
+    expect(fake.writes).toHaveLength(0)
+    expect(fake.commands).toEqual(["npm i -g '@agentproto/cli@latest'", "echo hook"])
+  })
+
+  it("requires requireAuth false and a startDetachedProcess primitive", async () => {
+    const fake = fakeSandbox({ healthyAfterStart: true })
+    const startDetachedProcess = async () => {}
+    await expect(
+      bootstrapDaemon(
+        { ...fake.primitives, startDetachedProcess },
+        baseOptions({ supervisor: "detached-process" }),
+      ),
+    ).rejects.toMatchObject({ code: "invalid_options" })
+    await expect(
+      bootstrapDaemon(fake.primitives, baseOptions({ supervisor: "detached-process", requireAuth: false, authToken: undefined })),
+    ).rejects.toMatchObject({ code: "invalid_options" })
+  })
+})
+
 describe("bootstrapDaemon — secrets and errors", () => {
   it("refuses a setup command that carries the token verbatim", async () => {
     const fake = fakeSandbox({ healthyAfterStart: true })

@@ -2,10 +2,11 @@
  * Shared "daemon bootstrap" helper for sandbox provider packages.
  *
  * Installs the `@agentproto/cli` global package, writes the daemon's auth token
- * and environment to a 0600 env file, installs the supervisor (`systemd` unit
- * or a detached shell restart loop for VMs without systemd), optionally runs
- * caller setup commands, starts the daemon, probes `/health` with a bounded
- * timeout, and hands back the MCP URL.
+ * and environment to a 0600 env file, installs the supervisor (`systemd` unit,
+ * a detached shell restart loop for VMs without systemd, or a provider-managed
+ * detached process handle with no file/env-file step), optionally runs caller
+ * setup commands, starts the daemon, probes `/health` with a bounded timeout,
+ * and hands back the MCP URL.
  *
  * Pure logic over injected primitives (`exec`, `writeFile`, `resolveUrl`), so
  * every provider keeps its own transport and file semantics while sharing the
@@ -21,7 +22,7 @@
 
 import { randomBytes } from "node:crypto"
 
-export type DaemonSupervisorStrategy = "systemd" | "detached-loop"
+export type DaemonSupervisorStrategy = "systemd" | "detached-loop" | "detached-process"
 
 export interface DaemonBootstrapExecResult {
   exitCode: number
@@ -46,6 +47,19 @@ export interface DaemonBootstrapPrimitives {
    */
   writeFile(path: string, content: string, opts?: { mode?: number }): Promise<void>
   resolveUrl(port: number): Promise<string> | string
+  /**
+   * Optional: start the daemon under a provider-managed detached process
+   * handle (`supervisor: "detached-process"`). The helper passes the quoted
+   * serve command, the env and the workspace/port; no env or supervisor file
+   * is written, and `requireAuth` must be false (the SDK receives env
+   * directly, not through a 0600 env file).
+   */
+  startDetachedProcess?(spec: {
+    command: string
+    env: Record<string, string>
+    workspace: string
+    port: number
+  }): Promise<void>
   /**
    * Optional: read ONE key's serialized value from the daemon env file
    * (the part after `KEY=`, unparsed) without bringing the file's other
@@ -354,10 +368,16 @@ function resolveOptions(options: DaemonBootstrapOptions): ResolvedOptions {
     throw new DaemonBootstrapError("invalid_options", `invalid daemon port: ${String(options.port)}`)
   }
   const supervisor = options.supervisor ?? "systemd"
-  if (supervisor !== "systemd" && supervisor !== "detached-loop") {
+  if (supervisor !== "systemd" && supervisor !== "detached-loop" && supervisor !== "detached-process") {
     throw new DaemonBootstrapError("invalid_options", `invalid supervisor strategy: ${String(supervisor)}`)
   }
   const requireAuth = options.requireAuth ?? true
+  if (supervisor === "detached-process" && requireAuth) {
+    throw new DaemonBootstrapError(
+      "invalid_options",
+      "detached-process supervisor requires requireAuth: false (env is passed to the process, not a 0600 env file)",
+    )
+  }
   if (!requireAuth && options.authToken !== undefined) {
     throw new DaemonBootstrapError(
       "invalid_options",
@@ -670,6 +690,12 @@ export async function bootstrapDaemon(
   options: DaemonBootstrapOptions = {},
 ): Promise<DaemonBootstrapResult> {
   const opts = resolveOptions(options)
+  if (opts.supervisor === "detached-process" && !primitives.startDetachedProcess) {
+    throw new DaemonBootstrapError(
+      "invalid_options",
+      "detached-process supervisor requires a startDetachedProcess primitive",
+    )
+  }
   const knownToken = opts.explicitAuthToken ?? ""
 
   let baseUrl: string
@@ -728,32 +754,34 @@ export async function bootstrapDaemon(
 
   await options.beforeConfigure?.({ alreadyUp: false })
 
-  await writeFileChecked(
-    primitives,
-    resolvedToken,
-    opts.envFilePath,
-    envFileContents(opts, resolvedToken),
-    0o600,
-  )
-
-  if (opts.supervisor === "systemd") {
-    await writeFileChecked(primitives, resolvedToken, opts.unitPath, buildSystemdUnit(opts), 0o644)
-  } else {
-    await runExec(
-      primitives,
-      resolvedToken,
-      buildDetachedDirCommand(opts.detachedLoopDir),
-      opts.execTimeoutMs,
-      "detached supervisor directory",
-    )
-    const scriptPath = `${opts.detachedLoopDir}/supervise.sh`
+  if (opts.supervisor !== "detached-process") {
     await writeFileChecked(
       primitives,
       resolvedToken,
-      scriptPath,
-      buildDetachedLoopScript(opts),
-      0o700,
+      opts.envFilePath,
+      envFileContents(opts, resolvedToken),
+      0o600,
     )
+
+    if (opts.supervisor === "systemd") {
+      await writeFileChecked(primitives, resolvedToken, opts.unitPath, buildSystemdUnit(opts), 0o644)
+    } else {
+      await runExec(
+        primitives,
+        resolvedToken,
+        buildDetachedDirCommand(opts.detachedLoopDir),
+        opts.execTimeoutMs,
+        "detached supervisor directory",
+      )
+      const scriptPath = `${opts.detachedLoopDir}/supervise.sh`
+      await writeFileChecked(
+        primitives,
+        resolvedToken,
+        scriptPath,
+        buildDetachedLoopScript(opts),
+        0o700,
+      )
+    }
   }
 
   await runSetupCommands()
@@ -763,7 +791,7 @@ export async function bootstrapDaemon(
     const startCommand =
       `${sudo}systemctl daemon-reload && ${sudo}systemctl enable --now ${shQuote(opts.unitName)}`
     await runExec(primitives, resolvedToken, startCommand, opts.execTimeoutMs, "systemd start")
-  } else {
+  } else if (opts.supervisor === "detached-loop") {
     const scriptPath = `${opts.detachedLoopDir}/supervise.sh`
     const pidPath = `${opts.detachedLoopDir}/supervisor.pid`
     const logPath = `${opts.detachedLoopDir}/supervisor.log`
@@ -774,6 +802,24 @@ export async function bootstrapDaemon(
       opts.execTimeoutMs,
       "detached supervisor start",
     )
+  } else {
+    const command = `agentproto serve ${serveArgs(opts, shQuote).join(" ")}`
+    try {
+      await primitives.startDetachedProcess!({
+        command,
+        env: { ...opts.env },
+        workspace: opts.workspace,
+        port: opts.port,
+      })
+    } catch (err) {
+      throw new DaemonBootstrapExecError(
+        redact(command, resolvedToken),
+        -1,
+        "",
+        redact(errorMessage(err), resolvedToken),
+        { cause: sanitizeCause(err, resolvedToken) },
+      )
+    }
   }
 
   await probe(opts.healthTimeoutMs)
