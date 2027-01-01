@@ -8,7 +8,9 @@
  * `pnpm` (or `turbo`, `tsc`...) to the shim before the real binary.
  *
  * Shimmed names: {@link COMMAND_GUARD_BINARIES} (package managers, `npx`, and
- * the build tools `turbo`, `tsup`, `tsc`, `vitest`). The daemon puts the shim
+ * the build tools `turbo`, `tsup`, `tsc`, `vitest`), plus, on macOS,
+ * {@link COMMAND_GUARD_CHROME_BINARIES}, `chrome-headless-shell` and `open`
+ * (see the Chrome refusal below). The daemon puts the shim
  * dir first on the PATH of every agent session AND of every worktree
  * `setup`/`depsCmd` hook it launches ({@link commandGuardHookEnv}), so a
  * bootstrap build queues like any other (those hooks run with the broad
@@ -51,6 +53,18 @@
  *     (one package, one test file, a dependency-graph build).
  *     An operator exception still lets one through, journaled.
  *     Observe mode journals it as `would-deny`.
+ *   - Chrome is refused, not queued: a session whose spawn says its sandbox
+ *     cannot start Chrome ({@link COMMAND_GUARD_CHROME_BLOCKED_ENV}, set by the
+ *     harness from the adapter's own confinement) gets one stderr line naming
+ *     the daemon tool to call instead, the guard's refusal code, and the name
+ *     alone in the journal. No wait, no slot, no operator exception, and the
+ *     mode does not soften it: this is a refusal, not a load decision. It
+ *     covers the five app-bundle names every channel ships under, `open` on a
+ *     Chrome bundle, and — when the session's own sandbox stops even the
+ *     headless shell — `chrome-headless-shell`. A path typed by hand, and
+ *     Playwright's `channel: "chrome"`, are not seen here (a PATH shim sees
+ *     names); for those, the browser still aborts at launch as before. The
+ *     marker is session env, so a session that clears it is back to that.
  *   - an exception is a file the operator writes in the daemon's home
  *     (`command-guard/exceptions/`, never the home named by the env), bound to
  *     the session's process: it applies only when that pid is above the
@@ -134,6 +148,77 @@ export * from "./command-guard/env.js"
 /** Names the guard shims: package managers, `npx`, and the heavy build tools. */
 export const COMMAND_GUARD_BINARIES = ["pnpm", "npm", "yarn", "npx", "turbo", "tsup", "tsc", "vitest"] as const
 
+/**
+ * Session env the harness sets when its sandbox cannot start Chrome: `app` (the
+ * Chrome app bundles abort here, the downloaded headless shell runs) or `all`
+ * (the adapter confines its own commands, so nothing called Chrome runs). Absent
+ * — every other session — the shims are transparent pass-throughs.
+ *
+ * Written by `sandboxChromeEnv` in `@agentproto/harness`, which owns what Chrome
+ * a spawn can run (`sandbox-chrome.ts`); the value is embedded in the shim
+ * script below, so the two packages carry the name.
+ */
+export const COMMAND_GUARD_CHROME_BLOCKED_ENV = "AGENTPROTO_CHROME_BLOCKED"
+
+/** Every name the system Chrome app bundle ships under, one channel each. */
+export const COMMAND_GUARD_CHROME_BINARIES = [
+  "google-chrome",
+  "google-chrome-stable",
+  "chrome",
+  "chromium",
+  "chromium-browser",
+] as const
+
+/** The headless shell: refused too when the session's own sandbox stops it. */
+export const COMMAND_GUARD_CHROME_HEADLESS_BINARY = "chrome-headless-shell"
+
+/** Shimmed on macOS to refuse the Chrome app bundles `open` can launch. */
+export const COMMAND_GUARD_OPEN_BINARY = "open"
+
+/**
+ * What a refused Chrome launch answers: what to call instead, and what to say
+ * when that tool is not there. No path, no flag, and no promise of a browser
+ * this session does not have.
+ */
+export const COMMAND_GUARD_CHROME_REFUSAL =
+  "No Chrome is launched from this session: its sandbox cannot start one, and macOS shows the operator a crash dialog. " +
+  "For a screenshot or a PDF call the daemon tool page_render (source: a page in your working directory or an http(s) address, " +
+  "format: png or pdf, out: a file name); it renders outside the sandbox and answers the file's path. " +
+  "If page_render is not in your tool list, or it answers render:unavailable, say so and stop."
+
+/**
+ * Whether an `open` command line asks macOS to launch a Chrome app bundle: `-a`
+ * with one of its names or the bundle path, `-b` with its identifier, or the
+ * bundle path on its own. Read from the arguments only — they are never
+ * journaled, and what comes after `--args` belongs to the launched app.
+ */
+export function opensChromeBundle(args: readonly string[]): boolean {
+  const names = /^(?:google chrome(?: (?:beta|dev|canary))?|chromium)(?:\.app)?$/i
+  const paths = /(?:^|[/\\])(?:google chrome(?: (?:beta|dev|canary))?|chromium)\.app(?:[/\\]|$)/i
+  const bundleIds = /^(?:com\.google\.chrome(?:\.(?:beta|dev|canary))?|org\.chromium\.chromium)$/i
+  const chrome = (value: string): boolean => {
+    const v = value.trim()
+    return v.length > 0 && (names.test(v) || paths.test(v))
+  }
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === "--args") return false
+    if (arg === "-a") {
+      if (i + 1 < args.length && chrome(args[i + 1])) return true
+      i++
+      continue
+    }
+    if (arg === "-b") {
+      if (i + 1 < args.length && bundleIds.test(args[i + 1].trim())) return true
+      i++
+      continue
+    }
+    if (arg.startsWith("-")) continue
+    if (chrome(arg)) return true
+  }
+  return false
+}
+
 /** Ignored by the shim (the session it watches can set it); read only to say so in a refusal. */
 export const COMMAND_GUARD_ALLOW_ENV = "AGENTPROTO_COMMAND_GUARD_ALLOW"
 /** Env hop counter: every run of the guard hands depth + 1 to its child. */
@@ -214,6 +299,11 @@ const HOST_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_HOST_WAIT_ENV)}
 const TOP_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_TOP_WAIT_ENV)}
 const CALLER_ENV = ${JSON.stringify(COMMAND_GUARD_CALLER_ENV)}
 const EXCEPTIONS_DIR = ${JSON.stringify(COMMAND_GUARD_EXCEPTIONS_DIR)}
+const CHROME_BLOCKED_ENV = ${JSON.stringify(COMMAND_GUARD_CHROME_BLOCKED_ENV)}
+const CHROME_BINARIES = ${JSON.stringify(COMMAND_GUARD_CHROME_BINARIES)}
+const CHROME_HEADLESS_NAME = ${JSON.stringify(COMMAND_GUARD_CHROME_HEADLESS_BINARY)}
+const OPEN_BINARY = ${JSON.stringify(COMMAND_GUARD_OPEN_BINARY)}
+const CHROME_REFUSAL = ${JSON.stringify(COMMAND_GUARD_CHROME_REFUSAL)}
 const REFUSED_EXIT_CODE = ${COMMAND_GUARD_REFUSED_EXIT_CODE}
 const OVERFLOW_SLOTS = ${COMMAND_GUARD_OVERFLOW_SLOTS}
 const DEFAULT_HOST_WAIT_SEC = ${COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC}
@@ -243,6 +333,7 @@ function groupHasLiveMembers(group, excludePid) {
 const slotKit = (${machineSlotKit.toString()})(fs, path, groupHasLiveMembers)
 const memParsers = (${hostMemoryParsers.toString()})()
 const classifier = (${commandGuardClassifier.toString()})(fs, path)
+const opensChromeBundle = ${opensChromeBundle.toString()}
 
 function realOf(p) {
   try { return realpathSync(p) } catch { return p }
@@ -374,6 +465,39 @@ function run(real, env) {
   process.exit(typeof r.status === "number" ? r.status : 1)
 }
 
+const home = process.env[HOME_ENV] || BAKED_HOME
+const guardDir = path.join(home, "command-guard")
+
+// Chrome refused here, before anything else (the mode included): a launch by one
+// of these names aborts in this session's sandbox and macOS shows the operator a
+// crash dialog. One line, the guard's refusal code, and the name only in the
+// journal — no wait, no slot, no exception: the session was told what to call.
+const chromeRefused = (function () {
+  const level = String(process.env[CHROME_BLOCKED_ENV] || "").trim().toLowerCase()
+  if (level !== "app" && level !== "all") return null
+  if (CHROME_BINARIES.indexOf(NAME) >= 0) return NAME
+  if (level === "all" && NAME === CHROME_HEADLESS_NAME) return NAME
+  if (NAME === OPEN_BINARY && opensChromeBundle(args)) return NAME
+  return null
+})()
+if (chromeRefused) {
+  journal({
+    t: new Date().toISOString(),
+    session: process.env[SESSION_ID_ENV] || null,
+    caller: process.env[CALLER_ENV] || null,
+    cwd: currentDir(),
+    ppid: process.ppid,
+    command: chromeRefused,
+    decision: "deny",
+    reasonCode: "chrome",
+  })
+  process.stderr.write(
+    "agentproto command guard: refused " + (NAME === OPEN_BINARY ? "open of a Chrome app bundle" : NAME) + ". " +
+    CHROME_REFUSAL + "\n"
+  )
+  process.exit(REFUSED_EXIT_CODE)
+}
+
 const real = findReal()
 if (!real) {
   process.stderr.write("agentproto command guard: real '" + NAME + "' not found on PATH\n")
@@ -397,9 +521,6 @@ delete baseEnv[INSTALL_WORKER_ENV]
 delete baseEnv[INSTALL_PPID_ENV]
 // Meant for the command the session runs itself, never for what it starts.
 delete baseEnv[TOP_WAIT_ENV]
-
-const home = process.env[HOME_ENV] || BAKED_HOME
-const guardDir = path.join(home, "command-guard")
 
 function readSetting(file) {
   try { return readFileSync(path.join(guardDir, file), "utf8").trim() } catch { return "" }
@@ -883,8 +1004,20 @@ function underTempDir(dir: string): boolean {
   return [tmpdir(), real(tmpdir())].some(t => target === t || target.startsWith(t + sep))
 }
 
-// Memoize per (dir, node, home) so repeated spawns don't rewrite the files.
+// Memoize per (dir, node, home, platform) so repeated spawns don't rewrite the files.
 const shimsCache = new Map<string, Promise<string>>()
+
+/** The names one host gets a shim for: the Chrome and `open` ones are macOS-only. */
+function commandGuardShimNames(platform: NodeJS.Platform): string[] {
+  const names: string[] = [...COMMAND_GUARD_BINARIES]
+  if (platform !== "darwin") return names
+  return [
+    ...names,
+    COMMAND_GUARD_CHROME_HEADLESS_BINARY,
+    ...COMMAND_GUARD_CHROME_BINARIES,
+    COMMAND_GUARD_OPEN_BINARY,
+  ]
+}
 
 /**
  * Ensure the shim directory holds executable `pnpm`, `npm` and `yarn` guards
@@ -894,6 +1027,8 @@ export function ensureCommandGuardShims(opts: {
   baseDir?: string
   nodePath?: string
   home?: string
+  /** Host the shims are written for; tests render the macOS set on any host. */
+  platform?: NodeJS.Platform
 } = {}): Promise<string> {
   const baseDir = opts.baseDir ?? defaultGhShimBaseDir()
   // A test run must never install shims outside a temp dir: they would land in
@@ -903,13 +1038,14 @@ export function ensureCommandGuardShims(opts: {
   }
   const nodePath = opts.nodePath ?? process.execPath
   const home = opts.home ?? agentprotoHome()
-  const key = `${baseDir} ${nodePath} ${home}`
+  const platform = opts.platform ?? process.platform
+  const key = `${baseDir} ${nodePath} ${home} ${platform}`
   const cached = shimsCache.get(key)
   if (cached) return cached
   const task = (async () => {
     await mkdir(baseDir, { recursive: true })
     const script = renderCommandGuardShimScript({ nodePath, home })
-    for (const name of COMMAND_GUARD_BINARIES) {
+    for (const name of commandGuardShimNames(platform)) {
       const p = join(baseDir, name)
       await writeFile(p, script, "utf8")
       await chmod(p, 0o755)

@@ -16,6 +16,14 @@
  * rides along as a read grant, since `~/.agentproto` sits under the denied
  * home subtree in a confined spawn.
  *
+ * The launch itself is refused rather than attempted, by the command guard's
+ * PATH shims: the spawned session carries {@link CHROME_BLOCKED_ENV}, and the
+ * shim of every Chrome name answers with one line naming the tool to call
+ * (`page_render`) instead of starting a process that aborts in the sandbox.
+ * `all` when the adapter confines its own commands (codex): there even the
+ * headless shell dies, so every Chrome driver variable points at the guard's
+ * refusing shim of that name, not at the shell.
+ *
  * The lookup mirrors `@agentproto/plugin-local-browser`'s `findHeadlessShell`
  * (`@puppeteer/browsers` layout:
  * `chrome-headless-shell/<cache>-<build>/chrome-headless-shell-<archive>/chrome-headless-shell[.exe]`).
@@ -39,6 +47,27 @@ export const SANDBOX_CHROME_PATH_ENV_VARS = [
 /** Where `chrome-headless-shell` downloads live (same as the browser plugin). */
 export const DEFAULT_CHROME_HEADLESS_SHELL_DIR = (home: string = homedir()): string =>
   join(home, ".agentproto", "chrome-headless-shell")
+
+/**
+ * Env var the command guard's shims read to refuse Chrome launches instead of
+ * starting a process that aborts in the sandbox (`command-guard-shim.ts` in
+ * `@agentproto/runtime`, which renders the shims and owns the refusal line):
+ *
+ * - `app`: the Chrome app bundles cannot start here, the headless shell can;
+ * - `all`: the adapter confines its own commands, so nothing called Chrome runs;
+ * - empty or absent: the spawn is not sandboxed and the shims pass through.
+ *
+ * A session that clears it gets the launch attempted, as before: this is a
+ * refusal with a message, not a confinement.
+ */
+export const CHROME_BLOCKED_ENV = "AGENTPROTO_CHROME_BLOCKED"
+
+/** Where the command guard writes its PATH shims (`@agentproto/runtime`). */
+export const DEFAULT_GUARD_SHIM_DIR = (home: string = homedir()): string =>
+  join(home, ".agentproto", "shims")
+
+/** The guard's `chrome-headless-shell` shim: the refusing stand-in for the shell. */
+const GUARD_CHROME_SHIM_NAME = "chrome-headless-shell"
 
 export interface FindSandboxChromeHeadlessShellOptions {
   platform?: NodeJS.Platform
@@ -145,6 +174,9 @@ const NO_CHROME: SandboxChromeEnv = { env: {}, readPaths: [] }
  * the spawn is confined, the host's backend is Seatbelt (macOS), and a
  * `chrome-headless-shell` binary is already installed. A var already present
  * in `env` wins, so an explicit operator override is never replaced.
+ *
+ * A sandboxed spawn always carries {@link CHROME_BLOCKED_ENV}, installed shell
+ * or not: what it cannot start does not depend on one being downloaded.
  */
 export function sandboxChromeEnv(opts: SandboxChromeEnvOptions): SandboxChromeEnv {
   const platform = opts.platform ?? process.platform
@@ -152,14 +184,31 @@ export function sandboxChromeEnv(opts: SandboxChromeEnvOptions): SandboxChromeEn
   const viaDaemon =
     opts.confined &&
     (opts.backendId === undefined ? resolveCommandSandbox()?.id : opts.backendId) === "seatbelt"
-  if (!viaDaemon && !opts.ownSandbox) return NO_CHROME
+  if (!viaDaemon && !opts.ownSandbox) {
+    // A daemon started inside a sandboxed session inherits its marker; the
+    // sessions it spawns can start Chrome, so the marker must not follow them.
+    return opts.env?.[CHROME_BLOCKED_ENV]
+      ? { env: { [CHROME_BLOCKED_ENV]: "" }, readPaths: [] }
+      : NO_CHROME
+  }
+  const env: Record<string, string> = { [CHROME_BLOCKED_ENV]: opts.ownSandbox ? "all" : "app" }
+  if (opts.ownSandbox) {
+    // The adapter's own sandbox stops even the headless shell, so every driver
+    // that wants an executable is handed the guard's refusing shim of that
+    // name: the launch stops on the line that says what to call instead.
+    const refusal = join(DEFAULT_GUARD_SHIM_DIR(opts.home ?? homedir()), GUARD_CHROME_SHIM_NAME)
+    if (!(opts.exists ?? existsSync)(refusal)) return { env, readPaths: [] }
+    for (const name of SANDBOX_CHROME_PATH_ENV_VARS) {
+      if (!opts.env?.[name]) env[name] = refusal
+    }
+    return { env, readPaths: [] }
+  }
   const shell = findSandboxChromeHeadlessShell(opts)
-  if (!shell) return NO_CHROME
-  const env: Record<string, string> = {}
+  if (!shell) return { env, readPaths: [] }
   for (const name of SANDBOX_CHROME_PATH_ENV_VARS) {
     if (!opts.env?.[name]) env[name] = shell
   }
-  return { env, readPaths: viaDaemon ? [dirname(shell)] : [] }
+  return { env, readPaths: [dirname(shell)] }
 }
 
 /** Command that installs the shell where {@link findSandboxChromeHeadlessShell} looks. */
