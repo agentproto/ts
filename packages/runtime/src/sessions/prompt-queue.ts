@@ -769,14 +769,22 @@ export async function deliverSenderNotice(
 ): Promise<void> {
   const recipientId = deps.parentOf(id)
   if (!recipientId || recipientId === id || !deps.has(recipientId)) return
-  await deps.send(
-    createSessionMessage({
-      to: recipientId,
-      from: { relation: "system" },
-      kind: "notice",
-      urgency: "steer",
-      text,
-      data: { kind: "turn-retry-gave-up", sessionId: id },
-    }),
-  )
+  try {
+    await deps.send(
+      createSessionMessage({
+        to: recipientId,
+        from: { relation: "system" },
+        kind: "notice",
+        urgency: "steer",
+        text,
+        data: { kind: "turn-retry-gave-up", sessionId: id },
+      }),
+    )
+  } catch (err) {
+    // Best-effort by contract: a sender that disappeared between `has()` and
+    // the send (or an inbox at its cap) must not turn a give-up into an
+    // unhandled rejection at the controller's fire-and-forget call site. The
+    // transcript notice the caller already wrote is the record.
+    console.warn(`[notify-prompt-sender] notice to ${recipientId} not delivered: ${err instanceof Error ? err.message : String(err)}`)
+  }
 }

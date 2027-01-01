@@ -9,7 +9,20 @@ import type { ModelCooldowns } from "../model-cooldowns.js"
 import { getModelListSource } from "../model-list-store.js"
 import { checkModelPolicy } from "../model-policy.js"
 import type { SessionDescriptor } from "../sessions/types.js"
-import type { TurnRetryPolicy, TurnRetryRotateTarget } from "./turn-retry-policy.js"
+import type { TurnRetryClass, TurnRetryPolicy, TurnRetryRotateTarget } from "./turn-retry-policy.js"
+
+/** The parts of a `turnRetry` rule that steer the action decision. */
+export type TurnRetryActionRule = Pick<TurnRetryPolicy, "action" | "maxRetries" | "maxMigrations">
+
+/** What a retry-eligible failure becomes once the action is applied. */
+export type TurnRetryActionDecision =
+  /** Re-prompt the same live session after backoff (the default action, or a
+   *  migrate-action fallback — `note` then explains the downgrade). */
+  | { action: "retry"; errorClass: TurnRetryClass; attempt: number; delayMs: number; error?: string; note?: string }
+  /** Move the sandbox session to a fresh box and re-prompt it there. */
+  | { action: "migrate"; errorClass: TurnRetryClass; attempt: number; error?: string }
+  /** Stop: no migration left AND no retry budget left. */
+  | { action: "give-up"; errorClass: TurnRetryClass; attempts: number; migrations: number; error?: string }
 
 /** Backoff for the `attempt`-th retry (0-indexed), raised to the provider's
  *  retry-after hint when one is given, and capped at `maxDelayMs`. */

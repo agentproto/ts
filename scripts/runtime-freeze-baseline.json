@@ -17,7 +17,7 @@
     "packages/runtime/src/sessions/sessions.ts": 11824,
     "packages/runtime/src/orchestration/supervisor.ts": 1738,
     "packages/runtime/src/transcripts/transcript-export.ts": 2036,
-    "packages/runtime/src/lifecycle/turn-retry.ts": 1799,
+    "packages/runtime/src/lifecycle/turn-retry.ts": 1792,
     "packages/runtime/src/orchestration/workflow-runner.ts": 3740
   }
 }

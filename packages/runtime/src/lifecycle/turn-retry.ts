@@ -122,9 +122,9 @@ import {
 } from "./turn-retry-policy.js"
 
 import { buildContinuationPrompt, echo, emptyTurnWarningLine, turnRetryGaveUpNotice, turnRetryGaveUpSenderNotice, turnRetryReplayTarget } from "./turn-retry-prompts.js"
-import { computeTurnRetryDelayMs, isSandboxSession, NON_CLEAN_REASONS, rotationTargetRejection, type RotationTargetCheck } from "./turn-retry-rules.js"
+import { computeTurnRetryDelayMs, isSandboxSession, NON_CLEAN_REASONS, rotationTargetRejection, type RotationTargetCheck, type TurnRetryActionDecision, type TurnRetryActionRule } from "./turn-retry-rules.js"
 export { buildContinuationPrompt, emptyTurnWarningLine, turnRetryGaveUpNotice, turnRetryGaveUpSenderNotice, turnRetryReplayTarget } from "./turn-retry-prompts.js"
-export { computeTurnRetryDelayMs, isSandboxSession, NON_CLEAN_REASONS, rotationTargetRejection, type RotationTargetCheck } from "./turn-retry-rules.js"
+export { computeTurnRetryDelayMs, isSandboxSession, NON_CLEAN_REASONS, rotationTargetRejection, type RotationTargetCheck, type TurnRetryActionDecision, type TurnRetryActionRule } from "./turn-retry-rules.js"
 
 /** Transcript provenance of the continuation prompt. */
 export const TURN_RETRY_PROMPT_SOURCE = "daemon:turn-retry"
@@ -246,19 +246,6 @@ export function decideTurnRetry(
     error,
   }
 }
-
-/** The parts of a `turnRetry` rule that steer the action decision. */
-export type TurnRetryActionRule = Pick<TurnRetryPolicy, "action" | "maxRetries" | "maxMigrations">
-
-/** What a retry-eligible failure becomes once the action is applied. */
-export type TurnRetryActionDecision =
-  /** Re-prompt the same live session after backoff (the default action, or a
-   *  migrate-action fallback — `note` then explains the downgrade). */
-  | { action: "retry"; errorClass: TurnRetryClass; attempt: number; delayMs: number; error?: string; note?: string }
-  /** Move the sandbox session to a fresh box and re-prompt it there. */
-  | { action: "migrate"; errorClass: TurnRetryClass; attempt: number; error?: string }
-  /** Stop: no migration left AND no retry budget left. */
-  | { action: "give-up"; errorClass: TurnRetryClass; attempts: number; migrations: number; error?: string }
 
 /**
  * Pure decision for a retry-ELIGIBLE failure (one `decideTurnRetry` already
@@ -1347,12 +1334,18 @@ export function createTurnRetryController(opts: {
     })
     registry.recordNotice(
       id,
-      `[turn-retry] migrated ${p.attempt}/${cap} (${p.errorClass}) — the session moved to ${migratedTo}; sending continuation prompt`,
+      `[turn-retry] migrated ${p.attempt}/${cap} (${p.errorClass}) — the session moved to ${migratedTo}; re-prompting it`,
     )
+    // A fresh box is a NEW conversation: it has to be handed the instruction
+    // itself, never a "continue" nothing there was ever started for. Same rule
+    // as `sendFallbackPrompt`'s new-session case, and the prompt's own identity
+    // travels with it so the box cannot end up with two copies.
+    const replay = turnRetryReplayTarget(desc)
     try {
-      await registry.enqueuePrompt(migratedTo, buildContinuationPrompt(p.error), {
+      await registry.enqueuePrompt(migratedTo, replay?.text ?? buildContinuationPrompt(p.error), {
         source: TURN_RETRY_PROMPT_SOURCE,
         origin: "daemon",
+        ...(replay ? { dedupeKey: replay.dedupeKey } : {}),
       })
       registry.recordNotice(
         migratedTo,

@@ -1097,12 +1097,36 @@ describe("turn retry — migrate action (wired with fake migrateSession)", () =>
     expect(h.phases()).toEqual(["scheduled", "migrated"])
     expect(h.events[1]).toMatchObject({ phase: "migrated", attempt: 1, migratedTo: "s2" })
     expect(h.notices).toContain("[turn-retry] rate-limit: migrate 1/2 to a fresh box in 0s")
-    expect(h.notices).toContain("[turn-retry] migrated 1/2 (rate-limit) — the session moved to s2; sending continuation prompt")
+    expect(h.notices).toContain("[turn-retry] migrated 1/2 (rate-limit) — the session moved to s2; re-prompting it")
     // Continuation prompt sent on the NEW session
     expect(h.enqueued).toHaveLength(1)
     expect(h.enqueued[0]?.sessionId).toBe("s2")
     // Migration counter booked on old session
     expect(h.row.turnMigrations).toBe(1)
+    h.controller.dispose()
+  })
+
+  it("a migrated box is handed the instruction itself, not a generic continue", async () => {
+    // A fresh box is a new conversation: a "continue" names work nothing there
+    // was ever started for, so the instruction (and only it) goes over.
+    const h = migrateHarness({
+      migrateSession: async () => makeMigrationResult("s2"),
+      row: { lastPrompt: { ts: "p1", text: "ship the fix" } },
+    })
+    h.turnEnd("429 status code")
+    await until(() => h.enqueued.length === 1, "prompt on the migrated session")
+
+    expect(h.enqueued[0]?.sessionId).toBe("s2")
+    expect(h.enqueued[0]?.message).toBe("ship the fix")
+    h.controller.dispose()
+  })
+
+  it("a migrated box with no instruction on the row still gets a continuation prompt", async () => {
+    const h = migrateHarness({ migrateSession: async () => makeMigrationResult("s2") })
+    h.turnEnd("429 status code")
+    await until(() => h.enqueued.length === 1, "continuation on the migrated session")
+
+    expect(h.enqueued[0]?.message).toContain("Continue where you stopped")
     h.controller.dispose()
   })
 
