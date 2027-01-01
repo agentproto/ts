@@ -217,9 +217,22 @@ export const CHROME_HEADLESS_SHELL_INSTALL_HINT =
 
 /**
  * Short instruction for a macOS session whose commands run under an OS
- * sandbox. It names the headless shell to use (or says there is none and what
- * to do instead), because a full `/Applications/Google Chrome.app/...` path
- * ignores every env var. `undefined` when the sandbox does not apply.
+ * sandbox. Both branches open with the same ban; what they offer instead
+ * differs, because the two sandboxes differ:
+ *
+ * - the daemon confines the spawn (`confined`): the headless shell it exported
+ *   through {@link SANDBOX_CHROME_PATH_ENV_VARS} runs inside that profile, so
+ *   the text names it with the flags a screenshot or a PDF needs (a full
+ *   `/Applications/Google Chrome.app/...` path ignores every env var);
+ * - the adapter confines its own commands (`ownSandbox`, codex): nothing called
+ *   Chrome runs there, so the only route is the daemon's `page_render`, which
+ *   renders outside the sandbox. That branch names no binary, no path and no
+ *   flag, and it states the tool as a condition the agent checks against its own
+ *   tool list rather than as a capability it is assumed to have — the harness
+ *   cannot see that session's surface, and the command guard refuses the launch
+ *   with the same instruction (`command-guard-shim.ts` in the runtime).
+ *
+ * `undefined` when the sandbox does not apply.
  */
 export function sandboxChromeGuidance(
   opts: Pick<SandboxChromeEnvOptions, "confined" | "ownSandbox" | "platform"> & { shell: string | null },
@@ -227,8 +240,16 @@ export function sandboxChromeGuidance(
   const platform = opts.platform ?? process.platform
   if (platform !== "darwin" || !(opts.confined || opts.ownSandbox)) return undefined
   const head =
-    "Browser rule (macOS sandbox): never launch /Applications/Google Chrome.app or any other Chrome app " +
-    "bundle from a command. It aborts in this sandbox and macOS shows the operator a crash dialog."
+    "Browser rule (macOS sandbox): never launch Chrome or any Chrome app bundle from a command, by name or by " +
+    "path. It aborts in this sandbox and macOS shows the operator a crash dialog."
+  if (opts.ownSandbox) {
+    return (
+      `${head} For a screenshot or a PDF call the daemon tool page_render if it is in your tool list ` +
+      "(source: the page in your working directory, or an http(s) address; format: png or pdf; out: a file " +
+      "name): it renders outside this sandbox and answers the file's path. If page_render is not in your tool " +
+      "list, or it answers render:unavailable, say so and stop."
+    )
+  }
   if (!opts.shell) {
     return (
       `${head} No chrome-headless-shell is installed (${CHROME_HEADLESS_SHELL_INSTALL_HINT}): ` +
@@ -239,12 +260,5 @@ export function sandboxChromeGuidance(
     "Screenshot: --headless --disable-gpu --no-sandbox --hide-scrollbars --window-size=1280,800 " +
     "--user-data-dir=<work dir>/profile --screenshot=<out>.png file://<page>.html. " +
     "PDF: same flags with --no-pdf-header-footer --print-to-pdf=<out>.pdf."
-  if (opts.ownSandbox) {
-    return (
-      `${head} Inside it even the headless shell dies (it cannot register its Mach port), ` +
-      `so run each capture or PDF command OUTSIDE the sandbox (escalated permissions, one command, ` +
-      `with a one-line justification) using ${opts.shell} (also in $AGENTPROTO_CHROME_PATH). ${flags}`
-    )
-  }
   return `${head} For screenshots and PDFs use the headless shell at ${opts.shell} (also in $AGENTPROTO_CHROME_PATH). ${flags}`
 }

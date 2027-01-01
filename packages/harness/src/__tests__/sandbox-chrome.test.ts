@@ -214,14 +214,36 @@ describe("the Chrome marker", () => {
 })
 
 describe("sandboxChromeGuidance", () => {
-  it("names the shell and forbids the Chrome app; own-sandbox sessions are told to run it outside", () => {
+  it("sends an own-sandbox session to page_render, with no path and no flag", () => {
     const own = sandboxChromeGuidance({ platform: "darwin", confined: false, ownSandbox: true, shell: BUILD })
-    expect(own).toContain(BUILD)
-    expect(own).toContain("never launch /Applications/Google Chrome.app")
-    expect(own).toContain("OUTSIDE the sandbox")
+    expect(own).toContain("never launch Chrome or any Chrome app bundle")
+    expect(own).toContain("page_render")
+    // The capability is stated as a condition the agent can check, never assumed.
+    expect(own).toContain("if it is in your tool list")
+    expect(own).toContain("render:unavailable")
+    expect(own).toContain("say so and stop")
+    // Nothing left to launch: no binary path, no env var, no flag.
+    expect(own).not.toContain(BUILD)
+    expect(own).not.toContain("chrome-headless-shell")
+    expect(own).not.toContain("--headless")
+    expect(own).not.toContain("--print-to-pdf")
+    expect(own).not.toContain("AGENTPROTO_CHROME_PATH")
+    expect(own).not.toContain("OUTSIDE")
+  })
+
+  it("does not depend on a headless shell being installed for an own-sandbox session", () => {
+    // page_render is the path there, so the shell's presence changes nothing.
+    expect(sandboxChromeGuidance({ platform: "darwin", confined: false, ownSandbox: true, shell: null })).toBe(
+      sandboxChromeGuidance({ platform: "darwin", confined: false, ownSandbox: true, shell: BUILD }),
+    )
+  })
+
+  it("names the shell and forbids the Chrome app for a spawn the daemon confines", () => {
     const daemon = sandboxChromeGuidance({ platform: "darwin", confined: true, shell: BUILD })
     expect(daemon).toContain(BUILD)
+    expect(daemon).toContain("never launch Chrome or any Chrome app bundle")
     expect(daemon).not.toContain("OUTSIDE")
+    expect(daemon).not.toContain("page_render")
   })
 
   it("says what is missing, and how to install it, when no shell is installed", () => {
