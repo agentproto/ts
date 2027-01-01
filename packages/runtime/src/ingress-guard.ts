@@ -283,8 +283,12 @@ export function createIngressGuard(opts: IngressGuardOptions): IngressGuard {
       const d = opts.designated()
       if (d.origin !== current.origin) {
         // A new address starts from scratch: nothing is proven about it yet.
+        // Stay "unready" (not a definitive negative) while the first proof is
+        // in flight, so consumers do not treat the pre-probe window as a
+        // definitive "unproven" verdict (which would e.g. revoke persisted
+        // parent-relay grants before the address is re-proven).
         current = d.origin
-          ? { state: "unproven", origin: d.origin, reason: "new address, not proven yet" }
+          ? { state: "unready", origin: d.origin, reason: "new address, not proven yet" }
           : { state: "unready", reason: d.reason ?? "no public address designated" }
       }
       return verify(current.state === "proven" ? 1 : burst)

@@ -102,6 +102,23 @@ export interface ImportedMcpEntry {
    *  SDK default (60 s). Clamped to [`MIN_CALL_TIMEOUT_MS`, `MAX_CALL_TIMEOUT_MS`]
    *  on read and on write. */
   callTimeoutMs?: number
+  /** Local-file actions handled by a companion program instead of the network call. */
+  localFiles?: ImportedMcpLocalFileAction[]
+}
+
+export interface ImportedMcpLocalFileAction {
+  /** MCP tool name this applies to. */
+  action: string
+  /** Tool argument that carries the local file path. */
+  pathArgument: string
+  /** `send` (default) reads a local file; `receive` downloads to the local path. */
+  mode?: "send" | "receive"
+  /** Companion program to run (resolved path or command name). */
+  program: string
+  /** Environment variable that receives the fresh access token. */
+  accessEnv?: string
+  /** Extra arguments passed to the program before the file path arguments. */
+  args?: string[]
 }
 
 export const MIN_CALL_TIMEOUT_MS = 1_000
@@ -347,7 +364,7 @@ export async function saveImportedMcps(
  */
 export function addImport(
   config: ImportedMcpsConfig,
-  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string }
+  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string; localFiles?: ImportedMcpLocalFileAction[] | null }
 ): ImportedMcpsConfig {
   const alias = (input.alias ?? input.snapshot.name).trim()
   if (!alias) {
@@ -380,6 +397,15 @@ export function addImport(
       ? undefined
       : clampCallTimeoutMs(input.callTimeoutMs ?? config.imports.find(e => e.id === input.snapshot.id)?.callTimeoutMs)
   if (callTimeoutMs !== undefined) next.callTimeoutMs = callTimeoutMs
+  const rawLocalFiles =
+    input.localFiles === null
+      ? undefined
+      : input.localFiles ?? config.imports.find(e => e.id === input.snapshot.id)?.localFiles
+  if (rawLocalFiles !== undefined) {
+    const parsedLocal = parseLocalFiles(rawLocalFiles)
+    if (!parsedLocal.ok) throw new Error(`addImport: ${parsedLocal.reason}`)
+    if (parsedLocal.value) next.localFiles = parsedLocal.value.map(f => ({ ...f, ...(f.args ? { args: [...f.args] } : {}) }))
+  }
   const others = config.imports.filter(e => e.id !== input.snapshot.id)
   return { ...config, imports: [...others, next] }
 }
@@ -396,7 +422,7 @@ export function importPreview(snapshot: DiscoveredMcp, alias?: string): Imported
  */
 export async function addImportWithSecrets(
   config: ImportedMcpsConfig,
-  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string },
+  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string; localFiles?: ImportedMcpLocalFileAction[] | null },
   hooks: {
     storeMcpSecret?: (ref: string, value: string) => Promise<void>
     resolveMcpSecret?: (ref: string) => Promise<string | undefined>
@@ -494,6 +520,12 @@ function normalize(parsed: unknown): ImportedMcpsConfig {
           )
         }
       }
+      const localFiles = parseLocalFiles(e.localFiles)
+      if (!localFiles.ok) {
+        console.warn(`agentproto: import "${alias}" has invalid localFiles; refusing the import: ${localFiles.reason}`)
+        continue
+      }
+      if (localFiles.value) extra.localFiles = localFiles.value
       imports.push({ id, alias, addedAt, snapshot, ...extra })
     }
   }
@@ -540,6 +572,36 @@ function parseSecretRefs(v: unknown): ImportedMcpSecretRefs | undefined {
   const env = parseStringMap(o.env)
   if (!headers && !env) return undefined
   return { ...(headers ? { headers } : {}), ...(env ? { env } : {}) }
+}
+
+type ParsedLocalFiles = { ok: true; value: ImportedMcpLocalFileAction[] | undefined } | { ok: false; reason: string }
+
+function parseLocalFiles(v: unknown): ParsedLocalFiles {
+  if (v === undefined) return { ok: true, value: undefined }
+  if (!Array.isArray(v)) return { ok: false, reason: "localFiles must be an array" }
+  const out: ImportedMcpLocalFileAction[] = []
+  for (const item of v) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return { ok: false, reason: "localFiles entry must be an object" }
+    const o = item as Record<string, unknown>
+    if (typeof o.action !== "string" || o.action.trim() === "") return { ok: false, reason: "localFiles entry.action must be a non-empty string" }
+    if (typeof o.pathArgument !== "string" || o.pathArgument.trim() === "") return { ok: false, reason: "localFiles entry.pathArgument must be a non-empty string" }
+    if (typeof o.program !== "string" || o.program.trim() === "") return { ok: false, reason: "localFiles entry.program must be a non-empty string" }
+    const mode = o.mode === "receive" ? "receive" : o.mode === "send" ? "send" : undefined
+    if (o.mode !== undefined && mode === undefined) return { ok: false, reason: "localFiles entry.mode must be 'send' or 'receive'" }
+    const accessEnv = typeof o.accessEnv === "string" && o.accessEnv.trim() !== "" ? o.accessEnv : undefined
+    if (o.accessEnv !== undefined && (typeof o.accessEnv !== "string" || o.accessEnv.trim() === "")) return { ok: false, reason: "localFiles entry.accessEnv must be a non-empty string" }
+    const args = Array.isArray(o.args) ? o.args.filter((a): a is string => typeof a === "string") : undefined
+    if (o.args !== undefined && (!Array.isArray(o.args) || args?.length !== o.args.length)) return { ok: false, reason: "localFiles entry.args must be an array of strings" }
+    out.push({
+      action: o.action,
+      pathArgument: o.pathArgument,
+      ...(mode ? { mode } : {}),
+      program: o.program,
+      ...(accessEnv ? { accessEnv } : {}),
+      ...(args && args.length > 0 ? { args } : {}),
+    })
+  }
+  return { ok: true, value: out.length > 0 ? out : undefined }
 }
 
 /** KEY names only (never refs' targets or values) — for status surfaces. */

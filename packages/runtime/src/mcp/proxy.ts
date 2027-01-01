@@ -47,7 +47,13 @@ import {
   shouldForwardCallerHeaders,
   withCallHeaders,
 } from "./client-pool.js"
-import { isMcpOAuthUnavailableError, isMcpOAuthTokensRefusedError } from "./oauth.js"
+import {
+  fromCredentialDeps,
+  getFreshMcpOAuthAccessToken,
+  isMcpOAuthUnavailableError,
+  isMcpOAuthTokensRefusedError,
+  mcpOAuthRef,
+} from "./oauth.js"
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { liveSourcePaths, resolveImportConnection, sameDecidedServer } from "./import-resolve.js"
 import {
@@ -57,7 +63,6 @@ import {
   type ImportedMcpEntry,
 } from "./imports.js"
 import { discoverMcps, type DiscoveredMcp } from "./discovery.js"
-import { mcpOAuthRef } from "./oauth.js"
 import {
   authRequiredHint,
   describeMcpFailure,
@@ -68,6 +73,12 @@ import {
 } from "./auth-required.js"
 import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
 export { describeMcpError } from "./auth-required.js"
+import {
+  localFileActionFor,
+  prepareLocalFileAction,
+  runLocalFileAction,
+  type PreparedLocalFileAction,
+} from "./local-file-transfer.js"
 
 interface ProxyClient {
   entry: ImportedMcpEntry
@@ -175,6 +186,8 @@ export interface ProxyCallContext {
   /** The owner's page: run right before the call is sent upstream (after the guard, the connection and any tool refresh); it throws to stop it. Never shown to the guard or the result hook. */
   recheck?: (signal?: AbortSignal) => Promise<void>
   signal?: AbortSignal
+  /** Allowed local roots for local-file actions (session working directory / authorized directories). */
+  allowedRoots?: readonly string[]
 }
 
 /**
@@ -241,7 +254,7 @@ function importAllows(entry: Pick<ImportedMcpEntry, "allowTools">, name: string)
 
 /** What of an import shapes its connection: any change in it means another connection. */
 export function importShape(entry: ImportedMcpEntry): string {
-  return JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId])
+  return JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId, entry.localFiles])
 }
 
 /** The server a call to `entry` would go to now; a `live` entry's is read from its source. Secrets are not
@@ -256,6 +269,7 @@ export class McpProxyRegistry {
   private callGuard: ProxyCallGuard | undefined
   private resultHook: ProxyResultHook | undefined
   private toolTimeoutResolver: ((alias: string, toolName: string) => number | undefined) | undefined
+  private allowedRootsResolver: ((context: ProxyCallContext | undefined) => Promise<readonly string[]> | readonly string[]) | undefined
   private appEventSink: ((appId: string, params: unknown) => void) | undefined
   private readonly ttlMs: number
   private readonly now: () => number
@@ -269,6 +283,13 @@ export class McpProxyRegistry {
 
   setCallGuard(guard: ProxyCallGuard | undefined): void {
     this.callGuard = guard
+  }
+
+  /** Resolve allowed local roots for a call (e.g. the caller session working directory). */
+  setAllowedRootsResolver(
+    resolver: ((context: ProxyCallContext | undefined) => Promise<readonly string[]> | readonly string[]) | undefined
+  ): void {
+    this.allowedRootsResolver = resolver
   }
 
   /** Where an app server's `notifications/events/event` goes. Only imports
@@ -805,9 +826,78 @@ export class McpProxyRegistry {
     const target = this.findByAlias(alias)
     // A name no import has is refused before the guard: one created while it waited would not have its list read.
     if (!target) return { ok: false, error: `unknown alias "${alias}"` }
-    const verdict = await this.decideCall(alias, target.entry, toolName, args, context)
+
+    // Local-file action: compute size + SHA-256 BEFORE the guard/card and add
+    // them to the arguments (the agreement is about this content).
+    const localFile = localFileActionFor(target.entry.localFiles, toolName)
+    let effectiveArgs: unknown = args
+    let preparedLocal: PreparedLocalFileAction | undefined
+    if (localFile) {
+      if (!importAllows(target.entry, toolName)) {
+        return { ok: false, error: `tool "${toolName}" is not available on import "${target.entry.alias}" (not in its allowTools)`, answered: true }
+      }
+      if (context?.ownerOpening !== undefined) {
+        return { ok: false, error: `tool "${toolName}" reads a local file, which a call from a phone may not use`, answered: true }
+      }
+      const allowedRoots = context?.allowedRoots ?? (await this.allowedRootsResolver?.(context)) ?? []
+      const prepared = await prepareLocalFileAction(localFile, args, allowedRoots)
+      if (!prepared.ok) return { ok: false, error: prepared.error, answered: true }
+      preparedLocal = prepared.prepared
+      effectiveArgs = preparedLocal.args
+    }
+
+    const verdict = await this.decideCall(alias, target.entry, toolName, effectiveArgs, context)
     if (!verdict.allow) return { ok: false, error: verdict.reason, answered: true }
     const callHeaders = verdict.headers
+
+    if (localFile && preparedLocal) {
+      // Re-read after the guard wait: do not run a stale companion config.
+      await this.ensureCurrent()
+      const current = this.clients.get(target.entry.id)?.entry
+      if (!current) return { ok: false, error: `import "${target.entry.alias}" no longer exists; nothing was sent.`, answered: true }
+      if (!importAllows(current, toolName)) {
+        return { ok: false, error: `tool "${toolName}" is not available on import "${current.alias}" (not in its allowTools)`, answered: true }
+      }
+      const currentLocal = localFileActionFor(current.localFiles, toolName)
+      if (!currentLocal || JSON.stringify(currentLocal) !== JSON.stringify(localFile) || JSON.stringify(current.localFiles) !== JSON.stringify(target.entry.localFiles)) {
+        return { ok: false, error: `import "${target.entry.alias}" changed while the call was being decided; nothing was sent.`, answered: true }
+      }
+      let accessToken: string | undefined
+      if (currentLocal.accessEnv && current.auth?.type === "oauth" && current.snapshot.url) {
+        try {
+          const io = fromCredentialDeps()
+          accessToken = await getFreshMcpOAuthAccessToken({
+            importId: current.id,
+            alias: current.alias,
+            serverUrl: current.snapshot.url,
+            ...(current.auth.scope ? { scope: current.auth.scope } : {}),
+            ...(io ? { io } : {}),
+          })
+        } catch (err) {
+          const failure = describeMcpFailure(err)
+          return { ok: false, error: failure.message, answered: true }
+        }
+      }
+      // The owner's page: access is read again right before the action leaves.
+      if (recheck) await recheck(recheckSignal)
+      const outcome = await runLocalFileAction({ action: currentLocal, prepared: preparedLocal, accessToken, signal: recheckSignal, timeoutMs: current.callTimeoutMs ?? 120_000 })
+      if (outcome.ok && this.resultHook) {
+        try {
+          const hooked = await this.resultHook({
+            alias,
+            toolName,
+            args: asObject(effectiveArgs),
+            result: outcome.result,
+            ...(context ? { context } : {}),
+          })
+          return { ok: true, result: hooked }
+        } catch {
+          return outcome
+        }
+      }
+      return outcome
+    }
+
     // By the id that was decided: the alias may have passed to another import meanwhile.
     const handle = await this.connectIfNeeded(target.entry.id)
     if (!handle) return { ok: false, error: `unknown alias "${alias}"` }
@@ -995,6 +1085,11 @@ function freshPlaceholder(entry: ImportedMcpEntry): ProxyClient {
 
 function readOnlyNames(tools: ReadonlyArray<{ name: string; annotations?: { readOnlyHint?: boolean } }>): Set<string> {
   return new Set(tools.filter(t => t.annotations?.readOnlyHint === true).map(t => t.name))
+}
+
+function asObject(args: unknown): Record<string, unknown> {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return {}
+  return args as Record<string, unknown>
 }
 
 function toDescriptor(tool: {
