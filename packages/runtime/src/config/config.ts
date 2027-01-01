@@ -1142,7 +1142,7 @@ export interface AppsConfig {
     frequency: string | number
     maxAge: string | number
   }
-  isolated?: unknown; ownerOpening?: unknown; [unknown: string]: unknown // `isolated`, `ownerOpening`: validated by their own readers (`readIsolationSetting`, `readOwnerOpeningSetting`), never here
+  isolated?: unknown; framed?: unknown; ownerOpening?: unknown; [unknown: string]: unknown // each validated by its own reader (`readIsolationSetting`, `readFramedSetting`, `readOwnerOpeningSetting`), never here
 }
 
 /** The daemon's public push entry (webhooks are pointed at it). */

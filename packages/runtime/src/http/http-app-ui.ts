@@ -17,7 +17,10 @@ import {
 import type { AppRegistry } from "../apps/registry.js"
 import { appOperatorEnabled } from "../apps/app-operator.js"
 import { edgeVetted } from "./edge.js"
-import { injectStandaloneAppBridge } from "../apps/ui-apps.js"
+import { framedModeOf } from "../apps/framed/serve.js"
+import type { FramedSetting } from "../apps/framed/settings.js"
+import { FRAMED_RETIRE_WORKER, FRAMED_SHELL_CSP, buildFramedDocument, buildFramedShell } from "../apps/framed/shell.js"
+import { injectStandaloneAppBridge, mcpUiSibling } from "../apps/ui-apps.js"
 import { resolveAppUiBuildState } from "../apps/ui-build.js"
 import {
   IMMUTABLE_CACHE_CONTROL,
@@ -116,7 +119,7 @@ export async function handleAppUiPage(
   appId: string,
   appRegistry: AppRegistry,
   frameAncestors: readonly string[],
-  opts?: { detailed?: boolean },
+  opts?: { detailed?: boolean; framed?: FramedSetting },
 ): Promise<void> {
   const publicView = !opts?.detailed
   const app = appRegistry.getApp(appId)
@@ -152,6 +155,9 @@ export async function handleAppUiPage(
     res.end(JSON.stringify({ error: `app "${appId}" is not installed or has no UI.` }))
     return
   }
+  // An app on its own origin (`apps.isolated`) keeps that mode there.
+  const framedMode = app?.ui && !edgeVetted(req) ? framedModeOf(opts?.framed, appRegistry, appId) : "off"
+  if (framedMode === "invalid") return refuseInvalidFramed(res, opts?.framed)
   // A removed app dir (the install record is stale — see `dirMissing` on
   // `app_list`/`app_status`) is checked before ever touching `ui.path`, both
   // because `stat`ing a path under a gone directory is a redundant ENOENT
@@ -219,7 +225,27 @@ export async function handleAppUiPage(
   const bridgeTarget = appUiBridgeTarget(reqPath)
   let rep: EncodedRepresentation
   try {
-    if (app?.ui) {
+    if (app?.ui && framedMode === "framed") {
+      // The single-file build made for sandboxed hosts, when the app ships one: a framed screen loads no sibling file.
+      const sibling = mcpUiSibling(app.ui.path)
+      const source = sibling !== app.ui.path && existsSync(sibling) ? sibling : app.ui.path
+      const st = await stat(source)
+      const appBase = appBasePath(reqPath)
+      const base = appBase ? publicInstallBase(req, appBase) : undefined
+      const { icons, served } = base ? await servedInstallIcons(app) : { icons: [], served: [] }
+      const daemonHosts = [req.headers.host ?? "", new URL(baseUrl).host]
+      const title = app.ui.title ?? app.name ?? app.appId
+      rep = await appUiRepresentations.get(
+        `framed\0${source}\0${baseUrl}\0${daemonHosts.join()}\0${variant ?? ""}\0${base ?? ""}\0${bridgeTarget ?? ""}\0${title}\0${JSON.stringify([app.ui.csp, app.ui.install])}\0${JSON.stringify(icons)}\0${served.join()}`,
+        `${st.mtimeMs}:${st.size}`,
+        async () => {
+          const frameDocument = buildFramedDocument(await readFile(source, "utf8"), { csp: app.ui!.csp, daemonHosts })
+          const headTags = base ? installHeadTags("", app, base, appleIconIndex(icons, served)) : ""
+          const body = Buffer.from(buildFramedShell({ title, headTags, frameDocument, toolTarget: bridgeTarget ?? "./tool-call" }), "utf8")
+          return createEncodedRepresentation(body, { compressible: true, etag: strongEtag(body, variant) })
+        },
+      )
+    } else if (app?.ui) {
       const uiPath = app.ui.path
       // Never on an app's own host (`edge.ts`): an operator session is not offered there, whatever the app's setting.
       const operatorEnabled = appOperatorEnabled(app.appId) && !edgeVetted(req)
@@ -302,7 +328,17 @@ export async function handleAppUiPage(
       )
     }
   }
+  if (framedMode === "framed") {
+    const ancestors = headers["content-security-policy"]
+    headers["content-security-policy"] = ancestors ? `${ancestors}; ${FRAMED_SHELL_CSP}` : FRAMED_SHELL_CSP
+    headers["referrer-policy"] = "no-referrer"
+  }
   sendRepresentation(req, res, rep, headers)
+}
+
+function refuseInvalidFramed(res: ServerResponse, framed: FramedSetting | undefined): void {
+  res.writeHead(503, { "content-type": "application/json", "cache-control": "no-store" })
+  res.end(JSON.stringify({ error: "apps_framed_invalid", message: framed?.state === "invalid" ? framed.reason : "" }))
 }
 
 /** `GET /store`'s redirect target: `/apps/@agentproto/store/ui` (the @ kept
@@ -438,6 +474,7 @@ export async function handleAppUiAsset(
   appId: string,
   file: string,
   appRegistry: AppRegistry,
+  framed?: FramedSetting,
 ): Promise<void> {
   const notFound = (): void => {
     res.writeHead(404, { "content-type": "application/json" })
@@ -445,6 +482,20 @@ export async function handleAppUiAsset(
   }
   const app = appRegistry.getApp(appId)
   if (!app?.ui || !isValidAppUiAssetName(file)) return notFound()
+  // A framed screen is one file: none of the app's files is served next to its shell.
+  const framedMode = edgeVetted(req) ? "off" : framedModeOf(framed, appRegistry, appId)
+  if (framedMode === "invalid") return refuseInvalidFramed(res, framed)
+  if (framedMode === "framed") {
+    if (req.headers["service-worker"] !== "script") return notFound()
+    const rawPath = (req.url ?? "").split("?")[0] ?? ""
+    res.writeHead(200, {
+      "content-type": "text/javascript; charset=utf-8",
+      "cache-control": "no-store",
+      "service-worker-allowed": rawPath.slice(0, -`/assets/${file}`.length),
+    })
+    res.end(FRAMED_RETIRE_WORKER)
+    return
+  }
   const assetsDir = join(dirname(app.ui.path), "assets")
   let target: string
   let st: Awaited<ReturnType<typeof stat>>
@@ -636,6 +687,7 @@ export async function handleAppExternalBlob(
   res: ServerResponse,
   appId: string,
   appRegistry: AppRegistry,
+  framed?: FramedSetting,
 ): Promise<void> {
   const reply = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
@@ -644,6 +696,13 @@ export async function handleAppExternalBlob(
   const app = appRegistry.getApp(appId)
   if (!app) {
     reply(404, { error: `app "${appId}" is not installed.` })
+    return
+  }
+  // A framed screen reads no file through this route (its bridge has no such method).
+  const framedMode = edgeVetted(req) ? "off" : framedModeOf(framed, appRegistry, app.appId)
+  if (framedMode === "invalid") return refuseInvalidFramed(res, framed)
+  if (framedMode === "framed") {
+    reply(403, { error: "apps_framed", message: `app "${app.appId}" is framed (\`apps.framed\`): its files are not served over this route.` })
     return
   }
   const reqUrl = req.url ?? ""
