@@ -14,6 +14,7 @@ import {
   deriveCredentialRef,
   fingerprintCredential,
   refreshAuthProfileModels,
+  rotateAuthProfileCredential,
   setAuthProfileEnabled,
   setAuthProfileModels,
   updateAuthProfile,
@@ -903,5 +904,89 @@ describe("codex profiles: codexHome + workspace pin", () => {
   it("updateAuthProfile refuses codexHome on a non-codex profile", async () => {
     const { deps } = makeDeps([{ id: "a", endpoint: "anthropic", method: "oauth-bearer", source: "claude-code-oauth" }])
     await expect(updateAuthProfile("a", { codexHome: "~/.c" }, deps)).rejects.toThrow(AuthProfileValidationError)
+  })
+})
+
+describe("rotateAuthProfileCredential", () => {
+  const KEY = "ak_test_6d7e09aa11bb22cc33dd44eec95e"
+  const NEW = "ak_test_ffff0000aaaa1111bbbb2222cafe"
+
+  /** A profile carrying every kind of state a re-create would lose. */
+  async function seeded(): Promise<ReturnType<typeof makeDeps>> {
+    const made = makeDeps()
+    await createAuthProfile(
+      {
+        id: "entree-pygmalion",
+        endpoint: "opencode-go",
+        method: "api-key",
+        credential: KEY,
+        label: "Entree Pygmalion",
+        routes: ["opencode-go"],
+      },
+      made.deps,
+    )
+    await setAuthProfileModels("entree-pygmalion", { mode: "allow", ids: ["deepseek-v4.1-flash"] }, made.deps)
+    await setAuthProfileEnabled("entree-pygmalion", false, made.deps)
+    return made
+  }
+
+  it("replaces the secret and keeps label, models, routes, subaccount and disabled state", async () => {
+    const { deps, profiles, store } = await seeded()
+    const before = profiles.get("entree-pygmalion")!
+
+    const rotated = await rotateAuthProfileCredential({ id: "entree-pygmalion", credential: NEW }, deps)
+
+    const after = profiles.get("entree-pygmalion")!
+    // The secret really changed, and only that.
+    expect(await store.read({ path: before.credentialRef! })).toEqual({ value: NEW, kind: "pat" })
+    expect(after).toEqual(before)
+    expect(rotated).toEqual(credentialIdentity(NEW))
+    // No id churn: the profile is still the same row, not a new one.
+    expect([...profiles.keys()]).toEqual(["entree-pygmalion"])
+  })
+
+  it("refuses an unknown id instead of creating one", async () => {
+    const { deps, profiles } = makeDeps()
+    await expect(
+      rotateAuthProfileCredential({ id: "absent", credential: NEW }, deps),
+    ).rejects.toThrow(/no profile with id "absent"/)
+    expect(profiles.size).toBe(0)
+  })
+
+  it("refuses an endpoint that is not the profile's, and changes nothing", async () => {
+    const { deps, store, profiles } = await seeded()
+    const ref = profiles.get("entree-pygmalion")!.credentialRef!
+    await expect(
+      rotateAuthProfileCredential({ id: "entree-pygmalion", credential: NEW, endpoint: "anthropic" }, deps),
+    ).rejects.toThrow(/bills "opencode-go", not "anthropic"/)
+    expect(await store.read({ path: ref })).toEqual({ value: KEY, kind: "pat" })
+  })
+
+  it("refuses a source-backed profile, which has no secret to rotate", async () => {
+    const { deps } = makeDeps([
+      { id: "sub", endpoint: "anthropic", method: "oauth-bearer", source: "claude-code-oauth" },
+    ])
+    await expect(
+      rotateAuthProfileCredential({ id: "sub", credential: NEW }, deps),
+    ).rejects.toThrow(/stores no secret of its own/)
+  })
+
+  it("refuses a profile linked to a key another tool owns", async () => {
+    const { deps } = makeDeps([
+      { id: "h", endpoint: "openrouter", method: "api-key", credentialRef: "hermes-config:OPENROUTER_API_KEY" },
+    ])
+    await expect(
+      rotateAuthProfileCredential({ id: "h", credential: NEW }, deps),
+    ).rejects.toThrow(/linked to a key another tool owns/)
+  })
+
+  it("trims a pasted secret, as create does, and refuses a blank one", async () => {
+    const { deps, store, profiles } = await seeded()
+    const ref = profiles.get("entree-pygmalion")!.credentialRef!
+    await rotateAuthProfileCredential({ id: "entree-pygmalion", credential: `  ${NEW}\n` }, deps)
+    expect(await store.read({ path: ref })).toEqual({ value: NEW, kind: "pat" })
+    await expect(
+      rotateAuthProfileCredential({ id: "entree-pygmalion", credential: "   " }, deps),
+    ).rejects.toThrow(/credential is required/)
   })
 })

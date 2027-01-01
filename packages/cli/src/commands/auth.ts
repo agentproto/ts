@@ -55,6 +55,7 @@ import {
   parseSubaccountPin,
   refreshAuthProfileModels,
   removeAuthProfile,
+  rotateAuthProfileCredential,
   setAuthProfileEnabled,
   setAuthProfileModels,
   AuthProfileValidationError,
@@ -812,6 +813,11 @@ Usage:
   agentproto auth profile import <origin> <endpoint> [--id <id>] [--label <text>]
                                  [--replace-copy]
   agentproto auth profile opencode-orgs …   (deprecated: use \`auth subaccounts list\`)
+  agentproto auth profile rotate <id> [--endpoint <e>] [--credential-file <path>]
+                                 [--credential-env <VAR>] [--json]
+                                 (replace the stored secret IN PLACE: the profile
+                                  keeps its label, curated models, routes, disabled
+                                  state and subaccount pin)
   agentproto auth profile set-models <id> <all|allow> [<ids…>]
   agentproto auth profile set-enabled <id> <true|false>
   agentproto auth profile refresh-models <id> [--json]
@@ -909,6 +915,8 @@ async function runAuthProfile(args: readonly string[]): Promise<number> {
       return runProfileImport(rest)
     case "opencode-orgs":
       return runProfileOpencodeOrgs(rest)
+    case "rotate":
+      return runProfileRotate(rest)
     case "set-models":
       return runProfileSetModels(rest)
     case "set-enabled":
@@ -1010,17 +1018,70 @@ function promptHidden(promptText: string): Promise<string> {
  *  The flags take a PATH or a VARIABLE NAME, never the secret value: anything
  *  on the command line lands in shell history and `ps`. Returns undefined
  *  (after writing a usage error to stderr) when the caller should stop. */
+async function runProfileRotate(args: readonly string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    strict: true,
+    options: {
+      endpoint: { type: "string" },
+      "credential-file": { type: "string" },
+      "credential-env": { type: "string" },
+      json: { type: "boolean" },
+    },
+    allowPositionals: true,
+  })
+  const id = positionals[0]?.trim()
+  if (!id) {
+    process.stderr.write(
+      `agentproto auth profile rotate: usage: rotate <id> [--endpoint <e>] ` +
+        `[--credential-file <path> | --credential-env <VAR>] [--json]\n`,
+    )
+    return 2
+  }
+  const credential = await readCreateCredential(values, "rotate")
+  if (credential === undefined) return 2
+  try {
+    const rotated = await rotateAuthProfileCredential(
+      {
+        id,
+        credential,
+        ...(values.endpoint !== undefined ? { endpoint: values.endpoint } : {}),
+      },
+      localProfileProvisionDeps(),
+    )
+    if (values.json) {
+      process.stdout.write(JSON.stringify({ id, ...rotated }, null, 2) + "\n")
+      return 0
+    }
+    process.stdout.write(
+      `agentproto auth: rotated the secret of "${id}" in place ` +
+        `(fingerprint ${rotated.fingerprint}` +
+        (rotated.last4 ? `, …${rotated.last4}` : "") +
+        `); the profile's label, models, routes and state are unchanged\n`,
+    )
+    return 0
+  } catch (err) {
+    if (err instanceof AuthProfileValidationError) {
+      process.stderr.write(`agentproto auth profile rotate: ${err.message}\n`)
+      return 2
+    }
+    throw err
+  }
+}
+
 async function readCreateCredential(
   values: {
     "credential-file"?: string
     "credential-env"?: string
   },
+  /** The verb the messages name: "create" (default) or "rotate". */
+  command: string = "create",
 ): Promise<string | undefined> {
   const file = values["credential-file"]
   const envName = values["credential-env"]
   if (file && envName) {
     process.stderr.write(
-      `agentproto auth profile create: give ONE of --credential-file / --credential-env (or pipe the credential on stdin)\n`,
+      `agentproto auth profile ${command}: give ONE of --credential-file / --credential-env (or pipe the credential on stdin)\n`,
     )
     return undefined
   }
@@ -1029,14 +1090,14 @@ async function readCreateCredential(
       const text = (await readFile(file, "utf8")).trim()
       if (!text) {
         process.stderr.write(
-          `agentproto auth profile create: --credential-file "${file}" is empty\n`,
+          `agentproto auth profile ${command}: --credential-file "${file}" is empty\n`,
         )
         return undefined
       }
       return text
     } catch (err) {
       process.stderr.write(
-        `agentproto auth profile create: could not read --credential-file "${file}": ${
+        `agentproto auth profile ${command}: could not read --credential-file "${file}": ${
           err instanceof Error ? err.message : String(err)
         }\n`,
       )
@@ -1047,7 +1108,7 @@ async function readCreateCredential(
     const value = process.env[envName]?.trim()
     if (!value) {
       process.stderr.write(
-        `agentproto auth profile create: --credential-env "${envName}" is unset or empty in this shell\n`,
+        `agentproto auth profile ${command}: --credential-env "${envName}" is unset or empty in this shell\n`,
       )
       return undefined
     }
@@ -1056,7 +1117,7 @@ async function readCreateCredential(
   const piped = (await readSecretFromStdin("paste the credential")).trim()
   if (!piped) {
     process.stderr.write(
-      `agentproto auth profile create: no credential on stdin — pipe it in, or use --credential-file / --credential-env\n`,
+      `agentproto auth profile ${command}: no credential on stdin — pipe it in, or use --credential-file / --credential-env\n`,
     )
     return undefined
   }

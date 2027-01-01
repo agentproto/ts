@@ -490,6 +490,76 @@ export async function createAuthProfile(
 }
 
 /**
+ * Replace a profile's stored SECRET, in place.
+ *
+ * `createAuthProfile` refuses an existing id, and delete-then-create loses
+ * everything the profile carried (label, curated `models`, `routes`,
+ * `disabled`, a `subaccount` pin) — a host that only meant to refresh the key
+ * would silently drop that state, or drop the profile entirely when the
+ * re-create fails. Rotation touches the credential slot and nothing else:
+ * the metadata is left exactly as it was, so the profile keeps its identity.
+ *
+ * Refusals (a profile is never half-changed):
+ *   - unknown id — nothing to rotate;
+ *   - a profile with no stored slot: source-backed (`source`), or linked to a
+ *     key another tool owns (`linkedRef`) — writing there would rewrite THAT
+ *     tool's key, so the caller is told to import a new profile instead;
+ *   - an `endpoint` that differs from the profile's — the key would then be
+ *     spent on a billing endpoint it was not issued for.
+ *
+ * The secret is INPUT-only, exactly as in `createAuthProfile`: it is written to
+ * the credential store and only its non-secret identity comes back.
+ */
+export interface RotateAuthProfileCredentialInput {
+  id: string
+  /** The raw secret. INPUT-ONLY, never echoed. */
+  credential: string
+  /** Guard: when given, the profile's own endpoint must match it. */
+  endpoint?: string
+}
+
+export async function rotateAuthProfileCredential(
+  input: RotateAuthProfileCredentialInput,
+  deps: ProfileProvisionDeps,
+): Promise<CredentialIdentity> {
+  const id = (input.id ?? "").trim()
+  if (!id) throw new AuthProfileValidationError("id is required")
+  // Trim surrounding whitespace only, as `createAuthProfile` does: a pasted
+  // token can carry a stray newline, but must not be blank once trimmed.
+  const credential = (input.credential ?? "").trim()
+  if (!credential) throw new AuthProfileValidationError("credential is required")
+
+  const profile = await deps.getProfile(id)
+  if (!profile) {
+    throw new AuthProfileValidationError(
+      `no profile with id "${id}"; create it first (agentproto auth profile create ${id} <endpoint> --method api-key)`,
+    )
+  }
+  const wantedEndpoint = input.endpoint?.trim()
+  if (wantedEndpoint && wantedEndpoint !== profile.endpoint) {
+    throw new AuthProfileValidationError(
+      `profile "${id}" bills "${profile.endpoint}", not "${wantedEndpoint}"; nothing was changed`,
+    )
+  }
+  const ref = profile.credentialRef
+  if (ref === undefined) {
+    throw new AuthProfileValidationError(
+      `profile "${id}" stores no secret of its own (source ${profile.source ?? "none"}); ` +
+        `create a profile that holds a key instead, leaving this one alone`,
+    )
+  }
+  if (isLinkedCredentialRef(ref)) {
+    throw new AuthProfileValidationError(
+      `profile "${id}" is linked to a key another tool owns (${ref}); ` +
+        `rotate it in that tool, or create a profile of its own`,
+    )
+  }
+  const kind = credentialKind(profile.method)
+  await deps.store.write({ path: ref }, { value: credential, kind })
+  return credentialIdentity(credential)
+}
+
+/**
  * Delete a profile and its credential. Idempotent: a missing id returns
  * `{ deleted: false }` rather than throwing. The keychain entry is removed
  * only when no OTHER profile still references the same slot — two profiles
