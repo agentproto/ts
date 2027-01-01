@@ -64,12 +64,14 @@ import {
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
 import { runMcpServers } from "./mcp-add.js"
+import { runMcpAddLocal } from "./mcp-add-local.js"
 
 const USAGE = `agentproto mcp — imported MCP servers
 
 Usage:
   agentproto mcp add <name> [--env KEY[=value]]... -- <command> <args...>
   agentproto mcp add <name> --url <http(s)://…> [--header "Name: value"]... [--sse]
+  agentproto mcp add-local <alias> --from <config 0600> [--allow-tools a,b,…]
   agentproto mcp list
   agentproto mcp remove <name|id> [--force]
   agentproto mcp migrate-secrets [--apply]
@@ -87,6 +89,11 @@ writes no .mcp.json and registers no workspace. --env KEY reads the value from
 your environment (keeps it out of the shell history); every --env and --header
 value is kept in the OS keychain, and a secret found in the server's arguments
 or in the URL is refused. Pin package versions (npx -y pkg@1.2.3).
+
+add-local imports a local loopback MCP config (source file mode 0600) and stores
+its Authorization header as an operator-provisioned local credential file
+(host-file:<alias>). The secret is never passed as an argument, env var, log, or
+saved in imported-mcps.json/keychain.
 
 migrate-secrets lists the header/env values in imported-mcps.json that would
 move to the OS keychain (names only; dry-run by default). --apply stores them,
@@ -748,6 +755,7 @@ export async function runMcp(argv: readonly string[]): Promise<number> {
     return 0
   }
   if (verb === "add" || verb === "list" || verb === "remove") return runMcpServers(verb, rest)
+  if (verb === "add-local") return runMcpAddLocal(rest)
   if (verb === "login" || verb === "logout") return runLoginLogout(verb, rest)
   if (verb === "mount-default") {
     const [adapter, ...ids] = rest
