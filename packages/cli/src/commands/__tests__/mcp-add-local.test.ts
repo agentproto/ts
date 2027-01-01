@@ -199,12 +199,18 @@ describe("mcp add-local", () => {
     ]
 
     for (const c of cases) {
+      vi.unstubAllEnvs()
       await rm(home, { recursive: true, force: true })
       home = await mkdtemp(join(tmpdir(), "agp-mcp-add-local-"))
+      vi.stubEnv("AGENTPROTO_HOME", home)
       file = join(home, "imported-mcps.json")
       output = []
+      // Reset source path fully (previous case may have replaced it with a symlink).
+      await rm(join(cwd, "real.json"), { force: true })
+      await rm(sourcePath, { force: true })
       await writeSource(makeSource())
       await c.prepare()
+      // Defensive: if a case left sourcePath as a symlink but intended content overwrite, keep as-is.
       const err = await run(["demo", "--from", sourcePath]).then(() => "", (e: Error) => e.message)
       expect(err, c.name).toMatch(c.message)
       expect(err).not.toContain(SECRET)
