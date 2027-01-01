@@ -156,6 +156,10 @@ export function resolveAgentEnvFilterMode(
 /**
  * Resolves the mode, filters, and logs the NAMES (never values) that are or
  * would be removed. The one call every launch point makes with its ambient env.
+ *
+ * The filter mode is resolved from `opts.processEnv ?? process.env` (not from
+ * `ambient`), so callers filtering a non-process env must pass the matching
+ * `processEnv` explicitly.
  */
 export function applyAgentEnvFilter(
   ambient: Readonly<Record<string, string | undefined>>,

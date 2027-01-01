@@ -121,7 +121,7 @@ export async function fetchDaemonAgentEnv(
   url: string,
   findToken = registryTokenFor,
   doFetch: typeof fetch = fetch,
-): Promise<{ mode: "on" | "observe" | "off"; forced: boolean; count: number; names: string[] } | undefined> {
+): Promise<{ mode: "on" | "observe" | "off"; forced?: boolean; count: number; names: string[] } | undefined> {
   try {
     const token = await findToken(url)
     if (!token) return undefined
@@ -144,7 +144,12 @@ export async function fetchDaemonAgentEnv(
       Array.isArray(names) && names.every(isName) && count === names.length &&
       (agentEnv.forced === undefined || typeof agentEnv.forced === "boolean")
     ) {
-      return { mode, forced: agentEnv.forced === true, count, names }
+      return {
+        mode,
+        ...(typeof agentEnv.forced === "boolean" ? { forced: agentEnv.forced } : {}),
+        count,
+        names,
+      }
     }
   } catch {
     // Best effort, like the health probe.
