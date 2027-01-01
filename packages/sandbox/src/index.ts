@@ -73,3 +73,19 @@ export {
   SandboxEgressCredentialUnsupportedError,
   type SandboxEgressCredentials,
 } from "./egress-credentials.js"
+
+export {
+  bootstrapDaemon,
+  DaemonBootstrapError,
+  DaemonBootstrapExecError,
+  DaemonBootstrapWriteError,
+  DaemonBootstrapHealthTimeoutError,
+  DaemonBootstrapSecretError,
+  type DaemonBootstrapErrorCode,
+  type DaemonBootstrapExecResult,
+  type DaemonBootstrapFetch,
+  type DaemonBootstrapOptions,
+  type DaemonBootstrapPrimitives,
+  type DaemonBootstrapResult,
+  type DaemonSupervisorStrategy,
+} from "./daemon-bootstrap.js"
