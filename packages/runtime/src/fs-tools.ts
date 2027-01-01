@@ -94,10 +94,11 @@ function assertNoDanglingLink(input: string, candidate: string, root: string): v
   }
 }
 
-function makeAnchor(workspace: string): (input: string) => string {
+/** `judge` refuses a path for what it names, before the confinement refuses it for where it leads. */
+function makeAnchor(workspace: string): (input: string, judge: (abs: string) => void) => string {
   const root = resolve(workspace)
   const realRoot = canonicalizePath(root)
-  return (input: string) => {
+  return (input, judge) => {
     if (typeof input !== "string" || input.length === 0) {
       throw new FsPathError("path must be a non-empty string")
     }
@@ -108,6 +109,7 @@ function makeAnchor(workspace: string): (input: string) => string {
     if (rel.startsWith("..") || isAbsolute(rel)) {
       throw new FsPathError(`path escapes the workspace: '${input}'`)
     }
+    judge(candidate)
     // Confine to the REAL destination (symlinks resolved, including the nearest
     // existing parent for a path that does not exist yet). A dangling symlink
     // is refused because its target cannot be confined.
@@ -192,27 +194,32 @@ export function registerFsTools(
   const workspaceAnchor = makeAnchor(opts.workspace)
   const boundary = opts.boundary
   const scopes = opts.scopes ?? callerScopes
-  const visibleTo = (abs: string, input: string, subtree = false): string => {
+  const visibleTo = (abs: string, input: string, subtree = false): void => {
     if (!scopes.pathVisible(opts.callerScope, abs, { subtree })) {
       throw new FsPathError(`ENOENT: no such file or directory '${input}'`)
     }
+  }
+  const anchor = (input: string, access: "read" | "write", judge: (abs: string) => void): string => {
+    if (!boundary) return workspaceAnchor(input, judge)
+    const abs = resolveBoundaryPath(boundary, input, access)
+    judge(abs)
     return abs
   }
-  const readAnchor = (input: string): string => {
+  const readAnchor = (input: string, refuse?: (abs: string) => void): string => {
     assertServed(opts.callerScope)
-    return visibleTo(boundary ? resolveBoundaryPath(boundary, input, "read") : workspaceAnchor(input), input)
+    return anchor(input, "read", abs => {
+      visibleTo(abs, input)
+      refuse?.(abs)
+    })
   }
   /** `readAnchor` for the tools that answer with what is in the file, not only names. */
-  const contentAnchor = (input: string): string => {
-    const abs = readAnchor(input)
-    refuseSecretRead(abs)
-    return abs
-  }
+  const contentAnchor = (input: string): string => readAnchor(input, refuseSecretRead)
   const writeAnchor = (input: string, subtree = false): string => {
     assertServed(opts.callerScope)
-    const abs = visibleTo(boundary ? resolveBoundaryPath(boundary, input, "write") : workspaceAnchor(input), input, subtree)
-    refuseProtectedPath(abs, { subtree })
-    return abs
+    return anchor(input, "write", abs => {
+      visibleTo(abs, input, subtree)
+      refuseProtectedPath(abs, { subtree })
+    })
   }
 
   server.tool(
