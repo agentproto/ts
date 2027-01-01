@@ -25,6 +25,7 @@ import type { SessionErrorDetail } from "../lifecycle/error-detail.js"
 import type { SessionTurnStartEvent } from "./turn-start-event.js"
 import type { SessionToolFailureEvent } from "./tool-failure-notice.js"
 export type { SessionToolFailureEvent, SessionToolFailureStreakEvent, SessionToolFailureStreakClearedEvent } from "./tool-failure-notice.js"
+import type { SandboxUnexpectedPauseEvent } from "../sandbox/keepalive-event.js"
 
 export type { PrSettledEvent, TaskBurstEndedEvent, TaskBurstEvent, TaskChangedEvent, TaskDigestEvent } from "./task-events.js"
 
@@ -1457,21 +1458,6 @@ export type SessionEvent =
   | ReachUndeliveredEvent
   | AppEvent
   | SandboxUnexpectedPauseEvent
-
-/** A `keepAlive` box the provider reports paused or stopped although the
- *  daemon expects it up (see `sandbox/keepalive.ts`). `resumed: false` carries
- *  the resume failure in `error`. */
-export interface SandboxUnexpectedPauseEvent {
-  type: "sandbox:unexpected-pause"
-  sandboxId: string
-  provider: string
-  status: "running" | "paused" | "stopped" | "failed" | "gone"
-  resumed: boolean
-  error?: string
-  /** The session that booted the box, when the ledger knows it. */
-  originSessionId?: string
-  ts: string
-}
 
 export interface SessionEventBus {
   emit(ev: SessionEvent): void

@@ -14,7 +14,7 @@
  * takes the row out of this pass.
  */
 import type { BootedSandbox, SandboxProvider, SandboxStatus } from "@agentproto/sandbox"
-import type { SandboxUnexpectedPauseEvent } from "../sessions/event-bus.js"
+import type { SandboxUnexpectedPauseEvent } from "./keepalive-event.js"
 import { readSandboxLedger, recordSandboxLiveness, type SandboxLedgerEntry } from "./ledger.js"
 
 export const DEFAULT_KEEPALIVE_INTERVAL_MS = 5 * 60_000
