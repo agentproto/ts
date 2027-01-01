@@ -17,8 +17,6 @@
 import { execFile, spawn } from "node:child_process"
 import type { Readable } from "node:stream"
 
-import { agentIdentityOf } from "../../agent-identity.js"
-
 import { createSessionMessage, type SessionMessage } from "../../messaging/session-message.js"
 import type { SessionDescriptor } from "../../sessions/types.js"
 import { createOwnerCard, type OwnerCardDeps, type OwnerAsk } from "./card.js"
@@ -112,7 +110,6 @@ export function startOsDenials(opts: StartOptions): () => void {
     readTail: (id, n) => registry.readOutputTail(id, n),
     liveSessionIds: () => registry.list().filter(s => s.status === "running" || s.status === "starting").map(s => s.id),
     agentName: id => registry.get(id)?.label,
-    agentIdentity: id => agentIdentityOf(registry.get(id)),
     memory,
     onCandidate: c => {
       void (async () => {

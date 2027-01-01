@@ -119,6 +119,16 @@ export const KNOWN_PROGRAMS: ReadonlySet<string> = new Set([
   "chrome-headless-shell", "Code", "Cursor",
 ])
 
+/**
+ * What the watcher keys a denial on: the full paths of the program that made the
+ * access and of the one held responsible. Undefined when the accessing program
+ * has no path: nothing then says it is the same program as before.
+ */
+export function sourceKeyOfDenial(d: OsDenial): string | undefined {
+  if (!d.accessing?.path) return undefined
+  return createHash("sha256").update(`${d.accessing.path}\0${d.responsible?.path ?? ""}`).digest("hex").slice(0, 16)
+}
+
 /** Tells two programs of the same name, or of no listed name, apart without printing anything of theirs. */
 export function granteeKeyOfDenial(d: OsDenial): string {
   const who = d.responsible ?? d.accessing

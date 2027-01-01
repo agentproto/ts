@@ -26,12 +26,12 @@ can change a macOS privacy setting, on the Mac itself.
   the session is identified, and a failure counts when it appears more times
   than before (so an identical repeat counts too). A tool result that landed
   before the log line reached the daemon cannot be matched.
-- One notice per (agent, service, program) per 24 hours. The agent is its
-  attested identity (the operator label of a launched session); a session
-  without one is keyed by its own id. The same key is used for the owner's
-  refusals: refused twice, no notice for 30 days. Both survive a daemon
-  restart, in one private file (`os-denials.json` under the daemon home) that
-  holds hashed keys only.
+- One notice per (session, service, program) per 24 hours, the program being
+  told apart by the full paths of the accessing and responsible programs, so two
+  programs of the same name never hide each other. A program whose path the log
+  does not give is never held back. This survives a daemon restart, in one
+  private file (`os-denials.json` under the daemon home) that holds hashed keys
+  only.
 - A job started with `launchctl submit` hangs off launchd and carries no
   session marker: it is traced by its label (`sh.agentproto.<session>.` in
   front of it, or the one live session whose own output shows that label in a

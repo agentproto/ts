@@ -9,8 +9,8 @@
  *   3. that session shows a NEW tool result saying "not permitted" within
  *      `windowMs` of the denial (the system log gives the program, never the
  *      file: the failing tool is what proves the work was blocked);
- *   4. the same (session, service, program) has not been raised in the last
- *      `cooldownMs`.
+ *   4. the same (session, service, program path) has not been raised in the last
+ *      `cooldownMs`. A program with no readable path is never held back.
  *
  * What a candidate produces is the caller's business (`onCandidate`).
  */
@@ -19,7 +19,7 @@ import { attributeToSession, type AttributeDeps } from "./attribute.js"
 import { denialMemory, type DenialMemory } from "./memory.js"
 import { createDenialDigest, type DenialDigest } from "./digest.js"
 import type { OsDenial } from "./parse.js"
-import { BLOCKED_TOOL_RE, granteeKeyOfDenial, granteeOfDenial, programOfDenial, triageDenial, type ServiceInfo } from "./triage.js"
+import { BLOCKED_TOOL_RE, granteeKeyOfDenial, granteeOfDenial, programOfDenial, sourceKeyOfDenial, triageDenial, type ServiceInfo } from "./triage.js"
 
 export interface DenialCandidate {
   sessionId: string
@@ -33,6 +33,8 @@ export interface DenialCandidate {
   grantee?: string
   /** Fingerprint of that program's full path: never printed. */
   granteeKey?: string
+  /** Fingerprint of the full paths behind this denial; absent when unreadable (then nothing was held back). */
+  sourceKey?: string
   /** How many refusals of the same kind were folded into this one while it was checked. */
   count: number
   at: number
@@ -43,8 +45,6 @@ export interface WatcherDeps extends AttributeDeps {
   readTail: (sessionId: string, lastN: number) => string[]
   /** Shown to a person. */
   agentName?: (sessionId: string) => string | undefined
-  /** The stable agent identity the daemon attests (`agentIdentityOf`); what the 24 h / 30 days memory is keyed on. Absent: the session id. */
-  agentIdentity?: (sessionId: string) => string | undefined
   onCandidate: (c: DenialCandidate) => void
   /** Run `fn` after `ms`. Tests pass a manual clock. */
   after?: (ms: number, fn: () => void) => { cancel: () => void }
@@ -75,8 +75,8 @@ const hasMore = (now: ReadonlyMap<string, number>, before: ReadonlyMap<string, n
 export interface DenialWatcher {
   handle(d: OsDenial): Promise<void>
   digest: DenialDigest
-  /** The key the memory uses for a candidate, so a later refusal by the owner can be recorded. */
-  keyOf(c: Pick<DenialCandidate, "sessionId" | "agent" | "service" | "program">): string
+  /** The key the memory uses for a candidate. */
+  keyOf(c: Pick<DenialCandidate, "sessionId" | "service" | "program" | "sourceKey">): string
   inFlight(): number
   dispose(): void
 }
@@ -91,6 +91,7 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
   const checking = new Map<string, { extra: number }>()
   const timers = new Set<{ cancel: () => void }>()
   let disposed = false
+  const keyOf: DenialWatcher["keyOf"] = c => memory.keyOf(c.sessionId, c.service, `${c.program}\0${c.sourceKey ?? ""}`)
 
   const handle = async (d: OsDenial): Promise<void> => {
     if (disposed) return
@@ -105,9 +106,14 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
     const program = programOfDenial(d)
     const agent = deps.agentName?.(sessionId)
     const grantee = granteeOfDenial(d)
-    const key = memory.keyOf(deps.agentIdentity?.(sessionId) ?? sessionId, d.service, program)
-    if (memory.isMuted(key)) { digest.count("muted"); return }
-    if (memory.raisedWithin(key, cooldownMs)) { digest.count("already-raised"); return }
+    const sourceKey = sourceKeyOfDenial(d)
+    const known = keyOf({ sessionId, service: d.service, program, ...(sourceKey ? { sourceKey } : {}) })
+    if (sourceKey !== undefined) {
+      if (memory.isMuted(known)) { digest.count("muted"); return }
+      if (memory.raisedWithin(known, cooldownMs)) { digest.count("already-raised"); return }
+    }
+    // With no path, two denials cannot be told to be one program: each is checked on its own.
+    const key = sourceKey === undefined ? `${known} ${d.msgId}` : known
     const open = checking.get(key)
     if (open) { open.extra += 1; return }
     if (checking.size >= maxInFlight) { digest.count("too-many-checks"); return }
@@ -119,7 +125,7 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
       checking.delete(key)
       if (disposed) return
       if (!ok) { digest.count("no-tool-error"); return }
-      memory.markRaised(key)
+      if (sourceKey !== undefined) memory.markRaised(known)
       deps.onCandidate({
         sessionId,
         ...(agent ? { agent } : {}),
@@ -127,6 +133,7 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
         serviceInfo: verdict.service,
         program,
         ...(grantee !== program ? { grantee } : {}),
+        ...(sourceKey ? { sourceKey } : {}),
         granteeKey: granteeKeyOfDenial(d),
         count: 1 + state.extra,
         at: d.at,
@@ -150,7 +157,7 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
   return {
     handle,
     digest,
-    keyOf: c => memory.keyOf(deps.agentIdentity?.(c.sessionId) ?? c.sessionId, c.service, c.program),
+    keyOf,
     inFlight: () => checking.size,
     dispose() {
       disposed = true
