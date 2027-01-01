@@ -126,6 +126,27 @@ describe("STT over a simulated transport", () => {
     expect(file.size).toBe(64)
   })
 
+  it("transcribes a local file by path, streaming it instead of taking bytes", async () => {
+    const { mkdtemp, rm, writeFile } = await import("node:fs/promises")
+    const { tmpdir } = await import("node:os")
+    const { f, requests } = fakeFetch(200, sttBody)
+    const dir = await mkdtemp(join(tmpdir(), "mistral-stt-"))
+    try {
+      const filePath = join(dir, "clip.webm")
+      await writeFile(filePath, "audio-bytes")
+      const r = await makeMistralStt({ apiKey: KEY, fetch: f }).transcribe({ filePath, mimeType: "audio/webm" })
+      expect(r.text).toBe("Bonjour, ceci est un test de la voix.")
+      expect(requests).toHaveLength(1)
+      const file = (requests[0]!.body as FormData).get("file") as File
+      // The API reads the container from the file name; the file is read lazily from disk.
+      expect(file.name).toBe("audio.webm")
+      expect(file.type).toBe("audio/webm")
+      expect(await file.text()).toBe("audio-bytes")
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it("returns the detected language and duration when the API includes them", async () => {
     const { f } = fakeFetch(200, {
       text: "bonjour",

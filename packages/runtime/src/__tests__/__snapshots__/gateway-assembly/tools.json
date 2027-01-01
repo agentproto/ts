@@ -15851,7 +15851,7 @@
   },
   {
     "name": "voice_transcribe",
-    "description": "Transcribe audio to text with a configured voice provider (file STT). Extract mode (synchronous): pass `audioBase64` and `mimeType`. File mode (tracked job): pass `filePath` to transcribe an authorized local file; returns a job with `jobId` (resume/status). Pass `jobId` to read job status/result, or `jobId` + `action: \"cancel\"` to cancel. Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. Credentials come from the configured voice profile or the host environment (transition fallback).",
+    "description": "Transcribe audio to text with a configured voice provider (file STT). Extract mode (synchronous): pass `audioBase64` and `mimeType`. File mode (tracked job): pass `filePath` to transcribe an authorized local file; returns a job with `jobId` (resume/status). Pass `jobId` to read job status/result, or `jobId` + `action: \"cancel\"` to cancel. Starting the same file again reuses a queued, running or done job and retries a failed or cancelled one. Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. Credentials come from the configured voice profile or the host environment (transition fallback).",
     "inputSchema": {
       "type": "object",
       "properties": {

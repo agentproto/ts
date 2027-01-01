@@ -17,8 +17,8 @@
  */
 
 import { createHash, randomUUID } from "node:crypto"
-import { createReadStream, promises as fs } from "node:fs"
-import { extname, join } from "node:path"
+import { createReadStream, mkdirSync, promises as fs, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { dirname, extname, join } from "node:path"
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { makeBillingRegistry, type BillingRegistry } from "@agentproto/billing"
@@ -31,6 +31,8 @@ import { refuseSecretRead } from "./access/protected-files.js"
 
 
 type TranscribeJobState = "queued" | "running" | "done" | "failed" | "cancelled"
+/** States a repeated start for the same content key returns as-is (no second send). */
+const REUSABLE_JOB_STATES: ReadonlySet<TranscribeJobState> = new Set(["queued", "running", "done"])
 type CostStatus = "measured" | "estimated" | "unknown"
 
 interface TranscribeCost {
@@ -74,9 +76,9 @@ function persistStore(persistPath: string | undefined, store: VoiceTranscribeJob
     })
     const byKey = [...store.byKey.entries()]
     const tmp = persistPath + ".tmp"
-    require("node:fs").mkdirSync(require("node:path").dirname(persistPath), { recursive: true })
-    require("node:fs").writeFileSync(tmp, JSON.stringify({ version: 1, jobs, byKey }))
-    require("node:fs").renameSync(tmp, persistPath)
+    mkdirSync(dirname(persistPath), { recursive: true })
+    writeFileSync(tmp, JSON.stringify({ version: 1, jobs, byKey }))
+    renameSync(tmp, persistPath)
   } catch {
     // Best-effort persistence: in-memory state remains authoritative for this process.
   }
@@ -86,7 +88,7 @@ export function loadVoiceTranscribeJobStore(persistPath: string | undefined): Vo
   const store = createVoiceTranscribeJobStore()
   if (!persistPath) return store
   try {
-    const raw = JSON.parse(require("node:fs").readFileSync(persistPath, "utf8")) as { jobs?: TranscribeJob[]; byKey?: [string, string][] }
+    const raw = JSON.parse(readFileSync(persistPath, "utf8")) as { jobs?: TranscribeJob[]; byKey?: [string, string][] }
     for (const job of raw.jobs ?? []) {
       // A daemon restart interrupts in-flight work; never auto-resend.
       if (job.state === "running" || job.state === "queued") {
@@ -384,6 +386,7 @@ export function registerVoiceTranscribeTool(
       "Extract mode (synchronous): pass `audioBase64` and `mimeType`. " +
       "File mode (tracked job): pass `filePath` to transcribe an authorized local file; returns a job with `jobId` (resume/status). " +
       "Pass `jobId` to read job status/result, or `jobId` + `action: \"cancel\"` to cancel. " +
+      "Starting the same file again reuses a queued, running or done job and retries a failed or cancelled one. " +
       "Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. " +
       "Credentials come from the configured voice profile or the host environment (transition fallback).",
     {
@@ -504,7 +507,9 @@ export function registerVoiceTranscribeTool(
         const existingId = store.byKey.get(idKey)
         if (existingId) {
           const existing = store.jobs.get(existingId)
-          if (existing && existing.owner === owner) {
+          // A failed or cancelled job is history, not a result: starting the same
+          // file again retries it instead of returning the dead job forever.
+          if (existing && existing.owner === owner && REUSABLE_JOB_STATES.has(existing.state)) {
             return ok(jobView(existing))
           }
         }

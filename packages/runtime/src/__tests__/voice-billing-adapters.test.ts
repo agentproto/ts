@@ -326,6 +326,114 @@ describe("voice_transcribe file jobs", () => {
     }
   })
 
+  it("retries a failed job instead of returning it forever", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vt-"))
+    try {
+      const file = join(dir, "clip.webm")
+      await writeFile(file, "fake-audio")
+      const stt = makeFakeStt({ slug: "groq", finals: ["second try"] })
+      let sends = 0
+      stt.transcribe = async () => {
+        sends += 1
+        if (sends === 1) throw new Error("provider hiccup")
+        return { text: "second try" }
+      }
+      const store = createVoiceTranscribeJobStore()
+      const { call } = await make({ getAllowedRoots: () => [dir], stt, store })
+
+      const started = await call({ filePath: file, mimeType: "audio/webm" })
+      const first = JSON.parse(started.content[0]!.text)
+      let job = first
+      for (let i = 0; i < 20 && job.state !== "failed"; i++) {
+        job = JSON.parse((await call({ jobId: first.jobId })).content[0]!.text)
+      }
+      expect(job.state).toBe("failed")
+      expect(job.error).toMatch(/hiccup/)
+
+      // Same file, same provider: a failed job is history, so this is a retry.
+      const retried = JSON.parse((await call({ filePath: file, mimeType: "audio/webm" })).content[0]!.text)
+      expect(retried.jobId).not.toBe(first.jobId)
+      let after = retried
+      for (let i = 0; i < 20 && after.state !== "done"; i++) {
+        after = JSON.parse((await call({ jobId: retried.jobId })).content[0]!.text)
+      }
+      expect(after.state).toBe("done")
+      expect(after.text).toBe("second try")
+      expect(sends).toBe(2)
+
+      // The failed attempt stays readable as history.
+      const history = JSON.parse((await call({ jobId: first.jobId })).content[0]!.text)
+      expect(history.state).toBe("failed")
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("retries a cancelled job instead of returning it forever", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vt-"))
+    try {
+      const file = join(dir, "clip.webm")
+      await writeFile(file, "fake-audio")
+      const stt = makeFakeStt({ slug: "groq", finals: ["after cancel"] })
+      const pending: Array<() => void> = []
+      stt.transcribe = async () => await new Promise<{ text: string }>(resolve => {
+        pending.push(() => resolve({ text: "never lands" }))
+      })
+      const store = createVoiceTranscribeJobStore()
+      const { call } = await make({ getAllowedRoots: () => [dir], stt, store })
+
+      const started = await call({ filePath: file, mimeType: "audio/webm" })
+      const first = JSON.parse(started.content[0]!.text)
+      const cancelled = JSON.parse((await call({ jobId: first.jobId, action: "cancel" })).content[0]!.text)
+      expect(cancelled.state).toBe("cancelled")
+
+      stt.transcribe = async () => ({ text: "after cancel" })
+      const retried = JSON.parse((await call({ filePath: file, mimeType: "audio/webm" })).content[0]!.text)
+      expect(retried.jobId).not.toBe(first.jobId)
+      let after = retried
+      for (let i = 0; i < 20 && after.state !== "done"; i++) {
+        after = JSON.parse((await call({ jobId: retried.jobId })).content[0]!.text)
+      }
+      expect(after.state).toBe("done")
+      expect(after.text).toBe("after cancel")
+      // Let the abandoned first send settle so the test leaves nothing pending.
+      pending.forEach(fn => fn())
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("returns one job when the same file starts twice concurrently", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vt-"))
+    try {
+      const file = join(dir, "clip.webm")
+      await writeFile(file, "fake-audio")
+      const stt = makeFakeStt({ slug: "groq", finals: ["once"] })
+      const store = createVoiceTranscribeJobStore()
+      const { call } = await make({ getAllowedRoots: () => [dir], stt, store })
+
+      // The content key is settled by the fingerprint await, and the
+      // check-then-create section after it holds no await, so the second start
+      // observes the key the first one stored.
+      const [a, b] = await Promise.all([
+        call({ filePath: file, mimeType: "audio/webm" }),
+        call({ filePath: file, mimeType: "audio/webm" }),
+      ])
+      expect(JSON.parse(a.content[0]!.text).jobId).toBe(JSON.parse(b.content[0]!.text).jobId)
+      expect(stt.transcribed).toHaveLength(1)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("persists through ESM imports, not a CommonJS require (this package is ESM)", async () => {
+    const { readFile } = await import("node:fs/promises")
+    const source = await readFile(new URL("../voice-billing-adapters.ts", import.meta.url), "utf8")
+    // The published bundle is ESM: esbuild rewrites a bare require() to __require,
+    // which throws there, and the persistence catch would swallow it silently.
+    expect(source).not.toMatch(/(^|[^.\w$])require\s*\(/m)
+  })
+
   it("isolates jobs between two callers", async () => {
     const dir = await mkdtemp(join(tmpdir(), "vt-"))
     try {
