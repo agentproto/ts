@@ -1799,7 +1799,7 @@ async function spawnAgentSessionOnce(
         // used. Delivery stays gated on a workspace plan, as before.
         sessionId: mintedSessionId,
         spawnWorkspaceSlug: resolvedSlug,
-        signal: bootAbort.signal,
+        signal: bootAbort.signal, keepAlive: ctx.input.keepAlive,
         checkpointConfig,
         // CRASH RESUME - the checkpoint of the DEAD session this spawn
         // continues, restored onto the new checkout (`git restore

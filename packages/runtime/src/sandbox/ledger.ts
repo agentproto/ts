@@ -77,6 +77,10 @@ export interface SandboxLedgerEntry {
    *  restart-time sweep reconciling `attachedSessions` against the live
    *  session registry should prune dead ids. */
   attachedSessions?: string[]
+  /** The box is meant to stay up: the daemon renews its lease and resumes it
+   *  if the provider paused it (`keepalive.ts`). Set by a `keepAlive` session
+   *  boot or `sandbox_attach`; `false` clears it. */
+  keepAlive?: boolean
   /** ISO instant the box is expected to idle-expire — stamped only when the
    *  boot knew a window (`lifecycle.pause_after_idle`). */
   expiresAt?: string
@@ -241,6 +245,8 @@ export function recordSandboxBoot(opts: {
   originSessionId?: string
   expiresAt?: string
   gitTokenWorkspace?: string
+  /** Undefined keeps what the row already says. */
+  keepAlive?: boolean
   /** The host session attaching to the box — appended to the shared-box
    *  refcount (`attachedSessions`) in the same write. */
   sessionId?: string
@@ -259,6 +265,7 @@ export function recordSandboxBoot(opts: {
       createdAt: prior?.createdAt ?? ts,
       updatedAt: ts,
       ...(prior?.attachedSessions || opts.sessionId ? { attachedSessions: attached } : {}),
+      ...((opts.keepAlive ?? prior?.keepAlive) ? { keepAlive: true } : {}),
       ...(opts.label ? { label: opts.label } : prior?.label ? { label: prior.label } : {}),
       ...(opts.cwd ? { cwd: opts.cwd } : prior?.cwd ? { cwd: prior.cwd } : {}),
       ...(opts.originSessionId
