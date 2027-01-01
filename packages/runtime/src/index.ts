@@ -4335,6 +4335,7 @@ export async function createGateway(
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
   installActionGate(daemonActionGate); const daemonCallGate = installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) })
   mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: daemonCallGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
+  mcpProxy.setInputRequiredEngine(approvalsEngine)
   void mcpProxy.connectAppImports().catch(() => {}) // after the guards: nothing starts before them
   // Bureau's W3 result opens an approval. Its decision is relayed to W2.
   // The sessions registry attests the origin operator for designated approvals.

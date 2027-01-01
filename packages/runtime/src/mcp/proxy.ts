@@ -80,6 +80,8 @@ import {
   type PreparedLocalFileAction,
 } from "./local-file-transfer.js"
 
+import { handleInputRequired, importedCallMeta, type InputRequiredEngine } from "./input-required.js"
+
 interface ProxyClient {
   entry: ImportedMcpEntry
   /** Live MCP client. Null while a connect is in-flight or after a
@@ -268,6 +270,7 @@ async function serverOf(entry: ImportedMcpEntry): Promise<string> {
 export class McpProxyRegistry {
   private callGuard: ProxyCallGuard | undefined
   private resultHook: ProxyResultHook | undefined
+  private inputRequiredEngine: InputRequiredEngine | undefined
   private toolTimeoutResolver: ((alias: string, toolName: string) => number | undefined) | undefined
   private allowedRootsResolver: ((context: ProxyCallContext | undefined) => Promise<readonly string[]> | readonly string[]) | undefined
   private appEventSink: ((appId: string, params: unknown) => void) | undefined
@@ -283,6 +286,11 @@ export class McpProxyRegistry {
 
   setCallGuard(guard: ProxyCallGuard | undefined): void {
     this.callGuard = guard
+  }
+
+  /** Engine used to relay an upstream `input_required` tool result to a human. */
+  setInputRequiredEngine(engine: InputRequiredEngine | undefined): void {
+    this.inputRequiredEngine = engine
   }
 
   /** Resolve allowed local roots for a call (e.g. the caller session working directory). */
@@ -933,13 +941,10 @@ export class McpProxyRegistry {
     // The owner's page: access is read again right before the call leaves; a refusal throws and nothing is sent.
     if (recheck) await recheck(recheckSignal)
     try {
-      const params = {
-        name: toolName,
-        arguments:
-          resolved && typeof resolved === "object"
-            ? (resolved as Record<string, unknown>)
-            : {},
-      }
+      const baseArgs =
+        resolved && typeof resolved === "object"
+          ? (resolved as Record<string, unknown>)
+          : {}
       // Timeout precedence: the tool's own (an installed app's `exposes.tools[].timeoutMs`),
       // then the import's `callTimeoutMs`, then the SDK default. It is passed only when set,
       // so the call keeps the exact one-argument shape for every other import and tool.
@@ -951,18 +956,30 @@ export class McpProxyRegistry {
         handle.entry?.callTimeoutMs ??
         // A call that may detach must outlive the SDK's 60 s default (tool-call detach, 3.3).
         (detachCtx ? DETACHABLE_CALL_TIMEOUT_MS : undefined)
-      const result = await withCallHeaders(callHeaders, () =>
-        callTimeoutMs !== undefined
-          ? client.callTool(params, undefined, {
-              timeout: callTimeoutMs,
-              ...(detachCtx ? { signal: detachCtx.signal } : {}),
-              // The timeout counts time WITHOUT progress (AIP-53 call timeout): a progress
-              // notification restarts it. The SDK only honours that with a progress callback.
-              resetTimeoutOnProgress: true,
-              onprogress: () => {},
-            })
-          : client.callTool(params),
-      )
+
+      const send = async (extra?: { requestState: string; inputResponses: Record<string, unknown> }) => {
+        const params = {
+          name: toolName,
+          arguments: baseArgs,
+          // Announce elicitation capability on every call (MCP draft elicitation spec).
+          _meta: importedCallMeta(),
+          ...(extra ? { requestState: extra.requestState, inputResponses: extra.inputResponses } : {}),
+        }
+        return await withCallHeaders(callHeaders, () =>
+          callTimeoutMs !== undefined
+            ? client.callTool(params, undefined, {
+                timeout: callTimeoutMs,
+                ...(detachCtx ? { signal: detachCtx.signal } : {}),
+                // The timeout counts time WITHOUT progress (AIP-53 call timeout): a progress
+                // notification restarts it. The SDK only honours that with a progress callback.
+                resetTimeoutOnProgress: true,
+                onprogress: () => {},
+              })
+            : client.callTool(params),
+        )
+      }
+
+      let result = await send()
       // The SDK surfaces an unknown tool as an `isError` result rather than
       // a thrown error; either way, drop the cache so the next read re-lists.
       if (resultIsUnknownTool(result)) {
@@ -971,13 +988,45 @@ export class McpProxyRegistry {
         handle.toolsFetchedAt = 0
         await this.refreshTools(handle)
       }
+
+      // MCP input_required (MRTR): relay the server's question to the human and
+      // replay the same call once with the unchanged requestState. A second
+      // input_required is refused (no repeated questions).
+      const requester = context?.callerSessionId
+        ? { sessionId: context.callerSessionId }
+        : context?.ownerOpening
+          ? { sessionId: context.ownerOpening }
+          : { operator: true as const }
+      if (context?.ownerOpening) {
+        // An owner opening cannot be asked a human question through the engine.
+        const ir = await handleInputRequired(undefined, { alias, toolName, args: baseArgs, requester }, result)
+        if (ir.handled && !ir.ok) return { ok: false, error: ir.reason, answered: true }
+      } else {
+        const ir = await handleInputRequired(this.inputRequiredEngine, { alias, toolName, args: baseArgs, requester }, result)
+        if (ir.handled) {
+          if (!ir.ok) return { ok: false, error: ir.reason, answered: true }
+          result = await send({ requestState: ir.requestState, inputResponses: ir.inputResponses })
+          if (resultIsUnknownTool(result)) {
+            handle.tools = null
+            handle.readOnlyTools = undefined
+            handle.toolsFetchedAt = 0
+            await this.refreshTools(handle)
+          }
+          // No repeated questions: a second input_required is refused.
+          const ir2 = await handleInputRequired(undefined, { alias, toolName, args: baseArgs, requester }, result)
+          if (ir2.handled) {
+            return { ok: false, error: ir2.ok ? "input_required result refused: repeated input_required" : ir2.reason, answered: true }
+          }
+        }
+      }
+
       let finalResult: unknown = result
       if (this.resultHook) {
         try {
           finalResult = await this.resultHook({
             alias,
             toolName,
-            args: params.arguments,
+            args: baseArgs,
             result,
             ...(context ? { context } : {}),
           })
