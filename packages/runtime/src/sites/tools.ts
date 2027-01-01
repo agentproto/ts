@@ -203,7 +203,9 @@ export function registerSiteTools(server: McpServer, opts: RegisterSiteToolsOpti
     const token = await provider.token()
     return new SiteClient({
       baseUrl: provider.config.baseUrl,
-      token: () => token,
+      // A plain string: the bearer was resolved and checked a few lines up,
+      // and one verb call must not re-resolve it behind the approval's back.
+      token,
       authHint: provider.authHint(),
       ...(fetchImpl ? { fetch: fetchImpl } : {}),
       ...(newId ? { newId } : {}),
