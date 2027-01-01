@@ -6,6 +6,8 @@
  */
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -492,6 +494,49 @@ describe("page_render: which addresses", () => {
         }),
         to,
       ).rejects.toMatchObject({ code: "render:url_denied" })
+    }
+  })
+
+  it("connects to the address it cleared instead of resolving again", async () => {
+    const seen: Array<string | undefined> = []
+    const recording = async (
+      _url: string,
+      init: { redirect: "manual"; signal?: AbortSignal; address?: string },
+    ) => {
+      seen.push(init.address)
+      return okFetch()
+    }
+    await resolveRenderUrl({
+      raw: "https://rechecked.example.com/",
+      allowPrivate: false,
+      lookup: async () => [{ address: PUBLIC_V4, family: 4 }],
+      fetch: recording,
+    })
+    expect(seen).toEqual([PUBLIC_V4])
+  })
+
+  it("reaches a name the system resolver does not know, through its cleared address", async () => {
+    const seen: Array<{ host: string | undefined; path: string | undefined }> = []
+    const server = createServer((request, response) => {
+      seen.push({ host: request.headers.host, path: request.url })
+      response.writeHead(200, { "content-type": "text/html" })
+      response.end("<html>landed</html>")
+    })
+    await new Promise<void>(ready => server.listen(0, "127.0.0.1", ready))
+    const { port } = server.address() as AddressInfo
+    try {
+      const resolved = await resolveRenderUrl({
+        raw: `http://rechecked.invalid:${port}/landing`,
+        allowPrivate: true,
+        lookup: async () => [{ address: "127.0.0.1", family: 4 }],
+      })
+      expect(resolved.url).toBe(`http://rechecked.invalid:${port}/landing`)
+      expect(resolved.hostPins).toEqual({ "rechecked.invalid": "127.0.0.1" })
+      // `.invalid` never resolves: only the cleared address can have answered, and
+      // the name still travels in Host, as it would for a real visitor.
+      expect(seen).toEqual([{ host: `rechecked.invalid:${port}`, path: "/landing" }])
+    } finally {
+      await new Promise<void>(closed => server.close(() => closed()))
     }
   })
 

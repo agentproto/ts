@@ -14,14 +14,29 @@
  * so a name that re-resolves to a private address between the check and the
  * load (DNS rebinding) still goes where the check said.
  *
- * Limit, the same order as the file limit: a redirect Chrome sees that the
- * daemon did not cannot be filtered, because no Chrome flag expresses "no
- * redirect to a private address". A session the daemon confines without a
- * network is not protected by this filter at all — it is refused every URL
- * (`strict`, or `network: "deny"`), and the rule, not the filter, is the
- * guarantee there.
+ * The walk connects to the address it cleared, never to a second resolution:
+ * the request carries the name in `Host` (and in `servername` for https) but
+ * goes to the checked address, so a name that answers publicly to the check and
+ * locally to the request (DNS rebinding) reaches nothing it was not cleared for.
+ *
+ * Limits, in the same order as the file limits:
+ *  - a redirect Chrome follows that the daemon did not see cannot be filtered,
+ *    because no Chrome flag expresses "no redirect to a private address";
+ *  - the loads the page makes on its own are checked one by one, before each is
+ *    fetched, but the PIN only covers the document: a subresource host is
+ *    resolved again by Chrome when it connects, so a name whose answer changes
+ *    between the check and that load can still land on a private address. The
+ *    check is what makes the common case honest (a page pointing at
+ *    127.0.0.1 or at `router.internal` is refused, and `blocked` counts it); a
+ *    connection-time guarantee there would need every load to go through the
+ *    daemon, which the engine does not do.
+ *  - a session the daemon confines without a network is not protected by this
+ *    filter at all — it is refused every URL (`strict`, or `network: "deny"`),
+ *    and the rule, not the filter, is the guarantee there.
  */
 import { lookup as dnsLookup } from "node:dns/promises"
+import { request as httpRequest } from "node:http"
+import { request as httpsRequest } from "node:https"
 import { RenderError } from "./errors.js"
 import type { RenderDecision } from "./job.js"
 
@@ -37,14 +52,72 @@ export interface LookupAddress {
 
 export type LookupFn = (hostname: string) => Promise<readonly LookupAddress[]>
 
-type FetchLike = (url: string, init: { redirect: "manual"; signal?: AbortSignal }) => Promise<{
+type FetchInit = {
+  redirect: "manual"
+  signal?: AbortSignal
+  /** The address the policy cleared for this host: connect there, not to a fresh lookup. */
+  address?: string
+}
+
+type FetchLike = (url: string, init: FetchInit) => Promise<{
   status: number
   headers: { get(name: string): string | null }
   body?: { cancel(): Promise<void> } | null
 }>
 
+/**
+ * One request, connected to `address` while asking for the URL as the page named
+ * it: the name stays in `Host`, and in `servername` for https, so a virtual host
+ * and a certificate behave as they would for a real visitor. The address is the
+ * one {@link checkHop} cleared, so a name that re-resolves between the check and
+ * this request (DNS rebinding) cannot send the daemon somewhere else.
+ */
+function connectToAddress(
+  raw: string,
+  address: string,
+  signal: AbortSignal | undefined,
+): ReturnType<FetchLike> {
+  const url = new URL(raw)
+  const https = url.protocol === "https:"
+  const send = https ? httpsRequest : httpRequest
+  const port = url.port.length > 0 ? Number(url.port) : https ? 443 : 80
+  return new Promise((resolve, reject) => {
+    const request = send(
+      {
+        host: address,
+        port,
+        path: `${url.pathname}${url.search}`,
+        method: "GET",
+        headers: { host: url.host, accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+        ...(https ? { servername: url.hostname } : {}),
+        ...(signal === undefined ? {} : { signal }),
+      },
+      response => {
+        resolve({
+          status: response.statusCode ?? 0,
+          headers: {
+            get: (name: string) => {
+              const value = response.headers[name.toLowerCase()]
+              return Array.isArray(value) ? value.join(", ") : value ?? null
+            },
+          },
+          // Only the status and the Location matter: the browser fetches the page.
+          body: {
+            cancel: async () => {
+              response.destroy()
+            },
+          },
+        })
+      },
+    )
+    request.on("error", reject)
+    request.end()
+  })
+}
+
 /** The daemon's own fetch, narrowed to what a redirect walk reads. */
 const defaultFetch: FetchLike = async (url, init) => {
+  if (init.address !== undefined) return connectToAddress(url, init.address, init.signal)
   const response = await fetch(url, init)
   return {
     status: response.status,
@@ -314,6 +387,7 @@ export async function resolveRenderUrl(opts: ResolveRenderUrlOptions): Promise<R
       response = await doFetch(key, {
         redirect: "manual",
         ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(checked.pin === undefined ? {} : { address: checked.pin }),
       })
     } catch (err) {
       if (opts.signal?.aborted) throw new RenderError("render:timeout", "the page did not answer before the timeout")
