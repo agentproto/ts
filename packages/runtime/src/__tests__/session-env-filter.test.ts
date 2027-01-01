@@ -43,6 +43,8 @@ let root: string
 beforeEach(() => {
   spawnedEnvs.length = 0
   root = realpathSync(mkdtempSync(join(tmpdir(), "session-env-filter-")))
+  vi.stubEnv("AGENTPROTO_HOME", root)
+  vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "off")
   vi.stubEnv("NPM_TOKEN", "secret-npm")
   vi.stubEnv("E2B_API_KEY", "secret-e2b")
 })
@@ -128,7 +130,7 @@ describe("sessions.spawnPty env filter", () => {
       spawnPty: ({ env }) => {
         ptyEnvs.push({ ...(env as Record<string, string | undefined>) })
         return {
-          pid: 99999,
+          pid: 987_654_321,
           write: () => {},
           resize: () => {},
           kill: () => {},
@@ -164,7 +166,7 @@ describe("sessions.spawnPty env filter", () => {
       persist: false,
       spawnPty: ({ env }) => {
         ptyEnvs.push({ ...(env as Record<string, string | undefined>) })
-        return { pid: 99999, write: () => {}, resize: () => {}, kill: () => {}, onData: () => {}, onExit: () => {} }
+        return { pid: 987_654_321, write: () => {}, resize: () => {}, kill: () => {}, onData: () => {}, onExit: () => {} }
       },
     })
     reg.spawnPty({ workspaceSlug: "default", cwd: root, argv: ["bash"], cols: 80, rows: 24 })
@@ -181,8 +183,9 @@ describe("local sandbox env filter", () => {
 
     const prevFetch = globalThis.fetch
     globalThis.fetch = vi.fn(async () => ({ ok: true } as Response)) as unknown as typeof fetch
+    let booted: Awaited<ReturnType<typeof localSandboxProvider.boot>> | undefined
     try {
-      const booted = await localSandboxProvider.boot({ kind: "local" } as never, {
+      booted = await localSandboxProvider.boot({ kind: "local" } as never, {
         env: { CALLER_SECRET: "from-caller" },
       } as never)
 
@@ -192,9 +195,8 @@ describe("local sandbox env filter", () => {
       expect(env.E2B_API_KEY).toBeUndefined()
       expect(env.CALLER_SECRET).toBe("from-caller")
       expect(env.PATH).toBe(process.env.PATH)
-
-      await booted.stop()
     } finally {
+      await booted?.stop().catch(() => {})
       globalThis.fetch = prevFetch
     }
   })
@@ -205,13 +207,14 @@ describe("local sandbox env filter", () => {
 
     const prevFetch = globalThis.fetch
     globalThis.fetch = vi.fn(async () => ({ ok: true } as Response)) as unknown as typeof fetch
+    let booted: Awaited<ReturnType<typeof localSandboxProvider.boot>> | undefined
     try {
-      const booted = await localSandboxProvider.boot({ kind: "local" } as never, { env: {} } as never)
+      booted = await localSandboxProvider.boot({ kind: "local" } as never, { env: {} } as never)
       const env = spawnedEnvs[spawnedEnvs.length - 1]!
       expect(env.NPM_TOKEN).toBe("secret-npm")
       expect(env.E2B_API_KEY).toBe("secret-e2b")
-      await booted.stop()
     } finally {
+      await booted?.stop().catch(() => {})
       globalThis.fetch = prevFetch
     }
   })

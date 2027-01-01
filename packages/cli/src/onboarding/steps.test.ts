@@ -524,13 +524,22 @@ describe("agents", () => {
       })), "agents.env-keys")
       expect(check.fix).toContain("unset AGENTPROTO_AGENT_ENV_FILTER in the daemon's environment")
     })
-    // Older daemon: no `forced` field reported — fall back to the doctor shell's variable.
+    // Older daemon: no `forced` field reported — fall back to the doctor shell's variable when it matches the mode.
+    await withDaemonAgentEnv({ mode: "observe", count: 1, names: ["NPM_TOKEN"] }, async (fetchImpl, homeEnv) => {
+      const check = byId(await agentsStep.detect(createFakeContext({
+        env: { NPM_TOKEN: "x", PATH: "/usr/bin", ...homeEnv, AGENTPROTO_AGENT_ENV_FILTER: "observe" },
+        fetch: fetchImpl,
+      })), "agents.env-keys")
+      expect(check.fix).toContain("unset AGENTPROTO_AGENT_ENV_FILTER in the daemon's environment")
+    })
+    // Mismatched shell var does not explain the daemon's mode: prefer the marker fix.
     await withDaemonAgentEnv({ mode: "observe", count: 1, names: ["NPM_TOKEN"] }, async (fetchImpl, homeEnv) => {
       const check = byId(await agentsStep.detect(createFakeContext({
         env: { NPM_TOKEN: "x", PATH: "/usr/bin", ...homeEnv, AGENTPROTO_AGENT_ENV_FILTER: "on" },
         fetch: fetchImpl,
       })), "agents.env-keys")
-      expect(check.fix).toContain("unset AGENTPROTO_AGENT_ENV_FILTER in the daemon's environment")
+      expect(check.fix).toContain("/h/agent-env-filter.json")
+      expect(check.fix).not.toContain("unset")
     })
   })
 

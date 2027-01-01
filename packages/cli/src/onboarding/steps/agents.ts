@@ -219,8 +219,10 @@ async function envKeysCheck(ctx: StepContext): Promise<StepCheck> {
   const mode: string = fromDaemon?.mode ?? forcedMode ?? marker ?? "undecided"
   const where = fromDaemon ? "the daemon's environment" : "this environment (the daemon is not running or does not report)"
   // An older daemon may report agentEnv without `forced`; fall back to the
-  // doctor shell's variable so the fix still points at the right place.
-  const forced = fromDaemon ? (fromDaemon.forced ?? (forcedMode !== undefined)) : forcedMode !== undefined
+  // doctor shell's variable only when it explains the reported mode.
+  const forced = fromDaemon
+    ? (fromDaemon.forced ?? (forcedMode !== undefined && forcedMode === fromDaemon.mode))
+    : forcedMode !== undefined
   const detail =
     count === 0
       ? `no secret-looking variable in ${where} (filter: ${mode})`
