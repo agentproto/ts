@@ -29,7 +29,7 @@ import { canonicalAppId, resolveInstalledAppId } from "@agentproto/apps"
 
 import { labelTable, labelOfApp, type IsolationSetting } from "../apps/isolated/settings.js"
 import { parseAppUiPagePath } from "../apps/ui-page-path.js"
-import { OWN_ORIGIN_PANEL_APPS, OWN_ORIGIN_PANEL_POSTS, OWN_ORIGIN_PANEL_READS, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { OWN_ORIGIN_PANEL_APPS, OWN_ORIGIN_PANEL_POSTS, OWN_ORIGIN_PANEL_READS, OWN_ORIGIN_PANEL_READ_PATTERNS, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 import { consumerAppOf } from "../tools/exposed-tools-policy.js"
 import { markRequestApp } from "../apps/device-grant/request-app.js"
 import { currentCallerProof } from "../operator-proof/context.js"
@@ -44,6 +44,8 @@ export interface IsolationInput {
   required?: readonly string[]
   /** Per panel in `required`: the exact paths it may read on its own host outside `/apps/<id>/…` (GET). Default `OWN_ORIGIN_PANEL_READS`. */
   reads?: Readonly<Record<string, readonly string[]>>
+  /** Per panel in `required`: the reads whose path carries an ID, one path segment each. Default `OWN_ORIGIN_PANEL_READ_PATTERNS`. */
+  readPatterns?: Readonly<Record<string, readonly RegExp[]>>
   /** Per panel in `required`: the exact paths it may call with POST on its own host, from its own origin. Default `OWN_ORIGIN_PANEL_POSTS`. */
   posts?: Readonly<Record<string, readonly string[]>>
   /** The id an app is served under (an old name resolves to the installed id). Default: the id as it is. */
@@ -103,6 +105,8 @@ interface Isolation {
   ofSetting: readonly string[]
   /** Canonical panel id -> the exact paths it reads on its own host. Only the ids that are required panels. */
   reads: ReadonlyMap<string, readonly string[]>
+  /** The same, as patterns, for the reads that carry an ID. Only the ids that are required panels. */
+  readPatterns: ReadonlyMap<string, readonly RegExp[]>
   /** The same, for the exact POST paths. */
   posts: ReadonlyMap<string, readonly string[]>
   canonical: (id: string) => string
@@ -134,6 +138,10 @@ function isolationOf(input: IsolationInput | undefined): Isolation {
   for (const [id, paths] of Object.entries(input?.reads ?? OWN_ORIGIN_PANEL_READS)) {
     if (required.some(r => canonical(r) === canonical(id))) reads.set(canonical(id), paths)
   }
+  const readPatterns = new Map<string, readonly RegExp[]>()
+  for (const [id, patterns] of Object.entries(input?.readPatterns ?? OWN_ORIGIN_PANEL_READ_PATTERNS)) {
+    if (required.some(r => canonical(r) === canonical(id))) readPatterns.set(canonical(id), patterns)
+  }
   const posts = new Map<string, readonly string[]>()
   for (const [id, paths] of Object.entries(input?.posts ?? OWN_ORIGIN_PANEL_POSTS)) {
     if (required.some(r => canonical(r) === canonical(id))) posts.set(canonical(id), paths)
@@ -145,6 +153,7 @@ function isolationOf(input: IsolationInput | undefined): Isolation {
     // A required panel the operator also wrote in the setting is still a panel: it is not counted here (it stays in `ids`, on its own host).
     ofSetting: setting.state === "ok" ? setting.ids.filter(id => !required.some(r => canonical(r) === canonical(id))) : [],
     reads,
+    readPatterns,
     posts,
     canonical,
     known: input?.known ?? (() => false),
@@ -333,7 +342,8 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
       vettedPosts.add(req)
       return false
     }
-    if (!hit && crossTarget === null && prefixes.length === 0 && iso.reads.get(ownId)?.includes(path) === true) {
+    const declaredRead = iso.reads.get(ownId)?.includes(path) === true || (iso.readPatterns.get(ownId) ?? []).some(re => re.test(path))
+    if (!hit && crossTarget === null && prefixes.length === 0 && declaredRead) {
       if (req.method !== "GET") return refuse(res, 403, "forbidden_isolated_route", "this origin serves the reads its panel declared with GET only")
       // A browser sends no `Origin` on a GET of the same origin; it says `Sec-Fetch-Site: same-origin`. A foreign `Origin`, or neither, is refused.
       if (origin !== undefined ? origin !== mine : req.headers["sec-fetch-site"] !== "same-origin") return refuse(res, 403, "forbidden_origin", "a read of the panel of this origin must come from that origin")

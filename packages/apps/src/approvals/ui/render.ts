@@ -2,7 +2,7 @@
  * What the approvals panel shows, as HTML strings built from the daemon's inbox. Pure: no network, no DOM. The text of a request is
  * cleaned by the reader (`cleanText`) and escaped here; nothing in an entry is ever trusted as markup.
  */
-import { cleanText, labelOfValue, type InboxEntry, type InboxPage } from "@agentproto/approval-ui/read"
+import { cleanText, labelOfValue, type InboxEntry, type InboxPage, type SingleRequestView } from "@agentproto/approval-ui/read"
 import { agentKeyOf } from "./draft-model.js"
 
 export type Tab = "pending" | "questions" | "history"
@@ -122,3 +122,38 @@ export const unreadableText = (n: number): string => `${n} ${n === 1 ? "entry" :
 export const MORE_NOTE = "More entries remain than were read. Load more to see the rest."
 
 export const HISTORY_NOTE = "Decided requests, newest opened first. The order is the opening date, not the date of the decision. Held prompts and questions keep no history."
+
+/**
+ * What the page says about the request it was opened for. A person who followed a link to one request always reads what
+ * became of it: waiting, passed, refused, expired, withdrawn, or not readable here. Never an empty list.
+ */
+export function singleNote(view: SingleRequestView): string {
+  switch (view.kind) {
+    case "unknown": return "This daemon does not know this request. Nothing was launched."
+    case "forbidden": return "This page may not read this request. Open it where it was sent to you."
+    case "unreadable": return "The daemon answered something this page could not read."
+    case "error": return `This request could not be read${view.status !== undefined ? ` (HTTP ${view.status})` : ""}. Try again.`
+    default: return stateNote(view.entry.state)
+  }
+}
+
+/** The state of one request, in one sentence a person can act on. A state this page has not seen is shown as it is. */
+export function stateNote(state: string | undefined): string {
+  switch (state) {
+    case "pending": return "Waiting for an answer. Nothing runs before you answer it where it was sent to you."
+    case "approved": return "Already answered: approved."
+    case "denied": return "Already answered: refused. Nothing was run."
+    case "expired": return "Expired: nothing was launched."
+    case "cancelled": return "Withdrawn: nothing was launched."
+    default: return `State: ${state !== undefined && state !== "" ? cleanText(state, 40) : "unknown"}.`
+  }
+}
+
+/**
+ * The one request a card's link names, with its state in clear. The page never decides: `whereOf` says where the answer
+ * belongs, and nothing here builds a decision route.
+ */
+export function renderSingle(view: SingleRequestView): string {
+  const note = `<p class="note" data-single-note>${esc(singleNote(view))}</p>`
+  return view.kind === "shown" ? `${note}${renderEntry(view.entry, "pending")}` : note
+}
