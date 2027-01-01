@@ -20,6 +20,10 @@ test("the review presets and placement of the config name no billed model", () =
   const bad = config()
   bad.agentPresets["opencode-deepseek-free"].reviewerTurnRetry = { fallback: [{ model: "opencode-go/deepseek-v4.1-flash" }] }
   assert.match(billedReviewModels(bad)[0], /opencode-go\/deepseek-v4\.1-flash/)
+  const override = config()
+  override.commands.review.reviewerModel = "opencode/deepseek-v4.1-flash"
+  assert.match(billedReviewModels(override)[0], /commands\.review\.reviewerModel/)
+  assert.throws(() => resolveLanes({ variable: "opencode/big-pickle@OPENCODE_API_KEY_WS02" }), /cannot fund/)
 })
 
 test("review and auto-fix steps name no billed model and no Claude credential", () => {

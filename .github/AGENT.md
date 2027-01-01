@@ -22,9 +22,13 @@ gh variable delete AGENT_REVIEW_LANES -R agentproto/ts   # back to the file
 ```
 
 A billed or malformed entry fails the step and names the entry
-(`scripts/review-lanes.mjs`), and so does a billed model in the review presets or
-the sandbox placement. Each review footer shows the model, the secret name and `free`.
-`AGENT_REVIEW_MODEL` and `AGENT_ALLOWED_METERED_MODELS` are not read by these lanes.
+(`scripts/review-lanes.mjs`), and so does a billed model in the review presets,
+the sandbox placement or a `commands.*.reviewerModel` override. The footer of an
+automatic review shows the model, the secret name and `free`; the manual review
+does not stamp a footer, and its `claude-cloud` backend is a separate opt-in
+smoke test outside this list. Until the base branch has `reviewLanes`, the
+checkout's list is read (with a warning). `AGENT_REVIEW_MODEL` and
+`AGENT_ALLOWED_METERED_MODELS` are not read by these lanes.
 
 ## Surfaces
 

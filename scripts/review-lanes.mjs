@@ -18,8 +18,9 @@ import { pathToFileURL } from "node:url"
 export const LANES_VARIABLE = "AGENT_REVIEW_LANES"
 
 const PROVIDERS = {
-  opencode: /^OPENCODE_API_KEY(_HODL|_WS001|_WS02|_WS03)?$/,
-  "opencode-go": /^OPENCODE_GO_API_KEY(_HODL|_WS001|_WS01|_WS03)?$/,
+  // Only the secrets the workflows pass to the steps: anything else would resolve to no rung.
+  opencode: /^OPENCODE_API_KEY(_HODL|_WS001|_WS03)?$/,
+  "opencode-go": /^OPENCODE_GO_API_KEY(_HODL|_WS01)?$/,
 }
 
 export const isFreeModel = model => /-free$/.test(model) || /\/big-pickle$/.test(model)
@@ -53,7 +54,8 @@ export const ladderOf = lanes =>
   lanes.map(l => `${l.keyName} ${l.model}${l.model.startsWith("opencode-go/") ? " OPENCODE_GO_API_KEY" : ""}`).join("\n")
 
 /** Every model id the review lanes of the config file can reach (presets of the `review`
- *  action, their turn-retry targets, and the sandbox placement rungs) that is billed. */
+ *  action, their turn-retry targets, the sandbox placement rungs and every per-command
+ *  `reviewerModel` override, which wins over the rung's model) that is billed. */
 export function billedReviewModels(config) {
   const found = []
   const walk = (value, path) => {
@@ -67,6 +69,7 @@ export function billedReviewModels(config) {
   }
   for (const name of config?.agentActions?.review?.presets ?? []) walk(config.agentPresets?.[name], `agentPresets.${name}`)
   walk(config?.reviewerPlacement, "reviewerPlacement")
+  walk(config?.commands, "commands")
   return found
 }
 
@@ -80,7 +83,8 @@ function main() {
   } catch {
     throw new Error("BASE_CONFIG is not valid JSON")
   }
-  // Only the base branch that predates the list falls back to the checkout's file.
+  // Only a base branch that predates the list falls back to the checkout's file (still free only).
+  if (!base.reviewLanes) console.log("::warning::the base branch has no reviewLanes: reading the list of this checkout")
   const { source, lanes } = resolveLanes({ variable: process.env.AGENT_REVIEW_LANES, config: base.reviewLanes ? base : head })
   console.log(`review lanes from ${source}: ${lanes.map(l => `${l.model}@${l.keyName}`).join(" ")}`)
   if (process.env.GITHUB_OUTPUT) {
