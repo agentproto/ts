@@ -226,6 +226,32 @@ inference providers** that serve it.
   and warns, like every other pinned source — a router outage cannot erase the
   table. No key is required, so the missing-env fallback never applies here.
 
+## Auditing the per-host panels (`audit-endpoints`)
+
+`generate --refresh` makes the snapshot match the API again, which erases the
+comparison a reviewer would want. `audit-endpoints` runs the other way round:
+
+```
+catalog-sync audit-endpoints [--json] [--limit N] [--ratio R]
+                             [--percent P] [--max-age-days D]
+```
+
+- It fetches the LIVE per-host panels the generators read (public, keyless) and
+  compares them against the COMMITTED snapshot, host by host, keyed on the
+  routing `tag`.
+- A move is flagged when it crosses a factor (`--ratio`, default 2×) OR a
+  relative change (`--percent`, default 20 %) — the factor catches a doubled
+  cheap rate, the percentage catches a small factor on an expensive one. A host
+  that published no price and bills one now is always flagged.
+- It also ages every panel from the `fetched-at` ledgers (the same dates the
+  tools print as `endpointsAsOf`) and reports the ones older than
+  `--max-age-days` (default 30). A panel with no date is reported as
+  **unknown**, never as fresh.
+- Exit 0 when nothing crossed a threshold, 1 when something did, 2 on a bad
+  flag. An unreachable route is reported as unchecked, never as a price move.
+
+Run it BEFORE `generate --refresh`, or the snapshot it compares against is gone.
+
 ### `llm:context-windows`
 
 Sources: Anthropic, Groq, xAI, and Moonshot models-list endpoints (pinned
