@@ -46,6 +46,7 @@ import type {
   SandboxExecResult,
   SandboxProbeResult,
   SandboxProvider,
+  SandboxStatus,
   SandboxSpec,
 } from "@agentproto/sandbox"
 import {
@@ -66,6 +67,13 @@ import {
   type InstaboxExecResult as InstaboxExecResultApi,
   type InstaboxMachine,
 } from "./api.js"
+
+/** InstaBox machine states for `probe()`. */
+const INSTABOX_STATUS: ReadonlyMap<string, SandboxStatus> = new Map<string, SandboxStatus>([
+  ["running", "running"],
+  ["suspended", "paused"],
+  ["stopped", "stopped"],
+])
 
 /** `serve.ts`'s default port (`DEFAULT_MCP_URL` in `@agentproto/session-presets`). */
 const DEFAULT_PORT = 18790
@@ -853,9 +861,14 @@ export function createInstaboxSandboxProvider(baseConfig: InstaboxSandboxSpecCon
       const client = new InstaboxClient({ apiKey: providerApiKey, apiUrl: baseConfig.apiUrl })
       try {
         const machine = await client.getMachine(sandboxId)
-        return { alive: true, ...(machine.state !== undefined ? { state: String(machine.state) } : {}) }
+        const status = INSTABOX_STATUS.get(String(machine.state))
+        return {
+          alive: true,
+          ...(status ? { status } : {}),
+          ...(machine.state !== undefined ? { state: String(machine.state) } : {}),
+        }
       } catch (err) {
-        if (err instanceof InstaboxApiError && err.status === 404) return { alive: false }
+        if (err instanceof InstaboxApiError && err.status === 404) return { alive: false, status: "gone" }
         throw err
       }
     },

@@ -47,7 +47,7 @@ export interface SandboxReconcileDeps {
 }
 
 /** Verdict for one reconciled row. `"skipped"` means the provider has no
- *  `probe()` (e.g. Box today) — never treated as evidence of death. */
+ *  `probe()` — never treated as evidence of death. */
 export type SandboxReconcileVerdict = "alive" | "gone" | "unknown" | "skipped"
 
 export interface SandboxReconcileRow {

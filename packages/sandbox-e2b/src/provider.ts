@@ -1624,15 +1624,23 @@ export const e2bSandboxProvider: SandboxProvider = {
   async probe(sandboxId: string): Promise<SandboxProbeResult> {
     try {
       const info = await Sandbox.getInfo(sandboxId, { apiKey: process.env.E2B_API_KEY })
+      const state = info.state !== undefined ? String(info.state) : undefined
+      const status = state === "running" || state === "paused" ? state : undefined
+      const onTimeout = info.lifecycle?.onTimeout
       return {
         alive: true,
-        ...(info.state !== undefined ? { state: String(info.state) } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(state !== undefined ? { state } : {}),
+        ...(status === "running" && info.endAt instanceof Date
+          ? { endsAt: info.endAt.toISOString() }
+          : {}),
+        ...(onTimeout === "pause" || onTimeout === "kill" ? { onTimeout } : {}),
         ...(typeof info.lifecycle?.autoResume === "boolean"
           ? { autoResume: info.lifecycle.autoResume }
           : {}),
       }
     } catch (err) {
-      if (err instanceof SandboxNotFoundError) return { alive: false }
+      if (err instanceof SandboxNotFoundError) return { alive: false, status: "gone" }
       throw err
     }
   },

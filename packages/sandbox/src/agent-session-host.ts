@@ -443,15 +443,34 @@ export function isSandboxBoxGoneError(err: unknown): boolean {
   return err instanceof Error && err.name === "SandboxBoxGoneError"
 }
 
+/**
+ * Provider-neutral state of a box.
+ * - `running`: compute is allocated.
+ * - `paused`: suspended with memory kept.
+ * - `stopped`: disk kept, no compute and no memory.
+ * - `failed`: the provider reports the box in an error state.
+ * - `gone`: there is no box behind the id.
+ */
+export type SandboxStatus = "running" | "paused" | "stopped" | "failed" | "gone"
+
 /** What a `SandboxProvider.probe` liveness check reports about a box. */
 export interface SandboxProbeResult {
   /** False means the provider answers the id is gone (404 / not-found). */
   alive: boolean
-  /** Provider-reported box state (e.g. "running", "paused"), when available. */
+  /** `state` mapped onto the shared vocabulary. Absent when the provider
+   *  reports no state, a transitional one or one the provider package does not
+   *  know — never guessed. `alive: false` always comes with `"gone"`. */
+  status?: SandboxStatus
+  /** Provider-reported box state, verbatim, when available. */
   state?: string
   /** Provider-reported traffic-triggered resume setting (`lifecycle.autoResume`),
    *  when the provider exposes it. */
   autoResume?: boolean
+  /** ISO-8601 instant at which the provider's current lease on a running box
+   *  ends, when the provider reports it. */
+  endsAt?: string
+  /** What the provider does to the box at `endsAt`, when it reports it. */
+  onTimeout?: "pause" | "kill" | "stop"
 }
 
 /**

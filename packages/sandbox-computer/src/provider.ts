@@ -51,6 +51,7 @@ import type {
   SandboxProbeResult,
   SandboxSpec,
   SandboxProvider,
+  SandboxStatus,
   SandboxProviderBox,
   SandboxBox,
   SandboxUsageWindow,
@@ -67,6 +68,17 @@ import { detachedExec, type DetachedExecIo } from "./detached-exec.js"
 import { shQuote } from "./quote.js"
 import { startLocalDaemonProxy, type LocalDaemonProxy } from "./local-daemon-proxy.js"
 import type { ComputerListEntry, ComputerStatus, CreateComputerResponse, PortPublish } from "@agentproto/computer-api"
+
+/** Controller states for `probe()`. A suspended computer reads back as `stopped`
+ *  on current controllers, which is what gets reported. */
+const COMPUTER_STATUS: ReadonlyMap<string, SandboxStatus> = new Map<string, SandboxStatus>([
+  ["running", "running"],
+  ["paused", "paused"],
+  ["suspended", "paused"],
+  ["stopped", "stopped"],
+  ["crashed", "failed"],
+  ["missing", "gone"],
+])
 
 /** `serve.ts`'s default port (`DEFAULT_MCP_URL` in `@agentproto/session-presets`). */
 export const DEFAULT_PORT = 18790
@@ -898,7 +910,9 @@ export function boxUrl(id: string, port: number, gatewayUrl?: string, published:
 /** One controller GET — `{alive:false}` on 404, otherwise the state. */
 async function probeComputer(sandboxId: string, clientConfig: ComputerClientConfig): Promise<SandboxProbeResult> {
   const status = await new ComputerControllerClient(clientConfig).getComputer(sandboxId)
-  return status === null ? { alive: false } : { alive: true, state: status.state }
+  if (status === null) return { alive: false, status: "gone" }
+  const normalized = COMPUTER_STATUS.get(status.state)
+  return { alive: true, ...(normalized ? { status: normalized } : {}), state: status.state }
 }
 
 // ── the provider ──────────────────────────────────────────────────────

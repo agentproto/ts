@@ -806,7 +806,22 @@ describe("e2bSandboxProvider liveness (probe + gone-on-reconnect)", () => {
     const probe = await e2bSandboxProvider.probe!("sbx_abc")
 
     expect(getInfo).toHaveBeenCalledWith("sbx_abc", expect.objectContaining({ apiKey: process.env.E2B_API_KEY }))
-    expect(probe).toEqual({ alive: true, state: "running" })
+    expect(probe).toEqual({ alive: true, status: "running", state: "running" })
+  })
+
+  it("probe reports when a running box's lease ends, and nothing for a paused one", async () => {
+    const endAt = new Date("2030-01-01T00:00:00.000Z")
+    sandboxGetInfoMock.mockResolvedValueOnce({ state: "running", endAt, lifecycle: { onTimeout: "kill" } })
+    sandboxGetInfoMock.mockResolvedValueOnce({ state: "paused", endAt })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    await expect(e2bSandboxProvider.probe!("sbx_abc")).resolves.toEqual({
+      alive: true,
+      status: "running",
+      state: "running",
+      endsAt: "2030-01-01T00:00:00.000Z",
+      onTimeout: "kill",
+    })
+    await expect(e2bSandboxProvider.probe!("sbx_abc")).resolves.not.toHaveProperty("endsAt")
   })
 
   it("probe omits autoResume when the lifecycle field is absent instead of reporting false", async () => {
@@ -816,7 +831,7 @@ describe("e2bSandboxProvider liveness (probe + gone-on-reconnect)", () => {
     })
     const { e2bSandboxProvider } = await import("../provider.js")
     const probe = await e2bSandboxProvider.probe!("sbx_abc")
-    expect(probe).toEqual({ alive: true, state: "paused" })
+    expect(probe).toEqual({ alive: true, status: "paused", state: "paused", onTimeout: "pause" })
     expect("autoResume" in probe).toBe(false)
   })
 
@@ -827,7 +842,7 @@ describe("e2bSandboxProvider liveness (probe + gone-on-reconnect)", () => {
     })
     const { e2bSandboxProvider } = await import("../provider.js")
     const probe = await e2bSandboxProvider.probe!("sbx_abc")
-    expect(probe).toEqual({ alive: true, state: "paused", autoResume: true })
+    expect(probe).toEqual({ alive: true, status: "paused", state: "paused", onTimeout: "pause", autoResume: true })
   })
 
   it("probe reports NOT FOUND (alive: false) on the provider's 404, and never treats a probe error as death", async () => {
@@ -837,7 +852,7 @@ describe("e2bSandboxProvider liveness (probe + gone-on-reconnect)", () => {
     getInfo.mockRejectedValueOnce(new Error("e2b API 503"))
 
     const { e2bSandboxProvider } = await import("../provider.js")
-    await expect(e2bSandboxProvider.probe!("sbx_abc")).resolves.toEqual({ alive: false })
+    await expect(e2bSandboxProvider.probe!("sbx_abc")).resolves.toEqual({ alive: false, status: "gone" })
     await expect(e2bSandboxProvider.probe!("sbx_abc")).rejects.toThrow(/503/)
   })
 

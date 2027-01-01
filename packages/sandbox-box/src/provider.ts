@@ -38,7 +38,9 @@ import {
   type DaemonBootstrapOptions,
   type DaemonBootstrapPrimitives,
   type SandboxBootOpts,
+  type SandboxProbeResult,
   type SandboxProvider,
+  type SandboxStatus,
   type SandboxSpec,
 } from "@agentproto/sandbox"
 
@@ -72,6 +74,15 @@ const BOX_READY_TIMEOUT_MS = 120_000
 
 const READY_STATES = new Set(["ready", "idle", "running"])
 const TERMINAL_BAD_STATES = new Set(["archived", "archiving", "error"])
+/** Box states for `probe()`. An archived box holds a disk snapshot only, hence `stopped`. */
+const BOX_STATUS: ReadonlyMap<string, SandboxStatus> = new Map<string, SandboxStatus>([
+  ["ready", "running"],
+  ["idle", "running"],
+  ["running", "running"],
+  ["archiving", "stopped"],
+  ["archived", "stopped"],
+  ["error", "failed"],
+])
 
 /** Default retry policy for `withBoxRetry` — 5 attempts, 1s/2s/4s/8s backoff. */
 const BOX_RETRY_ATTEMPTS = 5
@@ -537,6 +548,22 @@ export const boxSandboxProvider: SandboxProvider = {
       throw new Error(`@agentproto/sandbox-box: agentproto daemon did not become healthy at https://${host}/health (box ${boxId}).`)
     }
     return toBootedSandbox(api, boxId, host, auth)
+  },
+
+  /** Control-plane liveness: one `get`, no resume. 404 means gone; any other
+   *  error propagates ("check failed", never "box died"). */
+  async probe(boxId: string): Promise<SandboxProbeResult> {
+    const api = makeBoxApi()
+    try {
+      const { box } = await withBoxRetry(() => api.get({ boxId }))
+      const status = BOX_STATUS.get(box.state)
+      return { alive: true, ...(status ? { status } : {}), state: box.state }
+    } catch (err) {
+      if ((err as { response?: { status?: unknown } }).response?.status === 404) {
+        return { alive: false, status: "gone" }
+      }
+      throw err
+    }
   },
 
   /** The `stop()` pair (best-effort stop, then remove) WITHOUT connecting —

@@ -21,6 +21,8 @@
  * it does NOT assert provider-specific boot internals.
  *
  * ## Capability-dependent checks
+ * `probe` only runs when the provider implements `probe()`: a booted box must
+ * read `running`, a stopped one `gone`, `stopped` or `paused`.
  * `pause`, `connect`, and `expose` only run when the provider/fake
  * declares the capability (the booted sandbox exposes `pause()`/`expose()`
  * or the provider exposes `connect()`). Otherwise they are skipped.
@@ -65,6 +67,7 @@ export type ConformanceCheck =
   | "stop-idempotent"
   | "quota-error"
   | "teardown-clean"
+  | "probe"
   | "pause"
   | "connect"
   | "expose"
@@ -291,6 +294,24 @@ export function runProviderConformance(opts: ProviderConformanceOptions): void {
         const booted = await ctx.provider.boot(ctx.spec, ctx.bootOpts)
         await booted.stop()
         expect(await ctx.countLiveSandboxes()).toBe(0)
+      })
+    })
+
+    maybeIt("probe", "probe reports a normalized status (capability)", async () => {
+      await withContext(opts.makeContext, async (ctx) => {
+        const booted = await ctx.provider.boot(ctx.spec, ctx.bootOpts)
+        try {
+          if (!ctx.provider.probe) return
+          const live = await ctx.provider.probe(booted.sandboxId)
+          expect(live.alive).toBe(true)
+          expect(live.status).toBe("running")
+          await booted.stop()
+          const after = await ctx.provider.probe(booted.sandboxId)
+          expect(["gone", "stopped", "paused"]).toContain(after.status)
+          expect(after.alive).toBe(after.status !== "gone")
+        } finally {
+          await booted.stop().catch(() => {})
+        }
       })
     })
 
