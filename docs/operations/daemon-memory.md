@@ -254,6 +254,12 @@ When `heapUsed` passes half of the heap limit, the line is written every
 10 seconds and ends with `heapLimit=`, until it is back under 40 %. If the
 daemon then runs out of memory, the last lines show what it was doing.
 
+Near the limit the daemon also writes, every two minutes, `[heap-top]` lines:
+the code that allocated what is still live, largest first, as function, file and
+line. They come from V8's sampling heap profiler, so they are estimates of the
+JavaScript heap, cover only allocations made since boot, and carry no values.
+`AGENTPROTO_HEAP_SAMPLING=0` turns the profiler off.
+
 `AGENTPROTO_HEAP_LOG_INTERVAL_MS` sets the cadence in ms (`0` or a negative
 value turns the line off; an unparsable value keeps the default). The same
 report, as JSON, is served by `GET /debug/heap`; there the memory values are

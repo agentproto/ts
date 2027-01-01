@@ -13,7 +13,9 @@
  *    retainer nobody counts yet; a structure that climbs with it names the
  *    owner. A floor that rises by `HEAP_CLIMB_BYTES` since the last line gets
  *    one at once: a heap can fill well inside one interval. Past half of the
- *    heap limit there is one every ten seconds, so a crash leaves a trail.
+ *    heap limit there is one every ten seconds, so a crash leaves a trail,
+ *    and every `HEAP_TOP_INTERVAL_MS` `[heap-top]` lines name the code that
+ *    allocated what is still live (`diagnostics/heap-sampler.ts`).
  *  - an on-demand heap snapshot (`writeHeapSnapshotGuarded`) for the
  *    operator-only `POST /debug/heap-snapshot` route. It refuses when free
  *    memory (capped by the cgroup v2 limit, if any) cannot hold it and writes under `~/.agentproto/heap-snapshots/`.
@@ -23,6 +25,7 @@
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
+import { startHeapSampler, type HeapSampler } from "./diagnostics/heap-sampler.js"
 import { mkdirSync, readFileSync } from "node:fs"
 import { freemem } from "node:os"
 import { join } from "node:path"
@@ -44,6 +47,9 @@ export const HEAP_CLIMB_BYTES = 512 * 1024 * 1024
 
 /** Cadence of the `[heap]` line while the heap is near its limit. */
 export const NEAR_LIMIT_INTERVAL_MS = 10_000
+
+/** Cadence of the `[heap-top]` lines while the heap is near its limit. */
+export const HEAP_TOP_INTERVAL_MS = 2 * 60_000
 
 /** Shares of the heap limit where that cadence starts and stops. */
 const NEAR_LIMIT_ENTER = 0.5
@@ -89,6 +95,9 @@ export interface HeapMonitorOptions {
   now?: () => Date
   /** Subscribe to GC completions (seam for tests). Returns an unsubscribe. */
   observeGc?: (onMajorGc: () => void) => () => void
+  /** Live-allocation sampler behind `[heap-top]` (seam for tests). `null`: none.
+   *  Default: started with the periodic line, unless turned off by env. */
+  sampler?: HeapSampler | null
 }
 
 /** Resolve the log cadence from the env, falling back to the default. */
@@ -202,11 +211,26 @@ export function startHeapMonitor(opts: HeapMonitorOptions = {}): HeapMonitor {
     }
   }
 
+  const sampler = opts.sampler === undefined ? (intervalMs > 0 ? startHeapSampler() : undefined) : opts.sampler
+  let loggedTopAt = -Infinity
+  const logTop = (): void => {
+    const at = now().getTime()
+    if (!sampler || at - loggedTopAt < HEAP_TOP_INTERVAL_MS) return
+    loggedTopAt = at
+    try {
+      sampler.top().forEach((site, i) => log(`[heap-top] #${i + 1} ${site}`))
+    } catch (err) {
+      log(`[heap-top] failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   let nearLimit = false
   const checkLimit = (): void => {
     const { used_heap_size: used, heap_size_limit: limit } = heapStatistics()
     nearLimit = used >= limit * (nearLimit ? NEAR_LIMIT_LEAVE : NEAR_LIMIT_ENTER)
-    if (nearLimit) logReport(` heapLimit=${mb(limit)}`)
+    if (!nearLimit) return
+    logReport(` heapLimit=${mb(limit)}`)
+    logTop()
   }
 
   let timer: ReturnType<typeof setInterval> | undefined
@@ -225,6 +249,7 @@ export function startHeapMonitor(opts: HeapMonitorOptions = {}): HeapMonitor {
       if (limitTimer) clearInterval(limitTimer)
       timer = undefined
       delay?.disable()
+      sampler?.stop()
       unobserve()
     },
   }
