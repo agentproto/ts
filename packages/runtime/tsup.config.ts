@@ -36,6 +36,7 @@ export default createTsupConfig({
     "maintain-repos": "src/git/maintain-repos.ts",
     bundles: "src/bundles.ts",
     "mcp-imports": "src/mcp/imports.ts",
+    "mcp-import-resolve": "src/mcp/import-resolve.ts",
     "mcp-oauth": "src/mcp/oauth.ts",
     "mcp-client-pool": "src/mcp/client-pool.ts",
     "mcp-credential-deps": "src/mcp/credential-deps.ts",

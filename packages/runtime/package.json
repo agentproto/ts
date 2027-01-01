@@ -150,6 +150,11 @@
       "import": "./dist/mcp-imports.mjs",
       "default": "./dist/mcp-imports.mjs"
     },
+    "./mcp-import-resolve": {
+      "types": "./dist/mcp-import-resolve.d.ts",
+      "import": "./dist/mcp-import-resolve.mjs",
+      "default": "./dist/mcp-import-resolve.mjs"
+    },
     "./mcp-oauth": {
       "types": "./dist/mcp-oauth.d.ts",
       "import": "./dist/mcp-oauth.mjs",
