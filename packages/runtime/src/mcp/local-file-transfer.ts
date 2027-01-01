@@ -255,6 +255,10 @@ function buildProgramArgs(action: ImportedMcpLocalFileAction, prepared: Prepared
   return args
 }
 
+class CompanionAbortError extends Error {
+  constructor(message: string) { super(message); this.name = "CompanionAbortError" }
+}
+
 async function runProgram(
   program: string,
   args: readonly string[],
@@ -272,25 +276,40 @@ async function runProgram(
     let stderr = ""
     let settled = false
     let abortReason: string | undefined
+    const cleanup = (): void => {
+      clearTimeout(timer as NodeJS.Timeout)
+      clearTimeout(forceTimer as NodeJS.Timeout)
+      opts.signal?.removeEventListener("abort", onAbort)
+    }
     const finishResolve = (value: { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }): void => {
       if (settled) return
       settled = true
-      clearTimeout(timer as NodeJS.Timeout)
-      opts.signal?.removeEventListener("abort", onAbort)
+      cleanup()
       resolvePromise(value)
     }
     const finishReject = (err: Error): void => {
       if (settled) return
       settled = true
-      clearTimeout(timer as NodeJS.Timeout)
-      opts.signal?.removeEventListener("abort", onAbort)
+      cleanup()
       reject(err)
     }
+    const forceSettleAbort = (): void => {
+      if (!abortReason) return
+      // The process may have exited but a grandchild kept stdio pipes open,
+      // so 'close' never fires. Destroy pipes and settle on the abort reason.
+      try { child.stdout?.destroy() } catch {}
+      try { child.stderr?.destroy() } catch {}
+      finishReject(new CompanionAbortError(abortReason))
+    }
+    let forceTimer: ReturnType<typeof setTimeout> | undefined
     const kill = (reason: string): void => {
       if (abortReason) return
       abortReason = reason
       try { child.kill("SIGTERM") } catch {}
       setTimeout(() => { try { child.kill("SIGKILL") } catch {} }, 1000).unref?.()
+      // If pipes stay open after the child exits, don't hang forever.
+      forceTimer = setTimeout(forceSettleAbort, 1200)
+      ;(forceTimer as NodeJS.Timeout).unref?.()
     }
     const timer = opts.timeoutMs && opts.timeoutMs > 0
       ? setTimeout(() => kill(`local file companion timed out after ${opts.timeoutMs}ms`), opts.timeoutMs)
@@ -303,8 +322,12 @@ async function runProgram(
     child.stdout?.on("data", (chunk: string) => { if (stdout.length < 64_000) stdout += chunk })
     child.stderr?.on("data", (chunk: string) => { if (stderr.length < 64_000) stderr += chunk })
     child.on("error", (err) => finishReject(err))
+    child.on("exit", () => {
+      // If we aborted, settle now even if inherited stdio keeps pipes open.
+      if (abortReason) forceSettleAbort()
+    })
     child.on("close", (code, signal) => {
-      if (abortReason) finishReject(new Error(abortReason))
+      if (abortReason) finishReject(new CompanionAbortError(abortReason))
       else finishResolve({ code, signal, stdout, stderr })
     })
 
@@ -363,7 +386,7 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
       ran = await runProgram(action.program, args, env, spawnImpl, { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 120_000 })
     } catch (err) {
       const msg = redact(err instanceof Error ? err.message : String(err), secret)
-      if (msg.startsWith("local file companion timed out") || msg.startsWith("local file companion aborted")) {
+      if (err instanceof CompanionAbortError) {
         return { ok: false, error: msg, answered: true }
       }
       return { ok: false, error: `local file companion failed to start: ${msg}`, answered: true }

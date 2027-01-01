@@ -268,6 +268,29 @@ describe("local-file-transfer arg building / guards", () => {
     expect(result.error).toMatch(/timed out/i)
     expect(result.error).not.toMatch(/failed to start/i)
   })
+
+  it("times out when a companion leaves an inherited stdio pipe open", async () => {
+    const source = join(dir, "timeout-pipe.txt")
+    await writeFile(source, "hello", "utf8")
+    const script = join(dir, "hold-pipe.mjs")
+    await writeFile(script, [
+      "import { spawn } from 'node:child_process'",
+      "// grandchild inherits stdout/stderr and keeps them open after this process is killed",
+      "spawn(process.execPath, ['-e', 'setTimeout(()=>{},100000)'], { stdio: ['ignore','inherit','inherit'] })",
+      "setTimeout(()=>{},100000)",
+    ].join("\n"))
+    const prepared = await prepareLocalFileAction(
+      { action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [script] },
+      { filePath: source },
+      [dir],
+    )
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    const result = await runLocalFileAction({ action: { action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [script] }, prepared: prepared.prepared, timeoutMs: 50 })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toMatch(/timed out/i)
+  }, 10_000)
 })
 
 describe("McpProxyRegistry.callTool local file actions", () => {
