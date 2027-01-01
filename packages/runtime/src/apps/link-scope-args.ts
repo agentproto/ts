@@ -18,6 +18,9 @@ export interface AppLinkScope {
   claims: Readonly<Record<string, string>>
 }
 
+/** The only dependency the scoped checks read: the lookup of a pending permission, which the ownership check needs to answer one. */
+export type LinkScopeDeps = Pick<AppToolCallDeps, "findPendingPermission">
+
 /**
  * Per-tool ownership checks for scoped mode, run after the claim-pinned
  * arguments are resolved and before dispatch. For a tool addressed by an
@@ -29,7 +32,7 @@ export interface AppLinkScope {
  * `toolScope` entry); an empty entry for any other tool is refused.
  */
 const LINK_OWNERSHIP_CHECKS: Readonly<
-  Record<string, (args: Record<string, unknown>, claims: AppLinkScope["claims"], deps: AppToolCallDeps) => string | undefined>
+  Record<string, (args: Record<string, unknown>, claims: AppLinkScope["claims"], deps: LinkScopeDeps) => string | undefined>
 > = {
   // Stricter than the retired session-chat mini-app, which let any pending
   // permission id through: the id must be parked by the linked session.
@@ -58,7 +61,7 @@ function parseLinkClaimRef(claimRef: string): string | undefined {
 export function scopeLinkCall(
   linkScope: AppLinkScope,
   input: { appId: string; tool: string; args?: Record<string, unknown> },
-  deps: AppToolCallDeps,
+  deps: LinkScopeDeps,
 ): { args: Record<string, unknown> } | { refusal: string } {
   // The token's own `ui.toolScope` entries are the WHOLE allowlist — no
   // `APP_UI_DISCOVERY_TOOLS` union, no bundled/imported-tool exemption
