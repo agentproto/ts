@@ -484,9 +484,9 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     // Back: shown only once the page has moved inside the app, one step per press, never past the first page. At the start of a page reached
     // from another one, a press opens that one again, with a code, in place of this one.
     var trail = ownerTrail(), leaving = false;
-    var pos = 0, shown = false, hist = window.history, nav = window.navigation;
-    // The brick owns the button (an app may ask for it with backButton.show()); the bridge only says whether a step back exists, and keeps
-    // the press while one does: the app's own handler runs only when none is left.
+    var pos = 0, hist = window.history, nav = window.navigation;
+    // The brick owns the button (an app may also ask for it with backButton.show()); this side only keeps the history it reports, and the step
+    // back it takes itself: the app's handler runs only when none is left.
     if (AW && typeof AW.bind === "function") AW.bind(function () {
       if (pos > 0) hist.back();
       else if (trail.length && !leaving) {
@@ -494,11 +494,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
         ownerNavigate(trail[trail.length - 1], true).catch(function () { leaving = false; });
       }
     });
-    var showBack = function () {
-      var want = pos > 0 || trail.length > 0;
-      if (AW && typeof AW.step === "function") { AW.step(want); return; }
-      if (want !== shown && atLeast("6.1")) { shown = want; send("web_app_setup_back_button", { is_visible: want }); }
-    };
+    var showBack = function () { if (AW && typeof AW.step === "function") AW.step(pos > 0 || trail.length > 0); };
     if (nav && nav.currentEntry && typeof nav.currentEntry.index === "number" && typeof nav.addEventListener === "function") {
       // The entry index against the one at load, and nothing else: a replace never moves it.
       var idx0 = nav.currentEntry.index;
@@ -529,15 +525,9 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       recent = k;
       setTimeout(function () { recent = null; }, 0);
       // The brick takes the press, fullscreen and the two safe areas; what it takes never goes on to the cases below.
+      // The brick takes the press, fullscreen and the two safe areas; what it takes never goes on to the cases below.
       if (AW && typeof AW.handle === "function" && AW.handle(type, data)) return;
-      if (type === "back_button_pressed") {
-        if (pos > 0) hist.back();
-        else if (trail.length && !leaving) {
-          leaving = true;
-          ownerNavigate(trail[trail.length - 1], true).catch(function () { leaving = false; });
-        }
-      }
-      else if (type === "theme_changed" && data && data.theme_params) theme(data.theme_params.bg_color, data.theme_params.header_bg_color);
+      if (type === "theme_changed" && data && data.theme_params) theme(data.theme_params.bg_color, data.theme_params.header_bg_color);
     };
     // The receivers the client's own script registers (Telegram.WebView.receiveEvent, TelegramGameProxy.receiveEvent,
     // TelegramGameProxy_receiveEvent). A receiver an app sets later, or an object it swaps in, is kept and still called.
