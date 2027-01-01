@@ -153,8 +153,9 @@ export function parseCredentialLadder(spec) {
  * Resolve the ladder into the rungs this run can try, in order.
  *
  *   · a rung whose KEY_ENV is unset or empty is skipped;
- *   · a rung holding the same key as an earlier one is skipped (one secret
- *     copied under two names would only be rotated onto itself);
+ *   · a rung holding the same key as an earlier one for the same model is
+ *     skipped (one secret copied under two names would only be rotated onto
+ *     itself); the same key may appear again with a different model;
  *   · the rung model is the lane model when it is on the rung's route, else
  *     the rung's own MODEL, else the rung is skipped;
  *   · a rung model other than the lane model must be zero-priced or listed in
@@ -177,11 +178,6 @@ export function resolveCredentialRungs({ ladder, env, laneModel, allowedMetered 
       skipped.push(`${entry.keyEnv} is not set`)
       continue
     }
-    if (seen.has(value)) {
-      skipped.push(`${entry.keyEnv} holds the same key as ${seen.get(value)}`)
-      continue
-    }
-    seen.set(value, entry.keyEnv)
     let model
     if (lane && routeOf(lane) === entry.route) model = lane
     else if (entry.model) model = entry.model
@@ -189,6 +185,12 @@ export function resolveCredentialRungs({ ladder, env, laneModel, allowedMetered 
       skipped.push(`${entry.keyEnv} funds the ${entry.route} route, the lane model ${lane || "(none)"} is not on it`)
       continue
     }
+    const seenKey = `${value}\0${model}`
+    if (seen.has(seenKey)) {
+      skipped.push(`${entry.keyEnv} holds the same key as ${seen.get(seenKey)} for ${model}`)
+      continue
+    }
+    seen.set(seenKey, entry.keyEnv)
     if (model !== lane && !isFreeModel(model) && !allowedMetered.includes(model)) {
       skipped.push(`${entry.keyEnv}: ${model} is metered and not listed in AGENT_ALLOWED_METERED_MODELS`)
       continue

@@ -38,6 +38,7 @@ import {
   promptText,
   type AgentSessionLike,
 } from "../sessions/sessions.js"
+import { deliverSenderNotice } from "../sessions/prompt-queue.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { runWithProof } from "../operator-proof/context.js"
 import { createRuntimeEvents } from "../events.js"
@@ -981,6 +982,46 @@ describe("promote vs deliver — two DISTINCT force operations", () => {
       reason: "no-session",
     })
     reg.shutdown()
+  })
+})
+
+describe("deliverSenderNotice — best effort by contract", () => {
+  const harness = (over: { parentOf?: () => string | undefined; has?: () => boolean } = {}) => {
+    const send = vi.fn(async (_message: unknown) => ({}))
+    const deps = { parentOf: () => "parent" as string | undefined, has: () => true, ...over, send }
+    return { send, deps: deps as unknown as Parameters<typeof deliverSenderNotice>[0] }
+  }
+
+  it("posts a typed notice to the sender's own parent", async () => {
+    const h = harness()
+    await deliverSenderNotice(h.deps, "s1", "gave up")
+    expect(h.send).toHaveBeenCalledTimes(1)
+    expect(h.send.mock.calls[0]![0]).toMatchObject({
+      to: "parent",
+      kind: "notice",
+      urgency: "steer",
+      text: "gave up",
+      data: { kind: "turn-retry-gave-up", sessionId: "s1" },
+    })
+  })
+
+  it("never rejects when the send fails — the caller fires and forgets", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const h = harness()
+    h.send.mockImplementation(async () => {
+      throw new Error("SessionNotAliveError: parent gone")
+    })
+
+    await expect(deliverSenderNotice(h.deps, "s1", "gave up")).resolves.toBeUndefined()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("not delivered"))
+    warn.mockRestore()
+  })
+
+  it("no-ops without a live parent, without sending anything", async () => {
+    for (const h of [harness({ parentOf: () => undefined }), harness({ has: () => false }), harness({ parentOf: () => "s1" })]) {
+      await deliverSenderNotice(h.deps, "s1", "gave up")
+      expect(h.send).not.toHaveBeenCalled()
+    }
   })
 })
 

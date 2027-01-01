@@ -25,7 +25,7 @@ launchd / systemd.
 | `--workspace <dir>`, `-w` | `process.cwd()` (or `daemon.workspace` in config) | Workspace directory the daemon binds to. Must exist + be a directory. |
 | `--profile <name>` | — | Load a `profiles[]` bundle from `~/.agentproto/config.json` instead of the top-level keys. |
 | `--port <n>`, `-p` | `AGENTPROTO_DAEMON_PORT`, then `daemon.port`, else `18790` | HTTP port. Precedence: `--port` > `AGENTPROTO_DAEMON_PORT` > config `daemon.port` > `18790`. |
-| `--bind <ip>`, `-b` | `127.0.0.1` | Bind address. `0.0.0.0` if you want LAN reachability. |
+| `--bind <ip>`, `-b` | `127.0.0.1` | Bind address. Non-loopback binds (for example `0.0.0.0` for LAN reachability) require an auth token (`--auth-token` or `daemon.authToken`). |
 | `--connect <wss-url>`, `-c` | _off_ | Tunnel host URL. When set, daemon connects outbound and adopts every cloud-driven spawn into its local registry. |
 | `--token <jwt>`, `-t` | _from credentials.json_ | Tunnel bearer. See resolution order below. |
 | `--label <name>`, `-l` | `username@hostname` | Friendly label sent in tunnel hello frames. |

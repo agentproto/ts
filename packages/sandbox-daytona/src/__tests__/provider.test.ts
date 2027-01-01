@@ -24,7 +24,11 @@ function fakeSandbox(overrides: Record<string, unknown> = {}) {
   const sandbox = {
     id: "sbx_1",
     state: "started",
-    exec: vi.fn(async (command: string, _options?: Record<string, unknown>): Promise<ExecResult> => okExec(command.includes("$HOME") ? "/work/home" : "")),
+    exec: vi.fn(async (command: string, _options?: Record<string, unknown>): Promise<ExecResult> => {
+      if (command.includes("$HOME")) return okExec("/work/home")
+      if (command.includes("awk") && command.includes("AGENTPROTO_AUTH_TOKEN")) return okExec("recovered-token")
+      return okExec("")
+    }),
     process: { start: vi.fn(async () => ({})) },
     fs: { readBytes: vi.fn(async () => new Uint8Array([1])), writeBytes: vi.fn(async () => {}) },
     ports: {
@@ -95,11 +99,16 @@ describe("daytonaSandboxProvider", () => {
       // The shared bootstrap helper single-quotes every serve argv value (including bind).
       expect(serve).toContain("agentproto serve --port 18790 --bind '0.0.0.0' --workspace '/work/home'")
       expect(serve).toContain("--allow-origin 'https://18790-sbx_1.daytona.example'")
-      expect(serveOpts.env).toEqual({ OPENROUTER_API_KEY: "k" })
+      expect(serve).toContain("--auth-token \"$AGENTPROTO_AUTH_TOKEN\"")
+      expect(serve).not.toContain(serveOpts.env.AGENTPROTO_AUTH_TOKEN)
+      expect(serveOpts.env).toMatchObject({ OPENROUTER_API_KEY: "k" })
+      expect(typeof serveOpts.env.AGENTPROTO_AUTH_TOKEN).toBe("string")
+      expect(serveOpts.env.AGENTPROTO_AUTH_TOKEN.length).toBeGreaterThanOrEqual(8)
       expect(commands.some(c => c.includes("OPENROUTER_API_KEY"))).toBe(false)
       expect(booted.mcpUrl).toBe("https://18790-sbx_1.daytona.example/mcp")
       expect(booted.sandboxId).toBe("sbx_1")
-      expect(booted.token).toBeUndefined()
+      expect(booted.token).toBe(serveOpts.env.AGENTPROTO_AUTH_TOKEN)
+      expect(booted.authHeaders).toEqual({ Authorization: `Bearer ${booted.token}` })
       expect(booted.lifetimeMs).toBe(14_400_000)
     })
 
@@ -111,7 +120,8 @@ describe("daytonaSandboxProvider", () => {
       expect(sandbox.ports.expose).toHaveBeenCalledWith(18790, { public: false })
       expect(sandbox.ports.expose).not.toHaveBeenCalledWith(18790, { public: true })
       expect(sandbox.ports.previewLink).toHaveBeenCalledWith(18790)
-      expect(b.authHeaders).toEqual({ "X-Daytona-Preview-Token": "tok" })
+      expect(b.authHeaders).toMatchObject({ "X-Daytona-Preview-Token": "tok" })
+      expect(b.authHeaders?.Authorization).toMatch(/^Bearer /)
     })
 
     it("skips install and start when the daemon is already healthy, but still runs setup commands", async () => {
@@ -291,15 +301,18 @@ describe("daytonaSandboxProvider", () => {
       expect(sandbox.process.start).toHaveBeenCalledTimes(1)
     })
 
-    it("private expose returns the preview token as a header, not a bearer", async () => {
+    it("private expose keeps the preview token header and carries the daemon bearer token", async () => {
       const sandbox = fakeSandbox()
       fetchMock.mockResolvedValue({ ok: true })
       const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
       const b = await provider.connect!("sbx_1", SPEC, { env: {}, expose: "private" })
       expect(sandbox.ports.expose).toHaveBeenCalledWith(18790, { public: false })
       expect(sandbox.ports.previewLink).toHaveBeenCalledWith(18790)
-      expect(b.token).toBe("tok")
-      expect(b.authHeaders).toEqual({ "X-Daytona-Preview-Token": "tok" })
+      expect(b.token).toBe("recovered-token")
+      expect(b.authHeaders).toMatchObject({
+        "X-Daytona-Preview-Token": "tok",
+        Authorization: "Bearer recovered-token",
+      })
       const probeHeaders = (fetchMock.mock.calls[0]![1] as { headers: Record<string, string> }).headers
       expect(probeHeaders["X-Daytona-Preview-Token"]).toBe("tok")
     })
