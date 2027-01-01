@@ -186,8 +186,36 @@ describe("/sessions/:id/artifacts*", () => {
       expect(rawRes.status).toBe(200)
       expect(rawRes.headers.get("content-type")).toContain("text/html")
       expect(rawRes.headers.get("content-security-policy")).toContain("connect-src 'none'")
+      expect(rawRes.headers.get("content-security-policy")).toContain("; sandbox allow-scripts")
+      expect(rawRes.headers.get("content-security-policy")).not.toContain("allow-same-origin")
+      expect(rawRes.headers.get("x-content-type-options")).toBe("nosniff")
       const text = await rawRes.text()
       expect(text).toBe("<h1>hi</h1>")
+    } finally {
+      await stop()
+    }
+  })
+
+  it.each([
+    ["application/pdf", "application/pdf", false],
+    ["text/plain; charset=utf-8", "text/plain; charset=utf-8", true],
+    ["application/pdf;,text/html", "application/octet-stream", true],
+    ["application/pdf; a=b, text/html", "application/octet-stream", true],
+  ])("declared type %j is served as %j (sandboxed: %s)", async (declared, served, sandboxed) => {
+    const { port, sessionId, stop } = await startServer()
+    try {
+      const addRes = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ key: "doc", mimeType: declared, bytes: Buffer.from("x").toString("base64") }),
+      })
+      expect(addRes.status).toBe(201)
+      const rawRes = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts/doc/raw`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      expect(rawRes.status).toBe(200)
+      expect(rawRes.headers.get("content-type")).toBe(served)
+      expect(rawRes.headers.get("content-security-policy")?.includes("; sandbox ")).toBe(sandboxed)
     } finally {
       await stop()
     }

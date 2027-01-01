@@ -2534,6 +2534,7 @@ export async function startHttpServer(
               // Content-addressed (the filename IS the sha256) — safe to
               // cache forever, unlike the session's own mutable state.
               "cache-control": "public, max-age=31536000, immutable",
+              ...attachmentHeaders(contentType),
             })
             res.end(bytes)
           } catch {
@@ -2583,18 +2584,9 @@ export async function startHttpServer(
               ? appUiContentType(extname(target))
               : (version.contentType ?? mimeTypeForExtension(extname(target).slice(1).toLowerCase()))
             res.writeHead(200, {
-              "content-type": contentType,
               "content-length": String(bytes.length),
               "cache-control": "public, max-age=31536000, immutable",
-              // Sandboxed rendering: scripts/styles may run (an html/site
-              // artifact needs them to render at all) but the page can reach
-              // nowhere — no fetch/XHR/WS back to the daemon or anywhere
-              // else, no form submission, no framing by a third party.
-              "content-security-policy":
-                "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; " +
-                "style-src 'unsafe-inline'; img-src data: 'self'; font-src data: 'self'; " +
-                "connect-src 'none'; form-action 'none'; frame-ancestors 'self'",
-              "x-content-type-options": "nosniff",
+              ...artifactHeaders(contentType),
             })
             res.end(bytes)
           } catch {
@@ -8829,6 +8821,7 @@ function identityRouteClass(path: string): string {
 }
 
 import { handleNativeInbound, handleProviderInbound, journaledInbound } from "../messaging/http-inbound.js"
+import { artifactHeaders, attachmentHeaders } from "./session-file-headers.js"
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"

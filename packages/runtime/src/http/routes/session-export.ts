@@ -51,7 +51,7 @@ export async function handleSessionExport(
       adapter: result.adapter,
     })
   } else if (raw) {
-    res.writeHead(200, { "content-type": "text/markdown; charset=utf-8" })
+    res.writeHead(200, { "content-type": "text/markdown; charset=utf-8", "x-content-type-options": "nosniff" })
     res.end(result.content)
   } else {
     json(200, result)
