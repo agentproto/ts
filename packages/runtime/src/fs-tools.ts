@@ -142,7 +142,8 @@ async function openForWrite(
   workspaceRealRoot: string,
   boundary: AppBoundary | undefined,
 ): Promise<import("node:fs/promises").FileHandle> {
-  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC
+  // Do not truncate on open: the descriptor is verified before any bytes change.
+  const flags = constants.O_WRONLY | constants.O_CREAT
   try {
     return await openFile(abs, flags | constants.O_NOFOLLOW)
   } catch (err) {
@@ -298,6 +299,7 @@ export function registerFsTools(
       const fh = await openForWrite(abs, path, workspaceRealRoot, boundary)
       try {
         assertFdMatches(fh.fd, path, abs)
+        await fh.truncate(0)
         await fh.writeFile(content, "utf8")
       } finally {
         await fh.close().catch(() => undefined)
