@@ -285,7 +285,7 @@ import { clearInFlightFlags } from "./in-flight.js"; import { createWorktreePrep
 import { persistBeforeTurn } from "./persist-before-turn.js"
 import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "../automation/session-retirement.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
-import { emptyTurnWarningLine } from "../lifecycle/turn-retry.js"; import { clearTurnError, recordCrashLastError, recordCrashTurnError, redactErrorText, stampTurnError, turnEndErrorState } from "../lifecycle/error-detail.js"
+import { emptyTurnWarningLine, TURN_RETRY_PROMPT_SOURCE } from "../lifecycle/turn-retry.js"; import { clearTurnError, recordCrashLastError, recordCrashTurnError, redactErrorText, stampTurnError, turnEndErrorState } from "../lifecycle/error-detail.js"
 import type { ModelPolicy } from "../model-policy.js"
 import { checkModelPolicy } from "../model-policy.js"
 import { getModelListSource } from "../model-list-store.js"
@@ -525,6 +525,7 @@ import {
   PROMPT_DEDUPE_TTL_MS,
   STEER_MIN_INTERVAL_MS,
   USAGE_REFRESH_INTERVAL_MS,
+  deliverSenderNotice,
   drainPromptText,
   findPromptDedupe,
   isChildPromptSource,
@@ -534,7 +535,10 @@ import {
   pendingPromptViews,
   planDrainBatch,
   previewPrompt, promptText, promptOriginLabel,
+  readReceivedMessage,
   recordPromptDedupe,
+  stampLastPrompt,
+  listInboxMessages,
 } from "./prompt-queue.js"
 import type {
   DigestEntry,
@@ -6158,6 +6162,12 @@ export function createSessionsRegistry(opts?: {
       const ask = typeof message === "string" ? escapeHumanPrompt(message) : message
       recordUserPrompt = typeof ask === "string" ? promptSender.promptAskForTranscript(ask, turnOpts?.system) : ask
       message = promptEnvelope ? promptSender.wrapPromptWithSender(promptEnvelope, ask) : ask
+      // Keep the instruction itself on the row: the turn-retry controller replays
+      // THIS when a turn dies mid-flight (`SessionDescriptor.lastPrompt`). The
+      // retry's OWN prompts never claim that slot — a continuation would replace
+      // the instruction a later stall has to replay.
+      const instruction = typeof recordUserPrompt === "string" && turnOpts?.promptSource !== TURN_RETRY_PROMPT_SOURCE ? recordUserPrompt : ""
+      if (instruction.trim() && stampLastPrompt(rt.desc, instruction, new Date().toISOString())) schedulePersist()
     }
     // This turn was delivered by cutting the previous one — say so first,
     // as a `system-prompt` slice, so the model doesn't read the cancel as a
@@ -6826,7 +6836,7 @@ export function createSessionsRegistry(opts?: {
             type: "session:turn-end", sessionId: rt.desc.id, awaitingInput: rt.desc.awaitingInput ?? false, label: rt.desc.label, ts,
             ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}), ...(turnEndReason ? { reason: turnEndReason } : {}),
             ...(emptyTurn ? { empty: true } : {}), ...(silentTurn ? { silent: true } : {}), ...(redactedTurnError !== undefined ? { error: redactedTurnError } : {}), ...(turnErrorDetail !== undefined ? { errorDetail: turnErrorDetail } : {}),
-            ...(interruptedBy ? { interrupted: true } : {}), ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
+            ...(interruptedBy ? { interrupted: true, interruptedBy: interruptedBy.by } : {}), ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
             ...(lastMessage ? { lastMessage } : {}),
           })
           if (rt.desc.awaitingInput) {
@@ -6913,7 +6923,7 @@ export function createSessionsRegistry(opts?: {
             ts: new Date().toISOString(),
             ...(turnEndReason ? { reason: turnEndReason } : {}),
             ...(redactedTurnError !== undefined ? { error: redactedTurnError } : {}), ...(turnErrorDetail !== undefined ? { errorDetail: turnErrorDetail } : {}),
-            ...(interruptedBy ? { interrupted: true } : {}),
+            ...(interruptedBy ? { interrupted: true, interruptedBy: interruptedBy.by } : {}),
             ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
             ...(lastMessage ? { lastMessage } : {}),
           })
@@ -8765,11 +8775,15 @@ export function createSessionsRegistry(opts?: {
       const compactionAdmitted = !opts?.envelope && rtPre.desc.contextContinuity?.compactRequiresOperator === true && isCompactPrompt(message)
       // Compaction takes precedence even over an explicit interrupt.
       const interrupted = opts?.interrupt === true && rtPre.busy && !holdsPrompts(rtPre)
+      // Who asked for the cut, on the turn-end: a daemon subsystem names
+      // itself (`interruptBy`) so it can tell its own redirect from a
+      // person's Stop — see `SessionTurnEndEvent.interruptedBy`.
+      const interruptCaller = opts?.interruptBy ?? "enqueuePrompt"
       if (interrupted) {
         await interruptInFlightTurn(
           rtPre,
           id,
-          "enqueuePrompt",
+          interruptCaller,
           undefined,
           promptOriginLabel({ source: opts?.source, origin: opts?.origin })
         )
@@ -8955,6 +8969,10 @@ export function createSessionsRegistry(opts?: {
       return deliveredNow()
     },
     sweepPendingPrompts,
+    async notifyPromptSender(id, text) {
+      const parentOf = (key: string): string | undefined => sessions.get(key)?.desc.parentSessionId
+      await deliverSenderNotice({ parentOf, has: key => sessions.has(key), send: message => registry.sendMessage(message) }, id, text)
+    },
     async sendMessage(msg, opts) {
       if (opts?.decision) assertDecisionAllows(opts.decision, "session.message", msg.to)
       const rt = sessions.get(msg.to)
@@ -9166,37 +9184,12 @@ export function createSessionsRegistry(opts?: {
       })
     },
     listInbox(id, filter) {
-      const rt = sessions.get(id)
-      if (!rt) return null
-      const matched = (rt.desc.inbox ?? []).filter(m => !filter || matchesMessageFilter(m, filter))
-      return filter?.limit !== undefined ? matched.slice(-filter.limit) : matched
+      return listInboxMessages(sessions.get(id)?.desc, filter)
     },
     findReceivedMessage(id, messageId) {
       const rt = sessions.get(id)
       if (!rt) return undefined
-      const inInbox = rt.desc.inbox?.find(m => m.id === messageId)
-      if (inInbox) return inInbox
-      // Consumed this daemon lifetime: its transcript record may still be
-      // in the append stream's buffer, not on disk yet.
-      const recent = rt.recentlyReceived?.find(m => m.id === messageId)
-      if (recent) return recent
-      let raw: string
-      try {
-        raw = readFileSync(sessionEventsPath(id, transcriptBaseDir), "utf8")
-      } catch {
-        return undefined
-      }
-      // Cheap pre-filter before parsing: only lines naming the id.
-      for (const line of raw.split("\n")) {
-        if (!line.includes(messageId) || !line.includes('"session-message"')) continue
-        try {
-          const rec = JSON.parse(line) as { kind?: string; message?: SessionMessage }
-          if (rec.kind === "session-message" && rec.message?.id === messageId) return rec.message
-        } catch {
-          // torn line — skip
-        }
-      }
-      return undefined
+      return readReceivedMessage(rt.desc, rt.recentlyReceived, messageId, sessionEventsPath(id, transcriptBaseDir))
     },
     ackInbox(id, ids) {
       const rt = sessions.get(id)
@@ -9412,7 +9405,7 @@ export function createSessionsRegistry(opts?: {
       if (rt.agentSession) dispatchQueuedPrompt(rt)
       return rt.agentSession ? { status: "resumed" } : { status: "failed", reason: "resume-failed" }
     },
-    async interruptSession(id) {
+    async interruptSession(id, interruptOpts) {
       const rt = sessions.get(id)
       if (!rt) throw new Error(`interruptSession: no session "${id}"`)
       // Same liveness definition as `validateAgentTurn` — a terminal
@@ -9421,7 +9414,7 @@ export function createSessionsRegistry(opts?: {
       // may not have run yet for a session killed mid-turn).
       const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"
       if (!isAlive || !rt.busy) return { wasBusy: false }
-      await interruptInFlightTurn(rt, id, "interruptSession")
+      await interruptInFlightTurn(rt, id, interruptOpts?.by ?? "interruptSession")
       return { wasBusy: true }
     },
     async setModel(id, modelId) {

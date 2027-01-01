@@ -30,8 +30,11 @@ import {
   isReadOnlyToolName,
   isSandboxSession,
   NO_OUTPUT_STALL_MARKER,
+  TURN_RETRY_INTERRUPT_BY,
   TURN_RETRY_PROMPT_SOURCE,
   turnRetryGaveUpNotice,
+  turnRetryGaveUpSenderNotice,
+  turnRetryReplayTarget,
 } from "../lifecycle/turn-retry.js"
 import { parseTurnRetryPolicy, resolveTurnRetryPolicy, type TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { MigrateSandboxSessionResult } from "../lifecycle/migrate.js"
@@ -323,6 +326,7 @@ function harness(scripts: Array<AgentStreamEvent[] | "hang">, turnRetry?: Parame
         notices.push(text)
         return registry.recordNotice(id, text)
       },
+      notifyPromptSender: (id, text) => registry.notifyPromptSender(id, text),
     },
     sessionEvents,
     log: () => {},
@@ -385,7 +389,9 @@ describe("turn retry — retried classes", () => {
 
     await first
     await until(() => h.prompts.length === 2 && h.registry.get(h.desc.id)?.busy === false, "continuation turn")
-    expect(h.prompts[1]).toContain(NO_OUTPUT_STALL_TURN_ERROR)
+    // A stall produced nothing: the retry re-sends the INSTRUCTION, not a
+    // "continue" nothing was ever started for.
+    expect(h.prompts[1]).toContain("go")
     expect(h.phases()).toEqual(["scheduled", "sent"])
     expect(h.events[0]?.errorClass).toBe("no-output-stall")
     h.done()
@@ -622,7 +628,7 @@ describe("turn retry — never retried", () => {
  *  real session behind it: `enqueuePrompt` is whatever the test says, so the
  *  `sent` transition and the attempt booking can be observed directly. */
 function stubHarness(opts: {
-  enqueuePrompt: (id: string, message: unknown, o?: { interrupt?: boolean; source?: string }) => Promise<unknown>
+  enqueuePrompt: (id: string, message: unknown, o?: { interrupt?: boolean; interruptBy?: string; source?: string; dedupeKey?: string }) => Promise<unknown>
   row?: Partial<SessionDescriptor>
   turnRetry?: Parameters<typeof resolveTurnRetryPolicy>[0]
 }) {
@@ -630,7 +636,8 @@ function stubHarness(opts: {
   const events: SessionTurnRetryEvent[] = []
   sessionEvents.on("session:turn-retry", ev => events.push(ev))
   const notices: string[] = []
-  const enqueued: Array<{ message: unknown; opts?: { interrupt?: boolean } }> = []
+  const senderNotices: string[] = []
+  const enqueued: Array<{ message: unknown; opts?: { interrupt?: boolean; dedupeKey?: string } }> = []
   const row = {
     id: "s1",
     kind: "agent-cli",
@@ -641,15 +648,24 @@ function stubHarness(opts: {
   const registry = {
     get: (id: string) => (id === row.id ? row : undefined),
     list: () => [row],
-    enqueuePrompt: async (id: string, message: unknown, o?: { interrupt?: boolean; source?: string }) => {
+    enqueuePrompt: async (id: string, message: unknown, o?: { interrupt?: boolean; interruptBy?: string; source?: string; dedupeKey?: string }) => {
       if (id !== row.id) throw new Error(`no session "${id}"`)
-      enqueued.push({ message, ...(o?.interrupt !== undefined ? { opts: { interrupt: o.interrupt } } : {}) })
+      enqueued.push({
+        message,
+        ...(o?.interrupt !== undefined || o?.dedupeKey !== undefined
+          ? { opts: { ...(o?.interrupt !== undefined ? { interrupt: o.interrupt } : {}), ...(o?.dedupeKey !== undefined ? { dedupeKey: o.dedupeKey } : {}) } }
+          : {}),
+      })
       return opts.enqueuePrompt(id, message, o)
     },
     recordNotice: (id: string, text: string) => {
       if (id !== row.id) return false
       notices.push(text)
       return true
+    },
+    notifyPromptSender: (id: string, text: string) => {
+      if (id !== row.id) return
+      senderNotices.push(text)
     },
     patchTurnRetry: (id: string, patch: Record<string, unknown>) => {
       if (id !== row.id) return false
@@ -674,7 +690,7 @@ function stubHarness(opts: {
       ts: new Date().toISOString(),
     })
   const emit = (ev: Parameters<typeof sessionEvents.emit>[0]) => sessionEvents.emit(ev)
-  return { row, events, notices, enqueued, controller, turnEnd, emit, phases: () => events.map(e => e.phase) }
+  return { row, events, notices, senderNotices, enqueued, controller, turnEnd, emit, phases: () => events.map(e => e.phase) }
 }
 
 /** Emit a clean turn-end (a manual prompt completed) through the bus. */
@@ -1314,6 +1330,150 @@ describe("turn retry — migrate action (wired with fake migrateSession)", () =>
     expect(restarts).toEqual([{ model: "opencode/big-pickle" }])
     expect(h.notices.join("\n")).toContain("the retry budget is spent")
     expect(h.notices.join("\n")).not.toContain("leaving the session idle")
+    h.controller.dispose()
+  })
+})
+
+// ── an interruption the retry performed itself ───────────────────────────
+
+describe("turn retry — its own interruption", () => {
+  it("still retries a turn the RETRY cut, and only that one", () => {
+    const policy = resolveTurnRetryPolicy({ on: ["rate-limit", "no-output-stall"] })
+    const desc = { id: "s1", kind: "agent-cli", status: "running", turnRetry: policy } as SessionDescriptor
+    const end = (extra: object) => ({ kind: "turn-end" as const, reason: "error", error: "429 status code", interrupted: true, ...extra })
+
+    expect(decideTurnRetry(desc, end({ interruptedBy: TURN_RETRY_INTERRUPT_BY }))).toMatchObject({
+      action: "retry",
+      errorClass: "rate-limit",
+    })
+    // Every other provenance is somebody's Stop: a person, a console, an agent.
+    for (const by of ["interruptSession", "enqueuePrompt", "agent:parent", undefined]) {
+      expect(decideTurnRetry(desc, end(by === undefined ? {} : { interruptedBy: by }))).toMatchObject({
+        action: "skip",
+        skipReason: "turn was interrupted",
+      })
+    }
+  })
+
+  it("replays the instruction under a stable identity, and nothing without one", () => {
+    expect(turnRetryReplayTarget({ lastPrompt: { ts: "p1", text: "ship the fix" } })).toEqual({
+      text: "ship the fix",
+      dedupeKey: "turn-retry:p1",
+    })
+    expect(turnRetryReplayTarget({})).toBeUndefined()
+    expect(turnRetryReplayTarget({ lastPrompt: { ts: "p1", text: "   " } })).toBeUndefined()
+  })
+
+  it("labels the turn-end it caused, and is not cancelled by it", async () => {
+    const h = harness(["hang", ok], { on: ["no-output-stall"], ...FAST })
+    const ends: Array<{ interrupted?: boolean; interruptedBy?: string }> = []
+    h.sessionEvents.on("session:turn-end", ev =>
+      ends.push({
+        ...(ev.interrupted !== undefined ? { interrupted: ev.interrupted } : {}),
+        ...(ev.interruptedBy !== undefined ? { interruptedBy: ev.interruptedBy } : {}),
+      }),
+    )
+    const turn = h.registry.sendPrompt(h.desc.id, "go")
+    await until(() => h.registry.get(h.desc.id)?.busy === true, "turn start")
+    expect(h.registry.markStalled(h.desc.id, Date.now())).toBe(true)
+
+    await turn
+    await until(() => h.prompts.length === 2 && h.registry.get(h.desc.id)?.busy === false, "replayed instruction")
+    expect(ends[0]).toEqual({ interrupted: true, interruptedBy: TURN_RETRY_INTERRUPT_BY })
+    // The instruction came back — not the generic "continue" of an error turn.
+    expect(h.prompts).toHaveLength(2)
+    expect(h.prompts[1]).not.toContain("Continue where you stopped")
+    // Its own cut does not read as "the stalled turn recovered".
+    expect(h.phases()).toEqual(["scheduled", "sent"])
+    h.done()
+  })
+
+  it("a person's Stop during the stall backoff still cancels the retry", async () => {
+    const h = harness(["hang"], { on: ["no-output-stall"], baseDelayMs: 40, factor: 1, maxDelayMs: 40 })
+    const turn = h.registry.sendPrompt(h.desc.id, "go")
+    await until(() => h.registry.get(h.desc.id)?.busy === true, "turn start")
+    h.registry.markStalled(h.desc.id, Date.now())
+    await sleep(10)
+    await h.registry.interruptSession(h.desc.id)
+    await turn.catch(() => {})
+    await sleep(60)
+    expect(h.prompts).toHaveLength(1)
+    expect(h.phases()).toEqual(["scheduled", "cancelled"])
+    h.done()
+  })
+
+  it("never delivers the instruction twice: a second stall continues instead", async () => {
+    const h = harness(["hang", "hang", ok], { on: ["no-output-stall"], maxRetries: 3, ...FAST })
+    const turn = h.registry.sendPrompt(h.desc.id, "go")
+    await until(() => h.registry.get(h.desc.id)?.busy === true, "turn start")
+    h.registry.markStalled(h.desc.id, Date.now())
+    await turn
+    await until(() => h.prompts.length === 2 && h.registry.get(h.desc.id)?.busy === true, "replayed instruction")
+    // Second stall of the same episode: the instruction is already in the
+    // session (same identity), so the retry continues instead of re-sending it.
+    h.registry.markStalled(h.desc.id, Date.now())
+    await until(() => h.prompts.length === 3 && h.registry.get(h.desc.id)?.busy === false, "continuation")
+    expect(h.prompts[1]).not.toContain("Continue where you stopped")
+    expect(h.prompts[2]).toContain("Continue where you stopped")
+    expect(h.notices.join("\n")).toContain("the instruction is already in this session")
+    expect(h.phases()).toEqual(["scheduled", "sent", "scheduled", "sent"])
+    h.done()
+  })
+
+  it("warns the instruction's sender when the retries are over", async () => {
+    // A real registry: the sender is the session that spawned this one, and its
+    // inbox is where the notice has to land. It is busy on its own turn, so the
+    // notice parks instead of racing into a turn.
+    const sessionEvents = createSessionEventBus()
+    const registry = createSessionsRegistry({ sessionEvents, persist: false })
+    const controller = createTurnRetryController({ registry, sessionEvents, log: () => {} })
+    const parentTurn = scriptedSession(["hang"])
+    const parent = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: parentTurn.session,
+      adapterSlug: "fake",
+    })
+    const parentWork = registry.sendPrompt(parent.id, "supervise")
+    await until(() => registry.get(parent.id)?.busy === true, "parent turn start")
+
+    const childTurn = scriptedSession([fail("429 status code"), fail("429 status code")])
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: childTurn.session,
+      adapterSlug: "fake",
+      parentSessionId: parent.id,
+      turnRetry: resolveTurnRetryPolicy({ on: ["rate-limit"], maxRetries: 1, ...FAST }),
+    })
+    void registry.sendPrompt(desc.id, "ship the fix").catch(() => {})
+
+    await until(() => (registry.listInbox(parent.id)?.length ?? 0) > 0, "sender notice")
+    const notice = registry.listInbox(parent.id)![0]!
+    expect(notice.kind).toBe("notice")
+    expect(notice.text).toContain("ship the fix")
+    expect(notice.text).toContain("nothing will re-run it")
+    expect(notice.text).toContain("Re-send it with agent_prompt")
+    expect(notice.data).toMatchObject({ kind: "turn-retry-gave-up", sessionId: desc.id })
+
+    await registry.interruptSession(parent.id)
+    await parentWork.catch(() => {})
+    controller.dispose()
+    registry.shutdown()
+  })
+
+  it("names the unanswered instruction in the give-up notice", async () => {
+    const h = stubHarness({
+      enqueuePrompt: async () => ({}),
+      row: { turnRetryAttempts: 3, lastPrompt: { ts: "p1", text: "ship the fix" } },
+    })
+    h.turnEnd("429 status code")
+    await until(() => h.phases().includes("exhausted"), "exhausted")
+
+    expect(h.senderNotices).toHaveLength(1)
+    expect(h.senderNotices[0]).toContain("gave up after 3 retries (rate-limit)")
+    expect(h.senderNotices[0]).toContain("ship the fix")
+    expect(h.notices.join("\n")).toContain("leaving the session idle")
     h.controller.dispose()
   })
 })
