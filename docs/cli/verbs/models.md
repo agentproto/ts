@@ -107,7 +107,12 @@ the last sync run: a panel that has not moved keeps its committed date, so an
 old date is a real warning about age. `unknown date` means the source publishes
 no date for that route. In `--json`, the same data rides on each model as
 `providers[]` (`provider`, `tag`?, `inPer1M`, `outPer1M`, `quantization`?,
-`available`) plus `providersAsOf`. It is provider-agnostic: whichever source
+`available`) plus `providersAsOf`.
+
+`tag` is the **host key**: OpenRouter's routing tag (`deepinfra/fp4`) or, on
+Hugging Face, the pin slug (`cerebras`) — the same string the router accepts
+after a colon and the one a per-host data-policy entry matches on. `provider`
+is its display name, and the fallback when a source publishes no tag. It is provider-agnostic: whichever source
 fills `endpoints[]` for a route shows up here, and a route with none prints
 `no per-hosting-provider prices in the catalog for this route`.
 

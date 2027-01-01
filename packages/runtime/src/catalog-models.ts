@@ -141,8 +141,13 @@ export interface CatalogPricing {
 export interface CatalogEndpoint {
   /** Hosting provider name as the source spells it (e.g. `"DeepInfra"`). */
   provider: string
-  /** The source's routing tag for this host (`"deepinfra/fp4"`) when it has
-   *  one — two rows can share a `provider` and differ only by tag. */
+  /**
+   * The source's routing tag for this host (`"deepinfra/fp4"`) — the HOST KEY
+   * to join on, and what the router accepts as a pin. Two rows can share a
+   * `provider` and differ only by tag, so `provider` alone is display text:
+   * a consumer keying on hosts reads `tag`, and falls back to `provider` only
+   * for a row whose source publishes no tag.
+   */
   tag?: string
   inPer1M: number
   outPer1M: number

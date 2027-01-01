@@ -24,7 +24,12 @@ import { getProviderBatchFacet, isDiscountedXaiBatchModel } from "./batch.js"
 export interface LLMPricingEndpoint {
   /** Hosting provider name (OpenRouter `provider_name`, e.g. "DeepInfra"). */
   providerName: string
-  /** The source's routing tag for this endpoint (e.g. "deepinfra/fp4"). */
+  /**
+   * The source's routing tag for this endpoint (e.g. "deepinfra/fp4") — the
+   * HOST KEY every consumer joins on: it is what the router accepts as a pin
+   * and what a per-host data-policy entry matches. `providerName` is the
+   * fallback when a source publishes no tag, and display text otherwise.
+   */
   tag?: string
   /** Provider cost: $ per 1M input tokens */
   inputPer1M: number
