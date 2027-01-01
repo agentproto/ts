@@ -501,6 +501,8 @@ export function createSessionLiveRelay(opts: SessionLiveRelayOptions): SessionLi
         if (typeof value === "string") out[name] = value
       }
       if (out["content-type"] !== undefined) out["content-type"] = relayedVideoType(out["content-type"])
+      // A video opened on its own needs its origin to play; `allow-scripts` stays out.
+      out["content-security-policy"] = "sandbox allow-same-origin"
       res.writeHead(status, out)
       if (method === "HEAD") {
         upstream.resume()

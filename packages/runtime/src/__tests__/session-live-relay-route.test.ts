@@ -357,6 +357,7 @@ describe("daemon live relay", () => {
       const { res, abort } = await openLive(base)
       expect(res.status).toBe(200)
       expect(res.headers.get("content-type")).toBe("multipart/x-mixed-replace; boundary=bureau-live")
+      expect(res.headers.get("content-security-policy")).toBe("sandbox")
       expect(res.headers.get("cache-control")).toBe("no-store")
       expect(res.headers.get("x-content-type-options")).toBe("nosniff")
       expect(res.headers.get("referrer-policy")).toBe("no-referrer")
@@ -594,7 +595,7 @@ describe("daemon live relay", () => {
           const res = await fetch(`${base}/sessions/sess_a/live/${STREAM_ID}/replay.mp4`, { headers: bearer })
           expect(res.status).toBe(200)
           expect(res.headers.get("content-type")).toBe(served)
-          expect(res.headers.get("content-security-policy")).toBe("sandbox")
+          expect(res.headers.get("content-security-policy")).toBe("sandbox allow-same-origin")
           await res.arrayBuffer()
         } finally {
           bureau.replayType = undefined
