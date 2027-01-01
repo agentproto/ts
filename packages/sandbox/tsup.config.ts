@@ -8,6 +8,7 @@ export default createTsupConfig({
   entry: {
     index: "src/index.ts",
     "manifest/index": "src/manifest/index.ts",
+    conformance: "src/conformance.ts",
   },
   format: ["esm"],
   splitting: true,
@@ -20,6 +21,7 @@ export default createTsupConfig({
     "@agentproto/secrets/exposure",
     "@agentproto/worktree",
     "@agentproto/workflow-runtime",
+    "vitest",
   ],
   noExternal: [],
 })
