@@ -25,6 +25,7 @@ npm add @agentproto/model-catalog
 | `…/pricebook` | `createModelCatalogPriceBook()`: the provider cost (USD) of a metered event, for a usage pricer's `catalog` cost source |
 | `…/curation` · `…/picker` | surfacing + selection helpers |
 | `…/route-identity` | `parseModelRef`, `resolveLlmModelRoute`, `listRouterLlmRoutes` — vendor/product[@route] grammar and router enumeration |
+| `…/data-policy` | `launchDataPolicyPreview`, `resolveDataPolicy` — where a request and its context go for one resolved ACCESS (route + account or key + tier), with retention, training and the public source of every fact |
 | `…/byok` · `…/access` | policy hooks (debit decision, access evaluation) |
 
 ```ts
@@ -107,6 +108,63 @@ Use an exact catalog ID or alias. Dated snapshots absent from the catalog
 require an explicit alias or price before they can be priced in batch mode.
 The price book accepts `billing: "batch"` on an LLM usage event. Use standard
 pricing for local queue usage.
+
+## Data routes: where a request goes
+
+`route-identity` answers who built a model and how we reach it. `…/data-policy`
+answers the question a model picker has to show beside it: **for the access the
+caller selected**, who receives the request and its context, how long it is
+kept, whether it feeds training, and on which public source.
+
+The unit is the access, not the model: the same model on a personal plan, on an
+organisation plan, on a direct key and behind a router is four answers.
+
+```ts
+import { dataPolicyQuery, launchDataPolicyPreview } from "@agentproto/model-catalog/data-policy"
+
+// What a launch resolved: a route, a credential mode, and the plan when known.
+const preview = launchDataPolicyPreview(
+  dataPolicyQuery({ model: "anthropic/claude-sonnet-5", route: "anthropic", authMode: "api-key" }),
+)
+// → { status: "resolved", entryId: "anthropic-direct", destinations: ["Anthropic"],
+//     retention: { kind: "days", days: 30 }, training: { kind: "no", byDefault: "no" },
+//     evidence: [{ url, section, readAt, status }], version, expiresAt, reviewDue: false }
+```
+
+The payload is facts, never sentences: the wording, its language and the
+layout belong to the surface that renders it.
+
+Three rules the registry and its validator enforce
+(`validateDataPolicyRegistry`, run by the package's tests):
+
+- **Every published fact cites a public source and a read date.** An evidence
+  item names the fields it actually vouches for, and a stated fact no source
+  covers fails the build.
+- **What no source establishes stays `unknown`.** A blocked or partial page
+  yields `unknown` with a reason, never the neighbouring product's terms — and
+  a resolution with no entry returns `status: "unknown"` rather than the
+  closest match.
+- **Validity is bounded.** A stable entry may stay published 30 days, a free
+  tier or a volatile agreement 7. Past `expiresAt` the entry still resolves,
+  as `needs-verification`, so a new session says the fact must be re-read
+  while an old trace keeps the version it recorded. `dueForReview()` lists
+  what a daily pass has to pick up.
+
+A loopback endpoint does not earn the on-device entry: `local` requires an
+attested engine on this device, because a local proxy can forward the call
+anywhere. `dataPolicyQuery()` looks such an endpoint up as a relay of unknown
+provenance instead, keeps the more specific `local-inference-not-attested`
+answer when the `local` route is selected without that attestation, and turns
+a resolved `auth.mode` of `free` into `tier: "free"` so the free entries are
+reachable — an explicit `tier` always wins. It also reads two facts off the
+model id it is given, because an entry may be keyed on the host × model pair:
+a `:pin` naming a host becomes `inferenceProvider`
+(`meta-llama/Llama-3.1-8B:cerebras@huggingface`), and the `free` router variant
+becomes `tier: "free"`. An explicit argument always wins over the id.
+
+To add or refresh an entry: read the operator's own page, add or update the
+source in `src/data-policy/sources.ts` with the day it was read, then the entry
+in `src/data-policy/entries/`, and bump `DATA_POLICY_VERSION`.
 
 ## License
 
