@@ -9,12 +9,16 @@ name: Catalog Sync
 # with each release instead (scripts/version-packages.mjs).
 #
 # Triggers:
-#   - schedule: weekly, so provider price/model drift surfaces as a reviewable PR
+#   - schedule: twice a week, so provider price/model drift surfaces as a
+#     reviewable PR. Monday + Thursday because per-hosting-provider panels move
+#     on a shorter cycle than model lists: a published rate that is days off is
+#     worse than none, it reads as current (a 12x gap was measured on one host
+#     between the committed snapshot and the live panel).
 #   - workflow_dispatch: on demand (e.g. after adding a generator)
 
 on:
   schedule:
-    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+    - cron: "0 6 * * 1,4" # Mondays and Thursdays 06:00 UTC
   workflow_dispatch:
     inputs:
       refresh:
@@ -73,6 +77,50 @@ jobs:
       # checkout, so a catalog-sync-only build fails its dts pass (TS2307).
       - name: Build catalog-sync
         run: pnpm --filter "@agentproto/catalog-sync..." build
+
+      # Runs BEFORE regeneration, on purpose: `generate --refresh` overwrites
+      # the pinned snapshot, and the audit is a comparison of the LIVE panel
+      # against the one we published. After a refresh there is nothing left to
+      # compare, so this step is the only place the question can be asked.
+      #
+      # Its product is a report, not a gate: a drifted or stale panel is
+      # exactly what this job exists to surface, and the step must not be able
+      # to withhold the regeneration below. The exit code is preserved as an
+      # output and turned into an annotation + the sync PR's description.
+      - name: Audit the published per-host panels
+        id: audit
+        continue-on-error: true
+        run: |
+          report="$RUNNER_TEMP/endpoint-audit.md"
+          json="$RUNNER_TEMP/endpoint-audit.json"
+          if pnpm --filter @agentproto/catalog-sync exec node dist/bin.mjs \
+               audit-endpoints --json > "$json"; then
+            code=0
+          else
+            code=$?
+          fi
+          # The human report is the markdown one; the JSON is kept for a later
+          # machine consumer and to keep the thresholds in the log.
+          pnpm --filter @agentproto/catalog-sync exec node dist/bin.mjs \
+            audit-endpoints > "$report" 2>&1 || true
+          echo "breached=$([ "$code" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ "$code" -eq 1 ]; then
+            {
+              echo '## Per-host price audit'
+              echo
+              echo 'A published hosting-provider rate has moved past 2x / 20 %, or a'
+              echo 'panel is older than 30 days. The rows are regenerated below; this'
+              echo 'report says which ones were already wrong.'
+              echo
+              echo '```'
+              cat "$report"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=catalog endpoint audit::published per-host prices drifted or went stale (see the summary)"
+          else
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
 
       # `--refresh` re-fetches the pinned provider sources and rewrites the
       # committed snapshots; without it, generation is deterministic from the
@@ -140,6 +188,25 @@ jobs:
       # stays visible as a red step with an annotation; it just doesn't
       # swallow the run. run-all.mjs already runs every script before
       # reporting, so the on-disk drift is complete either way.
+      # The zero-retention host list is a DATA-POLICY fact, not a price, and it
+      # lives in its own script (`scripts/catalog-sync/sync-zdr.mjs`, public and
+      # keyless). It is wired HERE, under the same live-only gate as the vendor
+      # scripts below, so this job is the single place a scheduled refresh
+      # happens instead of two workflows competing for the same hour.
+      #
+      # Guarded on existence: the script lands with the data-sheet work, and a
+      # tree without it must not fail this job (the step would then be the only
+      # thing red on a run whose actual product — the sync PR — is fine).
+      - name: Sync the zero-retention host list
+        if: ${{ github.event_name == 'schedule' || inputs.refresh }}
+        continue-on-error: true
+        run: |
+          if [ -f scripts/catalog-sync/sync-zdr.mjs ]; then
+            node scripts/catalog-sync/sync-zdr.mjs
+          else
+            echo "scripts/catalog-sync/sync-zdr.mjs is not in this tree — skipping the ZDR refresh."
+          fi
+
       - name: Regenerate native vendor lists
         if: ${{ github.event_name == 'schedule' || inputs.refresh }}
         continue-on-error: true
@@ -278,6 +345,18 @@ jobs:
             echo '- Review the diff as you would any pricing/model change, then merge.'
             echo '- This data is **generated, not hand-edited** — to change it, change'
             echo '  the generator or the pinned source, never the output file.'
+            if [ "${{ steps.audit.outputs.breached }}" = "true" ] && [ -s "$RUNNER_TEMP/endpoint-audit.md" ]; then
+              echo
+              echo '## Per-host price audit (before this regeneration)'
+              echo
+              echo 'A hosting-provider rate we had published had already moved past'
+              echo '2x / 20 %, or its panel was older than 30 days. The regenerated rows'
+              echo 'below replace them; this is what was wrong before the sync.'
+              echo
+              echo '```'
+              cat "$RUNNER_TEMP/endpoint-audit.md"
+              echo '```'
+            fi
             if [ "${{ steps.tests.outputs.failed }}" = "true" ]; then
               echo
               echo '## ⚠️ Catalog tests failed against this data'
