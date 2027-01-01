@@ -17,6 +17,7 @@ import {
   defaultPreflightRegistry,
   MODEL_ANSWERS_PROBE_ID,
   modelAnswersProbe,
+  modelProbeAccess,
   opencodeOneLinePrompt,
   preflightFailedResult,
   runPreflightProbe,
@@ -404,5 +405,52 @@ describe("opencodeOneLinePrompt", () => {
     const command = opencodeOneLinePrompt(MODEL, 90_000)
     expect(command).toContain("timeout -s KILL 80")
     expect(command).toContain(`{"small_model":"${MODEL}"}`)
+  })
+})
+
+describe("model-answers on the session's access", () => {
+  const KEY = "k-live-abcdef0123456789"
+
+  it("with a key: runs on that key, which no detail or error repeats", async () => {
+    const calls: SandboxExecOpts[] = []
+    const access = modelProbeAccess({ mode: "api-key", apiKey: KEY }, "opencode/some-free")
+    const echoing = await runPreflightProbe(
+      modelAnswersProbe,
+      ctxWith(
+        async o => {
+          calls.push(o)
+          return result({ exitCode: 1, stdout: "", stderr: `${CI_USAGE_LIMIT} for ${KEY}` })
+        },
+        { modelEnv: access?.env },
+      ),
+    )
+    expect(calls[0]?.env).toEqual({ OPENCODE_API_KEY: KEY })
+    expect(calls[0]?.command).not.toContain(KEY)
+    expect(echoing.verdict).toBe("ko")
+    expect(echoing.detail).not.toContain(KEY)
+    const thrown = await runPreflightProbe(
+      modelAnswersProbe,
+      ctxWith(async () => Promise.reject(new Error(`spawn failed, env ${KEY}`)), { modelEnv: access?.env }),
+    )
+    expect(thrown.detail).not.toContain(KEY)
+  })
+
+  it("without a key: runs with no added env", async () => {
+    const calls: SandboxExecOpts[] = []
+    expect(modelProbeAccess(undefined, MODEL)).toEqual({})
+    await runPreflightProbe(
+      modelAnswersProbe,
+      ctxWith(async o => {
+        calls.push(o)
+        return result()
+      }),
+    )
+    expect(calls[0]).not.toHaveProperty("env")
+  })
+
+  it("cannot reproduce a login token, a sub-account or another vendor's key", () => {
+    expect(modelProbeAccess({ mode: "subscription", token: KEY }, "opencode/x-free")).toBeNull()
+    expect(modelProbeAccess({ mode: "api-key", apiKey: KEY, extraEnv: { A: "b" } }, "opencode/x-free")).toBeNull()
+    expect(modelProbeAccess({ mode: "api-key", apiKey: KEY }, "openrouter/x:free")).toBeNull()
   })
 })

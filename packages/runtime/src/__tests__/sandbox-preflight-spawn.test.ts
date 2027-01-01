@@ -267,10 +267,12 @@ describe("agent_start sandbox preflight", () => {
     if (res.ok) return
     expect(res.code).toBe("sandbox_preflight_failed")
     expect(res.details).toMatchObject({ probe: "model-answers", errorClass: "usage-limit" })
-    // The probe ran before the agent started, and the credential never
-    // reached its command line.
+    // The probe ran before the agent started, on the session's own key: in the
+    // command's env, never on its command line or in the failure.
+    expect(execCalls[0]?.env).toEqual({ OPENCODE_API_KEY: "sk-test-credential-1234567890" })
+    expect(JSON.stringify(res)).not.toContain("sk-test-credential")
     expect(execCalls.map(c => c.command)).toEqual([opencodeOneLinePrompt(FREE_MODEL, 90_000)])
-    expect(JSON.stringify(execCalls)).not.toContain("sk-test-credential")
+    expect(execCalls[0]?.command).not.toContain("sk-test-credential")
     expect(receivedStarts).toHaveLength(0)
     expect(stopSpy).toHaveBeenCalledTimes(1)
   })

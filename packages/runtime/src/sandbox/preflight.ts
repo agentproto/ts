@@ -52,6 +52,9 @@ export interface PreflightOutcome extends PreflightResult {
 export interface PreflightContext {
   /** Run one command in the box: `BootedSandbox.exec`, i.e. what `sandbox_exec` calls. */
   exec: (opts: SandboxExecOpts) => Promise<SandboxExecResult>
+  /** The session's own credential, as env for the `model-answers` command only
+   *  (see {@link modelProbeAccess}). Config probes never receive it. */
+  modelEnv?: Record<string, string>
   /** The adapter slug the session will run (`opencode`, `claude-code`, ...). */
   adapter: string
   /** The model the session will use, when the spawn named one. */
@@ -131,6 +134,39 @@ const clip = (text: string): string => {
   return flat.length > DETAIL_MAX ? `${flat.slice(0, DETAIL_MAX)}...` : flat
 }
 
+/** The parts of a forwarded spawn `auth` that decide what a probe can present. */
+export interface ProbeAuth {
+  mode?: string
+  apiKey?: string
+  token?: string
+  credentialEnv?: string
+  extraEnv?: Record<string, string>
+}
+
+/**
+ * The env that gives the `model-answers` command the same access as the
+ * session, or `null` when a command cannot reproduce it (a login token, a
+ * sub-account's own config): a probe on another credential can lie both ways.
+ */
+export function modelProbeAccess(
+  auth: ProbeAuth | undefined,
+  model: string | undefined,
+): { env?: Record<string, string> } | null {
+  if (auth === undefined) return {}
+  if (auth.mode !== "api-key" || auth.token || auth.credentialEnv || auth.extraEnv) return null
+  // No key crosses the boundary: the box resolves its own, from the same env.
+  if (!auth.apiKey) return {}
+  return /^opencode(-go)?\//.test(model ?? "") ? { env: { OPENCODE_API_KEY: auth.apiKey } } : null
+}
+
+/** Removes the probe's own credential from box text, before any clipping. */
+const withoutModelEnv = (text: string, env: Record<string, string> | undefined): string =>
+  Object.values(env ?? {}).reduce(
+    // A short value is a public placeholder, not a secret.
+    (out, value) => (value.length < 8 ? out : out.split(value).join("[redacted]")),
+    text,
+  )
+
 /**
  * One-line prompt command per adapter, run INSIDE the box: the free models of
  * a harness only answer from within that harness. Adding a harness is adding
@@ -182,8 +218,9 @@ export const modelAnswersProbe: PreflightProbe = {
       command: build(ctx.model, ctx.timeoutMs),
       ...(ctx.cwd !== undefined ? { cwd: ctx.cwd } : {}),
       timeoutMs: ctx.timeoutMs,
+      ...(ctx.modelEnv ? { env: ctx.modelEnv } : {}),
     })
-    const text = `${res.stderr}\n${res.stdout}`
+    const text = withoutModelEnv(`${res.stderr}\n${res.stdout}`, ctx.modelEnv)
     const answered = res.exitCode === 0 && res.stdout.trim() !== ""
     const errorClass = classifyTurnError(text)
     // A harness can print the provider's refusal and still exit 0, so a
@@ -195,7 +232,7 @@ export const modelAnswersProbe: PreflightProbe = {
       return { verdict: "ko", errorClass, detail: clip(text) }
     }
     if (answered) {
-      return { verdict: "ok", detail: clip(res.stdout) }
+      return { verdict: "ok", detail: clip(withoutModelEnv(res.stdout, ctx.modelEnv)) }
     }
     if (res.exitCode === 127) {
       return { verdict: "unknown", detail: `"${ctx.adapter}" is not installed in the box` }
@@ -339,7 +376,7 @@ export async function runPreflightProbe(
     }
     return finish(settled)
   } catch (err) {
-    return finish({ verdict: "unknown", detail: `probe failed to run: ${clip(err instanceof Error ? err.message : String(err))}` })
+    return finish({ verdict: "unknown", detail: `probe failed to run: ${clip(withoutModelEnv(err instanceof Error ? err.message : String(err), ctx.modelEnv))}` })
   } finally {
     over = true
     if (timer) clearTimeout(timer)

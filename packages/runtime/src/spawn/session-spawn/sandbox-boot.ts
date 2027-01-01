@@ -28,7 +28,7 @@ import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "../.
 import { boxModelApplyRejection } from "../../model-apply-mismatch.js"
 import { boxModelOf } from "./model-fallback.js"
 import { projectRemoteUsage, type RemoteUsageSnapshot } from "../../sandbox/usage.js"
-import { defaultPreflightRegistry, MODEL_ANSWERS_PROBE_ID, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
+import { defaultPreflightRegistry, MODEL_ANSWERS_PROBE_ID, modelProbeAccess, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
 import { isZeroCostModel } from "../../model-list-store.js"
 import { egressHealthLedger, isEgressHealthErrorClass } from "../../egress-health.js"
 import { bootErrorClass } from "../../placement-ladder.js"
@@ -831,19 +831,19 @@ export async function bootSandboxAgentSession(opts: {
       // rung on
       // `sandbox_preflight_failed`. Until that exists, the probe is skipped here.
       //
-      // Exception: a FREE preset can answer without a credential, so the
-      // `model-answers` probe runs before the agent starts even on an
+      // Exception: `model-answers` on a FREE preset runs before the agent starts even on an
       // authenticated spawn -- exactly the spawn that most needs it, since the
       // free-tier cap is keyed on the egress IP (and the account × model pair)
-      // and a fresh box does not guarantee a fresh IP. A zero LIST PRICE is only
-      // a hint that the target answers credential-free (a zero-priced router
-      // entry can still be keyed), so an `auth` refusal from this probe is read
-      // as inconclusive, never as a failed placement.
+      // and a fresh box does not guarantee a fresh IP. It is handed the spawn's own
+      // key, for that one command; an access a command cannot reproduce skips it.
+      // A zero LIST PRICE is only a hint about the target, so an `auth` refusal from
+      // this probe is read as inconclusive, never as a failed placement.
+      const access = opts.blindSecrets && opts.auth ? null : modelProbeAccess(opts.auth, opts.model)
       const freeTarget = isZeroCostModel(opts.model)
       const runnable = preflightIds.filter(id => {
         const phase = preflightRegistry.get(id)?.phase ?? "prelaunch"
-        if (phase === "prelaunch" || !opts.auth) return true
-        return id === MODEL_ANSWERS_PROBE_ID && freeTarget
+        if (phase === "prelaunch" || !opts.auth) return id !== MODEL_ANSWERS_PROBE_ID || access !== null
+        return id === MODEL_ANSWERS_PROBE_ID && freeTarget && access !== null
       })
       for (const id of preflightIds) {
         if (!runnable.includes(id)) {
@@ -856,6 +856,7 @@ export async function bootSandboxAgentSession(opts: {
         runnable,
         {
           exec: host.exec,
+          ...(access?.env ? { modelEnv: access.env } : {}),
           adapter: opts.adapter,
           ...(opts.model ? { model: opts.model } : {}),
           ...(handle.defaultCwd ? { cwd: handle.defaultCwd } : {}),
