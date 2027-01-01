@@ -117,6 +117,8 @@ const AUTO_CAPABILITIES: SandboxProviderCapabilities = {
   networkEgress: true,
   mounts: false,
   lifecyclePause: true,
+  // No `timeoutAction` / `maxSessionMs`: they depend on the leg that boots.
+  wake: "api-call",
   readOnly: false,
   exec: true,
   // The overflow leg (e2b) is not shareable between sessions; a caller that

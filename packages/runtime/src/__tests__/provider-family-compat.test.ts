@@ -86,7 +86,8 @@ describe("sandbox setup keeps its pre-factory semantics", () => {
     expect(JSON.parse(res.content[0]!.text)).toEqual({
       ok: true,
       slug: "e2b",
-      hint: "e2b configured \u2014 status is now ready",
+      hint:
+        "e2b configured \u2014 status is now ready (wake: http-inbound, timeoutAction: pause, maxSessionMs: 3600000)",
     })
   })
 

@@ -46,6 +46,7 @@ const CAPABILITIES_TODAY: SandboxProviderCapabilities = {
   networkEgress: true,
   mounts: false,
   lifecyclePause: false,
+  wake: "none",
   readOnly: false,
   exec: false,
   sharedSessions: false,
@@ -62,6 +63,11 @@ const E2B_CAPABILITIES: SandboxProviderCapabilities = {
   // the `sandbox_exec` MCP tool uses. Box's provider hasn't implemented it.
   exec: true,
   autoResume: true,
+  // `config.autoResume` is opt-in; without it only `connect()` resumes.
+  wake: "http-inbound",
+  timeoutAction: "pause",
+  // The package's `MAX_SANDBOX_TIMEOUT_MS`.
+  maxSessionMs: 60 * 60_000,
   exposeLocalhostPorts: true,
 }
 
@@ -72,6 +78,8 @@ const E2B_CAPABILITIES: SandboxProviderCapabilities = {
 const BOX_CAPABILITIES: SandboxProviderCapabilities = {
   ...CAPABILITIES_TODAY,
   lifecyclePause: true,
+  // `connect()` resumes. No `timeoutAction`: boxes boot with no TTL by default.
+  wake: "api-call",
 }
 
 /** Daytona persistent sandboxes pause/resume (memory + processes kept) and
@@ -81,6 +89,8 @@ const BOX_CAPABILITIES: SandboxProviderCapabilities = {
 const DAYTONA_CAPABILITIES: SandboxProviderCapabilities = {
   ...CAPABILITIES_TODAY,
   lifecyclePause: true,
+  wake: "api-call",
+  timeoutAction: "pause",
   exec: true,
 }
 
@@ -89,6 +99,11 @@ const INSTABOX_CAPABILITIES: SandboxProviderCapabilities = {
   // `BootedSandbox.exec` shells through the exec API — the seam the
   // `sandbox_exec` MCP tool uses.
   exec: true,
+  // `connect()` wakes a suspended machine and starts a stopped one.
+  wake: "api-call",
+  timeoutAction: "kill",
+  // Upper clamp of `config.timeoutSeconds`.
+  maxSessionMs: 24 * 60 * 60_000,
 }
 
 /** Built-in sandbox providers keyed by canonical slug — resolve without any import. */
@@ -154,6 +169,7 @@ const COMPUTER_CONTROLLER_URL_ENV = "COMPUTER_CONTROLLER_URL"
 const COMPUTER_CAPABILITIES: SandboxProviderCapabilities = {
   ...CAPABILITIES_TODAY,
   lifecyclePause: true,
+  wake: "api-call",
   exec: true,
   sharedSessions: true,
 }
@@ -317,6 +333,20 @@ const THIRD_PARTY_SANDBOX_PROVIDERS: Record<string, ThirdPartySandboxDescriptor>
       },
     ],
   },
+}
+
+/** One line about a provider's box lifecycle, from its declared capabilities —
+ *  null for a slug the registry does not know. Needs no package import. */
+export function describeSandboxLifecycle(slug: string): string | null {
+  const capabilities =
+    THIRD_PARTY_SANDBOX_PROVIDERS[slug]?.capabilities ??
+    BUILTIN_SANDBOX_PROVIDERS[slug]?.().capabilities
+  if (!capabilities) return null
+  const { wake, timeoutAction, maxSessionMs } = capabilities
+  return (
+    `wake: ${wake ?? "none declared"}, timeoutAction: ${timeoutAction ?? "none declared"}, ` +
+    `maxSessionMs: ${maxSessionMs ?? "none declared"}`
+  )
 }
 
 /** Duck-type a dynamically-imported value as a bare `@agentproto/sandbox` provider. */
