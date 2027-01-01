@@ -8,13 +8,33 @@
  *
  * Sealed rather than redacted because restart / resume needs the real values
  * back after a daemon restart. The key is a 0600 file under `<home>/keys/`, apart
- * from the history, so a copied or shared `sessions.json` discloses nothing.
+ * from the history, so a copied `sessions.json` on its own discloses nothing: no
+ * key, no plaintext.
  *
- * Limit: a program running as the same user can read the key.
+ * Each value is sealed under a fresh random IV, so two rows carrying the same
+ * secret do not carry the same ciphertext — equality between secrets is not
+ * observable in the file. The one place a ciphertext can repeat is inside a
+ * single bucket: `bucket-writer.ts` caches the sealed text of its cold tier for
+ * as long as those rows are unchanged, so a cold row keeps its bytes across
+ * rewrites of that bucket.
+ *
+ * Limits: a program running as the same user can read the key, and an attacker
+ * who has read the key can decrypt everything written under it.
  */
 
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"
-import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+  type Stats,
+} from "node:fs"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 
@@ -26,19 +46,47 @@ const KEY_BYTES = 32
 
 export const sealKeyPath = (home: string): string => join(home, "keys", "sessions-seal.key")
 
-const keys = new Map<string, Buffer>()
-let warnedUnreadable = false
+interface CachedKey {
+  key: Buffer
+  ino: number
+  size: number
+  mtimeMs: number
+}
 
+const keys = new Map<string, CachedKey>()
+const warnedUnreadable = new Set<string>()
+
+/** The key file, narrowed to its owner before it is read. A symlink is refused
+ *  rather than followed: the key must be a regular file this home holds, and a
+ *  link pointing elsewhere would put the ciphertext and the key in different
+ *  places (the `ensureOperatorCredentialFile` rule, same reason). */
 const readKey = (path: string): Buffer | undefined => {
-  let key: Buffer
+  let stats: Stats
   try {
-    key = readFileSync(path)
+    stats = lstatSync(path)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined
     throw err
   }
+  if (stats.isSymbolicLink()) throw new Error(`session seal key ${path} is a symlink; refusing to use it`)
+  if (!stats.isFile()) throw new Error(`session seal key ${path} is not a regular file`)
+  if (stats.mode & 0o077) chmodSync(path, PRIVATE_FILE_MODE)
+  const key = readFileSync(path)
   if (key.length !== KEY_BYTES) throw new Error(`session seal key ${path} is not ${KEY_BYTES} bytes`)
+  keys.set(path, { key, ino: stats.ino, size: stats.size, mtimeMs: stats.mtimeMs })
   return key
+}
+
+/** Whether the cache still describes what is on disk. A deleted, replaced or
+ *  rewritten key file fails this, so it takes effect on the next lookup instead
+ *  of being masked by the cache for the rest of the process's life. */
+const stillOnDisk = (path: string, cached: CachedKey): boolean => {
+  try {
+    const now = lstatSync(path)
+    return now.ino === cached.ino && now.size === cached.size && now.mtimeMs === cached.mtimeMs
+  } catch {
+    return false
+  }
 }
 
 /** Publishes a complete key file or nothing: two daemons racing agree on one. */
@@ -58,40 +106,55 @@ function createKey(path: string): Buffer {
 
 function keyFor(home: string, create: boolean): Buffer | undefined {
   const path = sealKeyPath(home)
-  const key = keys.get(path) ?? readKey(path) ?? (create ? createKey(path) : undefined)
-  if (key) keys.set(path, key)
-  return key
+  const cached = keys.get(path)
+  if (cached && stillOnDisk(path, cached)) return cached.key
+  keys.delete(path)
+  return create ? (readKey(path) ?? createKey(path)) : readKey(path)
 }
 
 const subKey = (key: Buffer, use: string): Buffer => createHmac("sha256", key).update(use).digest()
 
-/** Deterministic (IV derived from the value), so an unchanged snapshot stays
- *  byte-identical and the bucket writer can still skip it. */
+/** Opens a sealed value with `key`; `undefined` when it is not sealed at all, or
+ *  not something this key opens. */
+function open(value: string, key: Buffer): string | undefined {
+  if (!SEALED.test(value)) return undefined
+  try {
+    const raw = Buffer.from(value.slice(PREFIX.length), "base64url")
+    const decipher = createDecipheriv("aes-256-gcm", subKey(key, "enc"), raw.subarray(0, 12))
+    decipher.setAuthTag(raw.subarray(12, 28))
+    return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8")
+  } catch {
+    return undefined
+  }
+}
+
+/** Seals under a fresh random IV, so equal secrets do not produce equal
+ *  ciphertext. A value this home's key already opens passes through untouched:
+ *  rows read back from disk are re-persisted without being sealed twice. A value
+ *  that merely *looks* sealed but does not open is plaintext and gets sealed. */
 function seal(value: string, home: string): string {
-  if (SEALED.test(value)) return value
   const key = keyFor(home, true)!
-  const iv = subKey(subKey(key, "iv"), value).subarray(0, 12)
+  if (open(value, key) !== undefined) return value
+  const iv = randomBytes(12)
   const cipher = createCipheriv("aes-256-gcm", subKey(key, "enc"), iv)
   const body = Buffer.concat([cipher.update(value, "utf8"), cipher.final()])
   return PREFIX + Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url")
 }
 
 /** A value that cannot be opened (key lost or replaced) is kept sealed, so the
- *  next persist does not destroy what a restored key could still read. */
+ *  next persist does not destroy what a restored key could still read. Warned
+ *  once per key path, so a second home's failure still gets said out loud. */
 function unseal(value: string, home: string): string {
   if (!SEALED.test(value)) return value
-  try {
-    const key = keyFor(home, false)
-    if (!key) throw new Error("missing key")
-    const raw = Buffer.from(value.slice(PREFIX.length), "base64url")
-    const decipher = createDecipheriv("aes-256-gcm", subKey(key, "enc"), raw.subarray(0, 12))
-    decipher.setAuthTag(raw.subarray(12, 28))
-    return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8")
-  } catch {
-    if (!warnedUnreadable) console.warn(`[sessions] sealed values cannot be opened with ${sealKeyPath(home)}; kept sealed`)
-    warnedUnreadable = true
-    return value
+  const key = keyFor(home, false)
+  const opened = key ? open(value, key) : undefined
+  if (opened !== undefined) return opened
+  const path = sealKeyPath(home)
+  if (!warnedUnreadable.has(path)) {
+    warnedUnreadable.add(path)
+    console.warn(`[sessions] sealed values cannot be opened with ${path}; kept sealed`)
   }
+  return value
 }
 
 type Transform = (value: string) => string
