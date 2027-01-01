@@ -39,6 +39,8 @@ import { removeMcpOAuthItemsBestEffort } from "./oauth.js"
 import type { DiscoveredMcp } from "./discovery.js"
 import type { SessionDescriptor } from "../sessions/types.js"
 
+export { SECRET_NAME, SECRET_SHAPE, isSecretParam, isSecretPlaceholder, urlHoldsSecret } from "./secret-detection.js"
+
 export const IMPORTED_MCPS_PATH = (): string =>
   resolvePath(agentprotoHome(), "imported-mcps.json")
 

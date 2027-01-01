@@ -444,6 +444,71 @@ describe("McpLoginSessions", () => {
     expect(entries.map(e => e.alias)).toContain("beta")
   })
 
+  it("rolls back only the fields this start changed, preserving concurrent edits", async () => {
+    let started = false
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => {
+        entries = config.imports
+        if (!started) {
+          started = true
+          // A concurrent writer updates unrelated fields while OAuth discovery is in flight.
+          entries = entries.map(e =>
+            e.alias === "shop"
+              ? { ...e, forwardCaller: true, auth: { type: "oauth" as const, scope: "other.scope" } }
+              : e
+          )
+        }
+      },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      login: async () => { throw new Error("discovery failed") },
+    })
+    const err = await errorOf(sessions.start({ alias: "shop", authorizationParams: { prompt: "consent" }, allowTools: ["search_*"] }))
+    expect(err).toMatchObject({ code: "start_failed" })
+    const restored = entries.find(e => e.alias === "shop")!
+    expect(restored.forwardCaller).toBe(true)
+    expect(restored.auth).toEqual({ type: "oauth", scope: "other.scope" })
+    expect(restored.allowTools).toBeUndefined()
+  })
+
+  it("keeps a created import that another writer edited during a failed start", async () => {
+    let started = false
+    const sessions = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => {
+        entries = config.imports
+        if (!started) {
+          started = true
+          entries = entries.map(e => (e.alias === "newshop" ? { ...e, forwardCaller: true } : e))
+        }
+      },
+      markOAuth: async () => {},
+      io: () => io,
+      now: () => clock,
+      login: async () => { throw new Error("discovery failed") },
+    })
+    const err = await errorOf(sessions.start({ alias: "newshop", url: "https://shop.example.com/mcp" }))
+    expect(err).toMatchObject({ code: "start_failed" })
+    expect(entries.find(e => e.alias === "newshop")?.forwardCaller).toBe(true)
+  })
+
+  it("checks input before the secret store, so missing keychain does not mask 400/404/422", async () => {
+    const noStore = new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      save: async config => { entries = config.imports },
+      io: () => undefined,
+    })
+    expect((await errorOf(noStore.start({ alias: "" }))).code).toBe("invalid_input")
+    expect((await errorOf(noStore.start({ alias: "nope" }))).code).toBe("unknown_import")
+    entries.push(entryFor("local", "x", { snapshot: { id: "l", source: "workspace", scope: "m", name: "l", type: "stdio", command: "x" } }))
+    expect((await errorOf(noStore.start({ alias: "local" }))).code).toBe("not_remote")
+    expect((await errorOf(noStore.start({ alias: "shop" }))).code).toBe("no_secret_store")
+    expect((await errorOf(noStore.start({ alias: "newshop", url: "https://shop.example.com/mcp" }))).code).toBe("no_secret_store")
+    expect(entries.find(e => e.alias === "newshop")).toBeUndefined()
+  })
+
   it("does not mutate an existing import when another login is already in progress", async () => {
     const original = entries.find(e => e.alias === "shop")!
     const sessions = make()

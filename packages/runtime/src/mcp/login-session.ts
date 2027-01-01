@@ -30,6 +30,7 @@ import {
 import {
   loadImportedMcps,
   saveImportedMcps,
+  urlHoldsSecret,
   withImportsLock,
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
@@ -48,10 +49,6 @@ export const DEFAULT_COMPLETE_WAIT_MS = 20_000
 /** A pasted callback URL longer than this is not one. */
 const MAX_PASTE_LENGTH = 8_192
 const ALIAS_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-const SECRET_NAME = /token|secret|passw(or)?d|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|bearer/i
-const SECRET_SHAPE =
-  /^(sk[-_][\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|glpat-[\w-]{8,}|xox[abposr]-[\w-]{8,}|AKIA[0-9A-Z]{16}|AIza[\w-]{20,}|r8_\w{8,}|hf_\w{8,}|npm_\w{8,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)|^bearer\s+[^$\s]/i
-const isSecretParam = (k: string): boolean => SECRET_NAME.test(k) || /^(key|sig|signature|auth)$/i.test(k)
 
 export type McpLoginStatus = "pending" | "connected" | "denied" | "failed" | "expired" | "cancelled"
 
@@ -116,9 +113,9 @@ export interface McpLoginStartInput {
   ttlMs?: number
   /** When set, create/import this remote MCP before starting the login (operator-only HTTP route). */
   url?: string
-  /** Tool allow-list stored on the import when `url` creates it. */
+  /** Tool allow-list stored on the created or updated import. */
   allowTools?: string[]
-  /** Extra OAuth authorization-request parameters stored on the import. */
+  /** Extra OAuth authorization-request parameters stored on the created or updated import. */
   authorizationParams?: Record<string, string>
   /** Own OAuth client to use for this login (and to store for reuse). */
   client?: McpLoginClientInput
@@ -175,12 +172,6 @@ function isHttpsUrl(value: string): boolean {
   } catch {
     return false
   }
-}
-
-function urlHoldsSecret(url: URL): boolean {
-  if (url.password || url.username) return true
-  const isPlaceholder = (v: string): boolean => v.includes("${")
-  return [...url.searchParams].some(([k, v]) => !isPlaceholder(v) && v !== "" && (isSecretParam(k) || SECRET_SHAPE.test(v)))
 }
 
 function validateClient(client: McpLoginClientInput | undefined): McpLoginClientInput | undefined {
@@ -254,6 +245,46 @@ function validateAlias(alias: string): void {
   }
 }
 
+interface LoginFieldChange {
+  allowTools: boolean
+  scope: boolean
+  authorizationParams: boolean
+  authAdded: boolean
+}
+
+/** Undo only the fields this `start` changed, preserving concurrent edits to the same entry. */
+function revertLoginFields(
+  current: ImportedMcpEntry,
+  before: ImportedMcpEntry,
+  attempted: ImportedMcpEntry,
+  changed: LoginFieldChange
+): ImportedMcpEntry {
+  const out: ImportedMcpEntry = { ...current }
+  if (changed.allowTools) {
+    if (before.allowTools === undefined) delete out.allowTools
+    else out.allowTools = before.allowTools
+  }
+  if (changed.authAdded) {
+    // This start created `auth`; only remove it if nobody else changed it since.
+    if (JSON.stringify(current.auth) === JSON.stringify(attempted.auth)) delete out.auth
+  } else if (changed.scope || changed.authorizationParams) {
+    if (out.auth?.type === "oauth") {
+      const auth = { ...out.auth }
+      if (changed.scope) {
+        if (before.auth?.type === "oauth" && before.auth.scope !== undefined) auth.scope = before.auth.scope
+        else delete auth.scope
+      }
+      if (changed.authorizationParams) {
+        if (before.auth?.type === "oauth" && before.auth.authorizationParams !== undefined) {
+          auth.authorizationParams = before.auth.authorizationParams
+        } else delete auth.authorizationParams
+      }
+      out.auth = auth
+    }
+  }
+  return out
+}
+
 export class McpLoginSessions {
   private readonly sessions = new Map<string, Session>()
   private readonly now: () => number
@@ -297,17 +328,16 @@ export class McpLoginSessions {
     const allowTools = validateAllowTools(input.allowTools)
     this.sweep()
 
-    const io = (this.deps.io ?? fromCredentialDeps)()
-    if (!io) throw new McpLoginError("no_secret_store", "the daemon has no keychain secret store configured for OAuth")
-
     const load = this.deps.load ?? loadImportedMcps
     const save = this.deps.save ?? (async (config: ImportedMcpsConfig) => { await saveImportedMcps(config) })
     let entry: ImportedMcpEntry | undefined
     let createdEntry = false
     let previousEntry: ImportedMcpEntry | undefined
+    let changedFields: LoginFieldChange | undefined
 
     const willMutate = Boolean(urlInput || allowTools || authorizationParams || input.scope !== undefined)
-    const mutate = async (): Promise<void> => {
+    // Input/lookup errors outrank the infrastructure 503; the secret store is checked before any write.
+    const mutate = async (): Promise<McpOAuthSecretIO> => {
       const config = await load()
       entry = config.imports.find(e => e.alias === key || e.id === key)
       const sameAlias = config.imports.find(e => e.alias === key)
@@ -366,7 +396,17 @@ export class McpLoginSessions {
               }
             : {}),
         }
-        if (JSON.stringify(nextEntry) !== JSON.stringify(entry)) previousEntry = entry
+        if (JSON.stringify(nextEntry) !== JSON.stringify(entry)) {
+          previousEntry = entry
+          changedFields = {
+            allowTools: allowTools !== undefined && JSON.stringify(entry.allowTools) !== JSON.stringify(nextEntry.allowTools),
+            authAdded: entry.auth === undefined && nextEntry.auth !== undefined,
+            scope: input.scope !== undefined && entry.auth?.scope !== nextEntry.auth?.scope,
+            authorizationParams:
+              authorizationParams !== undefined &&
+              JSON.stringify(entry.auth?.authorizationParams) !== JSON.stringify(nextEntry.auth?.authorizationParams),
+          }
+        }
       }
 
       const resolved = createdEntry ? nextEntry : (previousEntry ? nextEntry : entry!)
@@ -382,6 +422,8 @@ export class McpLoginSessions {
       if (live.length >= MAX_LOGIN_SESSIONS) {
         throw new McpLoginError("too_many_logins", "too many connections in progress: finish or cancel one first")
       }
+      const io = (this.deps.io ?? fromCredentialDeps)()
+      if (!io) throw new McpLoginError("no_secret_store", "the daemon has no keychain secret store configured for OAuth")
 
       if (createdEntry) {
         await save({ ...config, imports: [...config.imports, nextEntry] })
@@ -392,13 +434,17 @@ export class McpLoginSessions {
       } else {
         entry = entry!
       }
+      return io
     }
 
-    if (this.deps.save || this.deps.load) {
-      const run = this.importsLock.then(mutate)
-      this.importsLock = run.catch(() => undefined)
-      await run
-    } else await withImportsLock(mutate)
+    const io =
+      this.deps.save || this.deps.load
+        ? await (async () => {
+            const run = this.importsLock.then(mutate)
+            this.importsLock = run.catch(() => undefined)
+            return run
+          })()
+        : await withImportsLock(mutate)
 
     if (!entry) {
       throw new McpLoginError("unknown_import", `no imported MCP "${key}": import it first (mcp_import), then connect it`)
@@ -484,10 +530,18 @@ export class McpLoginSessions {
       this.clearTimers(session)
       const rollback = async (): Promise<void> => {
         const config = await load()
+        const current = config.imports.find(e => e.id === (createdEntry ? entry!.id : previousEntry!.id))
         if (createdEntry) {
-          await save({ ...config, imports: config.imports.filter(e => e.id !== entry!.id) })
-        } else if (previousEntry) {
-          await save({ ...config, imports: config.imports.map(e => (e.id === previousEntry!.id ? previousEntry! : e)) })
+          // Only drop our own import if nobody edited it since we saved it.
+          if (current && JSON.stringify(current) === JSON.stringify(entry)) {
+            await save({ ...config, imports: config.imports.filter(e => e.id !== entry!.id) })
+          }
+        } else if (previousEntry && current && changedFields) {
+          const before = previousEntry
+          const restored = revertLoginFields(current, before, entry!, changedFields)
+          if (JSON.stringify(restored) !== JSON.stringify(current)) {
+            await save({ ...config, imports: config.imports.map(e => (e.id === before.id ? restored : e)) })
+          }
         }
       }
       if (createdEntry || previousEntry) {

@@ -21,12 +21,18 @@ import {
   saveImportedMcps,
   sessionsUsingMcpImport,
   withImportsLock,
+  SECRET_NAME,
+  SECRET_SHAPE,
+  isSecretPlaceholder,
+  urlHoldsSecret,
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { mcpOAuthClientRef, mcpOAuthRef } from "@agentproto/runtime/mcp-oauth"
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
+
+export { urlHoldsSecret }
 
 const HIDDEN = "<hidden>"
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -35,15 +41,10 @@ const HEADER = /^([A-Za-z0-9!#$%&'*+.^_`|~-]+)\s*:\s*(.+)$/
 
 // ── Secret detection ─────────────────────────────────────────────
 
-const SECRET_NAME = /token|secret|passw(or)?d|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|bearer/i
 /** `--token-file`, `--api-key-env`, `--max-tokens`… name where a secret is, or are not one. */
 const NOT_THE_VALUE = /(file|path|dir|env|url|uri|name|type|mode|limit|timeout|tokens)$/i
-const SECRET_SHAPE =
-  /^(sk[-_][\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|glpat-[\w-]{8,}|xox[abposr]-[\w-]{8,}|AKIA[0-9A-Z]{16}|AIza[\w-]{20,}|r8_\w{8,}|hf_\w{8,}|npm_\w{8,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)|^bearer\s+[^$\s]/i
 const URL_PASSWORD = /:\/\/[^/\s:@]*:[^/\s@$]+@/
 const AUTH_HEADER = /^\s*(authorization|x-api-key|cookie)\s*:\s*(?!.*\$\{)\S/i
-
-const isPlaceholder = (v: string): boolean => v.includes("${")
 
 /** Indexes of the arguments that hold a secret. */
 function secretArgIndexes(args: readonly string[]): number[] {
@@ -53,10 +54,10 @@ function secretArgIndexes(args: readonly string[]): number[] {
     const pair = /^-{0,2}([\w.-]+)=(.*)$/s.exec(a)
     const value = pair ? pair[2]! : a
     if (SECRET_SHAPE.test(value) || URL_PASSWORD.test(a) || AUTH_HEADER.test(a)) found.add(i)
-    else if (pair && SECRET_NAME.test(pair[1]!) && !NOT_THE_VALUE.test(pair[1]!) && value && !isPlaceholder(value)) found.add(i)
+    else if (pair && SECRET_NAME.test(pair[1]!) && !NOT_THE_VALUE.test(pair[1]!) && value && !isSecretPlaceholder(value)) found.add(i)
     if (!pair && a.startsWith("-") && SECRET_NAME.test(a) && !NOT_THE_VALUE.test(a)) {
       const next = args[i + 1]
-      if (next !== undefined && !next.startsWith("-") && !isPlaceholder(next)) found.add(i + 1)
+      if (next !== undefined && !next.startsWith("-") && !isSecretPlaceholder(next)) found.add(i + 1)
     }
   }
   return [...found]
@@ -69,13 +70,6 @@ function hideArgs(args: readonly string[]): string[] {
     const eq = /^(-{0,2}[\w.-]+=)/.exec(a)
     return eq ? `${eq[1]}${HIDDEN}` : HIDDEN
   })
-}
-
-const isSecretParam = (k: string): boolean => SECRET_NAME.test(k) || /^(key|sig|signature|auth)$/i.test(k)
-
-export function urlHoldsSecret(url: URL): boolean {
-  if (url.password || url.username) return true
-  return [...url.searchParams].some(([k, v]) => !isPlaceholder(v) && v !== "" && (isSecretParam(k) || SECRET_SHAPE.test(v)))
 }
 
 function hideUrl(raw: string): string {
