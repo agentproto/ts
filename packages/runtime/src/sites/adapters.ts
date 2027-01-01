@@ -39,6 +39,7 @@ import {
   type OidcSession,
   type OidcSessionStore,
 } from "../remote-providers/oidc-device.js"
+import { platformFetch } from "./client.js"
 import { SiteError } from "./types.js"
 
 /** Creds-store / ledger family key → `<agentproto home>/site-creds/`. */
@@ -207,7 +208,7 @@ function makeHandle(creds: Record<string, string> | null, deps: SiteFamilyDeps):
         ...(config.oidcScopes ? { scopes: config.oidcScopes } : {}),
       },
       store: sessionStore(path),
-      fetch: deps.fetch ?? (globalThis.fetch as unknown as FetchLike),
+      fetch: deps.fetch ?? platformFetch,
     })
     deviceClients.set(key, client)
     return client

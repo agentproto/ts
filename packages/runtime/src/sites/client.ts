@@ -64,6 +64,17 @@ export interface SiteClientOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000
+
+/**
+ * The platform `fetch`, narrowed to {@link FetchLike} without a cast: the
+ * init this client sends is a subtype of `RequestInit`, and a `Response`
+ * already satisfies the shape. Keeping the narrowing here means the transport
+ * stays checkable and no `as unknown as` enters the tree.
+ */
+export const platformFetch: FetchLike = async (input, init) => {
+  const response = await globalThis.fetch(input, init)
+  return response
+}
 const MAX_MESSAGE = 500
 
 /** The code a body-less answer of this status means. */
@@ -170,7 +181,7 @@ export class SiteClient {
   constructor(opts: SiteClientOptions) {
     this.baseUrl = opts.baseUrl
     this.tokenSource = opts.token
-    this.fetchImpl = opts.fetch ?? (globalThis.fetch as unknown as FetchLike)
+    this.fetchImpl = opts.fetch ?? platformFetch
     this.newId = opts.newId ?? (() => randomUUID())
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
   }
