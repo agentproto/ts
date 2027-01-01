@@ -341,7 +341,6 @@ class FakeApi {
         : result({ exitCode: 1, stdout: "" })
     }
     if (cmd.includes("npm i -g")) return result({})
-    if (/^mkdir -p '[^']+' && sudo mkdir -p/.test(cmd) && exec.stdin === undefined) return result({})
     if (/^mkdir -p '[^']+' && base64 -d > '(.+)'/.test(cmd) && exec.stdin !== undefined) {
       const target = /base64 -d > '(.+)'/.exec(cmd)![1]!
       this.boxFiles.set(target, new Uint8Array(Buffer.from(exec.stdin, "base64")))
@@ -470,7 +469,7 @@ describe("boot happy path", () => {
     expect(unit).toContain('ExecStart=agentproto serve --port 18790 --bind "0.0.0.0" --workspace "/data/home"')
     expect(api.envFileWrites.join("\n")).toContain(`${CRED_ENV_KEY}="${SENTINEL_SECRET}"`)
     expect(api.envFileWrites.join("\n")).toContain(`${AUTH_TOKEN_ENV_VAR}=`)
-    expectNoSecretOutsideHeredoc(api, [SENTINEL_API_KEY, SENTINEL_SECRET, bootTokenOf(api)])
+    expectNoSecretInExecCommand(api, [SENTINEL_API_KEY, SENTINEL_SECRET, bootTokenOf(api)])
   })
 
   it(" publishes the daemon port and probes health through the public edge", async () => {
@@ -525,14 +524,11 @@ function expectNoBackgroundWithoutRedirect(api: FakeApi): void {
   }
 }
 
-/** Remove heredoc bodies (the sanctioned secret channel: tee's stdin) from
- *  each provider command and assert no secret survived in argv space. */
-function expectNoSecretOutsideHeredoc(api: FakeApi, sentinels: string[]): void {
+/** Assert no secret appears in any exec command string (secrets ride stdin
+ *  into `sudo tee`, never argv). */
+function expectNoSecretInExecCommand(api: FakeApi, sentinels: string[]): void {
   for (const cmd of api.execBodies.map(exec => exec.cmd)) {
-    const stripped = cmd
-      .replace(/<<'AGENTPROTO_ENV'\n[\s\S]*?AGENTPROTO_ENV/g, "")
-      .replace(/<<'AGENTPROTO_UNIT'\n[\s\S]*?AGENTPROTO_UNIT/g, "")
-    for (const secret of sentinels) expect(stripped).not.toContain(secret)
+    for (const secret of sentinels) expect(cmd).not.toContain(secret)
   }
 }
 
@@ -721,7 +717,7 @@ describe("writeFile and readFile", () => {
     }
     expect(writes[0]!.cmd).toBe("mkdir -p '/data/home' && base64 -d > '/data/home/out.bin'")
     expectNoBackgroundWithoutRedirect(api)
-    expectNoSecretOutsideHeredoc(api, [SENTINEL_API_KEY, SENTINEL_SECRET])
+    expectNoSecretInExecCommand(api, [SENTINEL_API_KEY, SENTINEL_SECRET])
   })
 
   it("sha-goldens a write-then-read round trip", async () => {
@@ -784,6 +780,25 @@ describe("background redirection invariant", () => {
     expect(install!.cmd).toContain("@agentproto/cli@latest")
     expect(install!.cmd).toContain("'@agentproto/adapter-claude-sdk@latest'")
     expect(install!.cmd).not.toContain(SENTINEL_SECRET)
+  })
+
+  it("forwards CLI/setup timeouts and runs setup commands before systemctl enable", async () => {
+    const api = new FakeApi()
+    await bootOnce(api, {
+      updateCliTimeoutSeconds: 42,
+      setupCommands: ["echo setup-one", "echo setup-two"],
+    })
+    const commands = api.execBodies.map(exec => exec.cmd)
+    const install = api.execBodies.find(exec => exec.cmd.includes("npm i -g"))
+    expect(install?.timeoutSeconds).toBe(42)
+    const setupOne = api.execBodies.find(exec => exec.cmd === "echo setup-one")
+    const setupTwo = api.execBodies.find(exec => exec.cmd === "echo setup-two")
+    expect(setupOne?.timeoutSeconds).toBe(600)
+    expect(setupTwo?.timeoutSeconds).toBe(600)
+    expect(commands.indexOf("echo setup-one")).toBeLessThan(commands.indexOf("echo setup-two"))
+    expect(commands.indexOf("echo setup-two")).toBeLessThan(
+      commands.findIndex(cmd => cmd.includes("systemctl enable")),
+    )
   })
 })
 

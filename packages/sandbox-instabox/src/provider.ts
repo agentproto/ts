@@ -50,6 +50,7 @@ import type {
 } from "@agentproto/sandbox"
 import {
   bootstrapDaemon,
+  DaemonBootstrapError,
   DaemonBootstrapExecError,
   DaemonBootstrapHealthTimeoutError,
   DaemonBootstrapWriteError,
@@ -406,14 +407,15 @@ async function provisionAndProbe(
       return result
     }
 
-    const commandLabels = [
-      ...(config.updateCliOnBoot ? ["CLI install"] : []),
-      ...config.setupCommands.map(() => "setup command"),
-      "daemon enable",
-    ]
     const primitives: DaemonBootstrapPrimitives = {
       async exec(command, opts) {
-        const what = commandLabels.shift() ?? "daemon enable"
+        const what = config.setupCommands.includes(command)
+          ? "setup command"
+          : command.includes("npm i -g")
+            ? "CLI install"
+            : command.includes("systemctl enable")
+              ? "daemon enable"
+              : "daemon bootstrap"
         const result = await runCommand(what, command, {
           ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
         })
@@ -472,6 +474,11 @@ async function provisionAndProbe(
         throw new Error(
           `@agentproto/sandbox-instabox: ${failure.what} failed on machine ${machineId} ` +
             `(exit ${failure.exitCode}${failure.timedOut ? ", timed out" : ""}${detail ? `: ${detail}` : ""}).`,
+        )
+      }
+      if (failure instanceof DaemonBootstrapError) {
+        throw new Error(
+          `@agentproto/sandbox-instabox: daemon bootstrap failed on machine ${machineId}: ${failure.message}`,
         )
       }
       if (failure instanceof Error) throw failure
