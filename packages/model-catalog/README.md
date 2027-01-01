@@ -237,6 +237,38 @@ honest about which of the two happened: a record kept until deletion is
 geography that was cited but never normalized into codes is `region_unknown`,
 never `region_not_permitted`.
 
+### Merging two levels
+
+A policy arrives in layers — a key, a route, the call itself. `mergeDataRequirement`
+takes the finer level and the coarser one and returns the requirement both name:
+
+| field | rule |
+| --- | --- |
+| `maxRetentionDays` | the shorter duration; `0` is a duration, not an absent value |
+| `training` | `deny` as soon as one level says so |
+| `regions` | the intersection: a host must be inside both lists |
+| `zdr` | demanded as soon as one level demands it |
+
+A level that demands nothing leaves the other untouched, and the result is
+`undefined` when neither demands anything.
+
+Two levels that share nothing on a field are a CONTRADICTION, not a missing
+value. Two disjoint region lists merge to an empty list, which refuses every
+host — never to `undefined`, which would admit them all. That contradiction is
+why `evaluateHosts` judges a merged requirement as it stands, while
+`validateDataRequirement` still refuses one a human wrote empty: the way to
+demand nothing is to omit the field.
+
+```ts
+import { mergeDataRequirement } from "@agentproto/model-catalog/data-policy"
+
+const requirement = mergeDataRequirement(
+  { regions: ["eu"], training: "deny" }, // the key
+  { regions: ["eu", "us"] }              // the call
+)
+// requirement → { regions: ["eu"], training: "deny" }
+```
+
 ## License
 
 MIT

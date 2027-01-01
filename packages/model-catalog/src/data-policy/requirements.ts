@@ -62,10 +62,26 @@ export interface FactSource {
   section?: string
 }
 
-/** One requirement's problem, for a loader to refuse it. */
-export function validateDataRequirement(requirement: DataRequirement): string[] {
+/**
+ * One requirement's problem, for a loader to refuse it.
+ *
+ * An empty `regions` is a mistake when a human wrote it: the way to demand
+ * nothing is to omit the field. It is NOT a mistake when two levels were merged
+ * and shared no region — that contradiction is legitimate, and it must reach the
+ * judge as an empty list so that it refuses every host instead of being read as
+ * "no list permits everyone". Callers judging an already merged requirement pass
+ * `allowEmptyRegions`.
+ */
+export function validateDataRequirement(
+  requirement: DataRequirement,
+  opts: { allowEmptyRegions?: boolean } = {},
+): string[] {
   const problems: string[] = []
-  if (requirement.regions !== undefined && requirement.regions.length === 0) {
+  if (
+    opts.allowEmptyRegions !== true &&
+    requirement.regions !== undefined &&
+    requirement.regions.length === 0
+  ) {
     problems.push("`regions` is present but empty: omit it to demand nothing")
   }
   if (
@@ -78,8 +94,11 @@ export function validateDataRequirement(requirement: DataRequirement): string[] 
 }
 
 /** {@link validateDataRequirement}, but throws — for a loader or a test. */
-export function assertDataRequirement(requirement: DataRequirement): DataRequirement {
-  const problems = validateDataRequirement(requirement)
+export function assertDataRequirement(
+  requirement: DataRequirement,
+  opts: { allowEmptyRegions?: boolean } = {},
+): DataRequirement {
+  const problems = validateDataRequirement(requirement, opts)
   if (problems.length > 0) throw new Error(`invalid data requirement: ${problems.join("; ")}`)
   return requirement
 }
@@ -326,21 +345,29 @@ export function satisfiesRequirement(
 
   if (requirement.regions !== undefined) {
     const permitted = requirement.regions
-    // A cited page that was not normalized into codes is still UNKNOWN for
-    // evaluation: it must not be reported as "not permitted", which would claim
-    // the geography was read and refused.
-    const evaluable =
-      facts.regions.inference !== undefined &&
-      facts.regions.inference.length > 0 &&
-      facts.regions.storage !== undefined &&
-      facts.regions.storage.length > 0
-    if (!evaluable) {
-      unmet.push("region_unknown")
-    } else if (
-      !withinRegions(facts.regions.inference, permitted) ||
-      !withinRegions(facts.regions.storage, permitted)
-    ) {
+    // The requirement permits no region at all: two merged levels shared none,
+    // so there is nothing to check the facts against and nobody can be inside
+    // it. Reported as a refusal, not as an unknown: the geography is not what
+    // is missing here, the permission is.
+    if (permitted.length === 0) {
       unmet.push("region_not_permitted")
+    } else {
+      // A cited page that was not normalized into codes is still UNKNOWN for
+      // evaluation: it must not be reported as "not permitted", which would claim
+      // the geography was read and refused.
+      const evaluable =
+        facts.regions.inference !== undefined &&
+        facts.regions.inference.length > 0 &&
+        facts.regions.storage !== undefined &&
+        facts.regions.storage.length > 0
+      if (!evaluable) {
+        unmet.push("region_unknown")
+      } else if (
+        !withinRegions(facts.regions.inference, permitted) ||
+        !withinRegions(facts.regions.storage, permitted)
+      ) {
+        unmet.push("region_not_permitted")
+      }
     }
   }
 
@@ -367,7 +394,13 @@ export function evaluateHosts(input: {
   zdr?: ZdrLayer
   today?: string
 }): HostEvaluation {
-  const requirement = input.requirement === undefined ? {} : assertDataRequirement(input.requirement)
+  // A merged requirement is judged as it stands: two levels that shared no
+  // region produced an empty list, and that contradiction has to reach the
+  // hosts as a refusal rather than be rejected as a malformed requirement.
+  const requirement =
+    input.requirement === undefined
+      ? {}
+      : assertDataRequirement(input.requirement, { allowEmptyRegions: true })
   const lookup = zdrHostsForModel(input.model, {
     ...(input.zdr !== undefined ? { layer: input.zdr } : {}),
     ...(input.today !== undefined ? { today: input.today } : {}),

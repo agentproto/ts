@@ -108,6 +108,7 @@ export {
   satisfiesRequirement,
   validateDataRequirement,
 } from "./requirements.js"
+export { mergeDataRequirement } from "./merge.js"
 export type {
   DataRequirement,
   EvaluatedHost,
