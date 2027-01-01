@@ -6,7 +6,9 @@
  * or on a turn being in flight (which is all the session proxy renews on):
  *  - a running box whose lease ends soon is renewed;
  *  - a box found paused or stopped although the ledger says it should be up is
- *    resumed, and `sandbox:unexpected-pause` is emitted.
+ *    resumed, and `sandbox:unexpected-pause` is emitted;
+ *  - except a paused box of a provider declaring `sleepsWhenIdle`: that is
+ *    how it idles, and resuming it would only bill it.
  *
  * Renewal needs the provider's `probe()` to report `endsAt`; resuming only
  * needs `status`. No daemon is restarted and no box is ever stopped here. A
@@ -15,6 +17,7 @@
  */
 import type { BootedSandbox, SandboxProvider, SandboxStatus } from "@agentproto/sandbox"
 import type { SandboxUnexpectedPauseEvent } from "./keepalive-event.js"
+import type { SandboxProviderCapabilities } from "./providers/types.js"
 import { readSandboxLedger, recordSandboxLiveness, type SandboxLedgerEntry } from "./ledger.js"
 
 export const DEFAULT_KEEPALIVE_INTERVAL_MS = 5 * 60_000
@@ -29,6 +32,7 @@ export type SandboxKeepAliveAction = "ok" | "renewed" | "resumed" | "failed" | "
 export interface SandboxKeepAliveDeps {
   resolveProvider: (slug: string) => Promise<{
     provider: Pick<SandboxProvider, "probe" | "connect" | "connectForExec">
+    capabilities?: Pick<SandboxProviderCapabilities, "sleepsWhenIdle">
   } | null>
   /** Whether an attached session still runs. A box whose attached sessions
    *  are all dead is left to expire, not renewed for ever. */
@@ -89,7 +93,8 @@ export async function runSandboxKeepAlivePass(
         done("gone")
         continue
       }
-      if (box.status === "paused" || box.status === "stopped") pausedAs = box.status
+      const asleep = box.status === "paused" && handle?.capabilities?.sleepsWhenIdle === true
+      if (!asleep && (box.status === "paused" || box.status === "stopped")) pausedAs = box.status
       else reported.delete(sandboxId)
       const expiring =
         box.status === "running" && box.endsAt !== undefined && Date.parse(box.endsAt) - now() < RENEW_MARGIN_MS

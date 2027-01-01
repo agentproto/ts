@@ -72,6 +72,19 @@ describe("runSandboxKeepAlivePass", () => {
     )
   })
 
+  it("lets a provider that sleeps when idle sleep, but still resumes a stopped box", async () => {
+    for (const [status, action] of [["paused", "ok"], ["stopped", "resumed"]] as const) {
+      const t = setup({ alive: true, status })
+      const resolve = t.deps.resolveProvider
+      t.deps.resolveProvider = async slug => {
+        const handle = await resolve(slug)
+        return handle && { ...handle, capabilities: { sleepsWhenIdle: true } }
+      }
+      await expect(runSandboxKeepAlivePass(t.deps)).resolves.toEqual([{ sandboxId: "sbx_1", action }])
+      expect(t.emit).toHaveBeenCalledTimes(status === "paused" ? 0 : 1)
+    }
+  })
+
   it("reports a failing resume once, not on every pass", async () => {
     const t = setup({ alive: true, status: "paused" })
     t.connectForExec.mockRejectedValue(new Error("quota"))

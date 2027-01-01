@@ -173,7 +173,9 @@ A box booted by a `keepAlive` session, or attached with `sandbox_attach`
 (`AGENTPROTO_SANDBOX_KEEPALIVE_INTERVAL_MS` overrides, `0` disables). It renews
 the lease of a running box that is about to expire, for providers whose
 `probe()` reports `endsAt` (e2b today), and resumes a box the provider paused
-or stopped, emitting `sandbox:unexpected-pause`. A box whose attached sessions
+or stopped, emitting `sandbox:unexpected-pause`. A provider declaring the
+`sleepsWhenIdle` capability is left asleep when paused (none built in does
+today). A box whose attached sessions
 have all ended is left to expire. Nothing caps the spend: attach again with
 `keepAlive: false` to release the box. Only a running daemon does this.
 
