@@ -94,30 +94,40 @@
  *   - internal shim errors fail open, journaled as `error`, except while
  *     enforcing install admission.
  *
- * Settings: mode is read from the host config file in the baked home only
- * (`mode` / `observe`). Other settings: first hit wins (env, then a one-line
- * file in `<home>/command-guard/`, then the default); files apply to running
+ * Settings: every one of them is read from a HOST config file in the baked home
+ * (`<home>/command-guard/<name>`, one line, then the default). The session being
+ * judged controls its own environment, so nothing that could lift or move a
+ * control is taken from there; the files are host-owned and apply to running
  * sessions:
- *   - mode: `mode` file in the baked home / `observe` (env is ignored)
- *   - slots: `AGENTPROTO_COMMAND_GUARD_SLOTS` / `slots` / {@link COMMAND_GUARD_DEFAULT_SLOTS}
- *   - host-pressure wait, seconds: `AGENTPROTO_COMMAND_GUARD_HOST_WAIT` /
- *     `host-wait` / {@link COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC} (0 = refuse at
- *     once). A saturated host rarely recovers within minutes, so this wait is
- *     short; only slot queues wait up to the max wait below.
- *   - max wait, seconds: `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` / `max-wait` /
- *     {@link COMMAND_GUARD_DEFAULT_MAX_WAIT_SEC} (0 = refuse at once)
- *   - top-level wait, seconds: `AGENTPROTO_COMMAND_GUARD_TOP_WAIT` (env only,
- *     set by {@link withSessionCommandGuardEnv} and the desktop hook): lowers the max wait of the
- *     command an agent session runs itself, so it ends before the harness's own
- *     tool timeout. The shim drops it from its child env, so inner tasks keep
- *     the max wait above, and ignores it for installs.
- *   - broad commands: `AGENTPROTO_COMMAND_GUARD_BROAD` / `broad` /
- *     {@link COMMAND_GUARD_DEFAULT_BROAD} (`deny` refuses at once, `queue`
- *     treats them like any other heavy command)
- *   - heavy packages: `AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES` / `heavy-packages` /
+ *   - mode: `mode` / `observe`
+ *   - slots: `slots` / {@link COMMAND_GUARD_DEFAULT_SLOTS}
+ *   - host-pressure wait, seconds: `host-wait` /
+ *     {@link COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC} (0 = refuse at once). A
+ *     saturated host rarely recovers within minutes, so this wait is short;
+ *     only slot queues wait up to the max wait below.
+ *   - max wait, seconds: `max-wait` / {@link COMMAND_GUARD_DEFAULT_MAX_WAIT_SEC}
+ *     (0 = refuse at once)
+ *   - top-level wait, seconds: `top-wait` / no ceiling.
+ *
+ *     The three waits are CEILINGS. A caller may ask for a SHORTER one through
+ *     {@link COMMAND_GUARD_TOP_WAIT_ENV} / {@link COMMAND_GUARD_MAX_WAIT_ENV} /
+ *     {@link COMMAND_GUARD_HOST_WAIT_ENV} (a session's own command must end
+ *     before its harness's tool timeout; an app build before its own timeout)
+ *     and the shim keeps the smaller value. It can never ask for a LONGER one,
+ *     so a session cannot use those variables to keep its command waiting past
+ *     what the host allows. The shim drops the top wait from its child env, so
+ *     inner tasks keep the ceiling, and ignores it for installs.
+ *   - broad commands: `broad` / {@link COMMAND_GUARD_DEFAULT_BROAD} (`deny`
+ *     refuses at once, `queue` treats them like any other heavy command)
+ *   - heavy packages: `heavy-packages` /
  *     {@link COMMAND_GUARD_DEFAULT_HEAVY_PACKAGES} (names separated by commas or
  *     spaces; `none` for no package): their type checks take a slot even when
  *     scoped by a `--filter`
+ *   - load and memory: `load` (`<load1>,<cores>`) and `memory`
+ *     (`<swap%>,<available%>[,<kernel level>]`) replace the measured facts
+ *     (tests, and an operator pinning a threshold); the OS is measured when the
+ *     file is absent. Both are host-only for the same reason as the policy
+ *     above: a session that could fake a calm host would defeat saturation.
  *
  * Limits (by design): an absolute path, `corepack`, an alias, or a tool that a
  * package script resolves from `node_modules/.bin` is not seen by the shim;
@@ -133,8 +143,6 @@ import { agentprotoHome } from "./agentproto-home.js"
 import { commandGuardClassifier } from "./command-guard/classify.js"
 import {
   COMMAND_GUARD_ADMITTED_ENV,
-  COMMAND_GUARD_BROAD_ENV,
-  COMMAND_GUARD_HEAVY_PACKAGES_ENV,
   COMMAND_GUARD_CALLER_ENV,
   COMMAND_GUARD_EXCEPTIONS_DIR,
   COMMAND_GUARD_HOME_ENV,
@@ -247,15 +255,18 @@ export const COMMAND_GUARD_MAX_DEPTH_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_DEPTH"
  * runs out of pids.
  */
 export const COMMAND_GUARD_DEFAULT_MAX_DEPTH = 32
-/** Test-only: `<load1>,<cores>` replaces the measured load. */
+/** Former test knob, IGNORED: the shim reads `load` (`<load1>,<cores>`) from the host config
+ *  dir, so a session cannot fake a calm host. Kept exported so the name stays documented. */
 export const COMMAND_GUARD_LOAD_ENV = "AGENTPROTO_COMMAND_GUARD_LOAD"
-/** Test-only: `<swapPercent>,<memAvailablePercent>[,<kernelPressureLevel>]` replaces the measured memory. */
+/** Former test knob, IGNORED: the shim reads `memory` from the host config dir (same reason
+ *  as {@link COMMAND_GUARD_LOAD_ENV}). */
 export const COMMAND_GUARD_MEMORY_ENV = "AGENTPROTO_COMMAND_GUARD_MEMORY"
-/** Machine-wide heavy slots (env; file `slots` next to the mode file). */
+/** Former env knob, IGNORED: the shim reads `slots` from the host config dir. */
 export const COMMAND_GUARD_SLOTS_ENV = "AGENTPROTO_COMMAND_GUARD_SLOTS"
 /** Slots for bypasses that find no normal slot free. */
 export const COMMAND_GUARD_OVERFLOW_SLOTS = 4
-/** Max seconds a heavy command waits on a saturated host before it is refused (env; file `host-wait`). */
+/** Former env knob, IGNORED: the shim reads `host-wait` from the host config dir, and takes
+ *  this variable only as a SHORTER ceiling when a caller sets it. */
 export const COMMAND_GUARD_HOST_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_HOST_WAIT"
 /** Short bounded wait on host pressure: the long wait is for slot queues only. */
 export const COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC = 20
@@ -264,7 +275,7 @@ export type CommandGuardBroadPolicy = "deny" | "queue"
 export const COMMAND_GUARD_DEFAULT_BROAD: CommandGuardBroadPolicy = "deny"
 /** Packages whose type check alone weighs as much as a build. */
 export const COMMAND_GUARD_DEFAULT_HEAVY_PACKAGES: readonly string[] = ["@agentproto/runtime"]
-/** Poll interval in ms while waiting (tests, tuning). */
+/** Former env knob, IGNORED: the shim reads `poll-ms` from the host config dir. */
 export const COMMAND_GUARD_POLL_MS_ENV = "AGENTPROTO_COMMAND_GUARD_POLL_MS"
 /** Journal size (bytes) past which the shim rotates to `<file>.1`. */
 export const COMMAND_GUARD_MAX_BYTES_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_BYTES"
@@ -306,9 +317,6 @@ const ADMITTED_ENV = ${JSON.stringify(COMMAND_GUARD_ADMITTED_ENV)}
 const DEPTH_ENV = ${JSON.stringify(COMMAND_GUARD_DEPTH_ENV)}
 const MAX_DEPTH_ENV = ${JSON.stringify(COMMAND_GUARD_MAX_DEPTH_ENV)}
 const DEFAULT_MAX_DEPTH = ${COMMAND_GUARD_DEFAULT_MAX_DEPTH}
-const LOAD_ENV = ${JSON.stringify(COMMAND_GUARD_LOAD_ENV)}
-const MEMORY_ENV = ${JSON.stringify(COMMAND_GUARD_MEMORY_ENV)}
-const SLOTS_ENV = ${JSON.stringify(COMMAND_GUARD_SLOTS_ENV)}
 const MAX_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_MAX_WAIT_ENV)}
 const HOST_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_HOST_WAIT_ENV)}
 const TOP_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_TOP_WAIT_ENV)}
@@ -322,10 +330,7 @@ const CHROME_REFUSAL = ${JSON.stringify(COMMAND_GUARD_CHROME_REFUSAL)}
 const REFUSED_EXIT_CODE = ${COMMAND_GUARD_REFUSED_EXIT_CODE}
 const OVERFLOW_SLOTS = ${COMMAND_GUARD_OVERFLOW_SLOTS}
 const DEFAULT_HOST_WAIT_SEC = ${COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC}
-const POLL_MS_ENV = ${JSON.stringify(COMMAND_GUARD_POLL_MS_ENV)}
-const BROAD_ENV = ${JSON.stringify(COMMAND_GUARD_BROAD_ENV)}
 const DEFAULT_BROAD = ${JSON.stringify(COMMAND_GUARD_DEFAULT_BROAD)}
-const HEAVY_PACKAGES_ENV = ${JSON.stringify(COMMAND_GUARD_HEAVY_PACKAGES_ENV)}
 const DEFAULT_HEAVY_PACKAGES = ${JSON.stringify(COMMAND_GUARD_DEFAULT_HEAVY_PACKAGES)}
 const MAX_BYTES_ENV = ${JSON.stringify(COMMAND_GUARD_MAX_BYTES_ENV)}
 const DEFAULT_MAX_BYTES = ${COMMAND_GUARD_DEFAULT_MAX_BYTES}
@@ -404,6 +409,10 @@ async function waitForAdmissionGate() {
   }
 }
 const INSTALL_WORKER_ENV = "AGENTPROTO_INSTALL_WORKER"
+// Legacy: nested-install proof is host-side now (install lease / install-tagged
+// admission record owned by an ancestor). The name is kept only to strip it from
+// the base and worker env, so a session that exports it cannot make its own
+// value reach a subprocess of ours.
 const INSTALL_OWNER_ENV = "AGENTPROTO_INSTALL_OWNER_PID"
 const INSTALL_PPID_ENV = "AGENTPROTO_INSTALL_PPID"
 const installWorker = Boolean(process.send && process.env[INSTALL_WORKER_ENV] === "1")
@@ -560,11 +569,22 @@ function resolveMode() {
 }
 
 // Policy settings: host config file only (session env is never trusted).
-function intSetting(_envName, file, def, min) {
+function intSetting(file, def, min) {
   const raw = readSetting(file)
   const v = String(raw == null ? "" : raw).trim()
   if (/^\d+$/.test(v) && Number(v) >= min) return Number(v)
   return def
+}
+
+// A wait CEILING. The host file sets it; a caller may pass a smaller one in the
+// environment (a session's own command must end before its harness's tool
+// timeout, an app build before its own timeout) and gets the smaller of the
+// two. Never the larger: the session controls its env, so an env value that
+// could lengthen a wait would let it sit past what the host allows.
+function capSec(envName, ceilingSec) {
+  const raw = String(process.env[envName] == null ? "" : process.env[envName]).trim()
+  if (!/^\d+$/.test(raw)) return ceilingSec
+  return Math.min(ceilingSec, Number(raw))
 }
 
 function heavyPackages() {
@@ -687,24 +707,71 @@ function resolvePsPath() {
 }
 
 // Pids above this process (parent, grandparent...), for nested detection.
-// null when no absolute ps is available or ps fails: unknown (fail closed).
+// The ps binary is always an ABSOLUTE path ({@link resolvePsPath}): a ps binary the
+// session put first on PATH could claim any live holder as this command's
+// ancestor. When no such ps answers, the kernel's own parent links do the job
+// (/proc, Linux), and where neither exists the ancestry is unknown — null,
+// which every caller treats as "no nested proof".
 function ancestorPids(psPath) {
-  const out = new Set()
+  if (psPath) {
+    try {
+      const r = spawnSync(psPath, ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 })
+      if (r.status === 0) {
+        const parent = new Map()
+        for (const line of String(r.stdout || "").split("\n")) {
+          const m = /^\s*(\d+)\s+(\d+)/.exec(line)
+          if (m) parent.set(Number(m[1]), Number(m[2]))
+        }
+        if (parent.size > 0) {
+          const out = new Set()
+          let pid = process.ppid
+          for (let i = 0; i < 128 && pid > 1 && !out.has(pid); i++) { out.add(pid); pid = parent.get(pid) || 0 }
+          return out
+        }
+      }
+    } catch { /* fall through to /proc */ }
+  }
+  return procAncestorPids()
+}
+
+// Ancestors without any ps (NixOS, minimal containers): /proc/<pid>/status
+// carries PPid. null where /proc is absent (macOS) or unreadable.
+function procAncestorPids() {
   try {
-    const ps = psPath
-    if (!ps) return null
-    const r = spawnSync(ps, ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 })
-    if (r.status !== 0) return null
-    const parent = new Map()
-    for (const line of String(r.stdout || "").split("\n")) {
-      const m = /^\s*(\d+)\s+(\d+)/.exec(line)
-      if (m) parent.set(Number(m[1]), Number(m[2]))
-    }
-    if (parent.size === 0) return null
+    if (!fs.existsSync("/proc/self/status")) return null
+    const out = new Set()
     let pid = process.ppid
-    for (let i = 0; i < 128 && pid > 1 && !out.has(pid); i++) { out.add(pid); pid = parent.get(pid) || 0 }
+    for (let i = 0; i < 128 && pid > 1 && !out.has(pid); i++) {
+      out.add(pid)
+      const m = /^PPid:\s*(\d+)$/m.exec(readFileSync("/proc/" + pid + "/status", "utf8"))
+      pid = m ? Number(m[1]) : 0
+    }
+    return out.size > 0 ? out : null
   } catch { return null }
-  return out
+}
+
+// Identity of a process, so a recycled pid cannot inherit its predecessor's
+// admission: the pid's own start time, prefixed by the source that produced it.
+// Read the same way at write and at read time, so two tokens are comparable.
+// null when it cannot be read — an unprovable identity never counts as a match.
+function processStartToken(pid) {
+  try {
+    if (fs.existsSync("/proc/" + pid + "/stat")) {
+      const stat = readFileSync("/proc/" + pid + "/stat", "utf8")
+      // Field 22, starttime. comm (field 2) may hold spaces and parens, so
+      // fields are counted from the last ")" instead of from the start.
+      const started = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)[19]
+      if (started) return "proc:" + started
+      return null
+    }
+  } catch { return null }
+  const ps = resolvePsPath()
+  if (!ps) return null
+  try {
+    const r = spawnSync(ps, ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 })
+    const v = String(r.stdout == null ? "" : r.stdout).trim()
+    return r.status === 0 && v ? "ps:" + v : null
+  } catch { return null }
 }
 
 // The reason of the operator's exception covering this command, or null. From
@@ -738,21 +805,35 @@ function pidAlive(pid) {
   try { process.kill(pid, 0); return true } catch (err) { return Boolean(err && err.code === "EPERM") }
 }
 
+const ADMISSION_TMP_MAX_AGE_MS = 10 * 60 * 1000
+
 function liveAdmissions() {
   const dir = admissionsDir()
   const live = []
   const now = Date.now()
   try {
     for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith(".json")) continue
       const file = path.join(dir, name)
+      // Sibling of the atomic write, left when its writer died between write and
+      // rename: it proves nothing, and only a sweep keeps the dir bounded.
+      if (name.endsWith(".tmp")) {
+        try { if (now - fs.statSync(file).mtimeMs > ADMISSION_TMP_MAX_AGE_MS) fs.unlinkSync(file) } catch { /* already gone */ }
+        continue
+      }
+      if (!name.endsWith(".json")) continue
       try {
         const e = JSON.parse(readFileSync(file, "utf8"))
         const started = e && typeof e.startedAt === "string" ? Date.parse(e.startedAt) : NaN
         const tooOld = !Number.isFinite(started) || (now - started > 24 * 60 * 60 * 1000)
         const alive = e && e.pid > 1 && (e.pid === process.pid || pidAlive(e.pid))
-        if (alive && !tooOld) { live.push(e); continue }
-        // Dead or stale: gc opportunistically (a SIGKILLed shim leaks its file).
+        // Alive is not enough: a pid recycled inside the 24h window would
+        // inherit the record and claim a nesting it does not have. The recorded
+        // start time must still be this pid's start time.
+        const sameProcess = alive && typeof e.procStarted === "string" && e.procStarted !== "" &&
+          e.procStarted === processStartToken(e.pid)
+        if (sameProcess && !tooOld) { live.push(e); continue }
+        // Dead, stale or identity mismatch: gc opportunistically (a SIGKILLed
+        // shim leaks its file).
         try { fs.unlinkSync(file) } catch { /* already gone */ }
       } catch {
         // Unreadable/corrupt: not a proof; remove to avoid unbounded buildup.
@@ -770,7 +851,7 @@ function liveAdmissions() {
 function writeAdmission(pid, facts) {
   const dir = admissionsDir()
   const file = path.join(dir, pid + "-" + facts.attempt + ".json")
-  const payload = JSON.stringify({ pid: pid, command: facts.command, session: facts.session, startedAt: facts.t, attempt: facts.attempt, kind: facts.class || null }) + "\n"
+  const payload = JSON.stringify({ pid: pid, command: facts.command, session: facts.session, startedAt: facts.t, procStarted: processStartToken(pid), attempt: facts.attempt, kind: facts.class || null }) + "\n"
   try {
     fs.mkdirSync(dir, { recursive: true })
     const tmp = file + "." + process.pid + ".tmp"
@@ -872,13 +953,13 @@ async function admitAndRun() {
       // The shim's own pid proves admission to nested descendants. Never trust a
       // session-supplied owner pid (a session could set it to its own ancestor).
       const admissionPid = process.pid > 1 ? process.pid : 0
-      const slots = intSetting(SLOTS_ENV, "slots", DEFAULT_SLOTS, 1)
+      const slots = intSetting("slots", DEFAULT_SLOTS, 1)
       // top-wait bounds only the top-level session command (depth 1), not
       // inner commands started by it.
-      const topWaitSec = (install || depth > 1) ? Infinity : intSetting(TOP_WAIT_ENV, "top-wait", Infinity, 0)
-      const maxWaitMs = Math.min(topWaitSec, intSetting(MAX_WAIT_ENV, "max-wait", DEFAULT_MAX_WAIT_SEC, 0)) * 1000
-      const hostWaitMs = Math.min(maxWaitMs, intSetting(HOST_WAIT_ENV, "host-wait", DEFAULT_HOST_WAIT_SEC, 0) * 1000)
-      const pollMs = intSetting(POLL_MS_ENV, "poll-ms", DEFAULT_POLL_MS, 10)
+      const topWaitSec = (install || depth > 1) ? Infinity : capSec(TOP_WAIT_ENV, intSetting("top-wait", Infinity, 0))
+      const maxWaitMs = Math.min(topWaitSec, capSec(MAX_WAIT_ENV, intSetting("max-wait", DEFAULT_MAX_WAIT_SEC, 0))) * 1000
+      const hostWaitMs = Math.min(maxWaitMs, capSec(HOST_WAIT_ENV, intSetting("host-wait", DEFAULT_HOST_WAIT_SEC, 0)) * 1000)
+      const pollMs = intSetting("poll-ms", DEFAULT_POLL_MS, 10)
       const paths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "slot"), slots)
       const overflowPaths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "overflow"), OVERFLOW_SLOTS)
       const installPaths = [path.join(os.homedir(), ".agentproto-install-admission", "lease")]
@@ -1222,12 +1303,12 @@ export async function commandGuardHookEnv(
   sessionId: string | undefined,
   opts: { processEnv?: NodeJS.ProcessEnv; shimDir?: string } = {},
 ): Promise<Record<string, string>> {
-  // A bootstrap `pnpm install && pnpm build` at the worktree root is workspace
-  // wide by nature: it queues like any heavy command instead of being refused
-  // (a refusal ends the provisioning attempt).
-  const guarded = commandGuardInstalled(opts.processEnv ?? process.env)
+  // No broad-policy override here: the shim reads that policy from the host
+  // config file only, because a command could otherwise lift the refusal for
+  // itself. A bootstrap `pnpm install && pnpm build` at the worktree root is
+  // workspace wide, so it queues when the host says `broad: queue` and is
+  // refused when it says `deny` (the default) — see docs/cli/verbs/host.md.
   const base: Record<string, string> = {
-    ...(guarded ? { [COMMAND_GUARD_BROAD_ENV]: "queue" } : {}),
     ...(sessionId ? { [SESSION_ID_ENV]: sessionId } : {}),
   }
   return withCommandGuardEnv(base, opts)

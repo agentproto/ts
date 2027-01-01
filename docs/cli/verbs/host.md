@@ -431,10 +431,14 @@ grant a pid-bound, time-limited exception (`agentproto host guard-exception`).
 This includes an agent CLI started in a terminal (`claude`, `codex`...). `gh`
 stays the plain `gh`.
 
-**Wait of a daemon feature.** `ui.build` waits at most 60 s of its 180 s, and
-may queue even when it is broad. A `command_execute` or cron command waits at
-most half its `timeoutMs`, so a wait ends in exit 75 rather than in a timeout.
-Neither ever raises a shorter max wait set on the host.
+**Wait of a daemon feature.** `ui.build` waits at most 60 s of its 180 s. A
+`command_execute` or cron command waits at most half its `timeoutMs`, so a wait
+ends in exit 75 rather than in a timeout. Both are SHORTER ceilings: neither
+ever raises the max wait set on the host, and the guard takes whichever is
+smaller. Broad policy is not a per-command setting — an app whose build spans
+the workspace is queued when the host's `broad` file says `queue`, refused when
+it says `deny`, because a command that could ask for `queue` would lift that
+refusal for every session.
 
 **Exception.** Only the operator lets a session past the guard, from their own
 terminal (not from a daemon session):
@@ -481,7 +485,8 @@ proven, the command is not treated as nested (fail closed). A repo with turbo
 
 **Settings.** Each is read on every call from a one-line host config file in
 `~/.agentproto/command-guard/` (or the built-in default). Session environment
-variables are not read for policy, waits, or load/memory facts:
+variables are not read for policy or load/memory facts, and the three wait
+variables are read only as a shorter ceiling:
 
 | Setting | File | Default |
 |---------|------|---------|
@@ -492,6 +497,7 @@ variables are not read for policy, waits, or load/memory facts:
 | wait on a saturated host, seconds (never raises the max wait) | `host-wait` | `20` |
 | broad commands (`deny` refuses at once, `queue` holds them like any heavy one) | `broad` | `deny` |
 | packages whose type check is heavy even under a `--filter` (names, `none` for no package) | `heavy-packages` | `@agentproto/runtime` |
+| load and memory facts, replacing the measured ones (tests, pinning a threshold) | `load` (`<load1>,<cores>`), `memory` (`<swap%>,<available%>`) | measured from the OS |
 
 ```sh
 echo active > ~/.agentproto/command-guard/mode     # switch every session to active

@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
@@ -130,6 +130,26 @@ function grant(reason: string, opts: { pid?: number; ttlMs?: number; home?: stri
   mkdirSync(dir, { recursive: true })
   const expiresAt = new Date(Date.now() + (opts.ttlMs ?? 60_000)).toISOString()
   writeFileSync(join(dir, "sess_test.json"), JSON.stringify({ sessionId: "sess_test", pid: opts.pid ?? process.pid, reason, expiresAt }))
+}
+
+/**
+ * The process-identity token the shim records in an admission (`/proc/<pid>/stat`
+ * field 22 on Linux, `ps -o lstart=` elsewhere), computed the same way so a
+ * hand-written record can look like a real one — or deliberately not.
+ */
+function procStartToken(pid: number): string | null {
+  try {
+    if (existsSync(`/proc/${pid}/stat`)) {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+      const started = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)[19]
+      return started ? `proc:${started}` : null
+    }
+  } catch { return null }
+  const ps = ["/bin/ps", "/usr/bin/ps"].find(p => existsSync(p))
+  if (!ps) return null
+  const r = spawnSync(ps, ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" })
+  const v = String(r.stdout ?? "").trim()
+  return r.status === 0 && v ? `ps:${v}` : null
 }
 
 /** A pid that is guaranteed dead: a child that already exited. */
@@ -345,11 +365,51 @@ describe("active mode", () => {
     // No slot holder, only a host-owned admission record for an ancestor pid.
     const dir = join(home, "command-guard", "admissions")
     mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, process.pid + "-test.json"), JSON.stringify({ pid: process.pid, command: "pnpm build", session: "sess_test", startedAt: new Date().toISOString(), attempt: "test" }) + "\n")
+    writeFileSync(join(dir, process.pid + "-test.json"), JSON.stringify({ pid: process.pid, command: "pnpm build", session: "sess_test", startedAt: new Date().toISOString(), procStarted: procStartToken(process.pid), attempt: "test" }) + "\n")
     const r = run("pnpm", ["build"], { ...ACTIVE, ...BUSY })
     expect(r.status).toBe(0)
     expect(r.ran).toBe(true)
     expect(journal()[0]).toMatchObject({ decision: "nested" })
+  })
+
+  it("refuses a record whose process start token is not this pid's (recycled pid)", () => {
+    // Same live pid, but the recorded start time belongs to another process:
+    // a record must not survive a pid being reused inside its 24h window.
+    const dir = join(home, "command-guard", "admissions")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, process.pid + "-forged.json"), JSON.stringify({ pid: process.pid, command: "pnpm build", session: "sess_test", startedAt: new Date().toISOString(), procStarted: "proc:1", attempt: "forged" }) + "\n")
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...BUSY })
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+    // The record proves nothing: it is collected, not retried forever.
+    expect(existsSync(join(dir, process.pid + "-forged.json"))).toBe(false)
+  })
+
+  it("collects a stale .tmp sibling left by a killed admission writer", () => {
+    const dir = join(home, "command-guard", "admissions")
+    mkdirSync(dir, { recursive: true })
+    const stale = join(dir, "4242-1.json.4242.tmp")
+    writeFileSync(stale, "{")
+    const old = new Date(Date.now() - 60 * 60 * 1000)
+    utimesSync(stale, old, old)
+    run("pnpm", ["build"], { ...ACTIVE, ...BUSY })
+    expect(existsSync(stale)).toBe(false)
+  })
+
+  it("proves ancestry from /proc when no absolute ps answers", () => {
+    // A `ps` shadowed on PATH must never be the proof (the forged-ps test above),
+    // so the shim uses an absolute path; where none answers it reads the kernel's
+    // parent links, and where /proc does not exist the ancestry stays unknown.
+    plantSlot(0, process.pid)
+    writeGuardFile("ps-path", "/nonexistent/ps")
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...BUSY })
+    if (process.platform === "linux") {
+      expect(r.status).toBe(0)
+      expect(journal()[0]).toMatchObject({ decision: "nested" })
+    } else {
+      expect(r.status).toBe(75)
+      expect(r.ran).toBe(false)
+    }
   })
 
   it("writes an admission record while an admitted command runs and removes it on exit", () => {
@@ -407,7 +467,7 @@ echo "nested=$?" >> "${marker}"
     // install admission/quota.
     const dir = join(home, "command-guard", "admissions")
     mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, process.pid + "-build.json"), JSON.stringify({ pid: process.pid, command: "pnpm build", session: "sess_test", startedAt: new Date().toISOString(), attempt: "build", kind: "build" }) + "\n")
+    writeFileSync(join(dir, process.pid + "-build.json"), JSON.stringify({ pid: process.pid, command: "pnpm build", session: "sess_test", startedAt: new Date().toISOString(), procStarted: procStartToken(process.pid), attempt: "build", kind: "build" }) + "\n")
     const r = run("pnpm", ["install"], {
       ...ACTIVE,
       ...BUSY,
@@ -666,6 +726,34 @@ describe("memory pressure", () => {
 
 describe("queue", () => {
   const QUEUE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "30", AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "30", ...CALM }
+
+  it("takes a caller's wait variable as a CEILING: shorter applies, longer never does", () => {
+    // The wait variables are the one thing a caller (the daemon, for a command it
+    // launches) may still say something about. They are caps: a shorter one is
+    // honoured, a longer one is ignored, so a session cannot keep its command
+    // waiting past what the host file allows.
+    writeGuardFile("mode", "active")
+    writeGuardFile("max-wait", "480")
+    writeGuardFile("host-wait", "30")
+    writeGuardFile("slots", "1")
+    writeGuardFile("poll-ms", "50")
+    writeGuardFile("load", "0,8")
+    writeGuardFile("memory", "10,60")
+    // One heavy command holds the only slot: the next one must queue.
+    plantSlot(0, 1)
+    const env: Record<string, string> = {
+      PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+      HOME: home,
+      AGENTPROTO_SESSION_ID: "sess_test",
+    }
+    // Shorter than the host's 480 s: refused at once instead of queued.
+    const short = spawnSync(join(shimDir, "pnpm"), ["build"], { encoding: "utf8", env: { ...env, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" } })
+    expect(short.status).toBe(75)
+    // Longer than the host's 480 s: ignored, so it is still queued when we give up.
+    const long = spawnSync(join(shimDir, "pnpm"), ["build"], { encoding: "utf8", env: { ...env, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "100000" }, timeout: 700 })
+    expect(long.signal).toBe("SIGTERM")
+    expect(long.status).toBe(null)
+  })
 
   it("refuses a saturated host after the short host wait, not the long max wait, with the cause and the bypass", () => {
     armHostGuard("CRIT")
@@ -1473,12 +1561,13 @@ describe("recursion through another PATH wrapper", () => {
 })
 
 describe("commandGuardHookEnv (worktree setup hooks)", () => {
-  it("puts the shim dir first on PATH and carries the session id", async () => {
+  it("puts the shim dir first on PATH, carries the session id, and sets no policy", async () => {
     const env = await commandGuardHookEnv("sess_1", { shimDir: "/shims", processEnv: { PATH: "/p" } })
-    // The bootstrap build is workspace wide: it queues, it is never refused.
+    // No broad-policy override: the shim reads that from the host config only, so
+    // a bootstrap build that spans the workspace queues when the host says
+    // `broad: queue` and is refused when it says `deny` (the default).
     expect(env).toEqual({
       AGENTPROTO_SESSION_ID: "sess_1",
-      AGENTPROTO_COMMAND_GUARD_BROAD: "queue",
       PATH: ["/shims", "/p"].join(delimiter),
     })
   })
