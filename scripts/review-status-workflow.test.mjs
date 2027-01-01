@@ -103,7 +103,7 @@ const RUN = 1000
  * when none is), the commit it was posted on, and whether the job goes red.
  * `prior` is the "Agentic review" status already on the commit, if any.
  */
-function gateAndPost(t, { build = GREEN, verifyPosted = 'true', verifyMoved = 'false', decision = 'APPROVED', bypass = 'false', built = BUILT, reviewed = BUILT, finalHead = reviewed, prior, attempt = 1 }) {
+function gateAndPost(t, { build = GREEN, reviewerOutcome = 'success', verifyPosted = 'true', verifyApiError = '', verifyMoved = 'false', decision = 'APPROVED', bypass = 'false', built = BUILT, reviewed = BUILT, finalHead = reviewed, prior, attempt = 1 }) {
   const ctx = {
     'secrets.GITHUB_TOKEN': 'x',
     'github.event.pull_request.number': '42',
@@ -120,9 +120,10 @@ function gateAndPost(t, { build = GREEN, verifyPosted = 'true', verifyMoved = 'f
     'needs.storage-postgres.result': build.storage,
     'needs.pr-review.outputs.bypass__skip': bypass,
     // A bypassed run has no reviewer and verifies nothing.
-    'needs.pr-review.outputs.reviewer__outcome': bypass === 'true' ? '' : 'success',
+    'needs.pr-review.outputs.reviewer__outcome': bypass === 'true' ? '' : reviewerOutcome,
     'needs.pr-review.outputs.headsha__sha': reviewed,
     'steps.verify.outputs.posted': bypass === 'true' ? '' : verifyPosted,
+    'steps.verify.outputs.api_error': verifyApiError,
     'steps.verify.outputs.external_move': bypass === 'true' ? '' : verifyMoved,
     'steps.finalhead.outputs.sha': finalHead,
   }
@@ -150,13 +151,15 @@ if (!/^state=(error|failure|pending|success)$/.test(a.find((x) => x.startsWith('
 }
 process.stdout.write('{}')`)
   const review = post.ghCalls.find((c) => c.includes('context=Agentic review'))
+  const failure = runStep('Fail the job when the review gate is red', 'fail', 'process.exit(1)')
   return {
     gate,
     post,
     state: review?.find((x) => x.startsWith('state='))?.slice(6),
     sha: review?.find((x) => x.includes('/statuses/'))?.split('/statuses/')[1],
     description: review?.find((x) => x.startsWith('description='))?.slice(12),
-    jobRed: post.status !== 0 || runs('Gate — fail run if blocking changes requested', ctx),
+    jobRed: post.status !== 0 || Boolean(failure?.status),
+    failureLog: failure?.log,
     buildOk: ctx['steps.buildwait.outputs.build_ok'],
   }
 }
@@ -176,7 +179,33 @@ test('a head moved outside the job posts pending on the old commit', (t) => {
 
 test('green build and approval post success; changes requested post failure', (t) => {
   assert.equal(gateAndPost(t, {}).state, 'success')
-  assert.equal(gateAndPost(t, { decision: 'CHANGES_REQUESTED' }).state, 'failure')
+  const r = gateAndPost(t, { decision: 'CHANGES_REQUESTED' })
+  assert.equal(r.state, 'failure')
+  assert.match(r.failureLog, /Review requested changes in blocking mode/)
+})
+
+test('verification reports zero GitHub reviews using the checked commit', (t) => {
+  const verify = run(t, 'Verify review was posted', {
+    'github.repository': 'o/r',
+    'github.event.pull_request.number': '42',
+    'steps.finalhead.outputs.sha': BUILT,
+  }, `process.stdout.write(process.argv[2] === 'pr' ? ${JSON.stringify(BUILT)} + '\\n' : '[]\\n')`)
+  assert.equal(verify.status, 1, verify.log)
+  assert.equal(verify.outputs.posted, 'false')
+  assert.match(verify.log, new RegExp(`GitHub returned no review for commit ${BUILT} on PR #42`))
+})
+
+test('the gate reports reviewer failures, missing reviews and API failures accurately', (t) => {
+  for (const [options, reason] of [
+    [{ reviewerOutcome: 'failure' }, /Reviewer did not report success/],
+    [{}, /No GitHub review verified for the reviewed commit/],
+    [{ verifyApiError: 'true' }, /GitHub API could not verify review publication/],
+  ]) {
+    const r = gateAndPost(t, { ...options, verifyPosted: 'false', decision: 'REVIEW_REQUIRED' })
+    assert.equal(r.state, 'failure')
+    assert.match(r.description, reason)
+    assert.match(r.failureLog, reason)
+  }
 })
 
 // PR #3704, run 51193316560: built a7c362544, overtaken by a push while the
@@ -293,6 +322,7 @@ test('a cancelled run never replaces a verdict already on the commit', (t) => {
     const red = gateAndPost(t, { build: CANCELLED, prior: { state: 'failure', run } })
     assert.equal(red.state, undefined)
     assert.equal(red.jobRed, true)
+    assert.match(red.failureLog, new RegExp(`Run ${run} already posted Agentic review = failure`))
   }
   // Neither an earlier pending nor a status no CI run posted is a verdict.
   assert.equal(gateAndPost(t, { build: CANCELLED, prior: { state: 'pending', run: RUN + 1 } }).state, 'pending')
