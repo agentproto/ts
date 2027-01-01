@@ -23,6 +23,7 @@
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { readActionReport, resolveActionGateMode } from "../permissions/action-gate.js"
 import { agentprotoHome } from "../agentproto-home.js"
+import { catalogModelsQuery } from "./catalog-query.js"
 import "../sentinel-platform.js"
 
 import { buildLabeledStatsReport } from "../host/process-stats.js"
@@ -4453,17 +4454,7 @@ export async function startHttpServer(
             const qs = new URLSearchParams(
               url.includes("?") ? url.slice(url.indexOf("?") + 1) : "",
             )
-            const runnableOnlyParam = qs.get("runnableOnly")
-            const catalog = await opts.listCatalogModels({
-              // `?harness=` is canonical, `?adapter=` its deprecated alias.
-              ...((qs.get("harness") || qs.get("adapter")) ? { adapter: (qs.get("harness") || qs.get("adapter"))! } : {}),
-              ...(qs.get("vendor") ? { vendor: qs.get("vendor")! } : {}),
-              ...(qs.get("route") ? { route: qs.get("route")! } : {}),
-              ...(runnableOnlyParam === "true" ? { runnableOnly: true } : {}),
-              // `?providers=true` adds each route's per-hosting-provider rows
-              // and the date that panel last changed; off by default.
-              ...(qs.get("providers") === "true" ? { providers: true } : {}),
-            })
+            const catalog = await opts.listCatalogModels(catalogModelsQuery(qs))
             res.writeHead(200, { "content-type": "application/json" })
             res.end(JSON.stringify(catalog))
           } catch (err) {

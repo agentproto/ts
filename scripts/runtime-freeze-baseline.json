@@ -2,11 +2,11 @@
   "maxFlatFiles": 100,
   "lineLimit": 1500,
   "frozenFiles": {
-    "packages/runtime/src/agent-tools.ts": 2810,
+    "packages/runtime/src/agent-tools.ts": 2776,
     "packages/runtime/src/apps/tools.ts": 3480,
     "packages/runtime/src/config/config-schema.ts": 3381,
     "packages/runtime/src/host-registry.ts": 1536,
-    "packages/runtime/src/http/http-server.ts": 8861,
+    "packages/runtime/src/http/http-server.ts": 8855,
     "packages/runtime/src/index.ts": 6995,
     "packages/runtime/src/orchestration/orchestration-tools.ts": 2063,
     "packages/runtime/src/sandbox/agent-session-proxy.ts": 1522,
