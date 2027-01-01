@@ -74,10 +74,18 @@ describe("makeVoiceRegistry", () => {
   })
 
   it("an uninstalled catalog provider resolves to null (supported, not installed) with no daemon and no home", async () => {
-    const reg = makeVoiceRegistry({ importPackage: async name => { throw new Error(`cannot find ${name}`) } })
-    expect(await reg.provider("elevenlabs")).toBeNull()
-    const list = await reg.family.list()
-    expect(list.map(e => e.status)).toEqual(list.map(() => "supported"))
+    const { mkdtempSync, rmSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
+    try {
+      const reg = makeVoiceRegistry({ home, importPackage: async name => { throw new Error(`cannot find ${name}`) } })
+      expect(await reg.provider("elevenlabs")).toBeNull()
+      const list = await reg.family.list()
+      expect(list.map(e => e.status)).toEqual(list.map(() => "supported"))
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   it("lists an installed provider as ready through the family, with a descriptor that carries no key", async () => {
@@ -89,15 +97,60 @@ describe("makeVoiceRegistry", () => {
     expect(JSON.stringify(list)).not.toContain("secret-value")
   })
 
+  it("reads a configured profile from the file store and env fallback (profile wins)", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
+    try {
+      const reg = makeVoiceRegistry({ home, env: { GROQ_API_KEY: "env-key" }, importPackage: async () => { throw new Error("nope") } })
+      expect((await reg.family.list()).find(e => e.slug === "groq")?.status).toBe("ready")
+      // Configured profile overrides env on read.
+      await reg.family.credsStore.write("groq", { GROQ_API_KEY: "profile-key" })
+      const creds = await reg.family.credsStore.read("groq")
+      expect(creds?.GROQ_API_KEY).toBe("profile-key")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("resolves qwen-live key by canonical name and accepts QWEN_API_KEY alias", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
+    try {
+      const reg = makeVoiceRegistry({ home, env: { QWEN_API_KEY: "alias-key" }, importPackage: async () => { throw new Error("nope") } })
+      expect((await reg.family.list()).find(e => e.slug === "qwen-live")?.status).toBe("ready")
+      await reg.family.credsStore.write("qwen-live", { QWEN_LIVE_API_KEY: "canonical-key" })
+      const creds = await reg.family.credsStore.read("qwen-live")
+      expect(creds?.QWEN_LIVE_API_KEY).toBe("canonical-key")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it("imports a provider package for a catalog slug", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
+    try {
     const acme = both("elevenlabs")
-    const reg = makeVoiceRegistry({ importPackage: async () => ({ default: acme }) })
+    const reg = makeVoiceRegistry({ home, importPackage: async () => ({ default: acme }) })
     expect((await reg.provider("elevenlabs"))?.slug).toBe("elevenlabs")
+    } finally { rmSync(home, { recursive: true, force: true }) }
   })
 
   it("leaves a slug outside the catalog unresolved without touching the import seam (no ctx.entry)", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
+    try {
     const imports: string[] = []
     const reg = makeVoiceRegistry({
+      home,
       importPackage: async name => {
         imports.push(name)
         throw new Error(`unexpected import of ${name}`)
@@ -106,5 +159,31 @@ describe("makeVoiceRegistry", () => {
     expect(await reg.provider("not-a-catalog-slug")).toBeNull()
     expect(imports).toEqual([])
     expect((await reg.family.list()).map(e => e.slug)).not.toContain("not-a-catalog-slug")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("does not treat a creds file without a resolvable key as ready", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
+    try {
+      const reg = makeVoiceRegistry({
+        home,
+        env: {},
+        importPackage: async () => { throw new Error("nope") },
+        credsStore: {
+          async read() { return { WRONG_FIELD: "value" } },
+          async write() {},
+          async exists() { return true },
+        },
+      })
+      const entry = (await reg.family.list()).find(e => e.slug === "groq")
+      expect(entry?.status).not.toBe("ready")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 })

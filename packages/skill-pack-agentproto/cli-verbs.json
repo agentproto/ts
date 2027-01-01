@@ -92,6 +92,9 @@
     "steward": {
       "exception": "no skill presents this verb yet"
     },
+    "voice": {
+      "exception": "owner-side voice provider setup and status; no skill presents this verb yet"
+    },
     "workspace": {
       "exception": "no skill presents this verb yet"
     }

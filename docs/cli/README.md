@@ -85,6 +85,7 @@ Pick whichever matches what you're trying to do:
 - [`agentproto tools`](./verbs/tools.md): list the daemon tools this caller may call (REST twin: `GET /tools`)
 - [`agentproto tunnel`](./verbs/tunnel.md) — manage public Cloudflare/Ngrok tunnels
 - [`agentproto usage`](./verbs/usage.md) — local-derived, provider-agnostic spend estimate over a rolling window
+- [`agentproto voice`](./verbs/voice.md) — owner-side voice provider setup (credentials, status, preferences)
 - [`agentproto workflow`](./verbs/workflow.md) — start, inspect, and cancel background workflow runs on the daemon
 - [`agentproto workspace`](./verbs/workspace.md) — register local workspaces; `check` verifies an AIP-34 workspace/v2 tree
 - [`agentproto worktree`](./verbs/worktree.md) — git worktree lifecycle (provision under `worktrees.root`, status-aware `ls`, guarded/salvage removal, `gc`)
