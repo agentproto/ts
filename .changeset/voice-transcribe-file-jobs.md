@@ -1,5 +1,11 @@
 ---
 "@agentproto/runtime": minor
+"@agentproto/voice": minor
+"@agentproto/voice-groq": minor
+"@agentproto/voice-openai": minor
+"@agentproto/voice-assemblyai": patch
+"@agentproto/voice-elevenlabs": patch
+"@agentproto/voice-mistral": patch
 ---
 
-Add local file transcription jobs to `voice_transcribe`: keep the existing extract mode unchanged, accept an authorized local file path, resolve symlinks and check path permissions before reading, run the transcription as a tracked job (state, progress, result, cancel, resume id), and report provider/model/processed duration/cost with an explicit measured, estimated, or unknown cost status (never zero unless the cost is actually zero).
+Add file-path transcription support to `voice_transcribe`: keep the existing extract mode unchanged, accept an authorized local file path, resolve symlinks and check path permissions before reading, and stream the file to a provider that supports file-path input (Groq/OpenAI wired) without loading the whole file into memory. File jobs are tracked (state, progress, result, cancel, resume id), persisted for restart safety, and report provider/model/processed duration/cost with an explicit measured, estimated, or unknown cost status. A daemon restart marks interrupted jobs as unknown without resending.

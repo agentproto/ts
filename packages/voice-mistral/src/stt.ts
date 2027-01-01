@@ -91,9 +91,11 @@ export function makeMistralStt(cfg: MistralSttConfig = {}): SttProvider {
       let contentType = input.mimeType
       if (input.mimeType === "audio/pcm") {
         if (!input.sampleRate) throw new Error("mistral stt: sampleRate is required for audio/pcm")
+        if (!input.bytes) throw new Error("mistral stt: audio/pcm requires bytes")
         bytes = wavFromPcm16(input.bytes, input.sampleRate)
         contentType = "audio/wav"
       }
+      if (!bytes) throw new Error("mistral stt: either bytes or filePath is required")
       // The API picks the container from the file name.
       const ext = contentType.split("/")[1]?.split(";")[0] ?? "bin"
       const fileName = `audio.${ext === "mpeg" ? "mp3" : ext}`

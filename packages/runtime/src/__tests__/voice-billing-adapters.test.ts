@@ -10,6 +10,7 @@ import { join } from "node:path"
 import {
   MAX_TRANSCRIBE_FILE_BYTES,
   createVoiceTranscribeJobStore,
+  loadVoiceTranscribeJobStore,
   registerVoiceBillingTools,
   TRANSCRIBE_PROVIDER_ORDER,
 } from "../voice-billing-adapters.js"
@@ -177,17 +178,52 @@ describe("voice_transcribe file jobs", () => {
     return { call: tools.get("voice_transcribe")!, stt }
   }
 
-  it("refuses a file larger than 25 MB without base64", async () => {
+  it("transcribes a file larger than 25 MB without base64 and streams to provider", async () => {
     const dir = await mkdtemp(join(tmpdir(), "vt-"))
     try {
-      const big = join(dir, "big.wav")
-      await writeFile(big, Buffer.alloc(MAX_TRANSCRIBE_FILE_BYTES + 1))
-      const { call } = await make({ getAllowedRoots: () => [dir] })
-      const res = await call({ filePath: big })
-      expect(res.isError).toBe(true)
-      const body = JSON.parse(res.content[0]!.text)
-      expect(body.error).toMatch(/too large/)
-      expect(body.error).not.toMatch(/base64/i)
+      const big = join(dir, "big.webm")
+      const payload = Buffer.alloc(26 * 1024 * 1024, 7)
+      await writeFile(big, payload)
+      const { createHash } = await import("node:crypto")
+      const expectedSha = createHash("sha256").update(payload).digest("hex")
+
+      const { server, tools } = fakeServer()
+      const transcribed: Array<{ filePath?: string; bytes?: number; sha256?: string }> = []
+      const stt = {
+        slug: "groq",
+        models: { file: "whisper-large-v3-turbo" },
+        capabilities: { streaming: false, file: true, partials: false, serverEndpointing: false, manualCommit: false, languages: [], sampleRates: [] },
+        async openStream() { throw new Error("no") },
+        async transcribe(input: any) {
+          // Must receive filePath (streaming path), not in-memory bytes.
+          const { readFileSync } = await import("node:fs")
+          const bytes = input.filePath ? readFileSync(input.filePath) : input.bytes
+          const sha256 = createHash("sha256").update(bytes).digest("hex")
+          transcribed.push({ filePath: input.filePath, bytes: bytes.byteLength, sha256 })
+          return { text: "big-ok", durationSeconds: 3600, model: "whisper-large-v3-turbo", costUsd: 0.12 }
+        },
+      }
+      const groq = defineVoiceProvider({ slug: "groq", name: "Groq", env: { apiKey: "GROQ_API_KEY" }, stt: stt as any })
+      await registerVoiceBillingTools(server, {
+        voiceRegistry: makeVoiceRegistry({ providers: [groq], env: { GROQ_API_KEY: "k" }, importPackage: async () => ({}) }),
+        billingRegistry: makeBillingRegistry({ env: {}, importPackage: async () => ({}) }),
+        getAllowedRoots: () => [dir],
+      })
+      const call = tools.get("voice_transcribe")!
+      const started = await call({ filePath: big, mimeType: "audio/webm" })
+      expect(started.isError).toBeFalsy()
+      let job = JSON.parse(started.content[0]!.text)
+      for (let i = 0; i < 40 && job.state !== "done" && job.state !== "failed"; i++) {
+        job = JSON.parse((await call({ jobId: job.jobId })).content[0]!.text)
+      }
+      expect(job.state).toBe("done")
+      expect(job.text).toBe("big-ok")
+      expect(transcribed).toHaveLength(1)
+      expect(transcribed[0]!.bytes).toBe(payload.length)
+      expect(transcribed[0]!.sha256).toBe(expectedSha)
+      expect(transcribed[0]!.filePath).toBeTruthy() // streamed by path, not buffered
+      expect(job.cost.status).toBe("measured")
+      expect(job.cost.amount).toBe(0.12)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -268,8 +304,8 @@ describe("voice_transcribe file jobs", () => {
       const stt = {
         ...makeFakeStt({ slug: "groq", finals: ["late"] }),
       } as ReturnType<typeof makeFakeStt>
-      stt.transcribe = async (input) => {
-        stt.transcribed.push({ bytes: input.bytes.byteLength, sampleRate: input.sampleRate })
+      stt.transcribe = async (input: any) => {
+        stt.transcribed.push({ bytes: input.bytes?.byteLength ?? 0, sampleRate: input.sampleRate })
         await new Promise((_, reject) => setTimeout(() => reject(new Error("aborted")), 50))
         return { text: "late" }
       }
@@ -332,6 +368,68 @@ describe("voice_transcribe file jobs", () => {
       expect(job.cost.amount).toBeNull()
       expect(job.cost.currency).toBe("USD")
       expect(job.cost.amount).not.toBe(0)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("persists completed jobs across restart and marks interrupted jobs as unknown without resending", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vt-"))
+    try {
+      const file = join(dir, "clip.webm")
+      await writeFile(file, "fake-audio")
+      const persistPath = join(dir, "jobs.json")
+
+      // First "daemon": complete a job.
+      const store1 = (await import("../voice-billing-adapters.js")).loadVoiceTranscribeJobStore(persistPath)
+      const { call: call1, stt } = await make({ getAllowedRoots: () => [dir], store: store1, stt: makeFakeStt({ slug: "groq", finals: ["persisted"] }) })
+      // re-register with persistPath by calling through a fresh server
+      const { server: s1, tools: t1 } = fakeServer()
+      const groq1 = defineVoiceProvider({ slug: "groq", name: "Groq", env: { apiKey: "GROQ_API_KEY" }, stt: stt as any })
+      await registerVoiceBillingTools(s1, {
+        voiceRegistry: makeVoiceRegistry({ providers: [groq1], env: { GROQ_API_KEY: "k" }, importPackage: async () => ({}) }),
+        billingRegistry: makeBillingRegistry({ env: {}, importPackage: async () => ({}) }),
+        getAllowedRoots: () => [dir],
+        transcribeJobs: store1,
+        persistPath,
+      })
+      const c1 = t1.get("voice_transcribe")!
+      const started = await c1({ filePath: file, mimeType: "audio/webm" })
+      let job = JSON.parse(started.content[0]!.text)
+      for (let i = 0; i < 20 && job.state !== "done"; i++) job = JSON.parse((await c1({ jobId: job.jobId })).content[0]!.text)
+      expect(job.state).toBe("done")
+
+      // Simulate crash during a running job by writing a running record.
+      const fs = await import("node:fs/promises")
+      const raw = JSON.parse(await fs.readFile(persistPath, "utf8"))
+      raw.jobs.push({ id: "job_interrupted", owner: "root", state: "running", progress: { phase: "transcribing", bytesRead: 10, totalBytes: 10 }, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), provider: "groq" })
+      raw.byKey.push(["interrupted-key", "job_interrupted"])
+      await fs.writeFile(persistPath, JSON.stringify(raw))
+
+      // Second "daemon": reload store.
+      const store2 = (await import("../voice-billing-adapters.js")).loadVoiceTranscribeJobStore(persistPath)
+      const { server: s2, tools: t2 } = fakeServer()
+      const stt2 = makeFakeStt({ slug: "groq", finals: ["should-not-send"] })
+      const groq2 = defineVoiceProvider({ slug: "groq", name: "Groq", env: { apiKey: "GROQ_API_KEY" }, stt: stt2 })
+      await registerVoiceBillingTools(s2, {
+        voiceRegistry: makeVoiceRegistry({ providers: [groq2], env: { GROQ_API_KEY: "k" }, importPackage: async () => ({}) }),
+        billingRegistry: makeBillingRegistry({ env: {}, importPackage: async () => ({}) }),
+        getAllowedRoots: () => [dir],
+        transcribeJobs: store2,
+        persistPath,
+      })
+      const c2 = t2.get("voice_transcribe")!
+
+      // Completed job is still there (no resend needed).
+      const resumed = JSON.parse((await c2({ jobId: job.jobId })).content[0]!.text)
+      expect(resumed.state).toBe("done")
+      expect(resumed.text).toBe("persisted")
+
+      // Interrupted job is explicit unknown/failed, not resent.
+      const interrupted = JSON.parse((await c2({ jobId: "job_interrupted" })).content[0]!.text)
+      expect(interrupted.state).toBe("failed")
+      expect(interrupted.error).toMatch(/interrupted|unknown/i)
+      expect(stt2.transcribed).toHaveLength(0)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

@@ -238,9 +238,11 @@ export function makeAssemblyAIStt(cfg: AssemblyAISttConfig = {}): SttProvider {
       let contentType = input.mimeType
       if (input.mimeType === "audio/pcm") {
         if (!input.sampleRate) throw new Error("assemblyai stt: sampleRate is required for audio/pcm")
+        if (!input.bytes) throw new Error("assemblyai stt: audio/pcm requires bytes")
         bytes = wavFromPcm16(input.bytes, input.sampleRate)
         contentType = "audio/wav"
       }
+      if (!bytes) throw new Error("assemblyai stt: either bytes or filePath is required")
 
       // 1. Upload the audio.
       const upRes = await f(`${base}/v2/upload`, {

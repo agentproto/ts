@@ -64,6 +64,46 @@ export function createVoiceTranscribeJobStore(): VoiceTranscribeJobStore {
   return { jobs: new Map(), byKey: new Map() }
 }
 
+function persistStore(persistPath: string | undefined, store: VoiceTranscribeJobStore): void {
+  if (!persistPath) return
+  try {
+    const jobs = [...store.jobs.values()].map(j => {
+      const { abort: _abort, ...rest } = j
+      return rest
+    })
+    const byKey = [...store.byKey.entries()]
+    const tmp = persistPath + ".tmp"
+    require("node:fs").mkdirSync(require("node:path").dirname(persistPath), { recursive: true })
+    require("node:fs").writeFileSync(tmp, JSON.stringify({ version: 1, jobs, byKey }))
+    require("node:fs").renameSync(tmp, persistPath)
+  } catch {
+    // Best-effort persistence: in-memory state remains authoritative for this process.
+  }
+}
+
+export function loadVoiceTranscribeJobStore(persistPath: string | undefined): VoiceTranscribeJobStore {
+  const store = createVoiceTranscribeJobStore()
+  if (!persistPath) return store
+  try {
+    const raw = JSON.parse(require("node:fs").readFileSync(persistPath, "utf8")) as { jobs?: TranscribeJob[]; byKey?: [string, string][] }
+    for (const job of raw.jobs ?? []) {
+      // A daemon restart interrupts in-flight work; never auto-resend.
+      if (job.state === "running" || job.state === "queued") {
+        job.state = "failed"
+        job.error = "transcription interrupted by daemon restart; state unknown (not resent)"
+        job.updatedAt = new Date().toISOString()
+        job.progress = { ...job.progress, phase: "failed" }
+        job.cost = job.cost ?? { amount: null, currency: "USD", status: "unknown" }
+      }
+      store.jobs.set(job.id, job)
+    }
+    for (const [k, v] of raw.byKey ?? []) store.byKey.set(k, v)
+  } catch {
+    // No persisted state.
+  }
+  return store
+}
+
 export interface RegisterVoiceBillingToolsOptions {
   /** Override the voice registry (tests, a host that bundles providers). */
   voiceRegistry?: VoiceRegistry
@@ -75,6 +115,10 @@ export interface RegisterVoiceBillingToolsOptions {
   getAllowedRoots?: () => readonly string[]
   /** Shared tracked-job store (file mode). Defaults to a fresh store. */
   transcribeJobs?: VoiceTranscribeJobStore
+  /** Max local file size in bytes (owner setting). */
+  maxFileBytes?: number
+  /** Persist job state for restart safety. */
+  persistPath?: string
 }
 
 export async function registerVoiceBillingTools(
@@ -161,6 +205,8 @@ export async function registerVoiceBillingTools(
     ...(opts.callerSessionId ? { callerSessionId: opts.callerSessionId } : {}),
     ...(opts.getAllowedRoots ? { getAllowedRoots: opts.getAllowedRoots } : {}),
     ...(opts.transcribeJobs ? { store: opts.transcribeJobs } : {}),
+    ...(typeof opts.maxFileBytes === "number" ? { maxFileBytes: opts.maxFileBytes } : {}),
+    ...(opts.persistPath ? { persistPath: opts.persistPath } : {}),
   })
 
   const billing =
@@ -193,8 +239,10 @@ export const TRANSCRIBE_PROVIDER_ORDER = ["groq", "openai", "elevenlabs", "assem
 export const TRANSCRIBE_TIMEOUT_MS = 120_000
 /** Maximum base64-encoded audio accepted in extract mode (~25 MB decoded). */
 const MAX_AUDIO_BASE64_CHARS = 34_000_000
-/** Maximum audio file size accepted in file mode (25 MB). */
-export const MAX_TRANSCRIBE_FILE_BYTES = 25 * 1024 * 1024
+/** Default maximum audio file size accepted in file mode (500 MB). */
+export const DEFAULT_MAX_TRANSCRIBE_FILE_BYTES = 500 * 1024 * 1024
+/** Backward-compatible export name. */
+export const MAX_TRANSCRIBE_FILE_BYTES = DEFAULT_MAX_TRANSCRIBE_FILE_BYTES
 
 function costFromResult(costUsd: unknown): TranscribeCost {
   if (typeof costUsd === "number" && Number.isFinite(costUsd) && costUsd >= 0) {
@@ -236,17 +284,16 @@ function mimeFromPath(filePath: string): string | undefined {
   }
 }
 
-async function readBoundedAudioFile(
+async function fingerprintBoundedAudioFile(
   filePath: string,
   maxBytes: number,
-): Promise<{ bytes: Uint8Array; fingerprint: LocalFileFingerprint }> {
+): Promise<LocalFileFingerprint> {
   const st = await fs.stat(filePath)
   if (!st.isFile()) throw new Error("local file is not a regular file")
   if (st.size > maxBytes) throw new Error(`local file is too large (max ${maxBytes} bytes)`)
   // Check read permission before reading content.
   await fs.access(filePath, fs.constants.R_OK)
   const hash = createHash("sha256")
-  const chunks: Buffer[] = []
   let sizeBytes = 0
   await new Promise<void>((resolve, reject) => {
     const stream = createReadStream(filePath)
@@ -258,12 +305,11 @@ async function readBoundedAudioFile(
         return
       }
       hash.update(buf)
-      chunks.push(buf)
     })
     stream.on("error", reject)
     stream.on("end", () => resolve())
   })
-  return { bytes: Buffer.concat(chunks, sizeBytes), fingerprint: { sizeBytes, sha256: hash.digest("hex") } }
+  return { sizeBytes, sha256: hash.digest("hex") }
 }
 
 function normalizeLanguage(language: string | undefined): string | undefined {
@@ -311,10 +357,19 @@ async function pickReadyFileStt(
 export function registerVoiceTranscribeTool(
   server: McpServer,
   voice: VoiceRegistry,
-  opts: { callerSessionId?: string; getAllowedRoots?: () => readonly string[]; store?: VoiceTranscribeJobStore } = {},
+  opts: { callerSessionId?: string; getAllowedRoots?: () => readonly string[]; store?: VoiceTranscribeJobStore; maxFileBytes?: number; persistPath?: string } = {},
 ): void {
   const owner = opts.callerSessionId ?? "root"
   const store: VoiceTranscribeJobStore = opts.store ?? createVoiceTranscribeJobStore()
+  const maxFileBytes = (() => {
+    if (typeof opts.maxFileBytes === "number" && Number.isFinite(opts.maxFileBytes) && opts.maxFileBytes > 0) return opts.maxFileBytes
+    const env = process.env.AGENTPROTO_VOICE_TRANSCRIBE_MAX_FILE_BYTES
+    if (env) {
+      const n = Number(env)
+      if (Number.isFinite(n) && n > 0) return Math.floor(n)
+    }
+    return DEFAULT_MAX_TRANSCRIBE_FILE_BYTES
+  })()
 
   server.tool(
     "voice_transcribe",
@@ -358,6 +413,7 @@ export function registerVoiceTranscribeTool(
             job.progress = { ...job.progress, phase: "cancelled" }
             job.error = "cancelled"
             job.abort?.abort()
+            persistStore(opts.persistPath, store)
           }
           return ok(jobView(job))
         }
@@ -378,7 +434,7 @@ export function registerVoiceTranscribeTool(
           return fail("local file could not be read")
         }
         if (!st.isFile()) return fail("local file is not a regular file")
-        if (st.size > MAX_TRANSCRIBE_FILE_BYTES) return fail(`local file is too large (max ${MAX_TRANSCRIBE_FILE_BYTES} bytes)`)
+        if (st.size > maxFileBytes) return fail(`local file is too large (max ${maxFileBytes} bytes)`)
         try {
           await fs.access(filePath, fs.constants.R_OK)
         } catch {
@@ -396,12 +452,17 @@ export function registerVoiceTranscribeTool(
         const chosen = await pickReadyFileStt(voice, args.provider)
         if ("error" in chosen) return fail(chosen.error)
 
+        const providerLimit = (chosen.stt.capabilities as { maxFileBytes?: number }).maxFileBytes
+        if (typeof providerLimit === "number" && st.size > providerLimit) {
+          return fail(`local file is too large for provider "${chosen.slug}" (provider limit ${providerLimit} bytes)`)
+        }
+
         const language = normalizeLanguage(args.language)
 
-        // Read once (streaming, bounded) to fingerprint + collect bytes.
-        let read: { bytes: Uint8Array; fingerprint: LocalFileFingerprint }
+        // Stream once to fingerprint (no in-memory buffering). The provider reads the file by path.
+        let fingerprint: LocalFileFingerprint
         try {
-          read = await readBoundedAudioFile(filePath, MAX_TRANSCRIBE_FILE_BYTES)
+          fingerprint = await fingerprintBoundedAudioFile(filePath, maxFileBytes)
         } catch (err) {
           const msg = err instanceof Error ? err.message : "local file could not be read"
           if (msg.includes("too large") || msg.includes("not a regular file")) return fail(msg)
@@ -411,8 +472,8 @@ export function registerVoiceTranscribeTool(
         const idKey = createHash("sha256").update(JSON.stringify({
           owner,
           path: filePath,
-          sha256: read.fingerprint.sha256,
-          size: read.fingerprint.sizeBytes,
+          sha256: fingerprint.sha256,
+          size: fingerprint.sizeBytes,
           provider: chosen.slug,
           language: language ?? null,
           mimeType,
@@ -431,45 +492,49 @@ export function registerVoiceTranscribeTool(
           id: randomUUID(),
           owner,
           state: "queued",
-          progress: { phase: "queued", bytesRead: read.fingerprint.sizeBytes, totalBytes: read.fingerprint.sizeBytes },
+          progress: { phase: "queued", bytesRead: fingerprint.sizeBytes, totalBytes: fingerprint.sizeBytes },
           createdAt: now,
           updatedAt: now,
           provider: chosen.slug,
         }
         store.jobs.set(job.id, job)
         store.byKey.set(idKey, job.id)
+        persistStore(opts.persistPath, store)
 
         // Run asynchronously; the caller polls by jobId. No paid retry on relaunch.
         void (async () => {
           if ((job.state as TranscribeJobState) === "cancelled") return
           job.state = "running"
           job.updatedAt = new Date().toISOString()
-          job.progress = { phase: "transcribing", bytesRead: read.fingerprint.sizeBytes, totalBytes: read.fingerprint.sizeBytes }
+          job.progress = { phase: "transcribing", bytesRead: fingerprint.sizeBytes, totalBytes: fingerprint.sizeBytes }
+          persistStore(opts.persistPath, store)
           const abort = new AbortController()
           job.abort = abort
           const timeout = setTimeout(() => abort.abort(new Error("transcription timed out")), TRANSCRIBE_TIMEOUT_MS)
           try {
             const res = await chosen.stt.transcribe(
-              { bytes: read.bytes, mimeType },
+              { filePath, mimeType },
               { signal: abort.signal, ...(language ? { language } : {}) },
             )
             if ((job.state as TranscribeJobState) === "cancelled") return
             job.state = "done"
             job.updatedAt = new Date().toISOString()
-            job.progress = { phase: "done", bytesRead: read.fingerprint.sizeBytes, totalBytes: read.fingerprint.sizeBytes }
+            job.progress = { phase: "done", bytesRead: fingerprint.sizeBytes, totalBytes: fingerprint.sizeBytes }
             job.provider = chosen.slug
             job.model = res.model
             job.durationSeconds = res.durationSeconds
             job.cost = costFromResult(res.costUsd)
             job.text = res.text.trim()
+            persistStore(opts.persistPath, store)
           } catch (err) {
             if ((job.state as TranscribeJobState) === "cancelled") return
             job.state = "failed"
             job.updatedAt = new Date().toISOString()
-            job.progress = { phase: "failed", bytesRead: read.fingerprint.sizeBytes, totalBytes: read.fingerprint.sizeBytes }
+            job.progress = { phase: "failed", bytesRead: fingerprint.sizeBytes, totalBytes: fingerprint.sizeBytes }
             job.provider = chosen.slug
             job.cost = { amount: null, currency: "USD", status: "unknown" }
             job.error = err instanceof Error ? err.message : "transcription failed"
+            persistStore(opts.persistPath, store)
           } finally {
             clearTimeout(timeout)
             job.abort = undefined

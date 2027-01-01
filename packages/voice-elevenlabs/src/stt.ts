@@ -141,10 +141,12 @@ export function makeElevenLabsStt(cfg: ElevenLabsSttConfig = {}): SttProvider {
       let name = "audio"
       if (input.mimeType === "audio/pcm") {
         if (!input.sampleRate) throw new Error("elevenlabs stt: sampleRate is required for audio/pcm")
+        if (!input.bytes) throw new Error("elevenlabs stt: audio/pcm requires bytes")
         bytes = wavFromPcm16(input.bytes, input.sampleRate)
         mime = "audio/wav"
         name = "audio.wav"
       }
+      if (!bytes) throw new Error("elevenlabs stt: either bytes or filePath is required")
       form.set("file", new Blob([bytes as BlobPart], { type: mime }), name)
       const res = await f(`${cfg.baseUrl ?? DEFAULT_BASE_URL}/v1/speech-to-text`, {
         method: "POST",
@@ -158,7 +160,7 @@ export function makeElevenLabsStt(cfg: ElevenLabsSttConfig = {}): SttProvider {
       return {
         text: filter && isScribeHallucination(text) ? "" : text,
         ...(body.language_code ? { language: body.language_code } : {}),
-        ...(input.mimeType === "audio/pcm" && input.sampleRate ? { durationSeconds: input.bytes.byteLength / 2 / input.sampleRate } : {}),
+        ...(input.mimeType === "audio/pcm" && input.sampleRate && input.bytes ? { durationSeconds: input.bytes.byteLength / 2 / input.sampleRate } : {}),
       }
     },
   }
