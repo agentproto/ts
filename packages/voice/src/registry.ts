@@ -51,16 +51,17 @@ interface VoiceHandle extends FamilyHandle {
 }
 
 export function toVoiceHandle(provider: VoiceProvider): VoiceHandle {
+  const needsKey = provider.slug !== "local"
   return {
     slug: provider.slug,
     name: provider.name,
     version: "0.0.0",
     description: provider.name,
-    requiresSetup: true,
+    requiresSetup: needsKey,
     provider,
-    setupFields: [
-      { name: provider.env.apiKey, description: `${provider.name} API key`, sensitive: true },
-    ],
+    setupFields: needsKey
+      ? [{ name: provider.env.apiKey, description: `${provider.name} API key`, sensitive: true }]
+      : [],
     async check() {
       return true
     },
@@ -138,6 +139,7 @@ function pickFactory(mod: Record<string, unknown>, slug: string): ((cfg: { apiKe
 // sync with the provider declarations.
 const KNOWN_ALIASES: Record<string, readonly string[]> = {
   "openai-live": ["OPENAI_API_KEY"],
+  gemini: ["GOOGLE_API_KEY"],
   qwen: ["DASHSCOPE_API_KEY"],
   "qwen-live": ["QWEN_API_KEY", "DASHSCOPE_API_KEY"],
 }
@@ -172,8 +174,8 @@ export interface VoiceRegistry {
   realtime(slugOrId: string): Promise<RealtimeProvider>
   /** Every provider that resolves. */
   all(): Promise<VoiceProvider[]>
-  /** The API key of a provider, from `<SLUG>_API_KEY` or a declared alias. */
-  apiKey(provider: VoiceProvider): string | undefined
+  /** The API key of a provider, from the configured profile or `<SLUG>_API_KEY` / a declared alias. */
+  apiKey(provider: VoiceProvider): Promise<string | undefined>
 }
 
 export function makeVoiceRegistry(opts: VoiceRegistryOptions = {}): VoiceRegistry {
@@ -288,7 +290,9 @@ export function makeVoiceRegistry(opts: VoiceRegistryOptions = {}): VoiceRegistr
       if (!p.realtime) throw new Error(`voice provider "${p.slug}" has no realtime stage`)
       return p.realtime
     },
-    apiKey(p) {
+    async apiKey(p) {
+      const fromStore = readKey(await base.read(p.slug), p.slug, local)
+      if (fromStore) return fromStore
       for (const name of [p.env.apiKey, ...p.env.aliases]) {
         const v = env[name]
         if (v) return v

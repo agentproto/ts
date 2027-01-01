@@ -48,6 +48,7 @@ export async function readVoicePreferences(home?: string): Promise<VoicePreferen
     return v as VoicePreferences
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return {}
+    if (err instanceof SyntaxError) return {}
     throw err
   }
 }

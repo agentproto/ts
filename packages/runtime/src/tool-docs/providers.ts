@@ -11,16 +11,16 @@ export const providersToolDoc = defineToolFamilyDoc({
   family: "providers",
   title: "Provider families: voice, billing, sandbox, tunnel, eval reporters, gateway presets",
   summary:
-    "List the known providers of each family with their readiness, and store the credentials a provider needs, without any tool ever returning a secret.",
+    "List the known providers of each family with their readiness, and return configuration guidance without ever returning a secret.",
   whenToUse: [
     "See which voice, billing, sandbox, tunnel or eval-reporter providers exist and which are ready to use.",
-    "Configure one provider's credentials so it becomes ready.",
+    "Get the owner-side command or environment variable that makes a provider ready.",
     "Find the API key variable that makes an LLM gateway preset ready.",
   ],
   workflow: [
     "Call the family's `list_*` tool and read each entry's `slug` and `status` (`supported`, `available` or `ready`).",
-    "For a provider that is not ready, call the family's `setup_*` tool with its `slug` and the fields it declares.",
-    "Call `list_*` again: the entry should now be `ready`. A refusal comes back as `ok: false` with a `hint`, not as a tool error.",
+    "For a provider that is not ready, call the family's `setup_*` tool with its `slug` for configuration guidance (billing/sandbox/tunnel store env-backed credentials when writable; `setup_voice_provider` is diagnostic-only and never stores secrets — the owner runs `agentproto voice setup <slug>`).",
+    "Call `list_*` again after the owner configures it: the entry should become `ready`. A refusal comes back as `ok: false` with a `hint`, not as a tool error.",
   ],
   cliCommands: [
     {

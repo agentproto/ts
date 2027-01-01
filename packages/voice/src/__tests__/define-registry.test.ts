@@ -41,7 +41,7 @@ describe("defineVoiceProvider", () => {
 
 describe("makeVoiceRegistry", () => {
   it("resolves stages by slug and by declared value alias", async () => {
-    const reg = makeVoiceRegistry({ providers: [both("acme", { valueAliases: { stt: ["legacy"] } }), both("other")] })
+    const reg = makeVoiceRegistry({ env: {}, providers: [both("acme", { valueAliases: { stt: ["legacy"] } }), both("other")] })
     expect((await reg.stt("acme")).slug).toBe("acme")
     expect((await reg.stt("legacy")).slug).toBe("acme")
     expect((await reg.tts("other")).slug).toBe("other")
@@ -49,28 +49,28 @@ describe("makeVoiceRegistry", () => {
 
   it("names the slug and the stage when a stage is missing or a slug unknown", async () => {
     const rt = defineVoiceProvider({ slug: "rtonly", name: "x", env: { apiKey: "RTONLY_API_KEY" }, realtime: makeFakeRealtime({ slug: "rtonly" }) })
-    const reg = makeVoiceRegistry({ providers: [rt] })
+    const reg = makeVoiceRegistry({ env: {}, providers: [rt] })
     await expect(reg.stt("rtonly")).rejects.toThrow(/rtonly.*stt/)
     await expect(reg.tts("nobody")).rejects.toThrow(/nobody.*tts/)
   })
 
   it("rejects an alias declared by two providers for one stage", async () => {
-    const reg = makeVoiceRegistry({ providers: [both("a", { valueAliases: { stt: ["dup"] } }), both("b", { valueAliases: { stt: ["dup"] } })] })
+    const reg = makeVoiceRegistry({ env: {}, providers: [both("a", { valueAliases: { stt: ["dup"] } }), both("b", { valueAliases: { stt: ["dup"] } })] })
     await expect(reg.stt("dup")).rejects.toThrow(/several providers/)
   })
 
   it("resolves a realtime provider by its declared id", async () => {
     const rt = defineVoiceProvider({ slug: "rtonly", name: "x", env: { apiKey: "RTONLY_API_KEY" }, realtime: makeFakeRealtime({ slug: "rtonly", id: "rtonly-live" }) })
-    const reg = makeVoiceRegistry({ providers: [rt] })
+    const reg = makeVoiceRegistry({ env: {}, providers: [rt] })
     expect((await reg.realtime("rtonly-live")).slug).toBe("rtonly")
   })
 
-  it("reads the key from <SLUG>_API_KEY or a declared alias, canonical name first", () => {
+  it("reads the key from <SLUG>_API_KEY or a declared alias, canonical name first", async () => {
     const p = both("acme", { env: { apiKey: "ACME_API_KEY", aliases: ["ACME_LEGACY_KEY"] } })
     const reg = makeVoiceRegistry({ providers: [p], env: { ACME_LEGACY_KEY: "legacy" } })
-    expect(reg.apiKey(p)).toBe("legacy")
-    expect(makeVoiceRegistry({ providers: [p], env: { ACME_API_KEY: "canon", ACME_LEGACY_KEY: "legacy" } }).apiKey(p)).toBe("canon")
-    expect(makeVoiceRegistry({ providers: [p], env: {} }).apiKey(p)).toBeUndefined()
+    expect(await reg.apiKey(p)).toBe("legacy")
+    expect(await makeVoiceRegistry({ providers: [p], env: { ACME_API_KEY: "canon", ACME_LEGACY_KEY: "legacy" } }).apiKey(p)).toBe("canon")
+    expect(await makeVoiceRegistry({ providers: [p], env: {} }).apiKey(p)).toBeUndefined()
   })
 
   it("an uninstalled catalog provider resolves to null (supported, not installed) with no daemon and no home", async () => {
@@ -103,12 +103,15 @@ describe("makeVoiceRegistry", () => {
     const { join } = await import("node:path")
     const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
     try {
-      const reg = makeVoiceRegistry({ home, env: { GROQ_API_KEY: "env-key" }, importPackage: async () => { throw new Error("nope") } })
+      const reg = makeVoiceRegistry({ home, env: { GROQ_API_KEY: "env-key" }, providers: [both("groq")] })
       expect((await reg.family.list()).find(e => e.slug === "groq")?.status).toBe("ready")
       // Configured profile overrides env on read.
       await reg.family.credsStore.write("groq", { GROQ_API_KEY: "profile-key" })
       const creds = await reg.family.credsStore.read("groq")
       expect(creds?.GROQ_API_KEY).toBe("profile-key")
+      // Profile alone (no env) is enough to be ready.
+      const reg2 = makeVoiceRegistry({ home, env: {}, providers: [both("groq")] })
+      expect((await reg2.family.list()).find(e => e.slug === "groq")?.status).toBe("ready")
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
@@ -120,7 +123,7 @@ describe("makeVoiceRegistry", () => {
     const { join } = await import("node:path")
     const home = mkdtempSync(join(tmpdir(), "voice-reg-"))
     try {
-      const reg = makeVoiceRegistry({ home, env: { QWEN_API_KEY: "alias-key" }, importPackage: async () => { throw new Error("nope") } })
+      const reg = makeVoiceRegistry({ home, env: { QWEN_API_KEY: "alias-key" }, providers: [both("qwen-live")] })
       expect((await reg.family.list()).find(e => e.slug === "qwen-live")?.status).toBe("ready")
       await reg.family.credsStore.write("qwen-live", { QWEN_LIVE_API_KEY: "canonical-key" })
       const creds = await reg.family.credsStore.read("qwen-live")

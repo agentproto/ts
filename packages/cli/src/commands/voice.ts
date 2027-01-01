@@ -116,8 +116,8 @@ async function boundedAccessCheck(slug: string, apiKey: string): Promise<CheckRe
       elevenlabs: { url: "https://api.elevenlabs.io/v1/user", headers: { "xi-api-key": apiKey } },
       mistral: { url: "https://api.mistral.ai/v1/models?limit=1", headers: { authorization: `Bearer ${apiKey}` } },
       gemini: { url: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", headers: { "x-goog-api-key": apiKey } },
-      qwen: { url: "https://dashscope-intl.aliyuncs.com/api/v1/models", headers: { authorization: `Bearer ${apiKey}` } },
-      "qwen-live": { url: "https://dashscope-intl.aliyuncs.com/api/v1/models", headers: { authorization: `Bearer ${apiKey}` } },
+      qwen: { url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models", headers: { authorization: `Bearer ${apiKey}` } },
+      "qwen-live": { url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models", headers: { authorization: `Bearer ${apiKey}` } },
     }
     const spec = checks[slug]
     if (!spec) {
@@ -131,6 +131,10 @@ async function boundedAccessCheck(slug: string, apiKey: string): Promise<CheckRe
     if (res.ok || res.status === 429) {
       // 2xx means authorized; 429 means the key was accepted but rate-limited.
       return { ok: true, detail: `access verified (HTTP ${res.status})` }
+    }
+    if (res.status === 404 || res.status === 405) {
+      // Endpoint path may differ by provider/account; not an auth rejection.
+      return { ok: true, detail: `key not rejected (HTTP ${res.status}; endpoint inconclusive)` }
     }
     return { ok: false, detail: `unexpected response (HTTP ${res.status})` }
   } catch (err) {
@@ -194,6 +198,10 @@ async function runSetup(slug: string | undefined, args: readonly string[]): Prom
     process.stderr.write(`agentproto voice setup: unknown provider "${slug}". Known: ${[...CATALOG_SLUGS].join(", ")}\n`)
     return 2
   }
+  if (slug === "local") {
+    process.stderr.write("agentproto voice setup: \"local\" runs on-device and needs no API key.\n")
+    return 2
+  }
   // Refuse secrets passed as positional args (same rule as auth profile create).
   const extras = positionals.filter(p => p !== slug)
   if (extras.length > 0) {
@@ -252,6 +260,19 @@ async function runSetup(slug: string | undefined, args: readonly string[]): Prom
 }
 
 export async function runVoice(args: readonly string[]): Promise<number> {
+  try {
+    return await _runVoice(args)
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code
+    if (typeof code === "string" && code.startsWith("ERR_PARSE_ARGS_")) {
+      process.stderr.write(`agentproto voice: ${(err as Error).message}\n\n${USAGE}`)
+      return 2
+    }
+    throw err
+  }
+}
+
+async function _runVoice(args: readonly string[]): Promise<number> {
   const sub = args[0]
   const rest = args.slice(1)
   if (!sub || sub === "help" || sub === "--help" || sub === "-h") {

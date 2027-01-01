@@ -39,7 +39,7 @@ land in shell history and process listings). Provide it in one of these ways:
 | `--credential-env <VAR>` | Read the key from the named environment variable. |
 | *(default)* | Read the key from stdin (pipe). Interactive TTY input is refused; use a file or an env var instead. |
 
-Unknown provider slugs and missing/empty credentials are rejected.
+Unknown provider slugs and missing/empty credentials are rejected. `local` runs on-device and does not take an API key.
 
 ## Flags
 
