@@ -636,6 +636,41 @@ export function createDaemonOAuthProvider(
   })
 }
 
+/**
+ * Return a fresh access token for an imported MCP OAuth server. Refreshes when
+ * the stored token is no longer valid. Never starts an interactive flow.
+ */
+export async function getFreshMcpOAuthAccessToken(opts: {
+  importId: string
+  alias: string
+  serverUrl: string
+  scope?: string
+  io?: McpOAuthSecretIO
+}): Promise<string> {
+  const failure: OAuthFailureState = { current: undefined }
+  const provider = createDaemonOAuthProvider(
+    { importId: opts.importId, alias: opts.alias, ...(opts.scope ? { scope: opts.scope } : {}) },
+    opts.serverUrl,
+    opts.io,
+    failure,
+  )
+  const result = await auth(provider, {
+    serverUrl: opts.serverUrl,
+    fetchFn: wrapOAuthFetch(fetch as unknown as FetchLike, opts.alias, failure),
+    ...(opts.scope ? { scope: opts.scope } : {}),
+  }).catch((err: unknown) => {
+    if (failure.current) throw failure.current
+    throw err
+  })
+  if (result !== "AUTHORIZED") {
+    throw new McpOAuthLoginRequiredError(opts.alias)
+  }
+  const tokens = await provider.tokens()
+  const access = tokens?.access_token
+  if (!access) throw new McpOAuthLoginRequiredError(opts.alias, "no access token")
+  return access
+}
+
 /** The keychain seam the daemon registered, as an OAuth secret store. */
 export function fromCredentialDeps(): McpOAuthSecretIO | undefined {
   const deps = getMcpCredentialDeps()

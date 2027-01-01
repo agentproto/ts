@@ -100,6 +100,23 @@ export interface ImportedMcpEntry {
    *  SDK default (60 s). Clamped to [`MIN_CALL_TIMEOUT_MS`, `MAX_CALL_TIMEOUT_MS`]
    *  on read and on write. */
   callTimeoutMs?: number
+  /** Local-file actions handled by a companion program instead of the network call. */
+  localFiles?: ImportedMcpLocalFileAction[]
+}
+
+export interface ImportedMcpLocalFileAction {
+  /** MCP tool name this applies to. */
+  action: string
+  /** Tool argument that carries the local file path. */
+  pathArgument: string
+  /** `send` (default) reads a local file; `receive` downloads to the local path. */
+  mode?: "send" | "receive"
+  /** Companion program to run (resolved path or command name). */
+  program: string
+  /** Environment variable that receives the fresh access token. */
+  accessEnv?: string
+  /** Extra arguments passed to the program before the file path arguments. */
+  args?: string[]
 }
 
 export const MIN_CALL_TIMEOUT_MS = 1_000
@@ -378,6 +395,8 @@ export function addImport(
       ? undefined
       : clampCallTimeoutMs(input.callTimeoutMs ?? config.imports.find(e => e.id === input.snapshot.id)?.callTimeoutMs)
   if (callTimeoutMs !== undefined) next.callTimeoutMs = callTimeoutMs
+  const localFiles = config.imports.find(e => e.id === input.snapshot.id)?.localFiles
+  if (localFiles) next.localFiles = localFiles.map(f => ({ ...f, ...(f.args ? { args: [...f.args] } : {}) }))
   const others = config.imports.filter(e => e.id !== input.snapshot.id)
   return { ...config, imports: [...others, next] }
 }
@@ -492,6 +511,8 @@ function normalize(parsed: unknown): ImportedMcpsConfig {
           )
         }
       }
+      const localFiles = parseLocalFiles(e.localFiles)
+      if (localFiles) extra.localFiles = localFiles
       imports.push({ id, alias, addedAt, snapshot, ...extra })
     }
   }
@@ -538,6 +559,30 @@ function parseSecretRefs(v: unknown): ImportedMcpSecretRefs | undefined {
   const env = parseStringMap(o.env)
   if (!headers && !env) return undefined
   return { ...(headers ? { headers } : {}), ...(env ? { env } : {}) }
+}
+
+function parseLocalFiles(v: unknown): ImportedMcpLocalFileAction[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const out: ImportedMcpLocalFileAction[] = []
+  for (const item of v) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue
+    const o = item as Record<string, unknown>
+    if (typeof o.action !== "string" || o.action.trim() === "") continue
+    if (typeof o.pathArgument !== "string" || o.pathArgument.trim() === "") continue
+    if (typeof o.program !== "string" || o.program.trim() === "") continue
+    const mode = o.mode === "receive" ? "receive" : o.mode === "send" ? "send" : undefined
+    const accessEnv = typeof o.accessEnv === "string" && o.accessEnv.trim() !== "" ? o.accessEnv : undefined
+    const args = Array.isArray(o.args) ? o.args.filter((a): a is string => typeof a === "string") : undefined
+    out.push({
+      action: o.action,
+      pathArgument: o.pathArgument,
+      ...(mode ? { mode } : {}),
+      program: o.program,
+      ...(accessEnv ? { accessEnv } : {}),
+      ...(args && args.length > 0 ? { args } : {}),
+    })
+  }
+  return out.length > 0 ? out : undefined
 }
 
 /** KEY names only (never refs' targets or values) — for status surfaces. */

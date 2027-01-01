@@ -69,6 +69,14 @@ import {
 import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
 export { describeMcpError } from "./auth-required.js"
 
+import { getFreshMcpOAuthAccessToken, fromCredentialDeps } from "./oauth.js"
+import {
+  localFileActionFor,
+  prepareLocalFileAction,
+  runLocalFileAction,
+  type PreparedLocalFileAction,
+} from "./local-file-transfer.js" 
+
 interface ProxyClient {
   entry: ImportedMcpEntry
   /** Live MCP client. Null while a connect is in-flight or after a
@@ -175,6 +183,8 @@ export interface ProxyCallContext {
   /** The owner's page: run right before the call is sent upstream (after the guard, the connection and any tool refresh); it throws to stop it. Never shown to the guard or the result hook. */
   recheck?: (signal?: AbortSignal) => Promise<void>
   signal?: AbortSignal
+  /** Allowed local roots for local-file actions (session working directory / authorized directories). */
+  allowedRoots?: readonly string[]
 }
 
 /**
@@ -241,7 +251,7 @@ function importAllows(entry: Pick<ImportedMcpEntry, "allowTools">, name: string)
 
 /** What of an import shapes its connection: any change in it means another connection. */
 export function importShape(entry: ImportedMcpEntry): string {
-  return JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId])
+  return JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId, entry.localFiles])
 }
 
 /** The server a call to `entry` would go to now; a `live` entry's is read from its source. Secrets are not
@@ -805,9 +815,48 @@ export class McpProxyRegistry {
     const target = this.findByAlias(alias)
     // A name no import has is refused before the guard: one created while it waited would not have its list read.
     if (!target) return { ok: false, error: `unknown alias "${alias}"` }
-    const verdict = await this.decideCall(alias, target.entry, toolName, args, context)
+
+    // Local-file action: compute size + SHA-256 BEFORE the guard/card and add
+    // them to the arguments (the agreement is about this content).
+    const localFile = localFileActionFor(target.entry.localFiles, toolName)
+    let effectiveArgs: unknown = args
+    let preparedLocal: PreparedLocalFileAction | undefined
+    if (localFile) {
+      if (context?.ownerOpening !== undefined) {
+        return { ok: false, error: `tool "${toolName}" reads a local file, which a call from a phone may not use`, answered: true }
+      }
+      const prepared = await prepareLocalFileAction(localFile, args, callContext?.allowedRoots ?? [])
+      if (!prepared.ok) return { ok: false, error: prepared.error, answered: true }
+      preparedLocal = prepared.prepared
+      effectiveArgs = preparedLocal.args
+    }
+
+    const verdict = await this.decideCall(alias, target.entry, toolName, effectiveArgs, context)
     if (!verdict.allow) return { ok: false, error: verdict.reason, answered: true }
     const callHeaders = verdict.headers
+
+    if (localFile && preparedLocal) {
+      // The owner's page: access is read again right before the action leaves.
+      if (recheck) await recheck(recheckSignal)
+      let accessToken: string | undefined
+      if (localFile.accessEnv && target.entry.auth?.type === "oauth" && target.entry.snapshot.url) {
+        try {
+          const io = fromCredentialDeps()
+          accessToken = await getFreshMcpOAuthAccessToken({
+            importId: target.entry.id,
+            alias: target.entry.alias,
+            serverUrl: target.entry.snapshot.url,
+            ...(target.entry.auth.scope ? { scope: target.entry.auth.scope } : {}),
+            ...(io ? { io } : {}),
+          })
+        } catch (err) {
+          const failure = describeMcpFailure(err)
+          return { ok: false, error: failure.message, answered: true }
+        }
+      }
+      return await runLocalFileAction({ action: localFile, prepared: preparedLocal, accessToken })
+    }
+
     // By the id that was decided: the alias may have passed to another import meanwhile.
     const handle = await this.connectIfNeeded(target.entry.id)
     if (!handle) return { ok: false, error: `unknown alias "${alias}"` }
