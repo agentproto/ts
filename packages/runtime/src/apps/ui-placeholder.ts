@@ -109,12 +109,32 @@ export interface AppUiBuildingHtmlInput {
   readonly startedAt: number
   /** Last lines of the app's ui-build log (`appUiBuildLogPath`), if cheap to read. */
   readonly logTail?: string
+  /** When true, render a generic public-safe state with no internal details. */
+  readonly publicView?: boolean
 }
 
 /** The "still building" placeholder — see the module doc for the reload
  *  strategy. Never blocks on the build itself; the caller decides when to
  *  show this (app-ui-build.ts's `resolveAppUiBuildState`). */
 export function renderAppUiBuildingHtml(input: AppUiBuildingHtmlInput): string {
+  if (input.publicView) {
+    const body = `
+  <div class="spinner" role="status" aria-label="Starting"></div>
+  <h1>${escapeHtml(input.appName)} UI is starting</h1>
+  <p>It will be ready soon.</p>`
+    const script = `(function () {
+  if (window.location.protocol === "http:" || window.location.protocol === "https:") {
+    setTimeout(function () { window.location.reload(); }, ${REFRESH_SECONDS * 1000});
+  }
+})();`
+    return pageShell({
+      statusAttr: APP_UI_BUILDING_STATUS_ATTR,
+      refresh: true,
+      title: `${input.appName}: starting`,
+      body,
+      script,
+    })
+  }
   const body = `
   <div class="spinner" role="status" aria-label="Building"></div>
   <h1>Building ${escapeHtml(input.appName)} UI&hellip;</h1>
@@ -152,6 +172,8 @@ export interface AppUiErrorHtmlInput {
   readonly logTail?: string
   /** Defaults to the generic reinstall/APP.md pointer. */
   readonly fix?: string
+  /** When true, render a generic public-safe state with no internal details. */
+  readonly publicView?: boolean
 }
 
 /** A readable terminal-failure page — never auto-reloads (unlike the
@@ -159,6 +181,12 @@ export interface AppUiErrorHtmlInput {
  *  failed `ui.build` run on a timer would just re-run it forever. A human
  *  reloading the panel/tab gets a fresh attempt instead. */
 export function renderAppUiErrorHtml(input: AppUiErrorHtmlInput): string {
+  if (input.publicView) {
+    const body = `
+  <h1>${escapeHtml(input.appName)} UI is unavailable</h1>
+  <p>This app's UI is not available right now.</p>`
+    return pageShell({ title: `${input.appName}: UI unavailable`, body })
+  }
   const fix =
     input.fix ??
     "Reinstall the app with `app_install <dir>`, or check its APP.md `ui` block."

@@ -5248,13 +5248,7 @@ export async function startHttpServer(
             // the phone must be able to load the page before it has
             // anywhere to put the bearer. `guardBrowserOrigin` above still
             // blocks a non-allowlisted browser's drive-by.
-            await handleAppUiPage(
-              req,
-              res,
-              uiAppId,
-              opts.appRegistry,
-              frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]),
-            )
+            await handleAppUiPage(req, res, uiAppId, opts.appRegistry, frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]), { detailed: isLoopback(req) || ((auth) => auth.mode === "none" || bearerTokenMatches(auth, bearerFromHeader(req.headers.authorization)))(readAuth()) })
             return
           }
           const sessionRunning = (id: string) => opts.sessions?.get(id)?.status === "running"

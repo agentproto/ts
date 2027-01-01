@@ -224,11 +224,23 @@ export function routeTemplate(input: string): string {
   return rendered.length <= 256 ? rendered : `${rendered.slice(0, 253)}...`
 }
 
+/** Normalized route label for diagnostics. Unknown routes (no recognized static
+ *  segment) fall back to a fixed label instead of mirroring path structure. */
+export function safeDiagnosticRoute(input: string): string {
+  const template = routeTemplate(input)
+  const segments = template.split("/").filter(Boolean)
+  if (segments.length > 0 && segments.every(s => s === ":id")) return UNKNOWN_ROUTE_LABEL
+  return template
+}
+
 function sanitizeToken(value: string, maxLength: number): string {
   return value.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, maxLength)
 }
 
+const UNKNOWN_ROUTE_LABEL = "/<unknown>"
+
 function routeForDisplay(route: string): string {
+  if (route === UNKNOWN_ROUTE_LABEL) return route
   if (route.startsWith("mcp:")) {
     const tool = sanitizeToken(route.slice(4), 80)
     return tool === "" ? "/mcp" : `mcp:${tool}`
@@ -363,7 +375,7 @@ const openRequests = new Set<PendingRequest>()
 
 /** The route a log line may name: a tool's name only once it is known to be registered. */
 const loggedRoute = (entry: PendingRequest): string =>
-  entry.registeredMcpTool ? `mcp:${entry.registeredMcpTool}` : routeTemplate(entry.path)
+  entry.registeredMcpTool ? `mcp:${entry.registeredMcpTool}` : safeDiagnosticRoute(entry.path)
 
 /** How many requests are open per route, most first: what the daemon was busy with when its heap climbed. */
 export function openRequestCounts(limit = 10): Record<string, number> {
@@ -494,7 +506,7 @@ export function createRequestTiming(options: RequestTimingOptions = {}): Request
         }
         if (!sampled || !delayReader) return
         const delay = delayReader.read()
-        const route = current.mcpTool ? `mcp:${current.mcpTool}` : current.path
+        const route = current.mcpTool ? `mcp:${current.mcpTool}` : safeDiagnosticRoute(current.path)
         log(
           formatRequestTimingLine({
             method: req.method ?? "GET",
@@ -553,14 +565,9 @@ export function emitForwardedRequestDiagnostic(
   events: ForwardedRequestEvents,
 ): void {
   if (!req.headers["x-forwarded-for"]) return
-  // Redact the query string: it can carry secrets (`?token=`,
-  // `?scope=`) that must not land in the event log / stderr.
-  const loggedUrl = url.includes("?")
-    ? url.slice(0, url.indexOf("?")) + "?<redacted>"
-    : url
   events.emit({
     type: "remote-log",
     at: new Date().toISOString(),
-    line: `[http-in] ${req.method} ${loggedUrl} host=${req.headers.host ?? "?"} xff=${String(req.headers["x-forwarded-for"])}`,
+    line: `[http-in] ${req.method} ${safeDiagnosticRoute(url)} host=${req.headers.host ?? "?"} xff=${String(req.headers["x-forwarded-for"])}`,
   })
 }
