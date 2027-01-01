@@ -46,11 +46,11 @@ can change a macOS privacy setting, on the Mac itself.
 A refusal that reaches an agent also opens an approval request of the kind
 `os-permission`, delivered by whatever channels the host enabled for approvals.
 
-- The daemon writes it. It shows who is blocked (the operator-assigned identity
-  of the session or of the session that spawned it, else the session id, never
-  a session label), the service and the program. A program or adapter name is
-  printed only when it is on a closed list in the code; any other program reads
-  "an unrecognised program", and unrecognised ones share one card per service.
+- The daemon writes it. It shows who is blocked (the session id and a listed
+  adapter name, never a label), the service and the program. A program or
+  adapter name is printed only when it is on a closed list in the code; any
+  other program reads "an unrecognised program". Unrecognised programs are told
+  apart by a fingerprint of their path, which is never printed.
   The kind is reserved: the approval tools and `POST /approvals` cannot open it.
 - It is `personal`: only the owner, on a channel that verifies who answers, can
   decide it. Without such a channel (see `approvals.humanTelegramIds` and

@@ -3,9 +3,9 @@
  * kind `os-permission`, delivered by whatever surfaces the host has enabled
  * for approvals. Nothing here knows a channel or a vendor.
  *
- *  - The daemon writes the whole card from its own tables and the identity the
- *    operator gave a session. A program or adapter name is printed only when a
- *    closed list holds it; otherwise a fixed label stands for it.
+ *  - The daemon writes the whole card from its own tables and the session id.
+ *    A program or adapter name is printed only when a closed list holds it;
+ *    otherwise a fixed label stands for a program.
  *  - The request is personal: only the owner, on a channel that verifies who
  *    answers, can decide it. Without such a channel no card is opened. The
  *    requester is the daemon, so no session can consume or cancel it as its own.
@@ -18,7 +18,6 @@
  *    twice, not for thirty days (`memory.ts`).
  */
 
-import { agentIdentityOf } from "../../agent-identity.js"
 import type { ApprovalsEngine } from "../../approvals/engine.js"
 import { newOperationId } from "../../approvals/request-intake/operation-id.js"
 import { mintOsPermissionMark, OS_PERMISSION_KIND } from "../../approvals/os-permission-kind.js"
@@ -62,6 +61,8 @@ export interface OwnerCard {
 interface CardPayload {
   service: string
   program: string
+  /** Only for an unlisted program: the fingerprint of its path, so that one program's answer is never another's. */
+  programKey?: string
 }
 
 const STATE_KEY = "os-permission"
@@ -74,34 +75,21 @@ const MAX_WAITING = 100
 const shownProgram = (name: string): string => (KNOWN_PROGRAMS.has(name) ? name : UNKNOWN_PROGRAM)
 const quoted = (program: string): string => (program === UNKNOWN_PROGRAM ? program : `"${program}"`)
 
-/** A name the daemon attests, made safe to print: short, one line, no markup. */
-const plain = (raw: string): string => raw.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 40)
-
 /**
- * Who is blocked, from what the daemon attests only. A session's `label` is
- * text any session can write, so it is never used: the operator-assigned
- * identity of the session or of the root that spawned it, else the session id.
+ * Who is blocked: the session id, checked against the form the daemon mints,
+ * and the adapter when a closed list holds it. No label of any kind: which
+ * callers can write one is wider than the owner.
  */
 export function describeBlockedAgent(sessionId: string, get: (id: string) => SessionDescriptor | undefined): string {
-  const self = get(sessionId)
   const id = SESSION_ID_RE.test(sessionId) ? `session ${sessionId}` : "an unidentified session"
-  const own = plain(agentIdentityOf(self) ?? "")
-  if (own) return `${own} (${id})`
-  const seen = new Set([sessionId])
-  let row = self
-  while (row?.parentSessionId && !seen.has(row.parentSessionId)) {
-    seen.add(row.parentSessionId)
-    row = get(row.parentSessionId)
-  }
-  const root = row === self ? "" : plain(agentIdentityOf(row) ?? "")
-  if (root) return `a sub-agent of ${root} (${id})`
-  const adapter = self?.adapterSlug ?? ""
+  const adapter = get(sessionId)?.adapterSlug ?? ""
   return `${id}${KNOWN_ADAPTERS.has(adapter) ? ` (${adapter})` : ""}`
 }
 
 const payloadOf = (approvals: OwnerCardApprovals, id: string): CardPayload | undefined => {
   const p = approvals.getPayload(id) as Partial<CardPayload> | undefined
-  return typeof p?.service === "string" && typeof p.program === "string" ? { service: p.service, program: p.program } : undefined
+  if (typeof p?.service !== "string" || typeof p.program !== "string") return undefined
+  return { service: p.service, program: p.program, ...(typeof p.programKey === "string" ? { programKey: p.programKey } : {}) }
 }
 
 const waitingOn = (approvals: OwnerCardApprovals, id: string): string[] => {
@@ -115,7 +103,7 @@ export function createOwnerCard(deps: OwnerCardDeps): OwnerCard {
   const running = new Set<Promise<void>>()
   let saidNoOwner = false
 
-  const keyOf = (p: CardPayload): string => memory.keyOf("owner-card", p.service, p.program)
+  const keyOf = (p: CardPayload): string => memory.keyOf("owner-card", p.service, p.programKey ? `${p.program}\0${p.programKey}` : p.program)
 
   const addWaiting = (id: string, sessionId: string): void => {
     const sessions = waitingOn(approvals, id)
@@ -127,15 +115,15 @@ export function createOwnerCard(deps: OwnerCardDeps): OwnerCard {
   const ask = (c: DenialCandidate): OwnerAsk => {
     const pane = Object.hasOwn(SETTINGS_PANES, c.service) ? SETTINGS_PANES[c.service] : undefined
     if (!pane) return "none"
-    // The program the right would go to: that is the couple the owner answers about. Unlisted ones
-    // share one card per service, so that renaming a file never raises a new one.
-    const couple: CardPayload = { service: c.service, program: shownProgram(c.grantee ?? c.program) }
+    // The program the right would go to: that is the couple the owner answers about.
+    const program = shownProgram(c.grantee ?? c.program)
+    const couple: CardPayload = { service: c.service, program, ...(program === UNKNOWN_PROGRAM && c.granteeKey ? { programKey: c.granteeKey } : {}) }
     const same = approvals
       .list()
       .filter(r => r.kind === OS_PERMISSION_KIND)
       .filter(r => {
         const p = payloadOf(approvals, r.id)
-        return p?.service === couple.service && p.program === couple.program
+        return p?.service === couple.service && p.program === couple.program && p.programKey === couple.programKey
       })
       .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt))
     const open = same.find(r => r.status === "pending")

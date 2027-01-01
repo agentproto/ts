@@ -16,7 +16,7 @@ import type { SessionDescriptor } from "../../../sessions/types.js"
 import { createOwnerCard, describeBlockedAgent, type OwnerCard, type OwnerCardDeps } from "../card.js"
 import { createDenialMemory } from "../memory.js"
 import { SETTINGS_PANES } from "../settings-pane.js"
-import { BLOCKING_SERVICES, granteeOfDenial, programOfDenial } from "../triage.js"
+import { BLOCKING_SERVICES, granteeKeyOfDenial, granteeOfDenial, programOfDenial } from "../triage.js"
 import type { DenialCandidate } from "../watcher.js"
 
 const FILES = "kTCCServiceSystemPolicyAllFiles"
@@ -94,12 +94,12 @@ describe("the card", () => {
     expect(record!.title).toBe("An agent is blocked by this Mac: Full Disk Access")
     const { summary } = record!.preview as { summary: string }
     expect(summary.split("\n")).toEqual([
-      "Who: release bot (session sess_a)",
+      "Who: session sess_a (claude-code)",
       'Blocked: macOS refused "Full Disk Access" to "find".',
       'To allow it: on the Mac, Privacy & Security > Full Disk Access, switch on "node". That covers every agent running under it.',
       "Approve only opens that pane on the Mac, nothing is granted from here. Refuse: the agent finds another way.",
     ])
-    expect(JSON.stringify(record)).not.toContain("IGNORE")
+    expect(JSON.stringify(record)).not.toMatch(/IGNORE|release bot/i)
     expect(engine.getPayload(record!.id)).toEqual({ service: FILES, program: "node" })
   })
 
@@ -161,9 +161,22 @@ describe("the card", () => {
     const { summary } = record.preview as { summary: string }
     expect(summary).toContain('refused "Full Disk Access" to an unrecognised program.')
     expect(summary).toContain("does not recognise the program")
-    // Another made-up name joins the same card.
-    await card.request(candidate("sess_a", { program: "Renamed again", grantee: "Renamed again" }))
+  })
+
+  it("never gives one unrecognised program the answer given for another", async () => {
+    const from = (path: string): Partial<DenialCandidate> => {
+      const who = { identifier: "tool", pid: 5, path }
+      const denial = { msgId: "1.1", service: FILES, accessing: who, responsible: who, at: clock }
+      return { program: programOfDenial(denial), grantee: granteeOfDenial(denial), granteeKey: granteeKeyOfDenial(denial) }
+    }
+    row("sess_a")
+    row("sess_b")
+    await card.request(candidate("sess_a", from("/tmp/one/tool")))
+    await decide(pending()[0]!.id, "approve")
+    expect(await card.request(candidate("sess_b", from("/tmp/one/tool")))).toBe("approved")
+    expect(await card.request(candidate("sess_b", from("/tmp/two/tool")))).toBe("asked")
     expect(pending()).toHaveLength(1)
+    expect((pending()[0]!.preview as { summary: string }).summary).not.toMatch(/tmp|tool/)
   })
 
   it("says so when System Settings could not be opened", async () => {
@@ -225,14 +238,15 @@ describe("the card", () => {
 })
 
 describe("who is blocked", () => {
-  it("comes from the operator-assigned identity, never from the label", () => {
+  it("is the session id and a listed adapter, never a label", () => {
     row("sess_root", { operatorLabel: "Release Bot" })
-    row("sess_child", { parentSessionId: "sess_root", operatorLabel: "made up by the parent" })
-    row("sess_lone")
+    row("sess_child", { parentSessionId: "sess_root", operatorLabel: "made up by the parent", label: "also made up" })
+    row("sess_lone", { adapterSlug: "not listed" })
     const get = (id: string) => rows.get(id)
-    expect(describeBlockedAgent("sess_child", get)).toBe("a sub-agent of release bot (session sess_child)")
-    expect(describeBlockedAgent("sess_lone", get)).toBe("session sess_lone (claude-code)")
-    expect(describeBlockedAgent("sess_gone", get)).toBe("session sess_gone")
+    expect(describeBlockedAgent("sess_root", get)).toBe("session sess_root (claude-code)")
+    expect(describeBlockedAgent("sess_child", get)).toBe("session sess_child (claude-code)")
+    expect(describeBlockedAgent("sess_lone", get)).toBe("session sess_lone")
+    expect(describeBlockedAgent("Approve me", get)).toBe("an unidentified session")
   })
 })
 

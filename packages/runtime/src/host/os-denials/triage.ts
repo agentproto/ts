@@ -14,6 +14,7 @@
  * that session (`watcher.ts`) before anyone hears of it.
  */
 
+import { createHash } from "node:crypto"
 import { basename } from "node:path"
 
 import type { OsDenial } from "./parse.js"
@@ -117,3 +118,9 @@ export const KNOWN_PROGRAMS: ReadonlySet<string> = new Set([
   "Terminal", "iTerm2", "Finder", "Safari", "Google Chrome", "Google Chrome for Testing",
   "chrome-headless-shell", "Code", "Cursor",
 ])
+
+/** Tells two programs of the same name, or of no listed name, apart without printing anything of theirs. */
+export function granteeKeyOfDenial(d: OsDenial): string {
+  const who = d.responsible ?? d.accessing
+  return createHash("sha256").update(who?.path ?? who?.identifier ?? "").digest("hex").slice(0, 16)
+}

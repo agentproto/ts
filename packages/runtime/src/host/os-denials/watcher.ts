@@ -19,7 +19,7 @@ import { attributeToSession, type AttributeDeps } from "./attribute.js"
 import { denialMemory, type DenialMemory } from "./memory.js"
 import { createDenialDigest, type DenialDigest } from "./digest.js"
 import type { OsDenial } from "./parse.js"
-import { BLOCKED_TOOL_RE, granteeOfDenial, programOfDenial, triageDenial, type ServiceInfo } from "./triage.js"
+import { BLOCKED_TOOL_RE, granteeKeyOfDenial, granteeOfDenial, programOfDenial, triageDenial, type ServiceInfo } from "./triage.js"
 
 export interface DenialCandidate {
   sessionId: string
@@ -31,6 +31,8 @@ export interface DenialCandidate {
   program: string
   /** File name of the program macOS holds responsible, when it is another one: the one that would need the right. */
   grantee?: string
+  /** Fingerprint of that program's full path: never printed. */
+  granteeKey?: string
   /** How many refusals of the same kind were folded into this one while it was checked. */
   count: number
   at: number
@@ -125,6 +127,7 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
         serviceInfo: verdict.service,
         program,
         ...(grantee !== program ? { grantee } : {}),
+        granteeKey: granteeKeyOfDenial(d),
         count: 1 + state.extra,
         at: d.at,
       })
