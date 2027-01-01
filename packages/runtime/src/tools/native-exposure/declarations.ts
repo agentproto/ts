@@ -61,4 +61,14 @@ export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
   { name: "capability_discover", access: "read" },
   // Reads one skill of the registry under the same caller filter and confined paths as the served `/mcp` skills extension.
   { name: "skill_get", access: "read" },
+  // Sites reach a hosting service through the site provider configured on this
+  // machine; the setup tool stores its endpoint and credential (never echoed).
+  { name: "list_site_adapters", access: "read" },
+  { name: "setup_site_provider", access: "write" },
+  // A publish consumes an approval on the package's fingerprint before it
+  // reaches the network, and republishing is an action; reading one site and
+  // stopping one are the other two verbs.
+  { name: "site_publish", access: "write" },
+  { name: "site_status", access: "read" },
+  { name: "site_stop", access: "write" },
 ]

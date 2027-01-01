@@ -127,8 +127,10 @@ registerConversationExportTool: conversation_export
 registerTunnelTools: tunnel_create
 registerTunnelTools > registerBuiltinTool: tunnel_list
 registerTunnelTools: tunnel_stop, tunnel_delete, tunnel_add_hostname, tunnel_remove_hostname, tunnel_revoke, tunnel_status
+registerSiteTools: site_publish, site_status, site_stop
 registerAppTunnelTools: app_tunnel
 registerTunnelAdapterTools: list_tunnel_adapters, setup_tunnel_provider, tunnel_login
+registerSiteAdapterTools: list_site_adapters, setup_site_provider
 registerVoiceBillingTools: list_voice_providers, setup_voice_provider
 registerVoiceBillingTools > registerVoiceTranscribeTool: voice_transcribe
 registerVoiceBillingTools: list_billing_providers, setup_billing_provider

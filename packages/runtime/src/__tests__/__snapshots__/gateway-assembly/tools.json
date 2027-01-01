@@ -15677,6 +15677,146 @@
     }
   },
   {
+    "name": "site_publish",
+    "description": "Publish a directory as a site on the configured hosting service. The daemon must hold `sessionId` and you must be allowed to act for it, and the source directory must sit under that session's working directory. It then builds a reproducible package (sorted entries, zeroed timestamps and owners), refuses anything a package may not carry (symlinks, hard links, `.git`, `.ssh`, `*.pem`…), CONSUMES the `action:site:publish` approval on `{ action, slug, expectedVersion, digest, entry, port }` before any network call, and posts the package with an idempotency key. A decision made by a delegated agent is refused: only a person approves a site. The service chooses the site id, hostname and zone. `201` is a creation, `200` a replacement, and a `202`/`pending` answer is reported as in progress (`site_status` says what became of it), never as success.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "approvalId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Id of the `action:site:publish` approval a person gave for this very package."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "replace"
+          ],
+          "description": "`create` for a new site, `replace` for a new version of an existing one."
+        },
+        "slug": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Readable site name, unique per account: 1 to 40 lower-case ASCII letters, digits or inner hyphens, or empty for the account's own address (a first site only). Pinned by the approval, and refused as written, never corrected."
+        },
+        "expectedVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "0 for a creation, the version being replaced otherwise. Required: the approval pins it."
+        },
+        "sourceDir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute path of the directory to package, under the session's working directory."
+        },
+        "entry": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Entry point inside the package, relative, e.g. `server.mjs`. No `..`, no leading slash."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Port the entry point listens on, inside the package."
+        },
+        "digest": {
+          "description": "`sha256:…` of the package you expect. Omit to use the one computed here; when given, a mismatch stops the publish before the approval is consumed.",
+          "type": "string"
+        },
+        "limits": {
+          "description": "Resource limits asked for; the service caps them and never raises them.",
+          "type": "object",
+          "properties": {
+            "memoryMb": {
+              "type": "integer",
+              "minimum": 32,
+              "maximum": 1024
+            },
+            "cpus": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 4
+            }
+          }
+        },
+        "sessionId": {
+          "description": "Session this call acts for. Defaults to the calling session; the operator may name any.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approvalId",
+        "action",
+        "slug",
+        "expectedVersion",
+        "sourceDir",
+        "entry",
+        "port"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "site_status",
+    "description": "Read one site's state, version, address and last error from the configured hosting service. Only the owner sees a site: another account gets the same answer as for a site that does not exist. Reading needs no approval.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "siteId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Site id as the service returned it on publish (`s_` + 20 hex)."
+        },
+        "sessionId": {
+          "description": "Session this call acts for. Defaults to the calling session; the operator may name any.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "siteId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "site_stop",
+    "description": "Stop one site on the configured hosting service: its name stops being served and its process stops, while its data and files stay. Requires an `action:site:stop` approval, consumed on `{ siteId }` before any network call: a stop is a person's decision, not something a stray turn can do. Stopping one that is already stopped is refused explicitly (`already_stopped`), not silently.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "approvalId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Id of the `action:site:stop` approval a person gave for this very site."
+        },
+        "siteId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Site id as the service returned it on publish (`s_` + 20 hex)."
+        },
+        "expectedVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "The version being stopped. Required: the approval pins it, so an old card cannot stop a newer site."
+        },
+        "sessionId": {
+          "description": "Session this call acts for. Defaults to the calling session; the operator may name any.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approvalId",
+        "siteId",
+        "expectedVersion"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "app_tunnel",
     "description": "Create a public tunnel for an agentproto app's UI (its `ui.port`) and, optionally, return the Telegram miniapp deep link for a session. Loads the app manifest from `dir` (or takes an explicit `targetPort`), creates the tunnel through the daemon's tunnel registry, and returns `{ tunnelId, url, provider, targetPort, name?, hostname?, sessionLink?, stable, warning? }`. A STABLE hostname is the default: pass `hostname` and the tunnel is created with `cloudflare-named` using the daemon's already-registered named-tunnel creds (no secret is passed by the caller). With no `hostname` and no explicit `provider`, the call is REFUSED rather than silently minting an ephemeral `*.trycloudflare.com` URL — a live view or a link handed to a person must survive a restart. `provider: \"cloudflare-quick\"` still works, but only as an explicit choice, and the result carries `stable: false` + a warning.",
     "inputSchema": {
@@ -15815,6 +15955,60 @@
         "logout": {
           "description": "Forget the stored session instead of logging in.",
           "type": "boolean"
+        }
+      },
+      "required": [
+        "slug"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "list_site_adapters",
+    "description": "List the hosting providers this daemon can publish to, with their status (supported/available/ready) and which auth mode is configured (sessionFrom, apiKey, oidc or none). No credential and no base URL is ever returned. Use `setup_site_provider` to configure one.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "setup_site_provider",
+    "description": "Configure the hosting service this daemon publishes to. `baseUrl` is its root (https, or loopback). The bearer comes from one of: `sessionFrom` (\"tunnel:<slug>\", reusing a tunnel provider's OIDC session, with `oidcIssuer` + `oidcClientId` saying what that session must be), `apiKey`, or this provider's own device login (`oidcIssuer` + `oidcClientId`). `oidcAudience` names the audience a token must carry when it differs from `oidcClientId`. The token's issuer, audience and expiry are checked before an approval is spent, so a wrong sign-in costs nothing. Fields are stored owner-only (0600) and never echoed back.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "description": "Adapter slug to configure"
+        },
+        "baseUrl": {
+          "description": "Root of the hosting service, e.g. https://host.example.com. The verbs call /v1/sites under it.",
+          "type": "string"
+        },
+        "sessionFrom": {
+          "description": "Reuse an existing sign-in instead of a key: \"tunnel:<slug>\" reads the OIDC session a tunnel provider's device login already wrote under tunnel-sessions/<slug>.json, and this provider refreshes it when it expires. Needs `oidcIssuer` and `oidcClientId` so the reused session can be checked before it is spent.",
+          "type": "string"
+        },
+        "apiKey": {
+          "description": "Key sent as `Authorization: Bearer`, for a service that accepts a plain key. Leave it out to reuse a session (`sessionFrom`) instead. SENSITIVE — never logged and never echoed back in tool results.",
+          "type": "string"
+        },
+        "oidcIssuer": {
+          "description": "OIDC issuer this provider expects. With `sessionFrom`, the reused session must have been issued by it, or the call is refused. With `oidcClientId` alone, this provider runs its own device login.",
+          "type": "string"
+        },
+        "oidcClientId": {
+          "description": "Public (native) OIDC client id this provider expects — not a secret. With `sessionFrom`, the reused session must be for it.",
+          "type": "string"
+        },
+        "oidcAudience": {
+          "description": "Audience(s) a token must carry, space- or comma-separated, when the service checks an audience that differs from `oidcClientId`. Optional: leave it out and `oidcClientId` is the expected audience.",
+          "type": "string"
+        },
+        "oidcScopes": {
+          "description": "Optional space-separated scopes for a device login (default \"openid profile email offline_access\").",
+          "type": "string"
         }
       },
       "required": [

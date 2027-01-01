@@ -67,10 +67,16 @@ describe("MCP surface profile budgets", () => {
     expect(PROFILE_TOOLS.apps.length).toBeLessThanOrEqual(45)
   })
 
-  it("keeps admin at 101 tools or fewer", () => {
+  it("keeps admin at 105 tools or fewer", () => {
     // 101, not 100: cron_get is the read-one-job companion of cron_list, it is
     // small, and the profile grows by exactly one tool for it.
-    expect(PROFILE_TOOLS.admin.length).toBeLessThanOrEqual(101)
+    // 105, not 101: setup_site_provider and the three site verbs
+    // (site_publish, site_status, site_stop) join their tunnel twins. They
+    // belong to a curated profile rather than to full only, because publishing
+    // a site is what an admin-profile agent is asked to do; the read-only
+    // list_site_adapters stays in the full-only list, as list_tunnel_adapters
+    // does.
+    expect(PROFILE_TOOLS.admin.length).toBeLessThanOrEqual(105)
   })
 
   it("keeps the antigravity surface inside the curated control set", () => {

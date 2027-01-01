@@ -1365,7 +1365,7 @@ import { respawnMemoryProjection } from "./memory/digest.js"
 import { buildRouteAwareLaunchConfig, modelIdInputs } from "./config/launch-config.js"
 import { registerToolHelpTool } from "./tools/tool-help-mcp.js"
 import { TunnelRegistry } from "./tunnels/registry.js"
-import { registerTunnelTools } from "./tunnels/tools.js"
+import { registerTunnelTools } from "./tunnels/tools.js"; import { registerSiteTools } from "./sites/tools.js"; import { registerSiteAdapterTools } from "./sites/adapters.js"
 import { registerAppTunnelTools } from "./tunnels/app-tools.js"
 import { createTunnelRegistryExposer } from "./apps/service-expose.js"
 import { stopAllOnDemandServices } from "./apps/service-on-demand.js"
@@ -5607,7 +5607,7 @@ export async function createGateway(
     // to the daemon's own capture; the session is never modified or resumed.
     registerConversationExportTool(server, { registry: sessions })
     // Multi-tunnel tools — same closure-rebind pattern.
-    registerTunnelTools(server, { registry: tunnels })
+    registerTunnelTools(server, { registry: tunnels }); registerSiteTools(server, { registry: sessions, approvals: approvalsEngine, ...(callerSessionId ? { callerSessionId } : {}) }) // sites: publish/read/stop over the hosting provider configured on this machine (sites/tools.ts)
     // App-facing tunnel verb — loads an app manifest (ui.port) and creates its
     // tunnel through the same registry, optionally minting the miniapp session
     // deep link. Same closure-rebind pattern as `registerTunnelTools`.
@@ -5617,7 +5617,7 @@ export async function createGateway(
     // Tunnel adapter introspection/setup, riding on @agentproto/provider-kit
     // (list_tunnel_adapters + setup_tunnel_provider). Stateless wrt the
     // gateway — creds/ledger live under ~/.agentproto.
-    await registerTunnelAdapterTools(server, {})
+    await registerTunnelAdapterTools(server, {}); await registerSiteAdapterTools(server, {})
     // Voice and billing provider families (list_voice_providers,
     // setup_voice_provider, list_billing_providers, setup_billing_provider),
     // built by the families' own registries on the same kit factory.
