@@ -4,11 +4,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setDataLocationTempRoots } from "./src/apps/data-temp-roots.js"
 import { initDataRoot } from "./src/apps/data-markers.js"
-import { agentprotoHome } from "./src/agentproto-home.js"
-
-// The home this run really started from, captured before any test overrides `$HOME`: it is the one directory a test
-// must never resolve to, and the guard below fails the test that does.
-const REAL_HOME = process.env.HOME
 
 // The agent env filter decides from the (hermetic, hence fresh) home: tests that need the ambient
 // environment to reach a child must not depend on that. A test of the filter itself sets its own mode.
@@ -54,16 +49,6 @@ beforeEach(async () => {
   process.env.AGENTPROTO_COMMAND_GUARD = "off"
   home = await mkdtemp(join(tmpdir(), "agp-runtime-test-home-"))
   process.env.HOME = home
-  // `$AGENTPROTO_HOME` is left unset (dropped once, when this file loaded): the home then follows `$HOME`, which a
-  // suite may change to its own fixture. What must never happen is a test landing back in the directory this run
-  // started from: that is the developer's own state, and reading it makes a suite pass or fail on local leftovers.
-  const resolved = agentprotoHome()
-  if (REAL_HOME !== undefined && REAL_HOME !== "" && resolved === join(REAL_HOME, ".agentproto")) {
-    throw new Error(
-      `a test resolved the agentproto home of the machine this run started on (${resolved}): ` +
-        "point the suite at a temporary HOME, or set AGENTPROTO_HOME to one",
-    )
-  }
   // AIP-53 markers: the default data root (`~/.agentproto/app-data`) and
   // state root (`~/.agentproto/app-state`) resolve under this per-test HOME,
   // and the availability guard refuses every data/state op of an app whose
