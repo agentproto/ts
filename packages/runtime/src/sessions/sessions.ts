@@ -285,6 +285,7 @@ import { clearInFlightFlags } from "./in-flight.js"; import { createWorktreePrep
 import { persistBeforeTurn } from "./persist-before-turn.js"
 import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "../automation/session-retirement.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
+import { publishTurnOutcome } from "./turn-outcome.js"
 import { emptyTurnWarningLine, TURN_RETRY_PROMPT_SOURCE } from "../lifecycle/turn-retry.js"; import { clearTurnError, recordCrashLastError, recordCrashTurnError, redactErrorText, stampTurnError, turnEndErrorState } from "../lifecycle/error-detail.js"
 import type { ModelPolicy } from "../model-policy.js"
 import { checkModelPolicy } from "../model-policy.js"
@@ -6641,6 +6642,9 @@ export function createSessionsRegistry(opts?: {
         const turnNumber = (rt.desc.turnsCompleted ?? 0) + 1
         rt.desc.turnsCompleted = turnNumber
         rt.desc.lastTurnEndedAt = new Date().toISOString()
+        // Before anything below can wait: a reader that sees the finished turn
+        // reads its outcome, not the previous turn's. Settled again further down.
+        publishTurnOutcome(rt.desc, !sawAssistantText && !sawToolCall && !(rt.desc.awaitingInput ?? false), turnEndReason)
         noteTurnEnd(rt.desc, rt.turnAssistantText)
 
         // ── Interrupted-turn contract (§4): a SUCCESSFUL turn-end clears the
@@ -6781,20 +6785,11 @@ export function createSessionsRegistry(opts?: {
         // Persist alongside the bus event so `monitorSessionWait`'s sync
         // fast-path (descriptor-only, no event object) can surface the
         // same signal — see `SessionDescriptor.lastTurnEmpty`'s doc.
-        if (emptyTurn) {
-          rt.desc.lastTurnEmpty = true
-        } else if (rt.desc.lastTurnEmpty !== undefined) {
-          delete rt.desc.lastTurnEmpty
-        }
+        publishTurnOutcome(rt.desc, emptyTurn, turnEndReason)
         if (silentTurn) {
           rt.desc.lastTurnSilent = true
         } else if (rt.desc.lastTurnSilent !== undefined) {
           delete rt.desc.lastTurnSilent
-        }
-        if (turnEndReason !== undefined) {
-          rt.desc.lastTurnReason = turnEndReason
-        } else if (rt.desc.lastTurnReason !== undefined) {
-          delete rt.desc.lastTurnReason
         }
         // Device-spawn first-turn failure — see `firstTurnFailed`'s doc.
         if (
