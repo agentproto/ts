@@ -264,32 +264,43 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
         })
       : undefined
   let panel: DecisionPanel = { kind: "none" }
-  const read = async (): Promise<SingleRequestView> => {
+  // The view, and the hash of the act it was built from: the page may only answer the act it is showing, so both travel together.
+  const read = async (): Promise<{ view: SingleRequestView; payloadHash: string | undefined }> => {
     try {
       const res = await fetch(`/approvals/${encodeURIComponent(id)}`, { headers: { accept: "application/json" }, cache: "no-store" })
-      return singleRequestView(res.status, res.ok ? await res.json() : undefined)
+      const body = res.ok ? ((await res.json()) as unknown) : undefined
+      const act = body !== null && typeof body === "object" ? (body as Record<string, unknown>).payloadHash : undefined
+      return { view: singleRequestView(res.status, body), payloadHash: typeof act === "string" && act !== "" ? act : undefined }
     } catch {
-      return { kind: "error" }
+      return { view: { kind: "error" }, payloadHash: undefined }
     }
   }
   const show = (view: SingleRequestView): void => { listEl.innerHTML = renderSingle(view, panel) }
   // While the answer is on its way, the page says it is loading: never "could not be read, try again".
   listEl.innerHTML = `<div class="empty">Loading…</div>`
   void (async () => {
-    const view = await read()
+    const shown = await read()
     if (decider === undefined) {
-      show(view)
+      show(shown.view)
       return
     }
-    if (view.kind === "shown" && view.entry.state === "pending") {
+    if (shown.view.kind === "shown" && shown.view.entry.state === "pending") {
       const out = await decider.exchange()
-      // No button unless the daemon accepted the proof and bound this page to the act it shows, and no sentence about answering
-      // elsewhere unless the daemon actually refused: with the setting off, the page reads exactly what it always read.
-      panel = out.kind === "ready" ? { kind: "ask" } : { kind: "none", ...(out.kind === "refused" ? { note: out.message } : {}) }
-    } else {
-      panel = { kind: "none" }
+      // The buttons answer the act this page displayed, and only that one: the session is bound to the hash the daemon returned,
+      // so a page whose request moved while it was opening would otherwise decide something its reader never saw. Say where to
+      // answer only when the daemon actually refused: with the setting off, the page reads exactly what it always read.
+      if (answersTheShownAct(out, shown.payloadHash)) {
+        panel = { kind: "ask" }
+        show(shown.view)
+        return
+      }
+      panel = { kind: "none", ...(out.kind === "refused" ? { note: out.message } : {}) }
+      // The act moved: the page shows the one in force now, with no button.
+      show((await read()).view)
+      return
     }
-    show(view)
+    panel = { kind: "none" }
+    show(shown.view)
   })()
   listEl.addEventListener("click", ev => {
     const button = (ev.target as Element | null)?.closest?.("[data-decide-answer]") as HTMLElement | null
@@ -300,7 +311,7 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
       const out = await decider.decide(answer)
       panel = out.kind === "decided" || out.kind === "refused" ? { kind: "state", text: out.kind === "decided" ? out.text : out.message } : { kind: "none", note: ANSWER_ELSEWHERE }
       // The request's own state is read again: after an answer, after a refusal, the page shows what the daemon holds now.
-      show(await read())
+      show((await read()).view)
     })()
   })
 }

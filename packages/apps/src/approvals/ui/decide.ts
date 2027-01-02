@@ -106,6 +106,14 @@ export function createDecider(deps: DeciderDeps): Decider {
   }
 }
 
+/**
+ * Whether this exchange answers the act the page is showing. The session is bound to a hash, and the page displays an act: they
+ * have to be the same act, or the page would offer to decide something its reader never saw. No hash displayed, no answer.
+ */
+export function answersTheShownAct(out: DecideOutcome, shownPayloadHash: string | undefined): boolean {
+  return out.kind === "ready" && shownPayloadHash !== undefined && out.viewedPayloadHash === shownPayloadHash
+}
+
 /** The signed proof a Telegram Mini App carries, and nothing else does: read off the page's own window, defensively. */
 export function initDataOf(scope: unknown): string | undefined {
   if (scope === null || typeof scope !== "object") return undefined

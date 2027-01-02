@@ -2,7 +2,6 @@
 "@agentproto/runtime": patch
 "@agentproto/apps": patch
 "@agentproto/reach-telegram": patch
-"@agentproto/approval-ui": patch
 ---
 
 A card's page can answer the request it shows, behind a switch that stays off.

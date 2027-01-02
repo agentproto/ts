@@ -42,6 +42,8 @@ export type PageAuthReason =
   | "identity_unproven"
   /** The opener proved an identity, but not the one the card went to, or not one of the owner's humans. */
   | "identity_refused"
+  /** The daemon holds no act for this request: there is nothing a page could have shown. */
+  | "act_unknown"
   /** The page displayed an act that is no longer the request's. */
   | "act_changed"
   /** The route's or this request's allowance is spent. */
@@ -139,7 +141,10 @@ export async function authorizePageExchange(input: PageAuthInput): Promise<PageA
     viewedPayloadHash: cleaned(input.viewedPayloadHash) ?? approval.payloadHash,
     approval,
   })
-  if (!binding.ok) return { ok: false, reason: "act_changed", status: PAGE_REFUSAL.status }
+  if (!binding.ok) {
+    // An act the daemon does not hold at all is said as such locally; outward it is the same refusal as a moved act.
+    return { ok: false, reason: binding.reason === "act_unknown" ? "act_unknown" : "act_changed", status: PAGE_REFUSAL.status }
+  }
 
   return {
     ok: true,

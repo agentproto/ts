@@ -294,12 +294,12 @@ describe("page qui decide", () => {
     for (const x of [h.toUpperCase(), h + "zz"]) { f.set("hash", x); expect((await open(base, a.id, f.toString())).status).toBe(403) }
     expect((await open(base, a.id, new URLSearchParams([...new URLSearchParams(p).entries()].reverse()).toString())).status).toBe(403)
   }))
-  it("5c. la session ne sert plus a changer un refus apres extinction du drapeau", async () => {
+  it("5c. drapeau eteint : la session deja donnee ne decide pas une reponse sans empreinte", async () => {
     await withServer([OWNER_TG], async base => { const a = requestApproval()
       const own = mintAppLinkSessionToken({ appId: PAGE_APP, claims: { approvalId: a.id, telegramUserId: OWNER_TG, authBot: "default", pageOnly: "approval", viewedPayloadHash: a.payloadHash }, ttlMs: 60_000, keyPath }).token
       expect((await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve" }, bearer(own))).status).toBe(403) }, true)
   })
-  it("10. les essais d'un etranger sur une demande n'empechent pas le proprietaire d'ouvrir la sienne", () => on(async base => {
+  it("10. les essais d'un etranger sur une demande bloquent le proprietaire une minute (frein actuel, corrige dans la suite)", () => on(async base => {
     const a = requestApproval(); card(a.id)
     for (let i = 0; i < 12; i++) await open(base, a.id, "faux")
     expect((await open(base, a.id)).status).toBe(429)

@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest"
 
-import { createDecider, type DecideReply } from "../approvals/ui/decide.js"
+import { answersTheShownAct, createDecider, type DecideReply } from "../approvals/ui/decide.js"
 
 const OK_EXCHANGE: DecideReply = { status: 200, body: { ok: true, token: "session", exp: 1, act: { approvalId: "apr_1", payloadHash: "act-now" } } }
 
@@ -57,6 +57,15 @@ describe("the page's decision", () => {
       kind: "refused",
       message: "This page no longer holds its session: open it again from the card.",
     })
+  })
+
+  it("answers only the act the page is showing", () => {
+    // The session names one act; the page displays another. Offering the buttons there would decide what was never shown.
+    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-now" }, "act-now")).toBe(true)
+    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-later" }, "act-now")).toBe(false)
+    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-now" }, undefined)).toBe(false)
+    expect(answersTheShownAct({ kind: "refused", message: "no" }, "act-now")).toBe(false)
+    expect(answersTheShownAct({ kind: "no-proof" }, "act-now")).toBe(false)
   })
 
   it("repeats the daemon's one sentence when it refuses, and holds no session", async () => {
