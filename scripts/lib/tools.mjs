@@ -92,6 +92,12 @@ function randomSlug() {
   return `${pick(adj)}-${pick(noun)}-review`
 }
 
+/** Set by agent-command.yml when the checkout is a PR head: see `pinnedPaths`. */
+export const pinnedPaths = (env = process.env) => (env.AGENTFLOW_PINNED_PATHS ?? '').split(' ').filter(Boolean)
+
+/** `git add -A` arguments that leave the pinned paths out. */
+export const stageArgs = (env = process.env) => ['add', '-A', '--', '.', ...pinnedPaths(env).map((p) => `:(exclude)${p}`)]
+
 /** A ref from the model: never an option, never shell text. */
 const isRef = (ref) => typeof ref === 'string' && /^[\w][\w./~^@{}-]*$/.test(ref)
 
@@ -103,7 +109,8 @@ const gitOutput = (args) => {
   }
 }
 
-const writeTarget = (path) => writablePath(ROOT, path)
+const writeTarget = (path) =>
+  writablePath(ROOT, path, { pinned: pinnedPaths(), refusedLog: process.env.AGENTFLOW_REFUSED_LOG })
 
 // ── tool definitions ──────────────────────────────────────────────────────────
 // allTools(ctx) returns { name: { def, impl } }. buildToolset selects a subset.
@@ -708,7 +715,7 @@ function allTools(ctx) {
           execFileSync('git', localExists ? ['checkout', branch] : ['checkout', '-b', branch], { cwd: ROOT, stdio: 'pipe' })
           ownBranches.add(branch)
         }
-        execSync('git add -A', { cwd: ROOT })
+        execFileSync('git', stageArgs(), { cwd: ROOT })
         const staged = run('git diff --cached --name-only')
         if (!staged) return '(nothing to commit — no PR opened)'
         const msg = commitMessage ?? title
@@ -973,7 +980,10 @@ export function buildToolset(names, ctx = {}) {
   const flat = expandToolNames(names)
   const defs = []
   const impls = {}
+  // A PR head is material to read and edit: no command runs from that tree.
+  const noExec = pinnedPaths().length > 0
   for (const n of flat) {
+    if (noExec && n === 'run_command') continue
     if (!all[n]) {
       console.warn(`[tools] unknown tool: ${n}`)
       continue

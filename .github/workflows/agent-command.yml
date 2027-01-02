@@ -14,16 +14,21 @@ on:
 # a command (one of the KNOWN_VERBS of scripts/agent-command.mjs, or the bot
 # mention; keep this list in sync with it). The dispatcher (scripts/agent-command.mjs) is the real parser and
 # exits cleanly if it finds no command.
-permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+permissions: {}
+
+env:
+  # Taken from the default branch with `.github` and `scripts`, as in ci.yml.
+  REVIEW_CONFIG_PATHS: .agents .claude .opencode .agentproto AGENTS.md CLAUDE.md agentproto.json opencode.json opencode.jsonc .mcp.json .npmrc
 
 jobs:
   command:
     name: Run agent command
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     if: >
       (github.event.comment.author_association == 'OWNER' ||
        github.event.comment.author_association == 'MEMBER' ||
@@ -79,21 +84,42 @@ jobs:
             fi
           fi
 
+      # The association filtered above does not say what the author may do here.
+      - name: Require write access
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.event.comment.user.login }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.ctx.outputs.number }}
+          IS_PR: ${{ steps.ctx.outputs.is_pr }}
+        run: |
+          refuse() {
+            gh api "repos/$REPO/issues/$NUMBER/comments" -f body="$1" >/dev/null || true
+            echo "::error::$1"
+            exit 1
+          }
+          PERMISSION=$(gh api "repos/$REPO/collaborators/$ACTOR/permission" --jq .permission || echo "none")
+          case "$PERMISSION" in
+            admin|write) ;;
+            *) refuse "Agent commands require write access to this repository." ;;
+          esac
+          if [ "$IS_PR" = "true" ] && [ "$(gh pr view "$NUMBER" --repo "$REPO" --json isCrossRepository --jq .isCrossRepository)" != "false" ]; then
+            refuse "Agent commands do not run on pull requests from another repository."
+          fi
+
       - name: React 👀 (acknowledge)
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
         run: gh api "${{ steps.ctx.outputs.reactions }}" -f content=eyes || true
 
-      - name: Checkout target branch (with write token)
+      # Everything this job installs, builds and runs comes from here; a PR head
+      # is checked out further down, only to be read and edited.
+      - name: Checkout the default branch (with write token)
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          ref: ${{ steps.ctx.outputs.head_ref }}
+          ref: ${{ github.event.repository.default_branch }}
           token: ${{ steps.bot.outputs.token || secrets.BOT_PAT || secrets.GITHUB_TOKEN }}
-
-      - name: Capture base SHA
-        id: base
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -219,6 +245,33 @@ jobs:
           TURBO_SCM_BASE: origin/main
         run: pnpm build --filter @agentproto/cli... --filter "@agentproto/adapter-${{ steps.compose.outputs.adapter }}..."
 
+      - name: Check out the PR head, keep the default branch's tooling
+        id: head
+        env:
+          IS_PR: ${{ steps.ctx.outputs.is_pr }}
+          HEAD_REF: ${{ steps.ctx.outputs.head_ref }}
+        run: |
+          git config core.hooksPath /dev/null
+          TOOLS=$(git rev-parse HEAD)
+          echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
+          [ "$IS_PR" = "true" ] || exit 0
+          git checkout --quiet -- .
+          git fetch --quiet origin "refs/heads/$HEAD_REF"
+          git checkout --quiet --no-overwrite-ignore -B "$HEAD_REF" FETCH_HEAD
+          git restore --source="$TOOLS" --worktree -- .github scripts
+          for p in $REVIEW_CONFIG_PATHS; do
+            if [ -n "$(git ls-tree --name-only "$TOOLS" -- "$p"; git ls-files -- "$p")" ]; then
+              git restore --source="$TOOLS" --worktree -- "$p"
+            fi
+          done
+          # Read by scripts/lib/tools.mjs: nothing from this tree is executed, and
+          # these paths stay out of the commits it makes.
+          echo "AGENTFLOW_PINNED_PATHS=.github scripts $REVIEW_CONFIG_PATHS" >> "$GITHUB_ENV"
+
+      - name: Capture base SHA
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Run sandboxed agent verb
         id: sandbox-verb
         if: steps.parse.outputs.sandboxable == 'true'
@@ -265,6 +318,7 @@ jobs:
         # model loop): a failed sandbox review stays failed.
         if: |
           always() &&
+          steps.head.outcome == 'success' &&
           steps.parse.outputs.verb != 'review' &&
           (steps.parse.outputs.sandboxable != 'true' ||
            steps.sandbox-verb.outcome == 'failure' ||
@@ -276,7 +330,38 @@ jobs:
           COMMENT_BODY: ${{ github.event.comment.body }}
           PR_NUMBER: ${{ steps.ctx.outputs.is_pr == 'true' && steps.ctx.outputs.number || '' }}
           ISSUE_NUMBER: ${{ steps.ctx.outputs.is_pr == 'false' && steps.ctx.outputs.number || '' }}
-        run: node scripts/agent-command.mjs
+          TOOLS_SHA: ${{ steps.head.outputs.tools }}
+          # Writes the tools refused, reported by the step below.
+          AGENTFLOW_REFUSED_LOG: ${{ runner.temp }}/refused-writes
+        run: |
+          # A failed sandbox lane may have left edits here: run the default branch's script.
+          git restore --source="$TOOLS_SHA" --worktree -- .github scripts
+          git clean -fdq -- .github scripts
+          node scripts/agent-command.mjs
+
+      # The agent may have edited the tree. Before any later step runs a script:
+      # say on the PR what will not be delivered, then restore the tooling.
+      - name: Report files left out and restore the tooling
+        id: restore
+        if: always() && steps.head.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
+          TOOLS_SHA: ${{ steps.head.outputs.tools }}
+          IS_PR: ${{ steps.ctx.outputs.is_pr }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.ctx.outputs.number }}
+        run: |
+          if [ "$IS_PR" = "true" ]; then
+            export GIT_INDEX_FILE="$RUNNER_TEMP/tools-index"
+            git read-tree "$TOOLS_SHA"
+            LEFT=$({ git diff --name-only -- .github scripts $REVIEW_CONFIG_PATHS; git ls-files --others --exclude-standard -- .github scripts; cat "$RUNNER_TEMP/refused-writes" 2>/dev/null || true; } | sort -u)
+            unset GIT_INDEX_FILE
+            if [ -n "$LEFT" ]; then
+              gh pr comment "$NUMBER" --repo "$REPO" --body "$(printf '**Not delivered:** this command cannot change these files. Make these changes by hand:\n\n%s\n' "$(printf '%s\n' "$LEFT" | sed 's/^/- /')")" || echo "::warning::could not comment the files left out: $LEFT"
+            fi
+          fi
+          git restore --source="$TOOLS_SHA" --worktree -- .github scripts
+          git clean -fdq -- .github scripts
 
       # Commit-mode /fix (and any verb that edited the tree without opening its
       # own PR) leaves changes on the checked-out head branch — commit + push.
@@ -284,7 +369,7 @@ jobs:
       # so this is a no-op for them.
       - name: Commit + push working-tree changes (commit-mode)
         id: commit
-        if: always() && steps.ctx.outputs.is_pr == 'true'
+        if: always() && steps.ctx.outputs.is_pr == 'true' && steps.restore.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
           BOT_SLUG: ${{ steps.bot.outputs.app-slug }}
@@ -298,7 +383,9 @@ jobs:
           case "$CUR" in
             bot/*) echo "On bot branch $CUR — agent opened its own PR, nothing to push."; exit 0 ;;
           esac
-          git add -A
+          EXCLUDE=()
+          for p in .github scripts $REVIEW_CONFIG_PATHS; do EXCLUDE+=(":(exclude)$p"); done
+          git add -A -- . "${EXCLUDE[@]}"
           if git diff --cached --quiet; then
             echo "No working-tree changes to push."
           else

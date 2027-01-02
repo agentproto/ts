@@ -3,7 +3,7 @@
  * model that reads PR content, so they are checked here and never trusted.
  */
 import { execFileSync } from 'node:child_process'
-import { lstatSync, realpathSync } from 'node:fs'
+import { appendFileSync, lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 /** Installed or built code: a later step or a lazy import would run it. */
@@ -50,8 +50,12 @@ export function readablePath(root, path) {
   return { abs }
 }
 
-/** `{ abs }` when `path` may be written, `{ refused }` otherwise. */
-export function writablePath(root, path) {
+/**
+ * `{ abs }` when `path` may be written, `{ refused }` otherwise. `pinned` are
+ * the repo-relative paths this run does not deliver; a refusal on one of them is
+ * appended to `refusedLog` so the workflow can say it on the thread.
+ */
+export function writablePath(root, path, { pinned = [], refusedLog } = {}) {
   if (typeof path !== 'string') return { refused: '(refused: the path is not a string)' }
   const abs = resolve(root, path)
   const segments = segmentsUnder(root, abs)
@@ -65,6 +69,16 @@ export function writablePath(root, path) {
     return no('cannot be resolved')
   }
   const rel = segments.join('/')
+  const lower = rel.toLowerCase()
+  if (pinned.some((p) => lower === p.toLowerCase() || lower.startsWith(`${p.toLowerCase()}/`))) {
+    try {
+      if (refusedLog) appendFileSync(refusedLog, `${rel.replace(/\s+/g, ' ')}\n`)
+    } catch (e) {
+      // The refusal stands either way; only its mention on the thread is lost.
+      console.warn(`[tool-paths] refusal not logged: ${e.message}`)
+    }
+    return no('cannot be changed by this command. Do not retry: say in your answer that this change has to be made by hand')
+  }
   if (segments.some((s) => NEVER_WRITTEN.has(s.toLowerCase())) || isIgnored(root, rel)) {
     return no('is installed, built or ignored content')
   }
