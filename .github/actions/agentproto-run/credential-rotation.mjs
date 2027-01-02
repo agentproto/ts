@@ -28,7 +28,7 @@
 
 /** Failure reasons that move a lane to its next credential. A refused key
  *  (`Invalid credential`, 401) is the one failure that does not. */
-export const ROTATE_CLASSES = ["usage-limit", "credit-exhausted", "key-expired", "empty-turn"]
+export const ROTATE_CLASSES = ["usage-limit", "credit-exhausted", "key-expired", "silent", "empty-turn"]
 
 // A quota cap on the key ("Free usage limit reached", "Go usage limit
 // exceeded", Claude's "hit your weekly limit", OpenAI's "exceeded your current
@@ -62,18 +62,20 @@ const EMPTY_TURN_RE = /\bproduced an empty turn\b/i
  *   1. a usage cap or exhausted credit (`classifyCredentialFailure`) rotates;
  *   2. an expired key rotates (`key-expired`);
  *   3. a refused key (`Invalid credential`, 401) does NOT rotate;
- *   4. an empty turn rotates (`empty-turn`): the run error says so, or the
+ *   4. a run the driver cut for showing no progress rotates (`silent`);
+ *   5. an empty turn rotates (`empty-turn`): the run error says so, or the
  *      driver saw a session whose last turn was empty;
- *   5. anything else does not rotate.
+ *   6. anything else does not rotate.
  * The caller still only rotates a run that completed no step and delivered
  * nothing. Returns `{ rotate, reason }`.
  */
-export function rotationDecision({ errorTexts, emptyTurn } = {}) {
+export function rotationDecision({ errorTexts, emptyTurn, idleExpired } = {}) {
   const texts = (errorTexts ?? []).filter(t => typeof t === "string" && t)
   const quota = classifyCredentialFailure(texts)
   if (quota) return { rotate: true, reason: quota }
   if (texts.some(t => KEY_EXPIRED_RE.test(t))) return { rotate: true, reason: "key-expired" }
   if (texts.some(t => KEY_REFUSED_RE.test(t))) return { rotate: false, reason: "key-refused" }
+  if (idleExpired === true) return { rotate: true, reason: "silent" }
   if (emptyTurn === true || texts.some(t => EMPTY_TURN_RE.test(t))) return { rotate: true, reason: "empty-turn" }
   return { rotate: false, reason: "other" }
 }

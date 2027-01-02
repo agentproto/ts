@@ -6,8 +6,8 @@
 // credential-rotation.mjs for the grammar) and stops at the first run that
 // succeeds. It moves to the next rung only when the failed run:
 //
-//   · names a quota or credit exhaustion, an expired key, or an empty turn in
-//     its error texts (the driver writes them to DRIVER_RESULT_FILE: run/step
+//   · was cut for showing no progress (a silent model), or names a quota or
+//     credit exhaustion, an expired key, or an empty turn in its error texts (the driver writes them to DRIVER_RESULT_FILE: run/step
 //     errors, each session's last turn error, and the adapter's `[error]`
 //     lines), and not a refused key (`Invalid credential`, 401), and
 //   · completed no workflow step and delivered nothing (no review, PR or
@@ -18,6 +18,9 @@
 // `~/.agentproto/config.json`), on its own port, with the time left of the
 // action's `timeout-minutes`. Only env names and models are logged, never a
 // key.
+//
+// Each attempt is also journalled (model, key name, outcome, duration) in the
+// job's step summary and in the `lanes` output, which the review footer quotes.
 
 import { spawn } from "node:child_process"
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -69,6 +72,26 @@ function writeOutput(name, value) {
   if (file) appendFileSync(file, `${name}=${value}\n`, "utf8")
 }
 
+function journalEntry(rung, code, result, ms) {
+  let outcome = "done"
+  if (code !== 0) {
+    const { reason } = rotationDecision(result)
+    outcome = !result ? "no result" : reason === "other" ? "failed" : reason
+  }
+  const seconds = Math.round(ms / 1000)
+  return `${rung.model}@${rung.keyEnv}: ${outcome}, ${Math.floor(seconds / 60)}m${seconds % 60}s`
+}
+
+function appendSummary(line) {
+  const file = process.env.GITHUB_STEP_SUMMARY
+  if (!file) return
+  try {
+    appendFileSync(file, `${line}\n`, "utf8")
+  } catch {
+    // the journal is cosmetic: never fail a lane over it
+  }
+}
+
 async function main() {
   const spec = process.env.CREDENTIAL_LADDER ?? ""
   if (!spec.trim()) return runDriver(process.env)
@@ -109,6 +132,7 @@ async function main() {
   const ladderEnvNames = new Set(ladder.map(e => e.keyEnv))
 
   let code = 1
+  const journal = []
   for (let i = 0; i < rungs.length; i++) {
     const rung = rungs[i]
     const key = process.env[rung.keyEnv]
@@ -132,10 +156,15 @@ async function main() {
     log(`attempt ${i + 1}/${rungs.length}: ${rung.keyEnv} with ${rung.model}`)
     writeOutput("credential", rung.keyEnv)
     writeOutput("model", rung.model)
+    const startedAt = Date.now()
     code = await runDriver(env)
+    const result = readJson(resultFile)
+    // Written after every attempt, so a job killed later still shows the past ones.
+    journal.push(journalEntry(rung, code, result, Date.now() - startedAt))
+    writeOutput("lanes", journal.join("; "))
+    appendSummary(`- review lane ${journal.at(-1)}`)
     if (code === 0) return 0
 
-    const result = readJson(resultFile)
     if (!result) {
       log(`${rung.keyEnv}: the driver left no result, not rotating`)
       return code

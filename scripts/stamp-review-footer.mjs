@@ -12,6 +12,7 @@
  *   SHA            the reviewed commit (review.commit_id must match — fallback)
  *   AUTH_MODE      "subscription" | "api-key"  (from ci.yml)
  *   RUN_ID         the workflow run id
+ *   LANE_JOURNAL   the action's `lanes` output: every lane tried, and its outcome
  *   SERVER_URL     ${{ github.server_url }} (for the run link)
  *   PROVENANCE     JSON array from the agentproto-run action's `provenance`
  *                  output — [] / unset when the legacy fallback posted.
@@ -100,6 +101,7 @@ const stampReview = async (repo, pr, review, sha) => {
   })
   // These lanes only run free models (scripts/review-lanes.mjs refuses the rest).
   if (laneModel) footer = footer.replace(/<\/sub>$/, ` · key \`${env("LANE_KEY")}\` · free</sub>`)
+  if (env("LANE_JOURNAL")) footer += `\n<sub>lanes: ${env("LANE_JOURNAL")}</sub>`
   const { ok, status, json } = await api(
     "PUT",
     `repos/${repo}/pulls/${pr}/reviews/${review.id}`,

@@ -6,7 +6,7 @@ import { resolveLanes } from "../../../scripts/review-lanes.mjs"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -192,7 +192,7 @@ appendFileSync(process.env.FAKE_LOG, JSON.stringify({
   ladderNamesVisible: ["ZEN_A", "ZEN_B", "GO_A"].filter(n => n in process.env),
 }) + "\\n")
 const plan = JSON.parse(process.env.FAKE_PLAN)[key] ?? { exit: 1, errorTexts: ["unplanned key"] }
-if (process.env.DRIVER_RESULT_FILE) writeFileSync(process.env.DRIVER_RESULT_FILE, JSON.stringify({ exitCode: plan.exit, status: plan.exit ? "failed" : "done", artifacts: plan.artifacts ?? 0, stepsDone: plan.stepsDone ?? 0, errorTexts: plan.errorTexts ?? [] }))
+if (process.env.DRIVER_RESULT_FILE) writeFileSync(process.env.DRIVER_RESULT_FILE, JSON.stringify({ exitCode: plan.exit, status: plan.exit ? "failed" : "done", artifacts: plan.artifacts ?? 0, stepsDone: plan.stepsDone ?? 0, errorTexts: plan.errorTexts ?? [], idleExpired: plan.idleExpired }))
 process.exit(plan.exit)
 `
 
@@ -217,6 +217,7 @@ function runRotation({ ladder, plan, env = {} }) {
       RUN_CWD: dir,
       AGENTPROTO_RUN_DRIVER: driver,
       FAKE_LOG: log,
+      GITHUB_OUTPUT: join(dir, "output"),
       FAKE_PLAN: JSON.stringify(plan),
       ADAPTER: "opencode",
       PROVIDER_KEY_ENV: "OPENCODE_API_KEY",
@@ -240,7 +241,9 @@ function runRotation({ ladder, plan, env = {} }) {
     .split("\n")
     .filter(Boolean)
     .map(line => JSON.parse(line))
-  return { status: res.status, stdout: res.stdout, stderr: res.stderr, attempts }
+  const outputFile = join(dir, "output")
+  const output = existsSync(outputFile) ? readFileSync(outputFile, "utf8") : ""
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr, attempts, output }
 }
 
 const ROTATION_LADDER = `ZEN_A opencode\nZEN_B opencode\nGO_A ${GO_FLASH} OPENCODE_GO_API_KEY\n`
@@ -371,6 +374,20 @@ test("run-with-rotation: every rung capped ends failed after the last rung", () 
   assert.equal(status, 1)
   assert.deepEqual(attempts.map(a => a.key), ["zen-a", "zen-b", "go-a"])
   assert.match(stdout, /GO_A answered usage-limit on opencode-go\/deepseek-v4.1-flash; no rung left/)
+})
+
+test("run-with-rotation: a silent lane moves to the next one and both are journalled", () => {
+  const { status, attempts, stdout, output } = runRotation({
+    ladder: ROTATION_LADDER,
+    plan: { "zen-a": { exit: 1, errorTexts: [], idleExpired: true }, "zen-b": { exit: 0 } },
+  })
+  assert.equal(status, 0, stdout)
+  assert.deepEqual(attempts.map(a => a.key), ["zen-a", "zen-b"])
+  assert.match(stdout, /ZEN_A answered silent on opencode\/deepseek-v4.1-flash-free; moving to ZEN_B/)
+  assert.match(
+    output.trim().split("\n").filter(l => l.startsWith("lanes=")).at(-1),
+    /@ZEN_A: silent, 0m\d+s; .*@ZEN_B: done, 0m\d+s$/,
+  )
 })
 
 test("run-with-rotation: without a ladder the driver runs once with the action's key", () => {
