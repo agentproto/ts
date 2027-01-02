@@ -16,6 +16,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { createGateway } from "../index.js"
+import { agentStartInputShape } from "../spawn/agent-start-schema.js"
 import { registerToolHelpTool } from "../tools/tool-help-mcp.js"
 import { getToolHelp, listToolHelpTopics } from "../tools/tool-help.js"
 import { getToolFamilyHelp, suggestToolNames } from "../tools/tool-help-family.js"
@@ -230,6 +231,14 @@ describe("tool_help pointers resolve", () => {
       await gateway.stop().catch(() => {})
       await rm(workspace, { recursive: true, force: true })
     }
+
+    // `agent_start` names `<field>` once for all its fields, so each field
+    // needs its own section (the two left out are not caller surfaces).
+    const doc = getToolHelp("agent_start")!
+    const undocumented = Object.keys(agentStartInputShape).filter(
+      field => !["bundleValidation", "blindSecrets"].includes(field) && !doc.includes(`\n## ${field}\n`),
+    )
+    expect(undocumented).toEqual([])
 
     const dangling: string[] = []
     for (const text of texts) {

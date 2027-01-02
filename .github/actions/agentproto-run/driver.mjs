@@ -45,7 +45,7 @@ import { parseArtifactMarkers } from "../../../scripts/lib/artifact-ledger.mjs"
 import { detectAdapterCrash } from "./crash-signals.mjs"
 import { pickDaemonToken, registryDirFor } from "./daemon-token.mjs"
 import { errorLinesFromText } from "./credential-rotation.mjs"
-import { describeRunProgress } from "../../../scripts/lib/workflow-progress.mjs"
+import { describeRunProgress, progressFingerprint } from "../../../scripts/lib/workflow-progress.mjs"
 import { buildReviewSummary } from "../../../scripts/lib/review-run-summary.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -413,7 +413,7 @@ async function main() {
   const pollDeadline = pollStartedAt + timeoutMinutes * 60_000
   // Re-log the fingerprint at least this often even when nothing changed, so a
   // stalled run still produces a "+Ns, still here, still stuck on X" line.
-  const HEARTBEAT_MS = 60_000
+  const HEARTBEAT_MS = 30_000
   let lastProgress = ""
   let lastHeartbeatAt = 0
   // Idle watchdog: reset whenever progress or the session activity signature
@@ -439,9 +439,9 @@ async function main() {
     // status only) — enrichment below (adapter/model/sandbox/turn detail)
     // rides along on whatever line actually gets printed, but never causes
     // an EXTRA print (a turn count ticking up on its own isn't a "change"
-    // worth breaking the on-change throttle for; the 60s heartbeat still
+    // worth breaking the on-change throttle for; the 30s heartbeat still
     // surfaces it).
-    const progress = describeRunProgress(run)
+    const progress = progressFingerprint(run)
     if (progress !== lastProgress || Date.now() - lastHeartbeatAt >= HEARTBEAT_MS) {
       const context = await buildProgressContext(client, run)
       console.log(`driver: [+${Math.round((Date.now() - pollStartedAt) / 1000)}s] ${describeRunProgress(run, context)}`)
@@ -472,9 +472,12 @@ async function main() {
     // or a session-counter advance).
     const idleDeadline = lastActivityAt + idleTimeoutMinutes * 60_000
     const idleExpired = observedActivity && Date.now() > idleDeadline
-    if (Date.now() > pollDeadline || idleExpired) {
+    const ceiling = Date.now() > pollDeadline
+    if (ceiling || idleExpired) {
       timedOut = true
-      const reason = Date.now() > pollDeadline
+      // An idle cut, not the hard ceiling: the caller may try its next lane.
+      if (!ceiling) failureEvidence.idleExpired = true
+      const reason = ceiling
         ? `hard ceiling ${timeoutMinutes}m`
         : `no progress for ${idleTimeoutMinutes}m`
       console.error(

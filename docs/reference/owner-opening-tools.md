@@ -139,7 +139,7 @@ The data plane of the app itself (`app_data_list`, `app_data_read`, `app_state_g
 | `user_preset_list` | none | |
 | `usage_rollup` | `window`, `groupBy` (required, without `profile`) | never `probe`, `githubEgress` or `profileRef` |
 | `app_data_list`, `app_data_read`, `app_state_get`, `app_state_list` | `appId` (forced to the route's app), `dir` / `path` / `tail` / `stage`, `item`, `kinds`, `since`, `limit` | |
-| `adapter_list`, `harness_list`, `adapter_models`, `harness_models`, `catalog_models`, `harness_capabilities`, `harness_preset_list` | the filters and page parameters of each tool (`harness`, `adapter`, `vendor`, `route`, `runnableOnly`, `harnessSlug`, `limit`, `cursor`, `fields` where it takes it) | |
+| `adapter_list`, `harness_list`, `adapter_models`, `harness_models`, `catalog_models`, `harness_capabilities`, `harness_preset_list` | the filters and page parameters of each tool (`harness`, `adapter`, `vendor`, `route`, `runnableOnly`, `providers`, `harnessSlug`, `limit`, `cursor`, `fields` where it takes it) | |
 | `app_status` (`appRunId`, `full`), `workflow_status` (`runId`, `full`), `workflow_artifact_get` (`runId`, `key`), `agent_output` (`sessionId`, `lastN`, `clean`), `app_session_events` (`sessionId`, `since`, `limit`), `session_artifact_list` (`sessionId`) | only for the route's own app (see below) | `command`, `argv`, `ptyResumeEnv`, `env` on `app_status` |
 | `daemon_health`, `host_load`, `tool_help` | `appPageCalls`; `detail` (only `summary`); `name`, `topic` | `fresh` and `budgetMs` of `host_load` are refused (they make the host sample again) |
 

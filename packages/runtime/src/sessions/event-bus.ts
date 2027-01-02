@@ -23,6 +23,9 @@ import type {
 import type { SessionEndReason } from "../lifecycle/end-reason.js"
 import type { SessionErrorDetail } from "../lifecycle/error-detail.js"
 import type { SessionTurnStartEvent } from "./turn-start-event.js"
+import type { SessionToolFailureEvent } from "./tool-failure-notice.js"
+export type { SessionToolFailureEvent, SessionToolFailureStreakEvent, SessionToolFailureStreakClearedEvent } from "./tool-failure-notice.js"
+import type { SandboxUnexpectedPauseEvent } from "../sandbox/keepalive-event.js"
 
 export type { PrSettledEvent, TaskBurstEndedEvent, TaskBurstEvent, TaskChangedEvent, TaskDigestEvent } from "./task-events.js"
 
@@ -79,6 +82,8 @@ export type SessionEventType =
   | "workflow:suspended"
   | "workflow:suspend-resumed"
   | "session:harness-warning"
+  | "session:tool-failure-streak"
+  | "session:tool-failure-streak-cleared"
   | "session:turn-retry"
   | "session:fallback"
   | "mcp:degraded"
@@ -93,6 +98,7 @@ export type SessionEventType =
   | "approval:responder"
   | "reach:undelivered"
   | "app:event"
+  | "sandbox:unexpected-pause"
 
 /**
  * Fixed severity vocabulary for a judge-gate finding (WP-D). Deliberately
@@ -1439,6 +1445,7 @@ export type SessionEvent =
   | WorkflowSuspendedEvent
   | WorkflowSuspendResumedEvent
   | SessionHarnessWarningEvent
+  | SessionToolFailureEvent
   | SessionTurnRetryEvent
   | SessionFallbackEvent
   | McpDegradedEvent
@@ -1450,6 +1457,7 @@ export type SessionEvent =
   | ApprovalCancelledEvent
   | ReachUndeliveredEvent
   | AppEvent
+  | SandboxUnexpectedPauseEvent
 
 export interface SessionEventBus {
   emit(ev: SessionEvent): void

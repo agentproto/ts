@@ -106,7 +106,7 @@ export const OPEN_READ_ARGS: Readonly<Record<string, readonly string[]>> = {
   harness_list: ["harness", "adapter", "limit", "cursor", "fields"],
   adapter_models: ["harness", "adapter", "limit", "cursor"],
   harness_models: ["harness", "adapter", "limit", "cursor"],
-  catalog_models: ["harness", "adapter", "vendor", "route", "runnableOnly", "limit", "cursor", "fields"],
+  catalog_models: ["harness", "adapter", "vendor", "route", "runnableOnly", "providers", "limit", "cursor", "fields"],
   harness_capabilities: ["harness", "adapter"],
   harness_preset_list: ["harnessSlug"],
   // The run or session of the route's OWN app only (`own-app.ts`): the id must belong to the app by the host's own record.
@@ -224,7 +224,7 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
     "desktop_conversation_ask", "desktop_conversation_create", "cron_create", "cron_delete", "cron_run", "cron_update",
     "decision_decide", "decision_run_review", "jury_cancel", "jury_run", "maintain_run", "message_parent", "message_reply", "message_send", "model_complete",
     "pr_open", "reach_send", "review_cancel", "review_export", "review_pr", "review_run", "routine_reconcile", "routine_set_enabled", "routine_trigger",
-    "transmit_message", "voice_transcribe", "workflow_cancel", "workflow_publish", "workflow_retry", "workflow_run_file", "workflow_start", "live_session",
+    "transmit_message", "voice_speak", "voice_transcribe", "workflow_cancel", "workflow_publish", "workflow_retry", "workflow_run_file", "workflow_start", "live_session",
     "followup_close", "followup_open", "followup_redate", "followup_test_channel", "task_claim", "task_create", "task_update",
   ]),
 ]

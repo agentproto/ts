@@ -78,6 +78,10 @@ export interface SpawnContext {
   provisionWorktree: WorktreeProvisioner | undefined
   worktreeRequest: WorktreeRequest | undefined
   spawnWarnings: string[]
+  /** Unknown parentSessionId hint ignored for an attested caller (surfaced as a warning). */
+  ignoredUnknownParentSessionId?: string
+  /** Unknown attach.parent pin ignored for an attested caller (surfaced as a warning). */
+  ignoredUnknownAttachParent?: string
   loadDefaultsConfig: (() => Promise<SpawnDefaultsConfig | undefined>) | undefined
   roleRegistry: Record<string, RoleProfile>
   callerCredentialSessionId: string | undefined

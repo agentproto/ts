@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
 
-import { describeRunProgress } from './workflow-progress.mjs'
+import { describeRunProgress, progressFingerprint } from './workflow-progress.mjs'
 
 test('reports the run status even with no stages', () => {
   assert.equal(describeRunProgress({ status: 'running', stages: [] }), 'status=running')
@@ -229,4 +229,18 @@ test('surfaces the human-in-the-loop parks that look identical to a hang', () =>
     awaitingSuspend: { stepId: 's1', on: ['pr.merged', 'pr.closed'] },
   })
   assert.equal(suspend, 'status=awaiting-input · awaitingSuspend=pr.merged|pr.closed')
+})
+
+test('progressFingerprint does not move with the clock, so an idle watchdog can expire', () => {
+  const run = {
+    status: 'running',
+    stages: [
+      {
+        index: 0,
+        status: 'running',
+        steps: [{ label: 'review', status: 'running', startedAt: '2027-01-01T00:00:00Z' }],
+      },
+    ],
+  }
+  assert.equal(progressFingerprint(run), 'status=running · stage0=running [0/1] running=review')
 })

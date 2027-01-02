@@ -35,6 +35,7 @@ export {
   DataPolicyRegistrySchema,
   DataPolicySourceSchema,
   HOP_ROLES,
+  REGION_CODES,
   RETENTION_KINDS,
   SOURCE_STATUSES,
   TRAINING_KINDS,
@@ -57,6 +58,7 @@ export type {
   DataPolicyVolatility,
   DataTier,
   HopRole,
+  RegionCode,
   RetentionKind,
   SourceStatus,
   TrainingKind,
@@ -87,9 +89,42 @@ export type {
   DueForReview,
 } from "./resolve.js"
 
+export {
+  ZDR_LAYER,
+  ZDR_MAX_AGE_DAYS,
+  isZdrLayerFresh,
+  operatorSlugOf,
+  zdrExpiresAt,
+  zdrHostsForModel,
+  zdrTagsForOperator,
+} from "./zdr.js"
+export type { ZdrHostFact, ZdrLayer, ZdrLookup } from "./zdr.js"
+
+export {
+  assertDataRequirement,
+  canonicalRegionCodes,
+  daysUntilExpiry,
+  evaluateHosts,
+  hostFactsFor,
+  normalizeRegionCode,
+  satisfiesRequirement,
+  validateDataRequirement,
+} from "./requirements.js"
+export { mergeDataRequirement } from "./merge.js"
+export type {
+  DataRequirement,
+  EvaluatedHost,
+  FactSource,
+  HostCandidate,
+  HostEvaluation,
+  HostFacts,
+  UnmetReason,
+} from "./requirements.js"
+
 export { launchDataPolicyPreview } from "./preview.js"
 export type {
   DataPolicyEvidenceView,
   DataPolicyNote,
   LaunchDataPolicyPreview,
+  LaunchDataPolicyRegionFacts,
 } from "./preview.js"

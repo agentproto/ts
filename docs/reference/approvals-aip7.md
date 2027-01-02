@@ -783,10 +783,11 @@ a card).
 - **Conditions (`when`).** The value of a pattern may be a list of rules, and only an
   entry of a list may carry `when`; at most one entry has none. The grammar is
   `allOf`, `anyOf`, `not`, and `{ field, eq|neq|contains }` over the facts AIP-7
-  names, read as `true`, `false` or `unknown`. **No fact is computed yet**, so every
-  condition is unknown on a live call: a conditional `allow` or `notify` does not
-  apply, a conditional `ask` or `deny` asks (the owner alone for a `deny`, which
-  stays `deny` under `exception: none`). A harness is given a question for a
+  names, read as `true`, `false` or `unknown`. One fact is computed today,
+  `server.identity` (see the next point); every other one is unknown on a live
+  call: a conditional `allow` or `notify` does not apply, a conditional `ask` or
+  `deny` asks (the owner alone for a `deny`, which stays `deny` under
+  `exception: none`). A harness is given a question for a
   conditional rule. The draft gestures do not edit or remove a pattern that holds a list.
   A rule whose condition is `false` is as if not written. Under one pattern, the
   entries whose condition is `true` pass before the one without, the strictest
@@ -795,6 +796,46 @@ a card).
   from the second part on, and from the first when there is a `|` or `&`.
   `git.push_protected` is never read as `false` in a compound command, the first
   part included.
+- **`server.identity`.** For a call to an imported MCP tool, the host computes
+  an HMAC-SHA-256 of the connection the import resolves to, under a random key
+  of this installation: for a stdio server the command, its arguments in order,
+  the folder it runs in and its environment; for an http or sse server the whole
+  address, path and query included, and its headers. The alias and the import id
+  are not part of it, so one server has one value however it is called. What a
+  variable, an argument or a header holds is part of it too, under that key: the
+  value is never shown, logged or returned, and a weak secret that slipped into an
+  argument or a variable cannot be found again by hashing candidates. A value a
+  `secretRefs` entry fills enters as the reference itself, so rotating a secret
+  changes nothing and pointing the reference elsewhere does. The key is created
+  once, in a `0600` file of the daemon home, by one `link` of a complete file so
+  that no process starting at the same time reads a half-written one; it is never
+  shown and is kept across restarts. A key that cannot be read, is damaged or is
+  readable by another account leaves every identity unknown, never a new key in
+  its place. The fact takes `eq` or `neq` only, and its value is `hmac-sha256:`,
+  the id of the key it was made under and 64 lowercase hexadecimal digits;
+  anything else is a rule that cannot be read. The key id is what makes a rule
+  written under a key that has since been replaced read `unknown` rather than
+  `false`: the condition is asked again, for `eq` and for `neq`, for `allow` and
+  for `deny`. `mcp_imported_list` and `GET /mcps/imports` show the value per
+  import, and `permissions_explain` says whether a condition holds for an
+  imported target. It is absent when the identity is unknown: a `live` source that
+  cannot be read or that no longer matches the snapshot, a connection that no
+  longer matches the one its secrets were imported for, a value that hides a
+  credential, a call a local-file action handles (it runs a companion program, not
+  the server). An unknown identity leaves the condition `unknown`, so a
+  conditional `allow` does not apply and the call is asked; there is no fallback to
+  the stored snapshot. A call decided with this fact is sent only on the
+  connection it was decided for: when the source changes before the call leaves,
+  nothing is sent.
+- **What that fingerprint does not cover.** The content of the program (an update
+  in place does not change it), and the program a `PATH` finds. A variable
+  written `${VAR}` is part of it as written, although the launch then expands it
+  from the daemon's environment. A value only means something on the machine
+  that computed it: another installation has another key, so the same server has
+  another value there. Moving an installation, or changing a folder, changes it:
+  the rule then no longer applies and the call is asked. The account an import
+  authenticates with is not part of it either: two imports of one address that use
+  two OAuth accounts share one value.
 - **A rule that cannot be read** (an unknown fact, verdict or field, a malformed
   `when`, a `when` outside a list, two entries without `when`) is
   rejected alone and reported (`rule_rejected`). A call its pattern matches asks the

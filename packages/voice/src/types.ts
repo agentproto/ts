@@ -176,6 +176,12 @@ export interface TtsResult {
   bytes: Uint8Array
   mimeType: string
   durationSeconds?: number
+  /**
+   * Known cost in US dollars; omitted when the vendor does not report it.
+   * `0` is for a run that genuinely costs nothing (on-device synthesis), never
+   * a stand-in for "not known": omit the field when the price is unknown.
+   */
+  costUsd?: number
 }
 
 export interface TtsProvider {

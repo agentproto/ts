@@ -39,6 +39,7 @@ import type { SentinelRoute, SentinelRoutingMode } from "@agentproto/sentinel"
 import { validateConfig } from "./config-schema.js"
 import type { DaemonServiceConfig } from "./daemon-service-keys.js"
 import type { UsageConfig } from "./usage-journal-config.js"
+import type { ToolFailureNoticeConfig } from "./tool-failure-notice-config.js"
 
 import { CONFIG_FILE_PATH } from "./save-config.js"
 export { CONFIG_FILE_PATH, CONFIG_VERSION, saveConfig } from "./save-config.js"
@@ -951,6 +952,8 @@ export interface SessionsConfig {
    * `AGENTPROTO_PTY_TERMINAL_NAME` > this field > `agentproto`.
    */
   terminalName?: string
+  /** Repeated same-tool failure notice: on/off and threshold (default 3). Notify only. */
+  toolFailureNotice?: ToolFailureNoticeConfig
 }
 
 import type { MemoryStoreConfig } from "./memory-config.js"

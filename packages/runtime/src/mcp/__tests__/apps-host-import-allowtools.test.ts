@@ -228,9 +228,10 @@ describe("app calls to an import: call guard", () => {
       arguments: { sessionId: "viewed", server: "ledger", tool: "write_item", args: { n: 1 }, originToolCallId: "tc-1" },
     })
     await client.close()
-    expect(asked).toEqual([
-      { alias: "ledger", toolName: "write_item", args: { n: 1 }, context: { callerSessionId: "caller-1" } },
-    ])
+    // The guard is also given the identity of the connection this import resolves to: the host reads it, a caller cannot.
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({ alias: "ledger", toolName: "write_item", args: { n: 1 }, context: { callerSessionId: "caller-1" } })
+    expect(asked[0]?.serverIdentity).toMatch(/^hmac-sha256:[0-9a-f]{16}:[0-9a-f]{64}$/)
     expect(reached()).toEqual(["write_item"])
     expect(received[0]?.headers["x-agentproto-caller-session"]).toBe("caller-1")
   })

@@ -143,6 +143,13 @@ providers). Emits
   relative to that endpoint's own input, `quantization`, `available` (status
   0) and the raw `status`. This is additive metadata: the flat route-level
   fields above still drive existing cost calculations.
+- `endpointsAsOf` (ISO date) accompanies those rows: the date they were last
+  observed to CHANGE, stamped per route through the `fetched-at` ledger
+  (`ledger/llm-openrouter-endpoints.json`; see
+  `packages/catalog-sync/src/fetched-at.mjs`). A refresh that reads the same
+  rates keeps the committed date, so the value tells a consumer how old a
+  panel really is instead of echoing the last sync run. Absent means "date
+  unknown", never "fresh".
 - `--refresh` fetches the main list once through the pinned source, then each
   model's `/endpoints` route in a bounded worker pool (per-request timeout,
   retrying transient 429/5xx/network failures) and writes the refreshed
@@ -178,6 +185,89 @@ Source: `https://router.requesty.ai/v1/models` (pinned snapshot:
   reuses the committed snapshot.
 - `addedAt` (ISO date, first-seen, never mutated) is stamped per id via the
   `ledger/llm-requesty.json` ledger — see "`addedAt` convention" above.
+- **No per-hosting-provider rates.** Requesty's public `GET /v1/models`
+  publishes ONE price per route and names no hosting provider for it: the
+  payload has no `providers[]` (its per-model keys are `input_price`,
+  `output_price`, `caching_price`, `cached_price`, `context_window`,
+  `max_output_tokens`, `quantization`, `data_retention*`,
+  `data_used_for_training`, `geolocation`, …), and the per-model routes
+  (`/v1/models/{id}`, `/v1/models/{id}/endpoints`, `/v1/endpoints`) answer 404
+  — checked 2027-01-01 with no key. So this generator emits no `endpoints[]`
+  rows, and nothing is inferred to fill the gap. What it does publish
+  (`data_retention`, `data_used_for_training`, `geolocation`) is per ROUTE, not
+  per host, and belongs to the data-policy registry rather than to prices.
+
+### `llm:huggingface`
+
+Source: `https://router.huggingface.co/v1/models` (pinned snapshot:
+`snapshots/llm-huggingface.json`), public and keyless. Emits
+`packages/model-catalog/src/llm/huggingface-routes.generated.ts` — one entry per
+HF model, keyed by its case-sensitive wire id, each carrying the **live
+inference providers** that serve it.
+
+- `providers[]` is Hugging Face's own per-host panel: `provider` (the slug you
+  pin with `:slug@huggingface`, e.g. `cerebras`), `providerName` (human name,
+  e.g. `Cerebras`), `contextLength`, `inputPer1M` / `outputPer1M` (already USD
+  per 1M tokens in the source), `cacheReadMultiplier` (the host's cache-read
+  rate as a ratio of its own input), `quantization`, and the source's tool /
+  structured-output flags. Only `status === "live"` hosts are kept, so a row
+  present here is available by construction.
+- The route-level price `route-identity` resolves for
+  `<vendor>/<product>@huggingface` is the pinned host's rate when the ref
+  carries `:slug`, else the cheapest live host's.
+- `route-identity` also projects those rows onto `LLMPricing.endpoints[]`, so
+  the catalog's per-host view (tool and CLI) answers for a Hugging Face route
+  exactly as it does for an OpenRouter one. `tag` carries the pin (the slug),
+  `providerName` the human name.
+- `fetchedAt` (ISO date) is stamped per wire id through the `fetched-at` ledger
+  (`ledger/llm-huggingface.json`), hashed over the rows themselves: it is the
+  date those host prices last CHANGED, not the date of the sync run.
+- A `--refresh` that fails (non-2xx) keeps the previously committed snapshot
+  and warns, like every other pinned source — a router outage cannot erase the
+  table. No key is required, so the missing-env fallback never applies here.
+
+## Auditing the per-host panels (`audit-endpoints`)
+
+`generate --refresh` makes the snapshot match the API again, which erases the
+comparison a reviewer would want. `audit-endpoints` runs the other way round:
+
+```
+catalog-sync audit-endpoints [--json] [--limit N] [--ratio R]
+                             [--percent P] [--max-age-days D]
+```
+
+- It fetches the LIVE per-host panels the generators read (public, keyless) and
+  compares them against the COMMITTED snapshot, host by host, keyed on the
+  routing `tag`.
+- A move is flagged when it crosses a factor (`--ratio`, default 2×) OR a
+  relative change (`--percent`, default 20 %) — the factor catches a doubled
+  cheap rate, the percentage catches a small factor on an expensive one. A host
+  that published no price and bills one now is always flagged.
+- It also ages the panels it compares, from the ledger those panels are stamped
+  in (the same dates the tools print as `endpointsAsOf`), and reports the routes
+  older than `--max-age-days` (default 30). A panel with no date is reported as
+  **unknown**, never as fresh. Per-host ledgers written by another sync are not
+  read here: ageing a panel this command never compares would mix scopes and
+  could fail the run for a price nobody looked at. Their dates stay visible
+  through `endpointsAsOf` on the catalog surfaces.
+- Exit 0 when everything it could check is clean, 1 when a price moved or a
+  panel went stale, 2 when the check was **incomplete** — a bad flag, a route it
+  could not read, or the ledger its own panels are stamped in could not be
+  opened. A run that proved nothing never reports green.
+- What it could not check is named, never skipped:
+  - `unreachable` — the router did not answer;
+  - `not checkable` — a 200 that carried no readable host (unexpected shape,
+    empty list, rows without prices), or a route whose published panel has no
+    priced host to compare against;
+  - `partly checked` — the readable rows were compared and the unreadable ones
+    counted, so a verdict never claims to cover hosts it never saw;
+  - `age not verified` — the ledger the age check reads is absent, which is said
+    out loud rather than contributing zero stale panels.
+- The ledgers ship with the package (`files` includes `ledger`), because the age
+  half of this command reads them at runtime; a checkout or install that lacks
+  one says so instead of going quiet.
+
+Run it BEFORE `generate --refresh`, or the snapshot it compares against is gone.
 
 ### `llm:context-windows`
 

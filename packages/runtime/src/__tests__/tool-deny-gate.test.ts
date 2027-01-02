@@ -24,6 +24,9 @@ import { toolDenyGrants } from "@agentproto/operator"
 import type { GatewayHandle } from "../index.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
+import { loadImportedMcps } from "../mcp/imports.js"
+import { resolveImportConnection } from "../mcp/import-resolve.js"
+import { identityOf } from "../mcp/server-identity.js"
 import { seedImports } from "./helpers/seed-imports.js"
 import type { AgentSessionLike, SessionDescriptor } from "../sessions/sessions.js"
 
@@ -174,6 +177,12 @@ describe("parity: a session with no toolDenyGrants answers exactly as a host cal
 })
 
 describe("the imported-call guard refuses a denied <server>/<name>", () => {
+  /** The identity of the connection a seeded import resolves to, read the way the proxy names the one it opens. */
+  async function identityOfImport(id: string): Promise<string | undefined> {
+    const entry = (await loadImportedMcps()).imports.find(candidate => candidate.id === id)
+    return entry === undefined ? undefined : identityOf(await resolveImportConnection(entry), entry)
+  }
+
   function proxyWith(descriptors: Record<string, Partial<SessionDescriptor>>) {
     const proxy = new McpProxyRegistry()
     const registry = {
@@ -182,10 +191,13 @@ describe("the imported-call guard refuses a denied <server>/<name>", () => {
     proxy.setCallGuard(createImportedCallGuard({ registry: registry as never, workspace }))
     const callTool = vi.fn(async () => ({ content: [{ type: "text", text: "sent" }] }))
     seedImports("agentpush", "othermail")
-    vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({
+    // The stub stands for a connection the proxy would open, so it carries that connection's identity: a call
+    // decided on one server is sent on that one, and only on that one.
+    vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async (importId: string) => ({
       alias: "agentpush",
       client: { callTool },
       tools: [],
+      identity: await identityOfImport(importId),
     })) as never)
     return { proxy, callTool }
   }

@@ -587,7 +587,7 @@ export type {
 
 import type { SessionDescriptor } from "./descriptor.js"
 export type { SessionDescriptor } from "./descriptor.js"
-import { isHumanMessage, isHumanQueuedPrompt, turnAuthorOf, type TurnAuthor } from "./turn-author.js"
+import { createToolFailureNotice } from "./tool-failure-notice.js"; import { isHumanMessage, isHumanQueuedPrompt, turnAuthorOf, type TurnAuthor } from "./turn-author.js"
 
 import { isShellOnlyRow, stampHarness, toSessionSummary, type SessionSummary } from "./summary.js"
 export { isShellOnlyRow, stampHarness, type SessionSummary } from "./summary.js"
@@ -1351,7 +1351,7 @@ export function createSessionsRegistry(opts?: {
   boxRestartPolicyDefault?: RestartPolicy
   /** When provided, the registry translates internal lifecycle transitions
    *  (turn-end, awaiting-input, exit) into SessionEvents on this bus. */
-  sessionEvents?: SessionEventBus
+  sessionEvents?: SessionEventBus; toolFailureNotice?: import("../config/tool-failure-notice-config.js").ToolFailureNoticeConfig
   /** Override the structured-transcript base directory. Defaults to a
    *  `sessions` sibling of `persistPath` (`~/.agentproto/sessions` in
    *  production) — tests that already pin `persistPath` to a tmpdir get
@@ -2621,7 +2621,7 @@ export function createSessionsRegistry(opts?: {
     persistTimer = setTimeout(() => {
       void persistSnapshot()
     }, PERSIST_DEBOUNCE_MS)
-  }
+  }; const toolFailureNotice = createToolFailureNotice(opts?.toolFailureNotice, { getDescriptor: id => sessions.get(id)?.desc, persist: schedulePersist, emit: ev => sessionEvents?.emit(ev), sendMessage: (message, o) => registry.sendMessage(message, o) })
 
   const worktreePreparations = createWorktreePreparationTracker(sessions, schedulePersist)
 
@@ -3429,7 +3429,7 @@ export function createSessionsRegistry(opts?: {
         }
         break
       case "tool-call": {
-        trackToolCall(rt, evt)
+        trackToolCall(rt, evt); toolFailureNotice.noteToolCall(rt.desc.id, evt.toolCallId, evt.toolName)
         rt.lastAssistantTextSealed = true
         // Surface what the turn is now blocked on (sub-agent / command) when
         // the tool name classifies. The toolCallId is remembered so a nested
@@ -3455,7 +3455,7 @@ export function createSessionsRegistry(opts?: {
         break
       }
       case "tool-result": {
-        resolveToolCall(rt, evt.toolCallId)
+        resolveToolCall(rt, evt.toolCallId); void toolFailureNotice.observeToolResult(rt.desc.id, evt).catch(() => undefined)
         if (rt.desc.blockedOn && evt.toolCallId === rt.desc.pendingToolCallId) {
           releaseBlockedOn(rt.desc)
         }
@@ -6271,7 +6271,7 @@ export function createSessionsRegistry(opts?: {
     clearStalledFlag(rt)           // clear stale stall flag from prior turn
     rt.activeToolCalls = new Map()
     rt.toolCallIdsThisTurn = new Set()
-    rt.toolCallsThisTurn = 0
+    rt.toolCallsThisTurn = 0; toolFailureNotice.beginTurn(rt.desc.id)
     rt.turnStartedAtMs = Date.now()
     const timing = createTurnTiming(rt.turnStartedAtMs, rt.desc)
     rt.compactionTurn = compactionTurn
@@ -7130,7 +7130,7 @@ export function createSessionsRegistry(opts?: {
     clearStalledFlag(rt)
     rt.activeToolCalls = new Map()
     rt.toolCallIdsThisTurn = new Set()
-    rt.toolCallsThisTurn = 0
+    rt.toolCallsThisTurn = 0; toolFailureNotice.beginTurn(rt.desc.id)
     rt.turnStartedAtMs = Date.now()
     rt.compactionTurn = false
     rt.turnHadOutput = false
@@ -10640,7 +10640,7 @@ export function createSessionsRegistry(opts?: {
         if (!rt) continue
         if (opts.forget) {
           retireRow(rt, "forgotten")
-          sessions.delete(id)
+          sessions.delete(id); toolFailureNotice.forget(id)
           waitStateById.delete(id)
         } else {
           rt.desc.archived = true
@@ -10662,7 +10662,7 @@ export function createSessionsRegistry(opts?: {
       const st = rt.desc.status
       if (st === "running" || st === "starting") return "alive"
       retireRow(rt, "forgotten")
-      sessions.delete(id)
+      sessions.delete(id); toolFailureNotice.forget(id)
       waitStateById.delete(id)
       schedulePersist()
       return "forgotten"
@@ -11243,7 +11243,7 @@ export function createSessionsRegistry(opts?: {
       // Cleanup listeners read the row (to follow its `continuedTo` chain), so
       // notify BEFORE it leaves the map.
       retireRow(rt, "forgotten")
-      sessions.delete(id)
+      sessions.delete(id); toolFailureNotice.forget(id)
       waitStateById.delete(id)
       schedulePersist()
       return true

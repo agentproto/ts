@@ -6,6 +6,8 @@
  * it only registers the tools their families produce.
  *
  *   - `list_voice_providers` / `setup_voice_provider` (diagnostic)
+ *   - `voice_transcribe` (file STT, extract or tracked job) and `voice_speak`
+ *     (file TTS, one playable audio file)
  *   - `list_billing_providers` / `setup_billing_provider`
  *
  * Voice credentials are read from the owner's local voice credential store
@@ -22,24 +24,21 @@ import { dirname, extname, join } from "node:path"
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { makeBillingRegistry, type BillingRegistry } from "@agentproto/billing"
-import { makeVoiceRegistry, type VoiceRegistry } from "@agentproto/voice"
+import { makeVoiceRegistry, type VoicePreferences, type VoiceRegistry } from "@agentproto/voice"
 import { z } from "zod"
 
 import { importProviderModule } from "./first-party-modules.js"
 import { resolveAllowedLocalPath, type LocalFileFingerprint } from "./mcp/local-file-transfer.js"
 import { refuseSecretRead } from "./access/protected-files.js"
+import { registerVoiceSpeakTool } from "./voice/speak.js"
+import { costFromResult, type VoiceCost } from "./voice/cost.js"
 
 
 type TranscribeJobState = "queued" | "running" | "done" | "failed" | "cancelled"
 /** States a repeated start for the same content key returns as-is (no second send). */
 const REUSABLE_JOB_STATES: ReadonlySet<TranscribeJobState> = new Set(["queued", "running", "done"])
-type CostStatus = "measured" | "estimated" | "unknown"
-
-interface TranscribeCost {
-  amount: number | null
-  currency: "USD"
-  status: CostStatus
-}
+type CostStatus = VoiceCost["status"]
+type TranscribeCost = VoiceCost
 
 export interface TranscribeJob {
   id: string
@@ -124,6 +123,10 @@ export interface RegisterVoiceBillingToolsOptions {
   persistPath?: string
   /** Workspace root used for default job-store persistence. */
   workspace?: string
+  /** Voice preferences resolved by the host (tests). Default: the daemon home's. */
+  voicePreferences?: VoicePreferences
+  /** Home holding `voice-preferences.json` (tests). Default: the daemon home. */
+  voiceHome?: string
 }
 
 const voiceTranscribeStores = new Map<string, VoiceTranscribeJobStore>()
@@ -218,6 +221,15 @@ export async function registerVoiceBillingTools(
     ...(persistPath ? { persistPath } : {}),
   })
 
+  // Speech synthesis writes one playable file inside the caller's own roots:
+  // the same registry, the same credentials, no provider named here.
+  registerVoiceSpeakTool(server, voice, {
+    ...(opts.getAllowedRoots ? { getAllowedRoots: opts.getAllowedRoots } : {}),
+    ...(opts.workspace ? { defaultOutputDir: join(opts.workspace, ".agentproto", "voice") } : {}),
+    ...(opts.voicePreferences ? { voicePreferences: opts.voicePreferences } : {}),
+    ...(opts.voiceHome ? { home: opts.voiceHome } : {}),
+  })
+
   const billing =
     opts.billingRegistry ?? makeBillingRegistry({ importPackage: importProviderModule })
   await billing.family.registerTools(server, {
@@ -252,13 +264,6 @@ const MAX_AUDIO_BASE64_CHARS = 34_000_000
 export const DEFAULT_MAX_TRANSCRIBE_FILE_BYTES = 500 * 1024 * 1024
 /** Backward-compatible export name. */
 export const MAX_TRANSCRIBE_FILE_BYTES = DEFAULT_MAX_TRANSCRIBE_FILE_BYTES
-
-function costFromResult(costUsd: unknown): TranscribeCost {
-  if (typeof costUsd === "number" && Number.isFinite(costUsd) && costUsd >= 0) {
-    return { amount: costUsd, currency: "USD", status: "measured" }
-  }
-  return { amount: null, currency: "USD", status: "unknown" }
-}
 
 function jobView(job: TranscribeJob) {
   return {

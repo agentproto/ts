@@ -745,7 +745,7 @@ export function registerOrchestrationTools(
         .optional()
         .describe("Session ids to keep. Default all."),
       types: z
-        .array(z.enum(["turn-end", "awaiting-input", "permission-request", "permission-resolved", "exited", "session:spawned", "command-done", "policy:passed", "policy:failed", "policy:commit-ready", "policy:committed", "cron:fired", "cron:succeeded", "cron:failed", "cron:unhealthy", "activity:changed", "task:changed", "task:burst", "task:burst-ended", "task:digest", "pr:settled", "mcp:degraded", "session:turn-retry", "session:fallback"]))
+        .array(z.enum(["turn-end", "awaiting-input", "permission-request", "permission-resolved", "exited", "session:spawned", "command-done", "policy:passed", "policy:failed", "policy:commit-ready", "policy:committed", "cron:fired", "cron:succeeded", "cron:failed", "cron:unhealthy", "activity:changed", "task:changed", "task:burst", "task:burst-ended", "task:digest", "pr:settled", "mcp:degraded", "session:turn-retry", "session:fallback", "sandbox:unexpected-pause"]))
         .optional()
         .describe("Event types to keep. Default all."),
       limit: z
@@ -759,7 +759,7 @@ export function registerOrchestrationTools(
         .boolean()
         .optional()
         .describe(
-          "Accepted for compatibility; the compact event shape is always returned.",
+          "Ignored; events are always compact.",
         ),
     },
     async input => {

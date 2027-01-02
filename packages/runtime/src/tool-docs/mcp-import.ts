@@ -62,10 +62,15 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
     mcp_imported_list: {
       effect: "read",
       examples: [
-        { label: "List imports", args: {}, outcome: "Compact entries `{id, alias, addedAt, source, name, type}`." },
+        { label: "List imports", args: {}, outcome: "Compact entries `{id, alias, addedAt, source, name, type}`, plus `serverIdentity` when it can be named." },
         { label: "Full snapshot", args: { full: true }, outcome: "Includes the snapshot (command, args, env, headers, url); secret values are redacted in the answer." },
       ],
-      returns: "`imports[].alias` and `.id`.",
+      returns: "`imports[].alias` and `.id`; `imports[].serverIdentity`, an `hmac-sha256:` fingerprint of the connection the import resolves to (the value an approval rule's `server.identity` compares), absent when it is unknown.",
+      pitfalls: [
+        "`serverIdentity` covers how the server is started or reached, not what the program does; moving an installation changes it and the rule written on the old value no longer applies. It is computed under a key of this installation, so it means nothing on another machine, and it is never written back to the imports file.",
+        "What a variable, an argument or a header holds is part of it, under that key, and is never shown; a value a `secretRefs` entry fills enters as the reference alone. Two imports of one address that use two OAuth accounts share one value.",
+        "An import whose identity cannot be named — a `live` source that is gone, a value that hides a credential, a tool a local-file action handles — has none, and a rule on that fact then does not apply.",
+      ],
     },
     mcp_imported_status: {
       effect: "read",

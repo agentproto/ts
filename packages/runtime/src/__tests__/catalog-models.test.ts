@@ -1782,3 +1782,56 @@ describe("buildCatalogModels — OpenCode's free models need no credential", () 
     expect(runnable("opencode")).toEqual([])
   })
 })
+
+describe("buildCatalogModels — per-hosting-provider rows are opt-in (query.providers)", () => {
+  it("omits them from the default payload", () => {
+    const route = findRoute(
+      buildCatalogModels({ adapters: [MASTRA_AGENT], profiles: [] }),
+      "z-ai",
+      "glm-5.2",
+      "openrouter",
+    )
+    expect(route).toBeDefined()
+    expect(route?.endpoints).toBeUndefined()
+    expect(route?.endpointsAsOf).toBeUndefined()
+  })
+
+  it("returns each host's own price and the date the panel changed", () => {
+    const route = findRoute(
+      buildCatalogModels({
+        adapters: [MASTRA_AGENT],
+        profiles: [],
+        query: { providers: true },
+      }),
+      "z-ai",
+      "glm-5.2",
+      "openrouter",
+    )
+    expect(route?.endpoints?.length).toBeGreaterThan(0)
+    for (const endpoint of route?.endpoints ?? []) {
+      expect(typeof endpoint.provider).toBe("string")
+      expect(endpoint.inPer1M).toBeGreaterThanOrEqual(0)
+      expect(endpoint.outPer1M).toBeGreaterThanOrEqual(0)
+      expect(typeof endpoint.available).toBe("boolean")
+    }
+    // `endpointsAsOf` rides with the rows: an ISO date from the generator's
+    // `fetched-at` ledger, or null when that source publishes none. Never the
+    // emptied-out `undefined` that would read as "no field" to a consumer.
+    expect(route?.endpointsAsOf === null || typeof route?.endpointsAsOf === "string").toBe(true)
+  })
+
+  it("leaves a route whose source publishes no per-host panel without the fields", () => {
+    const route = findRoute(
+      buildCatalogModels({
+        adapters: [MASTRA_AGENT],
+        profiles: [],
+        query: { providers: true },
+      }),
+      "openai",
+      "gpt-5",
+      "openai",
+    )
+    expect(route).toBeDefined()
+    expect(route?.endpoints).toBeUndefined()
+  })
+})

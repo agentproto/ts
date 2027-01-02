@@ -29,6 +29,7 @@ import {
   clearCustomRoutes,
   diagnoseModelRef,
   listRouterLlmRoutes,
+  resolveRoutePricingRow,
   OPENROUTER_VARIANTS,
   type ModelRef,
   type CustomRouteConfig,
@@ -38,6 +39,7 @@ import {
   type HuggingFaceRoute,
 } from "../../llm/huggingface-routes.generated.js"
 import { resolveAlias, resolvePricingExact } from "../../llm/catalog.js"
+import { LlmPricingEndpointSchema } from "../../schema/llm.js"
 import { REQUESTY_ROUTES } from "../../llm/requesty-routes.generated.js"
 import { OPENROUTER_ROUTES } from "../../llm/openrouter-routes.generated.js"
 import { OPENCODE_GO_ROUTES } from "../../llm/opencode-go-routes.generated.js"
@@ -795,6 +797,35 @@ describe("resolveLlmModelRoute", () => {
       )
       expect(route).toBeUndefined()
     })
+
+    it("exposes every priced live host as a per-host row", () => {
+      const route = resolveLlmModelRoute(`${FIXTURE_ID}@huggingface`)
+      const endpoints = route!.pricing.endpoints ?? []
+      // The sparse host quotes no price, so it is not a rate row.
+      expect(endpoints.map(e => e.tag)).toEqual(["fixture-pricey", "fixture-cheap"])
+      expect(endpoints.map(e => e.inputPer1M)).toEqual([0.5, 0.1])
+      expect(endpoints.map(e => e.outputPer1M)).toEqual([1.5, 0.3])
+      // `tag` is the pin the caller passes (`:fixture-cheap@huggingface`), and
+      // `providerName` falls back to the slug when the source has no human name.
+      expect(endpoints.map(e => e.providerName)).toEqual(["fixture-pricey", "fixture-cheap"])
+      // The table keeps only live hosts, so every row is available by fact.
+      expect(endpoints.every(e => e.available)).toBe(true)
+      for (const endpoint of endpoints) {
+        expect(LlmPricingEndpointSchema.safeParse(endpoint).success).toBe(true)
+      }
+    })
+
+    it("carries the date its host rows last changed", () => {
+      const [id, row] = firstWhere(
+        Object.entries(HUGGINGFACE_ROUTES),
+        ([key, value]) => key !== FIXTURE_ID && value.fetchedAt !== undefined,
+        "HuggingFace route with a fetchedAt stamp"
+      )
+      expect(id).toBeDefined()
+      const route = resolveLlmModelRoute(`${id}@huggingface`)
+      expect(route!.pricing.endpointsAsOf).toBe(row.fetchedAt)
+      expect(route!.pricing.endpointsAsOf).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    })
   })
 })
 
@@ -874,5 +905,31 @@ describe("diagnoseModelRef", () => {
   it("returns undefined for unknown bare id", () => {
     const diag = diagnoseModelRef("unknown-model-xyz")
     expect(diag).toBeUndefined()
+  })
+})
+
+describe("resolveRoutePricingRow — the pricing row behind any spelling of an id", () => {
+  // Picked from the committed table, never named: the syncs rewrite it.
+  const [id] = firstWhere(
+    Object.entries(OPENROUTER_ROUTES),
+    ([, row]) => (row.endpoints?.length ?? 0) > 0,
+    "OpenRouter route with per-host endpoints"
+  )
+
+  it("resolves the canonical `vendor/product@route` form", () => {
+    expect(resolveRoutePricingRow(`${id}@openrouter`)).toBe(OPENROUTER_ROUTES[id])
+  })
+
+  it("resolves the router-prefixed `<router>/<vendor>/<product>` form adapters declare", () => {
+    // A gateway adapter declares a router model as `openrouter/z-ai/glm-5.2`,
+    // which the strict parser rejects (a product may not carry a slash), so
+    // the helper retries it as `vendor/product@route` rather than answering
+    // "unknown".
+    expect(resolveRoutePricingRow(`openrouter/${id}`)).toBe(OPENROUTER_ROUTES[id])
+  })
+
+  it("returns undefined (never throws) for an id no route knows", () => {
+    expect(resolveRoutePricingRow("openrouter/zz/nope-nope")).toBeUndefined()
+    expect(resolveRoutePricingRow("")).toBeUndefined()
   })
 })

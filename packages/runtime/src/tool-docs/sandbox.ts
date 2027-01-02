@@ -74,6 +74,7 @@ export const sandboxToolDoc = defineToolFamilyDoc({
       ],
       returns: "`descriptor.mcpUrl`, `descriptor.token` / `authHeaders` and `mcpConfig`. On failure `{ error, code }`.",
       pitfalls: [
+        "`keepAlive: true` makes the daemon renew the box's lease (for providers that report one) and resume it if the provider paused it, emitting `sandbox:unexpected-pause`. Nothing caps that spend: call again with `keepAlive: false` to stop.",
         "The descriptor carries a secret: treat `token`, `authHeaders` and `mcpConfig` as credentials and do not log or repeat them.",
         "It resumes the box and never stops or pauses it. A provider that cannot return a token-gated URL is refused with `sandbox_attach_ungated` instead of handing out an open one.",
         "Failure codes: `sandbox_provider_not_found`, `sandbox_no_connect` (the provider can only boot fresh boxes), `sandbox_attach_failed`, `sandbox_attach_ungated`.",

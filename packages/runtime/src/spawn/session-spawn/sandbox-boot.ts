@@ -1,6 +1,8 @@
 /** Sandbox agent-session boot (extracted from session-spawn.ts, behaviour unchanged). */
 
 import { AutomaticAccessPending } from "../../lifecycle/automatic-access.js"
+import { bootNotice, secretValuesOf } from "./boot-notice.js"
+export { bootFailureText } from "./boot-notice.js"
 import { withSandboxAuthAutoPassthrough, withSandboxAdapterPackages, withSandboxInstallHarnesses, DeviceSpawnUnreachableError, deviceTargetOf, startDeviceSessionWithRetry, AgentStartTimeoutError, startWithinBudget, boxStartDiagnostics, uploadBoxLoginCopy, failedBootProvider, markFailedBootLedger, resolveSandboxSecret, harnessDeprecationPrefix } from "./sandbox.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { randomBytes } from "node:crypto"
@@ -28,7 +30,7 @@ import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "../.
 import { boxModelApplyRejection } from "../../model-apply-mismatch.js"
 import { boxModelOf } from "./model-fallback.js"
 import { projectRemoteUsage, type RemoteUsageSnapshot } from "../../sandbox/usage.js"
-import { defaultPreflightRegistry, MODEL_ANSWERS_PROBE_ID, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
+import { defaultPreflightRegistry, MODEL_ANSWERS_PROBE_ID, modelProbeAccess, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
 import { isZeroCostModel } from "../../model-list-store.js"
 import { egressHealthLedger, isEgressHealthErrorClass } from "../../egress-health.js"
 import { bootErrorClass } from "../../placement-ladder.js"
@@ -140,6 +142,8 @@ export type SandboxBootResult =
  * box's own agent_start rejected the adapter".
  */
 export async function bootSandboxAgentSession(opts: {
+  /** The session's `keepAlive`: recorded on the box's ledger row. */
+  keepAlive?: boolean
   beforeAgentStart?: () => Promise<void>
   sandbox: string | SandboxSpecInput
   resolveSandboxProvider?: SandboxProviderResolver
@@ -264,7 +268,8 @@ export async function bootSandboxAgentSession(opts: {
   /** Called when the turn-end safety net adopts a different `wt/` branch the
    *  agent moved to in the box — the caller persists it on the session record. */
   onDeliveryTargetChanged?: (target: SandboxDeliveryTarget) => void
-  /** Receives a human-readable notice for each periodic tar checkpoint. */
+  /** Receives a human-readable notice: provider boot phases, disk warnings and
+   *  each periodic tar checkpoint. */
   onNotice?: (text: string) => void
   /** Resolved `defaults.sandbox.checkpoint` → `agent_start.sandboxCheckpoint`
    *  (`resolveSandboxCheckpointConfig`) — drives whether/how the checkpoint
@@ -594,6 +599,7 @@ export async function bootSandboxAgentSession(opts: {
 
   let host: SandboxAgentSessionHost
   let retainedBootId: string | undefined
+  const resolvedSecrets: string[] = []
   try {
     host = await createSandboxAgentSessionHost({
       provider: handle.provider,
@@ -620,11 +626,23 @@ export async function bootSandboxAgentSession(opts: {
       // seam `resolveMcpCredentialHeaders` above uses), never the bare
       // `defaultProcessEnvResolver` fallback `@agentproto/sandbox` would
       // otherwise apply when `resolver` is omitted.
-      secrets: { slugs, resolver: resolveSecret },
+      secrets: {
+        slugs,
+        resolver: async slug => {
+          const value = await resolveSecret(slug)
+          if (value !== null) resolvedSecrets.push(value)
+          return value
+        },
+      },
       // The daemon's own log stream: one line per provider boot phase, so a
       // slow create/running/daemon-healthy boot is traceable from
       // `daemon.log` instead of silent until it fails.
-      log: (line: string) => console.warn(line),
+      // The session row shows them too while it is still `starting`, masked.
+      log: (line: string) => {
+        console.warn(line)
+        const notice = bootNotice(line, [...resolvedSecrets, ...secretValuesOf(serveSpec.config, process.env)])
+        if (notice !== undefined) opts.onNotice?.(`[sandbox] ${notice}`)
+      },
       ...(opts.signal ? { signal: opts.signal } : {}),
       // An `egressIp: "auto"` computer box picks a pool slot whose address is
       // not cooling down for this model; other providers ignore it.
@@ -765,6 +783,7 @@ export async function bootSandboxAgentSession(opts: {
     sandboxId: host.sandboxId,
     provider: actualProvider,
     state: reuseSandboxId !== undefined ? "connected" : "booted",
+    ...(opts.keepAlive !== undefined ? { keepAlive: opts.keepAlive } : {}),
     // AIP-36 shared-box refcount: the attaching session joins
     // `attachedSessions` in the same write (the boot stamp lands before the
     // session id exists — `recordSandboxOrigin` covers that case).
@@ -831,19 +850,19 @@ export async function bootSandboxAgentSession(opts: {
       // rung on
       // `sandbox_preflight_failed`. Until that exists, the probe is skipped here.
       //
-      // Exception: a FREE preset can answer without a credential, so the
-      // `model-answers` probe runs before the agent starts even on an
+      // Exception: `model-answers` on a FREE preset runs before the agent starts even on an
       // authenticated spawn -- exactly the spawn that most needs it, since the
       // free-tier cap is keyed on the egress IP (and the account × model pair)
-      // and a fresh box does not guarantee a fresh IP. A zero LIST PRICE is only
-      // a hint that the target answers credential-free (a zero-priced router
-      // entry can still be keyed), so an `auth` refusal from this probe is read
-      // as inconclusive, never as a failed placement.
+      // and a fresh box does not guarantee a fresh IP. It is handed the spawn's own
+      // key, for that one command; an access a command cannot reproduce skips it.
+      // A zero LIST PRICE is only a hint about the target, so an `auth` refusal from
+      // this probe is read as inconclusive, never as a failed placement.
+      const access = opts.blindSecrets && opts.auth ? null : modelProbeAccess(opts.auth, opts.model)
       const freeTarget = isZeroCostModel(opts.model)
       const runnable = preflightIds.filter(id => {
         const phase = preflightRegistry.get(id)?.phase ?? "prelaunch"
-        if (phase === "prelaunch" || !opts.auth) return true
-        return id === MODEL_ANSWERS_PROBE_ID && freeTarget
+        if (phase === "prelaunch" || !opts.auth) return id !== MODEL_ANSWERS_PROBE_ID || access !== null
+        return id === MODEL_ANSWERS_PROBE_ID && freeTarget && access !== null
       })
       for (const id of preflightIds) {
         if (!runnable.includes(id)) {
@@ -856,6 +875,7 @@ export async function bootSandboxAgentSession(opts: {
         runnable,
         {
           exec: host.exec,
+          ...(access?.env ? { modelEnv: access.env } : {}),
           adapter: opts.adapter,
           ...(opts.model ? { model: opts.model } : {}),
           ...(handle.defaultCwd ? { cwd: handle.defaultCwd } : {}),

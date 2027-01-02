@@ -540,22 +540,42 @@ export const workspaceCwdFor = (config, verb) =>
  * Phase-0 workspace bootstrap for a fresh box: clone via the injected
  * GITHUB_TOKEN, optionally fetch a PR head. States up front that there is NO
  * `gh` CLI so the model never reaches for it.
+ *
+ * `defaultTools` (a lane that never commits): after the PR head is checked out,
+ * the clone's `.github/` and `scripts/` are replaced by the default branch's, so
+ * its helpers and skills are too. Files only the head has are removed. If the
+ * replacement fails, both folders are deleted and the command fails.
  */
-export const bootstrapBlock = ({ repo, baseRef = "main", prNumber }) => [
-  `## Phase 0: Workspace bootstrap (you are in a fresh sandbox — no checkout exists)`,
-  ``,
-  `This sandbox has git, node, npm, and curl — there is NO \`gh\` CLI. Do not try to use \`gh\`; all GitHub API interactions use curl with the GITHUB_TOKEN env var (reference the env var — NEVER print its value).`,
-  ``,
-  `1. Clone the repo:`,
-  `   \`\`\`bash`,
-  `   git clone "https://x-access-token:\${GITHUB_TOKEN}@github.com/${repo}.git" repo && cd repo`,
-  ...(prNumber
-    ? [`   git fetch origin ${baseRef} "pull/${prNumber}/head:pr-${prNumber}" && git checkout "pr-${prNumber}"`]
-    : [`   git checkout ${baseRef}`]),
-  `   \`\`\``,
-  `2. Run all later git/file commands from this clone${prNumber ? `; the diff base is \`origin/${baseRef}\`` : ""}.`,
-  ``,
-].join("\n")
+export const bootstrapBlock = ({ repo, baseRef = "main", prNumber, defaultTools = false }) => {
+  const fetch = `git fetch origin ${baseRef} "pull/${prNumber}/head:pr-${prNumber}" && git checkout "pr-${prNumber}"`
+  const pinned = defaultTools && Boolean(prNumber)
+  return [
+    `## Phase 0: Workspace bootstrap (you are in a fresh sandbox — no checkout exists)`,
+    ``,
+    `This sandbox has git, node, npm, and curl — there is NO \`gh\` CLI. Do not try to use \`gh\`; all GitHub API interactions use curl with the GITHUB_TOKEN env var (reference the env var — NEVER print its value).`,
+    ``,
+    `1. Clone the repo:`,
+    `   \`\`\`bash`,
+    `   git clone "https://x-access-token:\${GITHUB_TOKEN}@github.com/${repo}.git" repo && cd repo`,
+    ...(!prNumber
+      ? [`   git checkout ${baseRef}`]
+      : pinned
+        ? [
+            `   ${fetch} \\`,
+            `     && { git restore --source=origin/HEAD --worktree -- .github scripts || { rm -rf .github scripts; echo "BOOTSTRAP FAILED"; false; }; }`,
+          ]
+        : [`   ${fetch}`]),
+    `   \`\`\``,
+    ...(pinned
+      ? [
+          `   If this fails or prints BOOTSTRAP FAILED, stop: read no skill, run no repository file, post nothing, and report the failure.`,
+          `   \`.github/\` and \`scripts/\` in this clone are the default branch's. Never commit them. The PR's changes are in \`git diff origin/${baseRef}...HEAD\` (not the working tree); read the PR's version of a file in those folders with \`git show HEAD:<path>\`.`,
+        ]
+      : []),
+    `2. Run all later git/file commands from this clone${prNumber ? `; the diff base is \`origin/${baseRef}\`` : ""}.`,
+    ``,
+  ].join("\n")
+}
 
 /**
  * Skills, loaded FROM THE CLONE: the box can't run the runner-side skill

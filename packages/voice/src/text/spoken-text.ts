@@ -34,6 +34,14 @@ export interface ToSpokenTextOptions {
    * default: the label list is host policy.
    */
   stripLabels?: readonly string[]
+  /**
+   * Rewrite written-only forms (digits, dates, times, money, percentages,
+   * ordinals, abbreviations, units) to words in `locale`. Default true.
+   * Set it to false when the content's language is not one this module knows
+   * (`fr` or `en`): the tokens are still stripped, but a number is left as a
+   * digit rather than read with the rules of another language.
+   */
+  writtenForms?: boolean
 }
 
 const SEGMENT_GLYPHS = /[→←►▶◀•▪◦‣·]/
@@ -709,7 +717,7 @@ export function toSpokenText(
           .trim()
   if (!withoutScaffold) return ""
 
-  return normalizeWrittenForms(withoutScaffold, locale)
+  return options.writtenForms === false ? withoutScaffold : normalizeWrittenForms(withoutScaffold, locale)
 }
 
 /**
