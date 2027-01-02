@@ -115,6 +115,10 @@ describe("inbound watcher prompt template", () => {
     expect(sent).toContain("@\u200bfile")
   })
 
+  it("never lets the contact put a command at the head of the prompt", async () => {
+    expect(await promptFor("{{contact_ref}}", "/compact", "x")).toBe("\u200b/compact")
+  })
+
   for (const pattern of ["$&", "$$", "$`", "$'"]) {
     it(`prints a message holding {{count}} and ${pattern} as it is`, async () => {
       const body = `see {{count}} and ${pattern} end`

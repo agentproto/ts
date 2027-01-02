@@ -15,6 +15,8 @@
 import { randomUUID } from "node:crypto"
 import { plainJson, plainText } from "./plain-text.js"
 
+export { plainText }
+
 /** Sender's position in the tree, relative to the recipient. `granted` = no
  *  tree edge, but an allowance admitted the send (same workspace via
  *  `allowSameWorkspace`, or a peer group). `peer` is the value `granted`

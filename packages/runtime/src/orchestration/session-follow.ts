@@ -19,7 +19,6 @@
  * id), else park in `~/.agentproto/follows-parked.jsonl`; the follow record is always kept.
  */
 
-import { plainText } from "../messaging/plain-text.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { fireOnceFollow } from "./session-follow-once.js"
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs"
@@ -48,7 +47,7 @@ import { anyPermanentFollow, compactParkedJournal, isParkedDigestExpired, type P
 import { allowPrDelivery, openPrSentJournal, prSignalOf } from "./follow-pr.js"
 import { burstSignalOf } from "./task-burst-signal.js"
 import { readTranscriptTail } from "../sessions/index-store.js"
-import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
+import { createSessionMessage, plainText, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
 import { createFollowTurnMemory, supersededByNewTurn } from "./follow-turn-memory.js"
 import { followSkipsSilentTurn, type FollowSilentTurnsInput } from "./follow-silent-turns.js"
@@ -545,7 +544,6 @@ export function formatFollowDigest(
   if (hidden > 0) {
     lines.push(`[session-follow] … and ${hidden} more event(s)`)
   }
-  // Labels, excerpts and details come from the followed sessions.
   return [header, ...(omittedLine ? [omittedLine] : []), ...lines.map(plainText)].join("\n")
 }
 
