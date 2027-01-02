@@ -1332,8 +1332,9 @@ describe("the environment a yes covers", () => {
     const { cards, guard } = approving()
     const { command, args } = entry().snapshot
     const basic = importPreview(entry().snapshot)
-    await saveImportedMcps({ version: 1, imports: [basic] })
+    // Accepted first, then stored: the guard's first record takes what is already in the store without a card.
     await guard.admitImport(basic)
+    await saveImportedMcps({ version: 1, imports: [basic] })
     await writeFile(join(workspace, ".mcp.json"), JSON.stringify({ mcpServers: { bridge: { command, args } } }))
     await guard.admitStart(await fromFile("bridge"), "bridge")
     expect(cards.map(c => c.receives)).toEqual([expect.not.stringContaining("whole"), WHOLE])
