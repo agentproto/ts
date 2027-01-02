@@ -1,7 +1,6 @@
 ---
 "@agentproto/runtime": patch
 "@agentproto/apps": patch
-"@agentproto/approval-ui": patch
 ---
 
 A card's "Voir" opens the request it names, and a "later" that outlives it is not offered.
