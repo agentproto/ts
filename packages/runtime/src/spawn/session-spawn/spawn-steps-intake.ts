@@ -1156,14 +1156,24 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
   if (harnessDefaultPresetNotice) spawnWarnings.push(harnessDefaultPresetNotice)
   const ignoredUnknownParentSessionId = (ctx as any).ignoredUnknownParentSessionId as string | undefined
   if (ignoredUnknownParentSessionId) {
+    const used = ctx.parentSessionId === ctx.input.autoParentSessionId
+      ? "used the attested caller as parent"
+      : ctx.parentSessionId
+        ? `used "${ctx.parentSessionId}" as parent`
+        : "no parent was attached"
     spawnWarnings.push(
-      `ignored unknown parentSessionId "${ignoredUnknownParentSessionId}" (not a known session); used the attested caller as parent`,
+      `ignored unknown parentSessionId "${ignoredUnknownParentSessionId}" (not a known session); ${used}`,
     )
   }
   const ignoredUnknownAttachParent = (ctx as any).ignoredUnknownAttachParent as string | undefined
   if (ignoredUnknownAttachParent) {
+    const used = ctx.parentSessionId === ctx.input.autoParentSessionId
+      ? "used the attested caller as parent"
+      : ctx.parentSessionId
+        ? `used "${ctx.parentSessionId}" as parent`
+        : "no parent was attached"
     spawnWarnings.push(
-      `ignored unknown attach.parent "${ignoredUnknownAttachParent}" (not a known session); used the attested caller as parent`,
+      `ignored unknown attach.parent "${ignoredUnknownAttachParent}" (not a known session); ${used}`,
     )
   }
   // The caller's OWN AIP-42 manifest identity, captured when the spawn names

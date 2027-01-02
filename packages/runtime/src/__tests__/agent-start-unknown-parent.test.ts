@@ -238,8 +238,10 @@ describe("agent_start parentSessionId hint", () => {
     const grandchild = registry.get(grandBody.id)!
     expect(grandchild.parentSessionId).toBe(child.id)
 
+    // Root can stop its direct child; grandchild remains correctly parented to child.
     const stop = await asRoot.client.callTool({ name: "agent_kill", arguments: { sessionId: child.id } }) as { isError?: boolean }
     expect(stop.isError).toBeFalsy()
     expect(registry.get(child.id)?.status).toBe("killed")
+    expect(registry.get(grandchild.id)?.parentSessionId).toBe(child.id)
   })
 })

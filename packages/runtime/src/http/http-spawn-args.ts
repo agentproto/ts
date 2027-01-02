@@ -515,8 +515,10 @@ export function buildSpawnSessionHttpArgs(
 export function withHttpCaller<T extends object>(
   args: T,
   callerSessionId: string | undefined,
-): T & { callerSessionId?: string } {
-  return callerSessionId ? { ...args, callerSessionId } : args
+): T & { callerSessionId?: string; autoParentSessionId?: string } {
+  return callerSessionId
+    ? { ...args, callerSessionId, autoParentSessionId: callerSessionId }
+    : args
 }
 
 /** HTTP status for a `spawnAgentSession` failure code — shared by
