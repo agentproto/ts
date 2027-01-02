@@ -279,7 +279,7 @@ jobs:
       - name: Mint the sandbox token
         id: box-token
         if: ${{ vars.BOT_APP_ID != '' && steps.parse.outputs.sandboxable == 'true' }}
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@v2 # v1 ignores permission-* without a word
         with:
           app-id: ${{ vars.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}

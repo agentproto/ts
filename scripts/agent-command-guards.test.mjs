@@ -3,7 +3,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
@@ -82,3 +82,19 @@ test("the sandbox gets a token limited to reading code and writing the review", 
   assert.doesNotMatch(run.replace(/^ *#.*$/gm, ""), /steps\.bot\.outputs\.token/)
   assert.match(yml, /ISSUE_ASSOCIATION: \$\{\{ github\.event\.issue\.author_association \}\}/)
 })
+
+// v1 of the token action reads none of its `permission-*` inputs, and says nothing.
+test("no token is narrowed with a version of the action that ignores it", () => {
+  const files = readdirSync(here("../.github"), { recursive: true }).filter(f => /\.ya?ml$/.test(f))
+  assert.ok(files.includes("workflows/agent-command.yml"))
+  let narrowed = 0
+  for (const file of files) {
+    for (const step of readFileSync(here(`../.github/${file}`), "utf8").split(/\n(?= *- )/)) {
+      if (!/create-github-app-token@/.test(step) || !/^ +permission-[a-z-]+:/m.test(step)) continue
+      narrowed++
+      assert.doesNotMatch(step, /create-github-app-token@v1\b/, file)
+    }
+  }
+  assert.ok(narrowed > 0)
+})
+
