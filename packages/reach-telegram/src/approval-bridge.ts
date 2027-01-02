@@ -227,6 +227,9 @@ interface CardActions {
 interface CardReceipt {
   botId: string
   chatId: string
+  /** The bot credential alias this bridge sends with, so a later reader can resolve today's token for it — for the same bot
+   *  only: the alias resolving to another bot is a refusal, not a new bot. */
+  alias: string
 }
 
 interface Tracked {
@@ -519,7 +522,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     ordinal = 1,
   ): Promise<void> {
     const sent = await sendCardMessage(text, [...keyboard, ...waitRows(approvalId)])
-    const receipt = sent.botId === undefined ? undefined : { botId: sent.botId, chatId }
+    const receipt = sent.botId === undefined ? undefined : { botId: sent.botId, chatId, alias: opts.alias }
     const card = {
       messageId: sent.messageId,
       text: sent.text,
@@ -699,8 +702,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     const rawReceipt = isRecord(s.receipt) ? (s.receipt as Record<string, unknown>) : undefined
     const receipt =
       typeof rawReceipt?.botId === "string" && /^\d{1,20}$/.test(rawReceipt.botId) &&
-      typeof rawReceipt.chatId === "string" && rawReceipt.chatId.trim() !== ""
-        ? { botId: rawReceipt.botId, chatId: rawReceipt.chatId }
+      typeof rawReceipt.chatId === "string" && rawReceipt.chatId.trim() !== "" &&
+      typeof rawReceipt.alias === "string" && rawReceipt.alias.trim() !== ""
+        ? { botId: rawReceipt.botId, chatId: rawReceipt.chatId, alias: rawReceipt.alias }
         : undefined
     const rawActions = isRecord(s.actions) ? (s.actions as Record<string, unknown>) : undefined
     // Legacy cards (before action tracking) default to the native approve/refuse
