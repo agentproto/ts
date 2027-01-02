@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import type { FramedSetting } from "../apps/framed/settings.js"
+import { initDataRoot } from "../apps/data-markers.js"
 import { createRuntimeEvents } from "../events.js"
 import { startHttpServer } from "../http/http-server.js"
 
@@ -55,6 +56,7 @@ self.addEventListener("fetch", function (e) {
 
 describe.skipIf(!BROWSER)("apps.framed in a real browser", () => {
   let dir: string
+  let prevHome: string | undefined
   let registry: AppRegistry
   let port: number
   let browser: ChildProcess
@@ -102,6 +104,7 @@ describe.skipIf(!BROWSER)("apps.framed in a real browser", () => {
   }
 
   beforeAll(async () => {
+    // The app folder lasts the whole file, the setup's `$HOME` one test: data the app keeps is bound to one data root.
     port = await new Promise<number>((resolve) => {
       const srv = createServer()
       srv.listen(0, "127.0.0.1", () => {
@@ -110,6 +113,9 @@ describe.skipIf(!BROWSER)("apps.framed in a real browser", () => {
       })
     })
     dir = await mkdtemp(join(tmpdir(), "agentproto-app-framed-browser-"))
+    prevHome = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = join(dir, "home")
+    initDataRoot(process.env.AGENTPROTO_HOME)
     await mkdir(join(dir, "assets"))
     await writeFile(join(dir, "assets", "sw.js"), OLD_WORKER, "utf8")
     await writeFile(join(dir, "page.html"), `<script>fetch("/apps/${APP}/ui/tool-call",{method:"POST",body:'{"tool":"from_a_file"}'})</script>`, "utf8")
@@ -142,13 +148,15 @@ describe.skipIf(!BROWSER)("apps.framed in a real browser", () => {
   afterAll(async () => {
     socket?.close()
     // The profile is removed below: wait until the browser has stopped writing in it.
-    if (browser?.exitCode === null) {
+    if (browser && browser.exitCode === null && browser.signalCode === null) {
       const exited = new Promise((resolve) => browser.once("exit", resolve))
-      browser.kill()
+      browser.kill("SIGKILL")
       await exited
     }
-    await rm(dir, { recursive: true, force: true })
-  })
+    if (prevHome === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = prevHome
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }, 30_000)
 
   it("replaces a worker the app registered before it was framed", { timeout: 60000 }, async () => {
     await writeFile(join(dir, "ui.html"), OLD_PAGE, "utf8")

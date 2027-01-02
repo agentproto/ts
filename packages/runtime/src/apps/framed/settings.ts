@@ -1,7 +1,7 @@
 /**
  * The operator's setting `apps.framed`: installed apps whose screen runs inside a sandboxed frame at its usual address (`shell.ts`).
  * Hand-edited, applied on restart. Absent: no app is framed. A value that is present and wrong never reads as "no app framed": the
- * screens of installed apps answer 503 naming the setting until it is fixed.
+ * screens of installed apps answer 503 naming the setting until it is fixed. An app's own host (`apps.isolated`) is not affected.
  */
 
 import { readFile } from "node:fs/promises"
@@ -59,7 +59,7 @@ export function announceFramed(
   warn: (line: string) => void = console.warn,
 ): void {
   if (setting.state === "invalid") {
-    warn(`[apps] ${setting.reason}; the screens of installed apps answer 503 until it is fixed`)
+    warn(`[apps] ${setting.reason}; the screens of installed apps answer 503 until it is fixed (not on the own host of an app in \`apps.isolated\`)`)
     return
   }
   for (const id of setting.ids) {
