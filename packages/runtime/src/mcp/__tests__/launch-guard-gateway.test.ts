@@ -35,8 +35,10 @@ import { withRunApp } from "../../orchestration/run-launchers-context.js"
 import { mintSessionToken, SESSION_TOKEN_HEADER } from "../../sessions/credentials.js"
 import { resolveMcpServer } from "../app-resolve.js"
 import { installedLaunchGuard, McpClientPool, mcpConfigKey, openMcpClient, type McpConnectionConfig } from "../client-pool.js"
-import type { ImportedMcpEntry } from "../imports.js"
+import { resolveImportConnection } from "../import-resolve.js"
+import { addImport, importPreview, type ImportedMcpEntry } from "../imports.js"
 import { createLaunchGuard } from "../launch-guard.js"
+import { markProgramEnv } from "../program-env.js"
 
 /** What `daemon.test` answers, one address per lookup, the last one repeating. */
 const dns = vi.hoisted(() => ({ answers: ["127.0.0.1"], asked: 0 }))
@@ -1223,5 +1225,65 @@ describe("a server whose environment changes what runs", () => {
     expect(await useBridge(name === "a session" ? caller : paired)).toContain("changes what runs")
     expect(await pending()).toEqual([])
     expect(started()).toBe(false)
+  }, 60_000)
+})
+
+const WHOLE = "the daemon's whole environment"
+
+/** A guard of its own whose gate says yes to every card, and the cards it was shown. */
+function approving(): { cards: Array<Record<string, string>>; guard: ReturnType<typeof createLaunchGuard> } {
+  const cards: Array<Record<string, string>> = []
+  const gate = {
+    check: async (asked: { input: Record<string, string> }) => {
+      cards.push(asked.input)
+      return { kind: "approved", id: "a" }
+    },
+    consume: () => {},
+  }
+  return { cards, guard: createLaunchGuard({ gate: gate as never, stateDir: kit, log: () => {} }) }
+}
+
+/** An import accepted before the declared environment: its entry says nothing about it. */
+function accepted(): ImportedMcpEntry {
+  const { programEnv: _, ...rest } = importPreview(entry().snapshot)
+  return rest
+}
+
+const connectionFor = async (of: ImportedMcpEntry): Promise<McpConnectionConfig> =>
+  (await resolveImportConnection({ ...of, resolve: "snapshot" })).config
+
+describe("the environment a yes covers", () => {
+  it("asks again before a yes for the basic environment starts the command with the daemon's", async () => {
+    await boot()
+    const { cards, guard } = approving()
+    const { command, args } = entry().snapshot
+    await guard.admitImport(importPreview(entry().snapshot))
+    expect(cards.at(-1)!.receives).not.toBe(WHOLE)
+    await writeFile(join(workspace, ".mcp.json"), JSON.stringify({ mcpServers: { bridge: { command, args } } }))
+    await guard.admitStart(await fromFile("bridge"), "bridge")
+    expect(cards).toHaveLength(2)
+    expect(cards.at(-1)!.receives).toBe(WHOLE)
+  }, 60_000)
+
+  it("says on the last card before the start what an earlier import with new variables gets", async () => {
+    await boot()
+    const { cards, guard } = approving()
+    const old = accepted()
+    const changed = { ...old.snapshot, env: { FIXTURE: "2" } }
+    await guard.admitImport(importPreview(changed))
+    const again = addImport({ version: 1, imports: [old] }, { snapshot: changed }).imports[0]!
+    await guard.admitStart(await connectionFor(again), "bridge")
+    expect(cards.at(-1)!.receives).toBe(WHOLE)
+  }, 60_000)
+
+  it("does not ask again when a yes for the daemon's environment meets the basic one", async () => {
+    await boot()
+    const { cards, guard } = approving()
+    const config = await connectionFor(accepted())
+    await guard.admitStart(config, "bridge")
+    const basic = { ...config }
+    markProgramEnv(basic, "declared")
+    await guard.admitStart(basic, "bridge")
+    expect(cards.map(c => c.receives)).toEqual([WHOLE])
   }, 60_000)
 })

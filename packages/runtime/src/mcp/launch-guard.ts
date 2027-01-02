@@ -193,7 +193,13 @@ function cardOf(config: McpConnectionConfig, label: string, files: readonly Laun
   }
 }
 
-const digestOf = (c: McpConnectionConfig): string =>
+/**
+ * What a record is bound to. The basic environment has its own digest: a yes given on a card that says
+ * "basic" never starts the same command with the daemon's whole environment.
+ */
+const digestOf = (c: McpConnectionConfig): string => `${launchKey(c)}${programEnvOf(c) === "inherited" ? "" : ":declared"}`
+
+const launchKey = (c: McpConnectionConfig): string =>
   mcpConfigKey({
     type: "stdio",
     command: c.command,
@@ -430,9 +436,17 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
 
   /** Is this launch on record, its bound files unchanged? */
   async function onRecord(config: McpConnectionConfig): Promise<boolean> {
-    const record = await recordFor(config)
-    if (!record) return false
-    return record.files === undefined || sameFiles(record.files, await launchFiles(config))
+    // A yes for the whole environment covers the basic one, not the other way round.
+    const digests = [digestOf(config), launchKey(config)]
+    let records = (await load()).filter(a => digests.includes(a.digest))
+    if (records.length === 0) {
+      const record = await recordFor(config)
+      records = record ? [record] : []
+    }
+    for (const record of records) {
+      if (record.files === undefined || sameFiles(record.files, await launchFiles(config))) return true
+    }
+    return false
   }
 
   /** A launch once bound to file content keeps that binding: an import never loosens a yes, so a changed or missing file is asked at the next start. */
