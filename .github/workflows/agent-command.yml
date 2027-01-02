@@ -269,6 +269,7 @@ jobs:
               git restore --source="$TOOLS" --worktree -- "$p"
             fi
           done
+          bash scripts/default-instructions.sh "$TOOLS"
 
       - name: Capture base SHA
         id: base
@@ -367,7 +368,7 @@ jobs:
               git restore --source="$TOOLS_SHA" --worktree -- "$p"
             fi
           done
-          git clean -fdq -- .github scripts $REVIEW_CONFIG_PATHS
+          git clean -ffdxq -- .github scripts $REVIEW_CONFIG_PATHS
           node scripts/agent-command.mjs
 
       # The agent may have edited the tree. Before any later step runs a script:
@@ -400,7 +401,7 @@ jobs:
               git restore --source="$TOOLS_SHA" --worktree -- "$p"
             fi
           done
-          git clean -fdq -- .github scripts $REVIEW_CONFIG_PATHS
+          git clean -ffdxq -- .github scripts $REVIEW_CONFIG_PATHS
 
       # Commit-mode /fix (and any verb that edited the tree without opening its
       # own PR) leaves changes on the checked-out head branch — commit + push.

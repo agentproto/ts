@@ -36,6 +36,8 @@ function fixture(t) {
   const up = gitIn(origin)
   write(origin, ".github/tool", "default")
   write(origin, "scripts/a.mjs", "default")
+  write(origin, "scripts/default-instructions.sh", read("scripts/default-instructions.sh"))
+  write(origin, "pkg/AGENTS.md", "default")
   up("add", "-A")
   up("commit", "--quiet", "-m", "base")
   up("checkout", "--quiet", "-b", "feature")
@@ -43,6 +45,7 @@ function fixture(t) {
   write(origin, "scripts/added.mjs", "head")
   write(origin, "AGENTS.md", "head")
   write(origin, "src.txt", "head")
+  write(origin, "pkg/AGENTS.md", "head")
   up("add", "-A")
   up("commit", "--quiet", "-m", "pr")
   up("checkout", "--quiet", "main")
@@ -109,6 +112,7 @@ test("a PR head is edited with the default branch's tooling, and what is left ou
   assert.equal(readFileSync(join(f.clone, "scripts/a.mjs"), "utf8"), "default")
   assert.equal(existsSync(join(f.clone, "scripts/added.mjs")), false)
   assert.equal(existsSync(join(f.clone, "AGENTS.md")), false)
+  assert.equal(readFileSync(join(f.clone, "pkg/AGENTS.md"), "utf8"), "default")
   assert.equal(readFileSync(join(f.clone, "src.txt"), "utf8"), "head")
   assert.equal(f.git("rev-parse", "--abbrev-ref", "HEAD"), "feature")
 
@@ -204,10 +208,13 @@ test("the configuration files are put back before and after the agent, and what 
   assert.equal(run.status, 0, run.stderr)
   gone()
   dirty()
+  writeFileSync(join(f.clone, ".git/info/exclude"), ".npmrc\n")
+  f.write(".npmrc", "ignored")
   const restore = f.run("Report files left out", { TOOLS_SHA: tools })
   assert.equal(restore.status, 0, restore.stderr)
   assert.match(f.log(), /Not delivered[\s\S]*- \.claude\/settings\.json\n- AGENTS\.md/)
   gone()
+  assert.equal(existsSync(join(f.clone, ".npmrc")), false, "ignored by git, and made by the agent")
 })
 
 test("only /review is routed to the sandbox", t => {

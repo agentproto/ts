@@ -95,6 +95,15 @@ test("every place that takes the scripts also takes the project config", () => {
     const yml = read(file)
     const count = needle => yml.split(needle).length - 1
     assert.equal(count("for p in $REVIEW_CONFIG_PATHS; do"), count(TAKE), file)
+    assert.equal(count("bash scripts/default-instructions.sh FETCH_HEAD"), count(TAKE), file)
+  }
+})
+
+test("cleaning the pinned paths removes ignored files too", () => {
+  for (const file of ["ci.yml", "agent-command.yml"]) {
+    const cleans = code(read(`.github/workflows/${file}`)).match(/git clean .*/g)
+    assert.ok(cleans.length, file)
+    for (const clean of cleans) assert.match(clean, /^git clean -ffdxq -- \.github scripts \$REVIEW_CONFIG_PATHS$/, file)
   }
 })
 
@@ -186,5 +195,52 @@ for (const name of ["free-review", "claude-cloud-smoke"]) test(`manual ${name}: 
     if (ok) run()
     else assert.throws(run, `answer "${answer}"`)
   }
+})
+
+test("instruction files in subfolders come from the default branch and stay out of commits", t => {
+  const repo = mkdtempSync(join(tmpdir(), "nested-instructions-"))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, encoding: "utf8" }).trim()
+  const write = (path, text) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+  const text = path => readFileSync(join(repo, path), "utf8")
+  git("init", "--quiet", "-b", "main")
+  write("AGENTS.md", "root")
+  write("pkg/AGENTS.md", "default")
+  write("pkg/x.ts", "x")
+  git("add", "-A")
+  git("commit", "--quiet", "-m", "base")
+  git("checkout", "--quiet", "-b", "feature")
+  write("AGENTS.md", "root of the PR")
+  write("pkg/AGENTS.md", "head")
+  for (const path of ["pkg/sub dir/CLAUDE.md", "pkg/CLAUDE.local.md", "a/.claude/rules/r.md"]) write(path, "head")
+  git("add", "-A")
+  git("commit", "--quiet", "-m", "pr")
+  const head = git("rev-parse", "HEAD")
+
+  const script = new URL("default-instructions.sh", import.meta.url).pathname
+  const run = () => execFileSync("bash", [script, "main"], { cwd: repo })
+  run()
+  run()
+  assert.equal(text("pkg/AGENTS.md"), "default")
+  for (const path of ["pkg/sub dir/CLAUDE.md", "pkg/CLAUDE.local.md", "a/.claude/rules/r.md"]) assert.equal(existsSync(join(repo, path)), false, path)
+  assert.equal(text("AGENTS.md"), "root of the PR", "the root is REVIEW_CONFIG_PATHS'")
+
+  // pr-review goes to the default branch to build, then comes back.
+  const release = read(".github/workflows/ci.yml").match(/^ +(git ls-files -v .+--stdin)$/m)[1]
+  execFileSync("bash", ["-c", release], { cwd: repo })
+  git("checkout", "--quiet", "--", ".")
+  git("checkout", "--quiet", "--detach", "main")
+  git("checkout", "--quiet", "--no-overwrite-ignore", "feature")
+  run()
+  assert.equal(text("pkg/AGENTS.md"), "default")
+
+  write("pkg/x.ts", "fixed")
+  git("add", "-A", "--", ".", ":(exclude)AGENTS.md")
+  git("commit", "--quiet", "-m", "fix")
+  assert.equal(git("show", "--name-only", "--format=", "HEAD"), "pkg/x.ts")
+  assert.equal(git("show", "HEAD:pkg/AGENTS.md"), git("show", `${head}:pkg/AGENTS.md`))
 })
 

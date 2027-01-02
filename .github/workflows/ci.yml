@@ -950,6 +950,7 @@ jobs:
               git restore --source=FETCH_HEAD --worktree -- "$p"
             fi
           done
+          bash scripts/default-instructions.sh FETCH_HEAD
 
       - name: Fill PR description (if empty + enabled)
         env:
@@ -1085,6 +1086,7 @@ jobs:
               git restore --source=FETCH_HEAD --worktree -- "$p"
             fi
           done
+          bash scripts/default-instructions.sh FETCH_HEAD
 
       # Capture the PR head SHA the reviewer will actually SEE, before
       # anything can move HEAD (the sandboxed reviewer pushes its changeset to
@@ -1347,8 +1349,10 @@ jobs:
           TURBO_SCM_BASE: origin/main
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          # Let the next checkouts write the instruction files set aside earlier.
+          git ls-files -v | sed -n 's/^S //p' | git update-index --no-skip-worktree --stdin
           git checkout --quiet -- .
-          git clean -fdq -- .github scripts $REVIEW_CONFIG_PATHS
+          git clean -ffdxq -- .github scripts $REVIEW_CONFIG_PATHS
           git fetch --quiet origin "$DEFAULT_BRANCH"
           AT=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
           git checkout --quiet --detach FETCH_HEAD
@@ -1364,6 +1368,7 @@ jobs:
               git restore --source=FETCH_HEAD --worktree -- "$p"
             fi
           done
+          bash scripts/default-instructions.sh FETCH_HEAD
 
       # One run walks the whole list: an empty or capped key moves to the next
       # entry in seconds. There is no billed rung and no other reviewer tier: when
@@ -1840,6 +1845,7 @@ jobs:
               git restore --source=FETCH_HEAD --worktree -- "$p"
             fi
           done
+          bash scripts/default-instructions.sh FETCH_HEAD
 
       # Same outputs as the old in-job "Wait for Build + test" step, read from
       # `needs` instead of polling: GitHub only starts this job once
@@ -2732,6 +2738,7 @@ jobs:
               git restore --source=FETCH_HEAD --worktree -- "$p"
             fi
           done
+          bash scripts/default-instructions.sh FETCH_HEAD
 
       # The one list of (model, key name): repo variable AGENT_REVIEW_LANES, else
       # `reviewLanes.list` of the base branch's config. Free models only; a billed
@@ -2983,6 +2990,7 @@ jobs:
               git restore --source=FETCH_HEAD --worktree -- "$p"
             fi
           done
+          bash scripts/default-instructions.sh FETCH_HEAD
 
       # Deterministic half of the decision (draft / var-enables / file-vetoes /
       # self-modification / approval / ack) — scripts/agentflow/merge-gate.mjs,

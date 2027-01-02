@@ -578,14 +578,14 @@ export const bootstrapBlock = ({ repo, baseRef = "main", prNumber, defaultTools 
             `   ${fetch} \\`,
             `     && { ok=1; for p in ${pinnedBoxPaths().join(" ")}; do`,
             `          [ -z "$(git ls-tree --name-only origin/HEAD -- "$p"; git ls-files -- "$p")" ] || git restore --source=origin/HEAD --worktree -- "$p" || ok=0`,
-            `        done; [ "$ok" = 1 ] || { rm -rf .github scripts; echo "BOOTSTRAP FAILED"; false; }; }`,
+            `        done; [ "$ok" = 1 ] && bash scripts/default-instructions.sh origin/HEAD || { rm -rf ${pinnedBoxPaths().join(" ")}; git ls-files -z -- ':(glob)**/AGENTS.md' ':(glob)**/CLAUDE.md' ':(glob)**/CLAUDE.local.md' ':(glob)**/.claude/**' | xargs -0 rm -f --; echo "BOOTSTRAP FAILED"; false; }; }`,
           ]
         : [`   ${fetch}`]),
     `   \`\`\``,
     ...(pinned
       ? [
           `   If this fails or prints BOOTSTRAP FAILED, stop: read no skill, run no repository file, post nothing, and report the failure.`,
-          `   \`.github/\`, \`scripts/\` and the project configuration files in this clone are the default branch's. Never commit them. The PR's changes are in \`git diff origin/${baseRef}...HEAD\` (not the working tree); read the PR's version of a file in those folders with \`git show HEAD:<path>\`.`,
+          `   \`.github/\`, \`scripts/\`, the project configuration files and the instruction files in subfolders in this clone are the default branch's. Never commit them. The PR's changes are in \`git diff origin/${baseRef}...HEAD\` (not the working tree); read the PR's version of a file in those folders with \`git show HEAD:<path>\`.`,
         ]
       : []),
     `2. Run all later git/file commands from this clone${prNumber ? `; the diff base is \`origin/${baseRef}\`` : ""}.`,
