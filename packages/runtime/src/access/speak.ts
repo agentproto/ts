@@ -80,9 +80,12 @@ export interface SpeakAnswer {
   bindingId?: string
 }
 
+/** An agent id is one name: no separator, no escape, so that a path holds it as one segment. */
+const AGENT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+
 /** The resource of an agent, or `undefined` for an id no path can name. */
 export function speakPath(agent: unknown): string | undefined {
-  if (typeof agent !== "string") return undefined
+  if (typeof agent !== "string" || !AGENT_ID_RE.test(agent)) return undefined
   try {
     return encodeResource({ kind: "agent", agent })
   } catch {

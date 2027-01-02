@@ -101,8 +101,9 @@ describe("may this person speak to this agent", () => {
   })
 
   it("answers nothing for an agent id that cannot be a path", () => {
-    expect(ask([ownerLine, speaks], { agent: ".." })).toMatchObject({ allow: false, reason: "invalid-request", path: "" })
-    expect(ask([ownerLine, speaks], { agent: "" })).toMatchObject({ allow: false, reason: "invalid-request" })
+    for (const agent of ["..", "", "coach/nurse", "coach\\nurse", "caf\u00e9"]) {
+      expect(ask([ownerLine, speaks], { agent })).toMatchObject({ allow: false, reason: "invalid-request", path: "" })
+    }
   })
 })
 
