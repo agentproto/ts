@@ -80,9 +80,9 @@ describe("the page's decision", () => {
 
   it("answers only the act the page is showing", () => {
     // The session names one act; the page displays another. Offering the buttons there would decide what was never shown.
-    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-now" }, "act-now")).toBe(true)
-    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-later" }, "act-now")).toBe(false)
-    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-now" }, undefined)).toBe(false)
+    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-now", record: undefined }, "act-now")).toBe(true)
+    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-later", record: undefined }, "act-now")).toBe(false)
+    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-now", record: undefined }, undefined)).toBe(false)
     expect(answersTheShownAct({ kind: "refused", message: "no" }, "act-now")).toBe(false)
     expect(answersTheShownAct({ kind: "no-proof" }, "act-now")).toBe(false)
   })

@@ -75,7 +75,7 @@ describe("the receipt a posted card leaves", () => {
 
     expect(stored).toHaveLength(1)
     expect(stored[0]!.state.receipt).toMatchObject({ botId: "123456", chatId: "100", alias: "default" })
-    expect(stored[0]!.state.receipt.pageKey).toMatch(/^[a-f0-9]{16}$/)
+    expect((stored[0]!.state.receipt as { pageKey: string }).pageKey).toMatch(/^[a-f0-9]{16}$/)
   })
 
   it("names the bot of the chat in use, not a built-in default", async () => {
@@ -83,7 +83,7 @@ describe("the receipt a posted card leaves", () => {
     await bridge.announce(rec.id)
 
     expect(stored[0]!.state.receipt).toMatchObject({ botId: "987654", chatId: "-100200", alias: "default" })
-    expect(stored[0]!.state.receipt.pageKey).toMatch(/^[a-f0-9]{16}$/)
+    expect((stored[0]!.state.receipt as { pageKey: string }).pageKey).toMatch(/^[a-f0-9]{16}$/)
   })
 
   it("leaves no receipt when the token names no bot, and the card still goes out", async () => {

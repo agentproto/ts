@@ -33,7 +33,6 @@ import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import { installApprovalPageApp } from "../apps/link-gate.js"
-import { singleRequestView } from "@agentproto/approval-ui/read"
 
 /** The page as it ships: the very file the approvals panel is built from, served here as the app's ui. */
 const PAGE_HTML = readFileSync(new URL("../../../../packages/apps/src/approvals/ui/index.html", import.meta.url), "utf8")
@@ -337,9 +336,9 @@ describe("page qui decide", () => {
     expect(await direct.text()).not.toContain(a.id)
     const opened = await open(base, a.id)
     expect(opened.status).toBe(200)
-    // What the daemon handed back IS the request, read by the same reader the link page uses: nothing else is asked for.
+    // What the daemon handed back IS the request, whole: nothing else is asked for.
     const act = opened.json.act as Record<string, unknown>
-    expect(singleRequestView(200, act.record)).toMatchObject({ kind: "shown", entry: { id: a.id, state: "pending" } })
+    expect(act.record).toMatchObject({ id: a.id, status: "pending", title: a.title, preview: a.preview, payloadHash: a.payloadHash })
     // and the session this exchange minted answers it, naming the hash of the act it displayed.
     const decided = await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve", viewedPayloadHash: act.payloadHash }, bearer(opened.json.token))
     expect(decided.status).toBe(200)

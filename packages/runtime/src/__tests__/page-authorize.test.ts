@@ -116,7 +116,7 @@ describe("the page's exchange", () => {
     const attempts = createPageAttempts({ ...LIMITS, perRequest: 1, perIdentity: 1 }, () => 0)
     // Any Telegram user who speaks to the bot can prove an identity: none of them may close the page of the human it reached.
     for (let i = 0; i < 10; i++) {
-      const stranger = await authorizePageExchange(input({ attempts, verify: async () => ({ ok: true, telegramUserId: "99" }) }).base)
+      const stranger = await authorizePageExchange(input({ attempts, verify: async () => ({ ok: true, identityId: "99" }) }).base)
       expect(stranger).toMatchObject({ ok: false, reason: "identity_refused" })
     }
     expect(await authorizePageExchange(input({ attempts }).base)).toMatchObject({ ok: true })
