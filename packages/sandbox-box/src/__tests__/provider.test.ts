@@ -107,7 +107,7 @@ describe("boxSandboxProvider.boot", () => {
       fileWriteRequest: expect.objectContaining({
         path: ".agentproto-bootstrap/agentproto.service",
         content: expect.stringContaining(
-          'ExecStart=agentproto serve --port 18790 --bind "0.0.0.0" --workspace "/home/user" --allow-origin "https://frazil-pneuma-rallye-18790.on.ascii.dev"',
+          'ExecStart=env -u AGENTPROTO_AUTH_TOKEN agentproto serve --port 18790 --bind "0.0.0.0" --workspace "/home/user" --allow-origin "https://frazil-pneuma-rallye-18790.on.ascii.dev"',
         ),
       }),
     })
