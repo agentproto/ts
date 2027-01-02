@@ -153,3 +153,8 @@ test("a review that quotes the mark in its text is still a posted review", async
   await setAsideUnread({ reviews: [review()], headSha: READ, edit: async (id, body) => written.push(body), dismiss: async () => {} })
   assert.ok(written[0].endsWith(MARKER))
 })
+
+test("no footer is appended after the mark, which would undo it", () => {
+  const src = readFileSync(new URL("./stamp-review-footer.mjs", import.meta.url), "utf8")
+  assert.match(src, /endsWith\("<!-- read-head -->"\)\) return true/)
+})

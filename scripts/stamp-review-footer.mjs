@@ -83,6 +83,8 @@ const resolveProv = () => {
 
 /** PUT the footer onto a resolved review object. Returns true when it stamped. */
 const stampReview = async (repo, pr, review, sha) => {
+  // A footer appended after the set-aside mark would undo it.
+  if (String(review?.body ?? "").trimEnd().endsWith("<!-- read-head -->")) return true
   if (typeof review?.body === "string" && review.body.includes(MARKER)) {
     console.log(`stamp-review-footer: review ${review.id} already carries the marker — idempotent skip.`)
     return true
