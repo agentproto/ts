@@ -61,7 +61,7 @@ import {
   type TerminalProof,
 } from "@agentproto/runtime/access"
 import { CONFIG_FILE_PATH, ConfigChangedError, ConfigLockError, ConfigUnreadableError, loadConfigStrict, updateConfig, withConfigLock, type AgentprotoConfig } from "@agentproto/runtime/config"
-import { operatorCredentialState, startedByDaemon } from "@agentproto/runtime/operator-credential"
+import { insideDaemonSession, operatorCredentialState, startedByDaemon } from "@agentproto/runtime/operator-credential"
 
 import { escapeUnits, plain } from "../util/plain-text.js"
 
@@ -309,7 +309,7 @@ function said(deps: AccessDeps, done: AccessWritten): void {
 /** What the operator acts under here: the four things `notTheOperator` reads. */
 function terminalProof(deps: AccessDeps): TerminalProof {
   return {
-    sessionId: deps.env.AGENTPROTO_SESSION_ID ?? "",
+    session: insideDaemonSession(deps.env),
     daemon: startedByDaemon(deps.env),
     interactive: deps.interactive(),
     credential: operatorCredentialState(),

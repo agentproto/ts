@@ -79,19 +79,43 @@ const speakingLines = (registry: AccessRegistry, person: string, path: string) =
     b => b.who === `user://${person}` && (b.effect ?? "allow") === "allow" && (b.permissions ?? []).includes(SPEAK_PERMISSION) && b.on === path,
   )
 
+/** One line, said plainly: the right it carries and where it applies. */
+const lineWords = (line: Binding): string => `binding ${line.id} (${line.role ?? (line.permissions ?? []).join(",")} on ${line.on})`
+
+/** What the line the decision named says, when it is still on record. */
+const decidedLine = (registry: AccessRegistry, decision: { bindingId?: string } | undefined): Binding | undefined => {
+  const id = decision?.bindingId
+  return id === undefined ? undefined : registry.bindings.find(b => b.id === id)
+}
+
 /**
- * An allow of this person above the agent whose scope holds it (a role on
- * `host`, say): the line that makes them reach the agent without one of their own.
+ * Whether this person still reaches the agent once `removed` is taken away, and
+ * through which line: the decision itself, on each account of theirs that holds.
+ * `undefined` when it says no, or when no active account of theirs can be asked.
  */
-const coveringLine = (registry: AccessRegistry, person: string, path: string, now: Date): Binding | undefined =>
-  registry.bindings.find(
-    b =>
-      b.who === `user://${person}` &&
-      (b.effect ?? "allow") === "allow" &&
-      b.on !== path &&
-      path.startsWith(`${b.on}/`) &&
-      !ended(b, now),
-  )
+const stillReaching = (
+  registry: AccessRegistry,
+  person: Person,
+  path: string,
+  now: Date,
+  removed: readonly string[],
+): { bindingId?: string } | undefined => {
+  const accounts = person.identities.filter(i => i.state === "active")
+  if (accounts.length === 0) return undefined
+  const without = { ...registry, bindings: registry.bindings.filter(b => !removed.includes(b.id)) }
+  for (const account of accounts) {
+    const decision = decide({
+      registry: { state: "ok", registry: without, warnings: [] },
+      identity: { provider: account.provider, subject: account.subject },
+      permission: SPEAK_PERMISSION,
+      resource: path,
+      context: { now },
+      agent: null,
+    })
+    if (decision.allow) return { ...(decision.bindingId === undefined ? {} : { bindingId: decision.bindingId }) }
+  }
+  return undefined
+}
 
 /** The line a grant adds. */
 const lineOf = (card: SpeakCard): Binding => {
@@ -166,28 +190,36 @@ export function speakCard(registry: AccessRegistry, request: SpeakPlanRequest): 
     return { card }
   }
   if (lines.length === 0) {
-    const above = coveringLine(registry, person.id, path, now)
+    const above = decidedLine(registry, stillReaching(registry, person, path, now, []))
     return {
       refused:
         above === undefined
           ? `nothing to take away: no line of person "${person.id}" gives it this agent`
-          : `nothing to take away: person "${person.id}" reaches this agent through binding ${above.id}, and this command only takes away a line on the agent itself`,
+          : `nothing to take away: person "${person.id}" reaches this agent through ${lineWords(above)}, which this command does not change`,
     }
   }
-  return {
-    card: {
-      act: "revoke",
-      person: person.id,
-      personName: person.name,
-      agent: request.agent,
-      permission: SPEAK_PERMISSION,
-      path,
-      bindingIds: lines.map(b => b.id),
-      givenBy: request.givenBy,
-      givenAt: now.toISOString(),
-      shown: accessRegistryDigest(registry),
-    },
+  const card: SpeakCard = {
+    act: "revoke",
+    person: person.id,
+    personName: person.name,
+    agent: request.agent,
+    permission: SPEAK_PERMISSION,
+    path,
+    bindingIds: lines.map(b => b.id),
+    givenBy: request.givenBy,
+    givenAt: now.toISOString(),
+    shown: accessRegistryDigest(registry),
   }
+  // A line is only worth taking away if the decision that is left says no without it.
+  const left = decidedLine(registry, stillReaching(registry, person, path, now, card.bindingIds))
+  if (left !== undefined) {
+    return {
+      refused:
+        `${lineWords(left)} still lets person "${person.id}" reach this agent: taking this line away would change nothing. ` +
+        `Remove that one instead (agentproto access remove ${left.id})`,
+    }
+  }
+  return { card }
 }
 
 /** Names one card: every field a yes is given for, the name shown and the giver included. */
@@ -224,8 +256,8 @@ const changeFor =
  * what it saw.
  */
 export interface TerminalProof {
-  /** `AGENTPROTO_SESSION_ID`: set inside a session the daemon launched. */
-  sessionId: string
+  /** `insideDaemonSession()`: this process carries a session id. */
+  session: boolean
   /** `startedByDaemon()`: this process carries a daemon's pid. */
   daemon: boolean
   /** Both input and output are a terminal. */
@@ -236,7 +268,7 @@ export interface TerminalProof {
 
 /** Why this caller cannot be the operator, if so. */
 export function notTheOperator(proof: TerminalProof): string | undefined {
-  if (proof.sessionId !== "" || proof.daemon) return "this command is for the operator and is refused inside an agent session. Run it from your own terminal."
+  if (proof.session || proof.daemon) return "this command is for the operator and is refused inside an agent session. Run it from your own terminal."
   if (!proof.interactive) return "this command needs a real terminal: it asks you at the keyboard, and reads nothing from a pipe or a file."
   if (proof.credential !== "valid") return "this machine has no valid operator credential. See `agentproto operator-credential status`."
   return undefined

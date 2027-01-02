@@ -30,7 +30,7 @@ const first: RegistryChange = current => ({
   bindings: [binding("own")],
 })
 
-const TERMINAL: TerminalProof = { sessionId: "", daemon: false, interactive: true, credential: "valid" }
+const TERMINAL: TerminalProof = { session: false, daemon: false, interactive: true, credential: "valid" }
 
 let previousHome: string | undefined
 let home: string
@@ -122,6 +122,27 @@ describe("the act, exactly", () => {
     })
   })
 
+  it("refuses to take a line away while a role on the host still speaks for them", async () => {
+    const granted = await plan("grant")
+    await withAccessLock(a => writeSpeak(a, granted, consentFor(granted), { now: NOW }))
+    // A role on the whole host answers yes for every agent, so the line taken away decides nothing.
+    const role = binding("role-host", { who: "user://bob" })
+    await withAccessLock(a => a.write(c => ({ ...c, bindings: [...c.bindings, role] }), { act: "role", via: "machine", now: NOW }))
+    const refused = speakCard(await registry(), { act: "revoke", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
+    expect(refused).toMatchObject({ refused: expect.stringMatching(/binding role-host/) })
+    expect("refused" in refused && refused.refused).toMatch(/role:\/\/owner/)
+    expect("refused" in refused && refused.refused).not.toMatch(/may no longer speak/)
+  })
+
+  it("refuses to take a line away while a role on the agent itself says it", async () => {
+    const granted = await plan("grant")
+    await withAccessLock(a => writeSpeak(a, granted, consentFor(granted), { now: NOW }))
+    const role = binding("role-coach", { who: "user://bob", on: COACH })
+    await withAccessLock(a => a.write(c => ({ ...c, bindings: [...c.bindings, role] }), { act: "role", via: "machine", now: NOW }))
+    const refused = speakCard(await registry(), { act: "revoke", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
+    expect(refused).toMatchObject({ refused: expect.stringMatching(/binding role-coach/) })
+  })
+
   it("names the line that gives the agent when that line is above it", async () => {
     // Ada reaches any agent through her owner line: taking "coach" away from her has nothing to remove.
     const refused = speakCard(await registry(), { act: "revoke", person: "ada", agent: "coach", givenBy: "user://ada", now: NOW })
@@ -163,7 +184,7 @@ const consentFor = (card: SpeakCard, proof: TerminalProof = TERMINAL, typed = "y
 describe("the owner's yes", () => {
   it("refuses a session, a process a daemon started, a pipe and a missing credential", () => {
     expect(notTheOperator(TERMINAL)).toBeUndefined()
-    expect(notTheOperator({ ...TERMINAL, sessionId: "sess_1" })).toMatch(/refused inside an agent session/)
+    expect(notTheOperator({ ...TERMINAL, session: true })).toMatch(/refused inside an agent session/)
     expect(notTheOperator({ ...TERMINAL, daemon: true })).toMatch(/refused inside an agent session/)
     expect(notTheOperator({ ...TERMINAL, interactive: false })).toMatch(/needs a real terminal/)
     expect(notTheOperator({ ...TERMINAL, credential: "missing" })).toMatch(/no valid operator credential/)
@@ -175,7 +196,7 @@ describe("the owner's yes", () => {
     for (const typed of ["", "y", "YES", "no", "the owner agrees"]) {
       expect(ownerConsent(TERMINAL, typed, card)).toMatchObject({ refused: expect.stringMatching(/nothing was changed/) })
     }
-    expect(ownerConsent({ ...TERMINAL, sessionId: "sess_1" }, "yes", card)).toMatchObject({
+    expect(ownerConsent({ ...TERMINAL, session: true }, "yes", card)).toMatchObject({
       refused: expect.stringMatching(/refused inside an agent session/),
     })
     expect(ownerConsent(TERMINAL, "yes", card)).toHaveProperty("consent")
