@@ -169,7 +169,8 @@ export const agentStartInputShape = {
   parentSessionId: z
     .string()
     .min(1)
-    .optional(),
+    .optional()
+    .describe("Leave it out; the daemon knows the caller."),
   parent: z
     .string()
     .regex(/^(?:cc:)?[A-Za-z0-9._-]{1,128}$/)

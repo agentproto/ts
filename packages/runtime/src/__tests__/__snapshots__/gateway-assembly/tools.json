@@ -2104,6 +2104,7 @@
           "minLength": 1
         },
         "parentSessionId": {
+          "description": "Leave it out; the daemon knows the caller.",
           "type": "string",
           "minLength": 1
         },
@@ -11892,6 +11893,7 @@
                   "minLength": 1
                 },
                 "parentSessionId": {
+                  "description": "Leave it out; the daemon knows the caller.",
                   "type": "string",
                   "minLength": 1
                 },
@@ -12398,6 +12400,7 @@
                   "minLength": 1
                 },
                 "parentSessionId": {
+                  "description": "Leave it out; the daemon knows the caller.",
                   "type": "string",
                   "minLength": 1
                 },
