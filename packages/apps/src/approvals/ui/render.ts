@@ -165,9 +165,13 @@ export function renderSingle(view: SingleRequestView, panel: DecisionPanel = { k
   // forget it; the note below then says what the request became.
   if (panel.kind === "ask" && (view.kind !== "shown" || view.entry.state !== "pending")) panel = { kind: "none" }
   const asking = panel.kind === "ask"
-  const note = `<p class="note" data-single-note>${esc(asking ? "Waiting for your answer. Nothing runs before you answer." : singleNote(view))}</p>`
-  // Nothing to show, but the daemon may have said why ("too many attempts"): that sentence is not lost.
-  if (view.kind !== "shown") return `${note}${renderDecision(panel)}`
+  // Nothing to show, and the daemon said why (a refusal, "too many attempts"): its sentence takes the note's place, so the reader
+  // does not read the page's own guess — "this page may not read this request", which is the tunnel working as intended — beside
+  // the daemon's answer.
+  const said = view.kind !== "shown" && panel.kind === "none" ? panel.note : undefined
+  const note = `<p class="note" data-single-note>${esc(said ?? (asking ? "Waiting for your answer. Nothing runs before you answer." : singleNote(view)))}</p>`
+  // Nothing to show: the daemon's sentence, when it gave one, is already above, and is not said twice.
+  if (view.kind !== "shown") return `${note}${said === undefined ? renderDecision(panel) : ""}`
   return `${note}${renderEntry(view.entry, "pending", { prepare: false })}${renderAct(view.entry)}${renderDecision(panel)}`
 }
 

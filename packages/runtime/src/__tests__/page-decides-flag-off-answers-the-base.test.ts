@@ -32,7 +32,7 @@ import type { ApprovalRecord } from "../approvals/types.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
-import { installApprovalPageApp } from "../apps/link-gate.js"
+import { installApprovalPageSettings } from "../apps/link-gate.js"
 import { openAnswering } from "./helpers/open-answering.js"
 
 function freePort(): Promise<number> {
@@ -223,5 +223,5 @@ it("matrice drapeau eteint", async () => {
     const expected = readFileSync(join(import.meta.dirname, "helpers", "page-decides-flag-off.expected.json"), "utf8")
     expect(out).toBe(expected)
   }, true)
-  void installApprovalPageApp; void UI_CARD_CHANNEL
+  void installApprovalPageSettings; void UI_CARD_CHANNEL
 })

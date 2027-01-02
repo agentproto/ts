@@ -86,8 +86,13 @@ describe("the approval page, played", () => {
     expect(page.list.textContent).toContain("THE-ACT")
   })
 
-  it("repeats the daemon's refusal", async () => {
+  it("repeats the daemon's refusal, and only that: no guess of its own beside it", async () => {
     const page = await play(PHONE, { read: [{}, 401], exchange: [{ message: "Too many attempts. Try again in a moment." }, 429] })
     expect(page.list.textContent).toContain("Too many attempts")
+    // The page could not read the request itself (401): that is the tunnel working as intended, not a second thing to report. One
+    // sentence on screen, the daemon's.
+    expect(page.list.textContent).not.toContain("may not read this request")
+    expect(page.list.querySelectorAll("[data-single-note]")).toHaveLength(1)
+    expect(page.list.querySelectorAll("[data-decide-state]")).toHaveLength(0)
   })
 })

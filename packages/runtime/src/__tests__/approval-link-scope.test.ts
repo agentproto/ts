@@ -29,7 +29,7 @@ import type { ApprovalRecord } from "../approvals/types.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
-import { appLinkTunnelBypass, approvalPageAppOf, cardPageRefusal, installApprovalPageApp } from "../apps/link-gate.js"
+import { appLinkTunnelBypass, approvalPageAppOf, cardPageRefusal, installApprovalPageSettings } from "../apps/link-gate.js"
 import { openAnswering } from "./helpers/open-answering.js"
 
 function freePort(): Promise<number> {
@@ -562,7 +562,7 @@ describe("approval link: the token must come from the approval page app", () => 
   it("reads the setting at each use: a change between two calls is followed, both ways, with no restart; a reader that fails leaves the built-in app alone", async () => {
     let current: string | undefined = "https://host.example/apps/@acme/browser/ui"
     let failing = false
-    const restore = installApprovalPageApp(async () => { if (failing) throw new Error("unreadable"); return current })
+    const restore = installApprovalPageSettings(async () => { if (failing) throw new Error("unreadable"); return { uiBaseUrl: current } })
     try {
       await withServer([OWNER_TG], async base => {
         const a = requestApproval()

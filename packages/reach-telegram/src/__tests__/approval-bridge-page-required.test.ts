@@ -66,8 +66,12 @@ function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string | { refusal: 
     fetchImpl,
     announceOnRequested: false,
     onError: e => errors.push(e),
-    ...(opts.pageUrl ? { pageUrl: () => opts.pageUrl } : {}),
-    ...(opts.pageDecides ? { pageDecides: true } : {}),
+    ...(opts.pageUrl === undefined && !opts.pageDecides
+      ? {}
+      : { pageUrl: () => {
+          const carried = opts.pageUrl === undefined ? { refusal: "" } : typeof opts.pageUrl === "string" ? { url: opts.pageUrl } : opts.pageUrl
+          return opts.pageDecides ? { ...carried, decides: true } : carried
+        } }),
   })
   return { bridge, sent, errors, htmlAttempts: () => htmlAttempts }
 }

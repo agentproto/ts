@@ -12,7 +12,7 @@ import { registerAppTools } from "../apps/tools.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { authorizeAppLink } from "../apps/link-auth.js"
-import { installApprovalPageApp } from "../apps/link-gate.js"
+import { installApprovalPageSettings } from "../apps/link-gate.js"
 import { verifyAppLinkSessionToken, verifyAppLinkToken } from "../apps/link-token.js"
 import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { FAKE_BOT_TOKEN, signInitData, buildInitDataFields } from "./helpers/telegram-init-data-fixture.js"
@@ -73,7 +73,7 @@ describe("app_link_mint: optional sessionId and generic claims", () => {
   let mint: Awaited<ReturnType<typeof setup>>["mint"]
   let restorePageApp: (() => void) | undefined
   beforeEach(async () => {
-    restorePageApp = installApprovalPageApp(async () => `https://host.example/apps/${APP_ID}/ui`)
+    restorePageApp = installApprovalPageSettings(async () => ({ uiBaseUrl: `https://host.example/apps/${APP_ID}/ui` }))
     ;({ mint } = await setup())
   })
   afterEach(() => restorePageApp?.())
@@ -215,7 +215,7 @@ describe("app_link_mint: the one share-link rule", () => {
 
 describe("app_link_mint: an approval link token is only valid for the approval page app", () => {
   const withPageApp = async (read: () => Promise<string | undefined>, installedAs: string, fn: (mint: Awaited<ReturnType<typeof setup>>["mint"]) => Promise<void>) => {
-    const restore = installApprovalPageApp(read)
+    const restore = installApprovalPageSettings(async () => ({ uiBaseUrl: await read() }))
     try {
       await fn((await setup({}, installedAs)).mint)
     } finally {

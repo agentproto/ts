@@ -47,7 +47,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { verifyAppLinkSessionToken, extractAppLinkBearer, isPageOnlyClaim, type VerifiedAppLinkToken } from "./link-token.js"
-import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
+import { APPROVAL_PAGE_APP_ID, isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { readLinkPolicySync } from "../links/read-settings.js"
 import { telegramPolicyRefusal } from "../links/settings.js"
 import { resolvePublicBase } from "../public-origins.js"
@@ -453,21 +453,49 @@ export function approvalPageAppOf(uiBaseUrl: string | undefined): string {
   } catch { /* unreadable: the built-in app */ }
   return BUILTIN_APPROVAL_PAGE_APP
 }
+/** The two settings the approval page depends on. They are read together, never apart: see `currentApprovalPageSettings`. */
+export interface ApprovalPageSettings {
+  uiBaseUrl?: string | undefined
+  /** Whether the page decides — as the daemon can honour it, not only as the file reads: a page is promised only where the
+   *  exchange that would answer it is actually served. The wiring of that route is fixed at boot, so the daemon's reader folds
+   *  that constraint in here rather than leaving a card to promise a page nothing answers. */
+  pageDecides?: boolean | undefined
+}
 
-let readUiBaseUrl: (() => Promise<string | undefined>) | undefined
-/** The app an approval link token must come from, read from the setting at each use (`approvals.uiBaseUrl` can change while the daemon runs). No reader, or a reader that fails: the built-in app alone. */
-export async function currentApprovalPageApp(): Promise<string> {
+let readApprovalPageSettings: (() => Promise<ApprovalPageSettings>) | undefined
+/**
+ * Both approval-page settings, read once, at this instant.
+ *
+ * One read, so the app a link must come from and the address a card's button carries cannot be judged on two different states of
+ * the configuration: the operator can change either while the daemon runs, and a button built from one state then leads to a page
+ * the door refuses. An unreadable read says so (`undefined`) instead of guessing — the caller then offers no page at all.
+ */
+export async function currentApprovalPageSettings(): Promise<ApprovalPageSettings | undefined> {
+  if (readApprovalPageSettings === undefined) return { pageDecides: false }
   try {
-    return approvalPageAppOf(await readUiBaseUrl?.())
+    return await readApprovalPageSettings()
   } catch {
-    return BUILTIN_APPROVAL_PAGE_APP
+    return undefined
   }
 }
-/** Sets how `approvals.uiBaseUrl` is read. Returns a function that puts back what was there. */
-export function installApprovalPageApp(read: () => Promise<string | undefined>): () => void {
-  const before = readUiBaseUrl
-  readUiBaseUrl = read
-  return () => { if (readUiBaseUrl === read) readUiBaseUrl = before }
+/**
+ * The app an approval link token must come from, and the app whose page a card's button opens, read at each use: both settings
+ * can change while the daemon runs.
+ *
+ * While `approvals.pageDecides` is on, the page is the daemon's own approval page app — it is the page that holds the code the
+ * card's button carries, and the only one that reads one act and answers it. Off, the role is the configured page
+ * (`approvals.uiBaseUrl`), exactly as before. No reader, or a reader that fails: the built-in app alone.
+ */
+export async function currentApprovalPageApp(): Promise<string> {
+  const settings = await currentApprovalPageSettings()
+  if (settings === undefined) return BUILTIN_APPROVAL_PAGE_APP
+  return settings.pageDecides === true ? APPROVAL_PAGE_APP_ID : approvalPageAppOf(settings.uiBaseUrl)
+}
+/** Sets how both settings are read. Returns a function that puts back what was there. */
+export function installApprovalPageSettings(read: () => Promise<ApprovalPageSettings>): () => void {
+  const before = readApprovalPageSettings
+  readApprovalPageSettings = read
+  return () => { if (readApprovalPageSettings === read) readApprovalPageSettings = before }
 }
 
 export type AppLinkApprovalRefusal = "wrong_app" | "claim_mismatch" | "no_telegram_identity" | "not_allowlisted" | "wrong_bot"
