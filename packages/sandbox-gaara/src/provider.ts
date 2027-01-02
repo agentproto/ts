@@ -37,6 +37,7 @@ import type {
 } from "@agentproto/sandbox"
 import {
   bootstrapDaemon,
+  DaemonBootstrapHealthTimeoutError,
   SandboxBootCancelledError,
   SandboxBoxGoneError,
   SandboxQuotaError,
@@ -63,9 +64,11 @@ const MIN_TIMEOUT_SECONDS = 60
 const MAX_TIMEOUT_SECONDS = 604_800
 const DEFAULT_PAUSE_RETENTION_SECONDS = 604_800
 const READY_TIMEOUT_MS = 120_000
-/** The public address of a NEW box can answer 404 for about 3 minutes (none to
- *  just under 3 measured) although the daemon listens: the health wait is long. */
-const DAEMON_READY_TIMEOUT_MS = 360_000
+/** The public address of a NEW box usually answers at once, but has answered 404
+ *  for 5 minutes and more although the daemon listens: the health wait is long. */
+const DAEMON_READY_TIMEOUT_MS = 900_000
+/** How often the wait says the address does not answer yet. */
+const WAIT_NOTICE_MS = 30_000
 const INSTALL_TIMEOUT_MS = 600_000
 const POLL_INTERVAL_MS = 500
 const RECONNECT_PROBE_TIMEOUT_MS = 5_000
@@ -271,6 +274,27 @@ async function provision(
       return line?.slice(key.length + 1)
     },
     resolveUrl: port => publicUrl(client, boxId, port),
+    async fetch(url, init) {
+      const answer = await fetch(url, init).catch((error: unknown) => {
+        stillWaiting("no answer")
+        throw error
+      })
+      if (!answer.ok) stillWaiting(`HTTP ${answer.status}`)
+      return { ok: answer.ok, status: answer.status }
+    },
+  }
+
+  let waitingSince: number | undefined
+  let noticedAt = 0
+  let lastAnswer = "none"
+  const stillWaiting = (answer: string) => {
+    const now = Date.now()
+    lastAnswer = answer
+    waitingSince ??= now
+    if (noticedAt !== 0 && now - noticedAt < WAIT_NOTICE_MS) return
+    noticedAt = now
+    const seconds = Math.round((now - waitingSince) / 1000)
+    opts.log?.(`the box is starting, its address is not reachable yet (${answer}, ${seconds}s)`)
   }
 
   // Keep the installed token: a daemon that is slow to answer must not get its
@@ -296,6 +320,13 @@ async function provision(
     installTimeoutMs: INSTALL_TIMEOUT_MS,
     execTimeoutMs: 30_000,
     setupTimeoutMs: INSTALL_TIMEOUT_MS,
+  }).catch((error: unknown) => {
+    if (!(error instanceof DaemonBootstrapHealthTimeoutError)) throw error
+    throw new Error(
+      `gaara: box ${boxId} started, but its address did not become reachable within ` +
+        `${config.daemonReadyTimeoutMs / 1000}s (last answer: ${lastAnswer})`,
+      { cause: error },
+    )
   })
   opts.log?.("daemon healthy")
   return { mcpUrl: daemon.mcpUrl, token: daemon.token }

@@ -264,7 +264,8 @@ export async function bootSandboxAgentSession(opts: {
   /** Called when the turn-end safety net adopts a different `wt/` branch the
    *  agent moved to in the box — the caller persists it on the session record. */
   onDeliveryTargetChanged?: (target: SandboxDeliveryTarget) => void
-  /** Receives a human-readable notice for each periodic tar checkpoint. */
+  /** Receives a human-readable notice: provider boot phases, disk warnings and
+   *  each periodic tar checkpoint. */
   onNotice?: (text: string) => void
   /** Resolved `defaults.sandbox.checkpoint` → `agent_start.sandboxCheckpoint`
    *  (`resolveSandboxCheckpointConfig`) — drives whether/how the checkpoint
@@ -624,7 +625,11 @@ export async function bootSandboxAgentSession(opts: {
       // The daemon's own log stream: one line per provider boot phase, so a
       // slow create/running/daemon-healthy boot is traceable from
       // `daemon.log` instead of silent until it fails.
-      log: (line: string) => console.warn(line),
+      // The session row shows the same lines while it is still `starting`.
+      log: (line: string) => {
+        console.warn(line)
+        opts.onNotice?.(`[sandbox] ${line}`)
+      },
       ...(opts.signal ? { signal: opts.signal } : {}),
       // An `egressIp: "auto"` computer box picks a pool slot whose address is
       // not cooling down for this model; other providers ignore it.

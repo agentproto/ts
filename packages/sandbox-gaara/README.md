@@ -22,14 +22,14 @@ const host = await createSandboxAgentSessionHost({
 Needs `GAARA_API_KEY` in the host process (or `spec.config.apiKey`). The key
 needs **Write** on sandboxes.
 
-## Start-up time: the address can answer 404 for about 3 minutes
+## Start-up time: a new VM's address can be slow
 
-The public address of a **new** VM can answer `404` for a while, whatever
-listens behind it. Measured waits ranged from none to just under 3 minutes. The
-daemon itself is ready within about 30 s. The provider therefore waits up to 6
-minutes for the address (`daemonReadyTimeoutMs`) before it gives up and deletes
-the VM. Opening another port on a VM that already answers is immediate, and
-pause and wake keep the address.
+The public address of a new VM usually answers as soon as the daemon listens.
+It has also answered `404` for 5 minutes and more while the daemon was already
+ready inside the VM. The provider therefore waits up to 15 minutes
+(`daemonReadyTimeoutMs`), logs that the address is not reachable yet every 30 s,
+then gives up and deletes the VM. A sandbox session shows those lines while it
+is `starting`. Pause and wake keep the address.
 
 ## Settings (`spec.config`)
 
@@ -43,7 +43,7 @@ pause and wake keep the address.
 | `port`, `workspace` | `18790`, `/workspace` | Daemon port and workspace |
 | `cliVersion`, `updateCliOnBoot` | `latest`, `true` | CLI installed at boot |
 | `installPackages`, `setupCommands` | none | Extra npm packages and shell commands |
-| `daemonReadyTimeoutMs` | `360000` | Wait for the daemon's public address |
+| `daemonReadyTimeoutMs` | `900000` | Wait for the daemon's public address |
 | `internet`, `network` | open | No internet, or an allow-list of `domains` / `cidrs` |
 | `secrets`, `labels` | none | Saved Gaara secrets to give the VM, extra labels |
 

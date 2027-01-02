@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GaaraClient } from "../api.js"
 import { runCommand } from "../commands.js"
 import { gaaraSandboxProvider } from "../provider.js"
-import { FakeGaara, SENTINEL_API_KEY, SENTINEL_SECRET, makeBootOpts, makeSpec } from "./_fake.js"
+import { FakeGaara, SENTINEL_API_KEY, SENTINEL_SECRET, HOST_SUFFIX, makeBootOpts, makeSpec } from "./_fake.js"
 
 let api: FakeGaara
 
@@ -154,5 +154,21 @@ describe("gaara commands and files", () => {
     await booted.writeFile?.("/workspace/blob.bin", bytes)
     const read = await booted.readFile?.("/workspace/blob.bin")
     expect(Buffer.from(read ?? []).equals(Buffer.from(bytes))).toBe(true)
+  })
+
+  it("says the address does not answer yet, then fails with that answer", async () => {
+    vi.stubGlobal("fetch", (async (input: string | URL, init?: RequestInit) =>
+      String(input).includes(HOST_SUFFIX)
+        ? new Response("Not Found", { status: 404 })
+        : api.fetch(input, init)) as typeof fetch)
+    const lines: string[] = []
+    await expect(
+      gaaraSandboxProvider.boot(makeSpec({ daemonReadyTimeoutMs: 1_000 }) as never, {
+        ...makeBootOpts(),
+        log: line => lines.push(line),
+      }),
+    ).rejects.toThrow("did not become reachable within 1s (last answer: HTTP 404)")
+    expect(lines).toContain("the box is starting, its address is not reachable yet (HTTP 404, 0s)")
+    expect(api.boxes.size).toBe(0)
   })
 })

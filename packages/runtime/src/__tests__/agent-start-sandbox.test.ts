@@ -221,10 +221,12 @@ describe("agent_start sandbox — boot box + proxy session", () => {
     const original = await resolveSandboxProviderSpy("fake")
     const slowProvider: SandboxProvider = {
       async boot(spec, opts) {
+        opts.log?.("the box is starting")
         await gate
         return box.provider.boot(spec, opts)
       },
     }
+    const notices = vi.spyOn(registry, "recordNotice")
     deps.resolveSandboxProvider = vi.fn(async (slug: string) =>
       slug === "fake" && original ? { ...original, provider: slowProvider } : null,
     )
@@ -243,6 +245,11 @@ describe("agent_start sandbox — boot box + proxy session", () => {
     const starting = registry.list()
     expect(starting).toHaveLength(1)
     expect(starting[0]?.status).toBe("starting")
+    // Provider boot lines land on that row, where the caller can read them.
+    await vi.waitFor(() =>
+      expect(notices).toHaveBeenCalledWith(starting[0]?.id, "[sandbox] the box is starting"),
+    )
+    expect(notices.mock.results[0]?.value).toBe(true)
 
     release()
     const result = await spawn

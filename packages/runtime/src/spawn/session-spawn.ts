@@ -1856,12 +1856,8 @@ async function spawnAgentSessionOnce(
         ...(ctx.input.ladderCapacityWaitBudgetMs !== undefined
           ? { capacityWaitBudgetMs: ctx.input.ladderCapacityWaitBudgetMs }
           : {}),
-        ...(sandboxTarWorkspace
-          ? {
-              tarWorkspace: sandboxTarWorkspace,
-              onNotice: (text: string) => registry.recordNotice(mintedSessionId, text),
-            }
-          : {}),
+        ...(sandboxTarWorkspace ? { tarWorkspace: sandboxTarWorkspace } : {}),
+        onNotice: (text: string) => registry.recordNotice(mintedSessionId, text),
         ...(sandboxWorkspace
           ? {
               workspace: sandboxWorkspace,
