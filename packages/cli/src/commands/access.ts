@@ -542,11 +542,12 @@ async function actSpeak(deps: AccessDeps, act: SpeakAct, values: Values): Promis
   const current = read.registry
   const planned = speakCard(current, { act, person: required(values, "person"), agent: required(values, "agent"), givenBy: givenBy(current) })
   if ("refused" in planned) throw new Refused(planned.refused)
-  const { card } = planned
+  const { card, note } = planned
   const problem = journalProblem()
   if (problem !== undefined) throw new Refused(`${problem}.`)
   const accepted = await acceptDrift(deps, read)
   deps.out(`Change to the access registry (revision ${current.revision}):\n  ${act === "grant" ? "+" : "-"} ${speakLine(card)}\n`)
+  if (note !== undefined) deps.out(`${oneLine(note)}\n`)
   const typed = await deps.ask('\nType "yes" to write this; anything else changes nothing: ')
   const answer = ownerConsent(terminalProof(deps), typed, card)
   if (!("consent" in answer)) throw new Refused(answer.refused)
