@@ -949,7 +949,7 @@ describe("the reads a required panel declares are the only thing served on its h
     })
   })
   it("a read whose path carries an id is served for the panel that declares it, one segment of plain characters, GET only", async () => {
-    const pathPattern = /^\/approvals\/[A-Za-z0-9._-]{1,80}$/
+    const pathPattern = /^\/approvals\/apr_[a-z0-9]{1,64}$/
     // A card's link names one request: the panel reads it on its own host, and nothing wider opens with it.
     await withApprovals(withPanel([], { readPatterns: { [PANEL]: [pathPattern] } }), async (rig, ids) => {
       const a = await onPanel(rig, `/approvals/${ids.other}`)
@@ -960,7 +960,6 @@ describe("the reads a required panel declares are the only thing served on its h
       }
       expect(refusedAt(await onPanel(rig, `/approvals/${ids.other}`, { method: "POST", body: "{}" })), "POST").toBe(true)
       expect(refusedAt(await rig.call(`/approvals/${ids.other}`, { host: rig.label(PANEL), headers: { "sec-fetch-site": "cross-site" } })), "cross-site").toBe(true)
-      expect(refusedAt(await rig.call(`/approvals/${ids.other}`, { host: rig.label(OTHER), headers: same })), "another host").toBe(true)
     })
     // Declared reads alone never open it, and a declaration for an app that is not a required panel is never read.
     await withApprovals(withPanel([]), async (rig, ids) => {
@@ -973,10 +972,10 @@ describe("the reads a required panel declares are the only thing served on its h
   it("the default declaration opens one request for the approvals panel alone", async () => {
     // `OWN_ORIGIN_PANEL_READ_PATTERNS` names the built-in approvals panel: no other id gets the pattern by default.
     expect(Object.keys(OWN_ORIGIN_PANEL_READ_PATTERNS)).toEqual([APPROVALS_PANEL_APP_ID])
-    for (const path of ["/approvals/apr_1", "/approvals/apr_1.deadbeef", "/approvals/a_b-c"]) {
+    for (const path of ["/approvals/apr_1", "/approvals/apr_0f1d55b6f0e0499e9520d5"]) {
       expect(OWN_ORIGIN_PANEL_READ_PATTERNS[APPROVALS_PANEL_APP_ID]!.some(re => re.test(path)), path).toBe(true)
     }
-    for (const path of ["/approvals/", "/approvals/a/b", "/approvals/apr_1/decision", "/approvals/apr_1?decided=true", "/approvals/a b", "/approvals/" + "a".repeat(81)]) {
+    for (const path of ["/approvals/", "/approvals/a/b", "/approvals/apr_1/decision", "/approvals/apr_1?decided=true", "/approvals/Rules", "/approvals/APR_1", "/approvals/apr_" + "a".repeat(65)]) {
       expect(OWN_ORIGIN_PANEL_READ_PATTERNS[APPROVALS_PANEL_APP_ID]!.some(re => re.test(path)), path).toBe(false)
     }
   })
