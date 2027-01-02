@@ -17,10 +17,10 @@
  * the generators read, compares them against the committed snapshot with the
  * thresholds in `endpoint-audit.ts`, checks how long ago each panel last
  * changed (the `endpointsAsOf` dates), and exits 1 when a price moved or a panel
- * went stale, 2 when the check itself was incomplete (a route or an age ledger
- * it could not read), 0 when everything was checked and clean. It must run
- * BEFORE `generate --refresh`, which overwrites the snapshot it compares
- * against.
+ * went stale, 2 when the check itself was incomplete (a route, or the ledger
+ * this audit owns, could not be read), 0 when everything was checked and
+ * clean. It must run BEFORE `generate --refresh`, which overwrites the snapshot
+ * it compares against.
  */
 
 import { llmOpenRouterGenerator } from "./generators/llm-openrouter.js"

@@ -249,8 +249,8 @@ catalog-sync audit-endpoints [--json] [--limit N] [--ratio R]
   **unknown**, never as fresh.
 - Exit 0 when everything it could check is clean, 1 when a price moved or a
   panel went stale, 2 when the check was **incomplete** — a bad flag, a route it
-  could not read, or an age ledger it could not open. A run that proved nothing
-  never reports green.
+  could not read, or the ledger this audit owns could not be opened. A run that
+  proved nothing never reports green.
 - What it could not check is named, never skipped:
   - `unreachable` — the router did not answer;
   - `not checkable` — a 200 that carried no readable host (unexpected shape,
@@ -259,7 +259,10 @@ catalog-sync audit-endpoints [--json] [--limit N] [--ratio R]
   - `partly checked` — the readable rows were compared and the unreadable ones
     counted, so a verdict never claims to cover hosts it never saw;
   - `age not verified` — the ledger the age check reads is absent, which is said
-    out loud rather than contributing zero stale panels.
+    out loud rather than contributing zero stale panels. Only the ledger the
+    compared panels are stamped in blocks a clean run: a per-host ledger
+    produced by another sync (the Hugging Face one) is read when present, so its
+    absence is reported without making exit 0 unreachable.
 - The ledgers ship with the package (`files` includes `ledger`), because the age
   half of this command reads them at runtime; a checkout or install that lacks
   one says so instead of going quiet.

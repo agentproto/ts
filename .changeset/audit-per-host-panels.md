@@ -15,7 +15,9 @@ raises: is what we shipped still what the router charges?
 - Never mistakes a check it could not make for a clean one: a 200 with no
   readable host, a route with no published priced host, a half-read panel and a
   missing age ledger are each named in the report (and in `--json`), with the
-  row counts that make the blind spot visible.
+  row counts that make the blind spot visible. Only the ledger the compared
+  panels are stamped in makes a run incomplete; a per-host ledger from another
+  sync is read when present and reported when not.
 - Exits 1 when a price moved or a panel went stale, 2 when the run was
   incomplete, 0 when everything it could check is clean — a scheduled job can
   tell "we are fine" from "we could not tell". `--json` for machines.

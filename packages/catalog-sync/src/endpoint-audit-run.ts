@@ -40,6 +40,26 @@ const HUGGINGFACE_LEDGER = "llm-huggingface"
 const FETCH_TIMEOUT_MS = 15_000
 const CONCURRENCY = 6
 
+/** A `fetched-at` ledger the age half reads, and what its absence means. */
+interface LedgerSpec {
+  id: string
+  source: EndpointAuditRouteAge["source"]
+  /**
+   * True when this audit OWNS the ledger, i.e. it stamps the panels compared
+   * here: absent, the age half simply did not run, so the run is incomplete.
+   * False for a per-host ledger produced by another sync: it dates rows that
+   * also reach `endpoints[]`, so it is read when present, but a checkout
+   * without it must still be able to report a clean run — a job that can never
+   * exit 0 stops being a signal.
+   */
+  required: boolean
+}
+
+const LEDGERS: readonly LedgerSpec[] = [
+  { id: OPENROUTER_ENDPOINTS_LEDGER, source: "openrouter", required: true },
+  { id: HUGGINGFACE_LEDGER, source: "huggingface", required: false },
+]
+
 export interface EndpointAuditOptions {
   /** Compare only the first N routes of the committed panel (0 or absent = all). */
   limit?: number
@@ -94,11 +114,13 @@ export interface EndpointAuditRoutePartial {
 }
 
 /** An age ledger that could not be opened: the age half of the audit is a
- *  no-op without it, so it is reported instead of contributing zero verdicts. */
+ *  no-op for it, so it is reported instead of contributing zero verdicts. */
 export interface EndpointAuditAgeGap {
   source: EndpointAuditRouteAge["source"]
   ledger: string
   reason: "ledger-missing"
+  /** False for a ledger that belongs to another sync: reported, not fatal. */
+  required: boolean
 }
 
 export interface EndpointAuditReport {
@@ -187,16 +209,16 @@ async function defaultFetchJson(url: string): Promise<unknown> {
  * it means the age half of the audit did not run.
  */
 function ledgerAges(
-  ledgerId: string,
-  source: EndpointAuditRouteAge["source"],
+  spec: LedgerSpec,
   today: string,
   maxAgeDays: number,
   catalogDir: string,
 ): { ages: EndpointAuditRouteAge[]; gap?: EndpointAuditAgeGap } {
-  const relPath = `ledger/${ledgerId}.json`
-  const ledger = readJson(join(catalogDir, "ledger", `${ledgerId}.json`))
+  const { id, source, required } = spec
+  const relPath = `ledger/${id}.json`
+  const ledger = readJson(join(catalogDir, "ledger", `${id}.json`))
   if (!ledger || typeof ledger !== "object") {
-    return { ages: [], gap: { source, ledger: relPath, reason: "ledger-missing" } }
+    return { ages: [], gap: { source, ledger: relPath, reason: "ledger-missing", required } }
   }
   const out: EndpointAuditRouteAge[] = []
   for (const [route, entry] of Object.entries(ledger as Record<string, unknown>)) {
@@ -279,11 +301,8 @@ export async function runEndpointAudit(
 
   const ages: EndpointAuditRouteAge[] = []
   const ageGaps: EndpointAuditAgeGap[] = []
-  for (const [ledgerId, source] of [
-    [OPENROUTER_ENDPOINTS_LEDGER, "openrouter"],
-    [HUGGINGFACE_LEDGER, "huggingface"],
-  ] as const) {
-    const read = ledgerAges(ledgerId, source, today, maxAgeDays, catalogDir)
+  for (const spec of LEDGERS) {
+    const read = ledgerAges(spec, today, maxAgeDays, catalogDir)
     ages.push(...read.ages)
     if (read.gap) ageGaps.push(read.gap)
   }
@@ -307,10 +326,13 @@ export async function runEndpointAudit(
  *
  *   0  checked, and every rule is inside its threshold.
  *   1  a price moved past the thresholds, or a panel is too old: act.
- *   2  the check itself was incomplete (a route or a ledger could not be read).
+ *   2  the check itself was incomplete (a route, or the ledger this audit owns,
+ *      could not be read).
  *
  * 2 is deliberately distinct: a scheduled job must not report green on a run
- * that proved nothing, nor page someone for a price move it never saw.
+ * that proved nothing, nor page someone for a price move it never saw. A gap in
+ * another sync's ledger is reported but does not set it: that ledger only adds
+ * dates when it is there.
  */
 export function endpointAuditExitCode(report: EndpointAuditReport): 0 | 1 | 2 {
   if (endpointAuditBreached(report)) return 1
@@ -318,7 +340,7 @@ export function endpointAuditExitCode(report: EndpointAuditReport): 0 | 1 | 2 {
     report.unreachable.length > 0 ||
     report.uncheckable.length > 0 ||
     report.partial.length > 0 ||
-    report.ageGaps.length > 0
+    report.ageGaps.some(gap => gap.required)
   return incomplete ? 2 : 0
 }
 
@@ -368,7 +390,10 @@ export function formatEndpointAudit(report: EndpointAuditReport): string {
     )
   }
   for (const gap of report.ageGaps) {
-    lines.push(`  age not verified for ${gap.source}: ${gap.ledger} is missing (${gap.reason})`)
+    lines.push(
+      `  age not verified for ${gap.source}: ${gap.ledger} is missing` +
+        (gap.required ? "" : " (another sync's ledger: ages apply only when present)"),
+    )
   }
   if (report.unknownAge.length > 0) {
     lines.push(
