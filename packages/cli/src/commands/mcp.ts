@@ -63,7 +63,7 @@ import {
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
-import { byHandArgv, cliPersonFacts, personPresent, runMcpServers, type PersonFacts } from "./mcp-add.js"
+import { byHandArgv, cliPersonFacts, personPresent, printable, runMcpServers, type PersonFacts } from "./mcp-add.js"
 import { runMcpAddLocal } from "./mcp-add-local.js"
 import { runMcpSearch } from "./mcp-search.js"
 
@@ -124,7 +124,7 @@ verifies the read-back, then rewrites the file with secretRefs.
 mount-default makes every future <adapter> spawn mount the given imported MCPs
 as native MCP servers (bundle harness-<adapter> in defaults.harnesses.<adapter>.
 bundles). Repeat to add more ids. Opt-in per adapter; nothing is mounted by
-default.
+default. It needs a person at a terminal, like add.
 
 login runs the OAuth consent for a remote MCP (any server that advertises
 RFC 9728 resource metadata). It prints the authorization URL and the scopes
@@ -149,6 +149,7 @@ login: a later login reuses it, logout keeps it, remove deletes it.
 the ones the flow owns, such as scope or state, are refused). --allow-tool
 <name> (repeatable) sets the import's tool allow-list in the same write;
 without it the existing list is kept.
+--allow-tool needs a person at a terminal, like add, and names what it adds.
 `
 
 export interface MigrateSecretsDeps {
@@ -211,7 +212,7 @@ export async function migrateSecrets(
   return { lines, moved, warnings, applied: apply && moved > 0 }
 }
 
-export interface MountDefaultDeps {
+export interface MountDefaultDeps extends PersonFacts {
   loadImports: () => Promise<ImportedMcpsConfig>
   getBundle: (id: string) => Promise<Bundle | undefined>
   createBundle: (b: Bundle) => Promise<unknown>
@@ -256,6 +257,10 @@ export async function mountDefault(
     throw new Error(
       `unknown import id(s): ${unknown.join(", ")}. Valid ids: ${[...valid].join(", ") || "(none imported — run mcp_import first)"}`
     )
+  }
+  // Before any write: a mount reaches every new session of the adapter.
+  if (!personPresent(deps)) {
+    throw new Error(byHandArgv(["mount-default", adapter, ...ids], { what: "mounting an MCP server" }))
   }
   // The configuration is read first, strictly: one that cannot be read stops the command before any bundle is created.
   const config = await deps.loadConfig()
@@ -314,6 +319,8 @@ export async function mountDefault(
 export interface McpLoginDeps extends PersonFacts {
   /** The words after `login`, for the command to run by hand. */
   argv?: readonly string[]
+  /** Where the actions that `--allow-tool` adds are named, before the consent. */
+  print?: (line: string) => void
   /** Revokes tokens at the server (default: `revokeMcpOAuthTokens`). */
   revoke?: typeof revokeMcpOAuthTokens
   load: () => Promise<ImportedMcpsConfig>
@@ -408,6 +415,17 @@ export async function mcpLogin(
   const url = entry.snapshot.url
   if (!url || (entry.snapshot.type !== "http" && entry.snapshot.type !== "sse")) {
     throw new Error(`import '${key}' is not a remote (http/sse) MCP — OAuth does not apply`)
+  }
+  if (opts.allowTools?.length) {
+    // Before anything is contacted or saved.
+    if (!personPresent(deps)) {
+      const argv = deps.argv ?? [key, ...opts.allowTools.flatMap(t => ["--allow-tool", t])]
+      throw new Error(byHandArgv(["login", ...argv], { what: "changing the allowed actions of an MCP server" }))
+    }
+    // No list means every action was already allowed, so nothing is added.
+    const before = created ? [] : entry.allowTools
+    const added = before ? opts.allowTools.filter(t => !before.includes(t)) : []
+    if (added.length > 0) deps.print?.(printable(`Actions added to the allowed list: ${added.join(", ")}`))
   }
   const scope = opts.scope ?? entry.auth?.scope
   const authorizationParams = opts.authorizationParams ?? entry.auth?.authorizationParams
@@ -671,7 +689,11 @@ export async function readClientFile(
   return { clientId: id, clientSecret: secret }
 }
 
-async function runLoginLogout(verb: "login" | "logout", rest: readonly string[]): Promise<number> {
+async function runLoginLogout(
+  verb: "login" | "logout",
+  rest: readonly string[],
+  facts: PersonFacts,
+): Promise<number> {
   const args = parseLoginArgs(rest)
   if (args.error || !args.key) {
     process.stderr.write(
@@ -724,7 +746,8 @@ async function runLoginLogout(verb: "login" | "logout", rest: readonly string[])
         lock: fn => withImportsLock(fn),
         io,
         argv: rest,
-        ...cliPersonFacts(),
+        ...facts,
+        print: line => void process.stdout.write(line + "\n"),
         ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}),
         ...(args.manual
           ? {
@@ -778,7 +801,10 @@ async function runLoginLogout(verb: "login" | "logout", rest: readonly string[])
   }
 }
 
-export async function runMcp(argv: readonly string[]): Promise<number> {
+export async function runMcp(
+  argv: readonly string[],
+  facts: PersonFacts = cliPersonFacts(),
+): Promise<number> {
   const [verb, ...rest] = argv
   if (!verb || verb === "--help" || verb === "-h" || verb === "help") {
     process.stdout.write(USAGE)
@@ -787,7 +813,7 @@ export async function runMcp(argv: readonly string[]): Promise<number> {
   if (verb === "add" || verb === "list" || verb === "remove") return runMcpServers(verb, rest)
   if (verb === "add-local") return runMcpAddLocal(rest)
   if (verb === "search") return runMcpSearch(rest)
-  if (verb === "login" || verb === "logout") return runLoginLogout(verb, rest)
+  if (verb === "login" || verb === "logout") return runLoginLogout(verb, rest, facts)
   if (verb === "mount-default") {
     const [adapter, ...ids] = rest
     if (!adapter || ids.length === 0 || [adapter, ...ids].some(a => a.startsWith("-"))) {
@@ -803,6 +829,7 @@ export async function runMcp(argv: readonly string[]): Promise<number> {
         loadConfig: () => loadConfigStrict(),
         saveConfig: c => saveConfig(c),
         updateConfig,
+        ...facts,
       })
       process.stdout.write(
         `bundle ${r.bundleId}: ${r.bundle}${r.added.length ? ` (+${r.added.join(", ")})` : ""}\n` +

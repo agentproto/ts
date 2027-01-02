@@ -94,7 +94,7 @@ describe("the writers that were missed", () => {
     })
     writeFileSync(path(), '{ "daemon": { "port": 1 ')
     const before = readdirSync(join(FAKE_HOME.value, ".agentproto")).sort()
-    expect(await runMcp(["mount-default", "claude-code", "a"])).toBe(1)
+    expect(await runMcp(["mount-default", "claude-code", "a"], { interactive: true })).toBe(1)
     expect(readFileSync(path(), "utf8")).toBe('{ "daemon": { "port": 1 ')
     expect(readdirSync(join(FAKE_HOME.value, ".agentproto")).sort()).toEqual(before)
     expect(err.join("")).toMatch(/not valid JSON/)
@@ -227,7 +227,7 @@ describe("every writer waits for the configuration lock", () => {
       imports: [{ id: "a", alias: "a", addedAt: "2026-01-01T00:00:00.000Z", snapshot: { id: "a", source: "claude-code", scope: "global", name: "a", type: "http", url: "https://x.example" } }],
     })
     const seed = { keep: 1 }
-    const { result, during, after } = await whileLocked(seed, () => runMcp(["mount-default", "claude-code", "a"]))
+    const { result, during, after } = await whileLocked(seed, () => runMcp(["mount-default", "claude-code", "a"], { interactive: true }))
     expect(result).toBe(0)
     expect(during).toBe(seedText(seed))
     expect(JSON.parse(after).defaults.harnesses["claude-code"].bundles).toContain("harness-claude-code")

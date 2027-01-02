@@ -404,6 +404,43 @@ describe("mcp login outside a person's terminal", () => {
   })
 })
 
+describe("mcp login --allow-tool", () => {
+  const existing = async () => {
+    const h = harness()
+    await mcpLogin("bank", { url: URL_RO, allowTools: ["read"] }, h.deps)
+    h.calls.length = 0
+    return h
+  }
+
+  for (const [who, facts] of [
+    ["without a terminal", { interactive: false }],
+    ["started by the daemon", { startedByDaemon: true }],
+    ["inside a daemon session", { insideDaemonSession: true }],
+  ] as const) {
+    it(`is refused ${who} on an existing import, and changes nothing`, async () => {
+      const h = await existing()
+      const before = structuredClone(h.config)
+      await expect(mcpLogin("bank", { allowTools: ["read", "delete_all"] }, { ...h.deps, ...facts })).rejects.toThrow(
+        "\n  agentproto mcp login bank --allow-tool read --allow-tool delete_all",
+      )
+      expect(h.calls).toEqual([])
+      expect(h.config).toEqual(before)
+    })
+  }
+
+  it("names the actions it adds, before the consent", async () => {
+    const h = await existing()
+    const seen: string[] = []
+    await mcpLogin("bank", { allowTools: ["read", "delete_all"] }, {
+      ...h.deps,
+      print: line => void seen.push(line),
+      login: (async () => { seen.push("consent"); return {} }) as never,
+    })
+    expect(seen).toEqual(["Actions added to the allowed list: delete_all", "consent"])
+    expect(h.config.imports[0]!.allowTools).toEqual(["read", "delete_all"])
+  })
+})
+
 describe("parseLoginArgs", () => {
   it("parses --client-id and --client-metadata-url", () => {
     expect(parseLoginArgs(["bank", "--client-id", "registered-42"])).toMatchObject({

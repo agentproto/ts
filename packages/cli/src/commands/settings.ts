@@ -14,6 +14,7 @@
  * default — see that file's header comment for the full rationale).
  */
 
+import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { isatty } from "node:tty"
 import {
@@ -25,6 +26,7 @@ import {
   type SettingsBundle,
 } from "../lib/settings-bundle.js"
 import { promptBoolean } from "../lib/setup-prompts.js"
+import { byHandArgv, cliPersonFacts, personPresent, type PersonFacts } from "./mcp-add.js"
 import { ConfigUnreadableError } from "@agentproto/runtime/config"
 
 const USAGE = `agentproto settings — export/import this machine's setup
@@ -61,11 +63,16 @@ import:
   --dry-run                     Show the plan; write nothing.
   --yes                          Apply without an interactive confirmation
                                  (required in non-interactive contexts).
+                                 A bundle that adds an MCP server also needs a
+                                 person at a terminal; --yes does not replace one.
   --unseal-passphrase-env <VAR>  Name of an env var holding the passphrase to
                                  restore any sealed secrets in the bundle.
 `
 
-export async function runSettings(args: readonly string[]): Promise<number> {
+export async function runSettings(
+  args: readonly string[],
+  facts: PersonFacts = cliPersonFacts(),
+): Promise<number> {
   if (args.includes("--help") || args.includes("-h") || args.length === 0) {
     process.stdout.write(USAGE)
     return args.length === 0 ? 2 : 0
@@ -76,7 +83,7 @@ export async function runSettings(args: readonly string[]): Promise<number> {
     case "export":
       return runExport(rest)
     case "import":
-      return runImport(rest)
+      return runImport(rest, facts)
     default:
       process.stderr.write(`agentproto settings: unknown subcommand "${sub}".\n\n${USAGE}`)
       return 2
@@ -164,7 +171,7 @@ async function runExport(args: readonly string[]): Promise<number> {
 
 // ── import ───────────────────────────────────────────────────────────────
 
-async function runImport(args: readonly string[]): Promise<number> {
+async function runImport(args: readonly string[], facts: PersonFacts): Promise<number> {
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
@@ -231,6 +238,16 @@ async function runImport(args: readonly string[]): Promise<number> {
       return 1
     }
     throw err
+  }
+  // Before anything is written: the preview above writes nothing.
+  if (!dryRun && preview.mcpServers.added.length > 0 && !personPresent(facts)) {
+    const again = ["import", resolve(file), ...args.filter(a => a !== file && a !== "--yes")]
+    const message = byHandArgv(again, {
+      what: "importing settings that add an MCP server",
+      base: ["agentproto", "settings"],
+    })
+    process.stderr.write(`agentproto settings import: ${message}\n`)
+    return 1
   }
   if (!dryRun && interactive) {
     printReport(preview, bundle)

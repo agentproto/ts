@@ -96,7 +96,7 @@ function redact(text: string, secrets: ReadonlySet<string>): string {
 }
 
 /** A server chooses its own names: no control characters reach the terminal. */
-const printable = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?")
+export const printable = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?")
 
 const shellQuote = (s: string): string => (/^[A-Za-z0-9_@%+=:,./<>-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
 const commandLine = (command: string, args: readonly string[]): string => [command, ...args].map(shellQuote).join(" ")
@@ -309,20 +309,23 @@ function pasteWord(secrets: ReadonlySet<string>): (s: string) => string {
 
 const quoteWord = (s: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
 
-function refusedByHand(line: string, notes: string[] = []): string {
+function refusedByHand(line: string, notes: string[] = [], what = "adding an MCP server"): string {
   const all = [
     ...notes,
     ...(line.includes("<value>") || line.includes(HIDDEN) ? [`replace each <value> or ${HIDDEN} with the real one`] : []),
   ]
   return (
-    "adding an MCP server needs a person at an interactive terminal, so nothing was saved. " +
+    `${what} needs a person at an interactive terminal, so nothing was saved. ` +
     `Run this by hand in a terminal${all.length ? ` (${all.join("; ")})` : ""}:\n  ${line}`
   )
 }
 
-/** The same refusal for the other ways in: `argv` is what follows `agentproto mcp`. */
-export function byHandArgv(argv: readonly string[], env: McpAddDeps["env"] = process.env): string {
-  const word = pasteWord(knownSecrets({ env: [], headers: [] }, env))
+/** The same refusal for the other ways in: `argv` is what follows `base` on the command line. */
+export function byHandArgv(
+  argv: readonly string[],
+  { what, base = ["agentproto", "mcp"] }: { what?: string; base?: string[] } = {},
+): string {
+  const word = pasteWord(knownSecrets({ env: [], headers: [] }, process.env))
   let fragment = false
   const safe = hideArgs(argv).map((a, i) => {
     if (argv[i - 1] !== "--url" || a === HIDDEN) return a
@@ -330,8 +333,8 @@ export function byHandArgv(argv: readonly string[], env: McpAddDeps["env"] = pro
     fragment ||= rest.length > 0
     return hideUrl(url)
   })
-  const line = printable(["agentproto", "mcp", ...safe.map(word)].join(" "))
-  return refusedByHand(line, fragment ? ["the URL fragment, after #, was removed"] : [])
+  const line = printable([...base, ...safe.map(word)].join(" "))
+  return refusedByHand(line, fragment ? ["the URL fragment, after #, was removed"] : [], what)
 }
 
 /** The refusal of an add made without a person: why, and the same add to type in a terminal, with no secret in it. */
