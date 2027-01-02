@@ -16,7 +16,7 @@
  */
 import { startGatewayGithubGrants } from "./sandbox/github/gateway-wiring.js"
 import { ensureGithubDeliveryRulesRegistered } from "./git/github-delivery-wiring.js"
-import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { loadFramedSetting, announceFramed } from "./apps/framed/settings.js"; import { framedReport } from "./apps/framed/serve.js"; import { installApprovalPageApp, installApprovalPageDecides } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
+import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { loadFramedSetting, announceFramed } from "./apps/framed/settings.js"; import { framedReport } from "./apps/framed/serve.js"; import { installApprovalPageSettings } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
@@ -222,7 +222,7 @@ import {
   defaultTurnTaskLedgerDir,
 } from "./mcp-modern/index.js"
 import { registerServedSkills } from "./mcp-modern/skills.js"
-import { cardPageUrl } from "./apps/approval-page-url.js"
+import { currentCardPage, withLegacyRefusal } from "./apps/approval-page-url.js"
 import { legacyApprovalLinkRefusal, readLinkPolicy } from "./links/read-settings.js"
 import { defaultToolApprovalPolicy, registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
@@ -2875,7 +2875,7 @@ export async function createGateway(
   // via the workspace_brain_* MCP tools. Same wiring discipline as the
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
-  const daemonConfig = await loadConfig(); await readLinkPolicy(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); const framedSetting = await loadFramedSetting(); appDoors.configure(readDoorSetting(daemonConfig.apps), daemonMcpUrl); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl); installApprovalPageDecides(async () => (await loadConfig()).approvals?.pageDecides === true)
+  const daemonConfig = await loadConfig(); await readLinkPolicy(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); const framedSetting = await loadFramedSetting(); appDoors.configure(readDoorSetting(daemonConfig.apps), daemonMcpUrl); installApprovalPageSettings(async () => { const live = (await loadConfig()).approvals; return { uiBaseUrl: live?.uiBaseUrl, pageDecides: live?.pageDecides === true && daemonConfig.approvals?.pageDecides === true } })
   const sudoService = createSudoService(daemonConfig.sudo, opts.hostRegistry)
   const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH(), [telegramApprovalSurfaces])
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
@@ -5892,11 +5892,11 @@ export async function createGateway(
         allowedUserIds: permissionTelegramCfg!.permissionTelegramUserIds!,
         // Same list, same digits-only filter as the approval page route below.
         ownerUserIds: approvalsHumanTelegramIds,
-        sendAttachments: permissionTelegramCfg?.telegramAttachments === true, pageDecides: daemonConfig.approvals?.pageDecides === true,
-        pageUrl: async (approvalId: string) => {
-          const legacy = await legacyApprovalLinkRefusal()
-          return legacy !== undefined ? { refusal: legacy } : cardPageUrl(daemonConfig.approvals, approvalId)
-        },
+        sendAttachments: permissionTelegramCfg?.telegramAttachments === true,
+        // The page's role and the card's address from ONE read, at each card: the button and the exchange's door judge the same
+        // settings at the same moment, so a card cannot promise a page the door refuses (a legacy base is refused above).
+        pageUrl: async (approvalId: string) =>
+          withLegacyRefusal(await currentCardPage(approvalId), await legacyApprovalLinkRefusal()),
         // `preview.attachments` is only resolved for an approval opened by an
         // installed app, inside that app's data root.
         attachmentDir: approvalFolder,

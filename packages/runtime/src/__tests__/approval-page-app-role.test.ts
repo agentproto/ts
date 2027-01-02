@@ -15,21 +15,19 @@ import { describe, expect, it } from "vitest"
 
 import { pageAppUrl } from "../apps/approval-page-url.js"
 import { makeBuiltinPanelApps, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
-import { approvalPageAppOf, currentApprovalPageApp, installApprovalPageApp, installApprovalPageDecides } from "../apps/link-gate.js"
+import { approvalPageAppOf, currentApprovalPageApp, installApprovalPageSettings } from "../apps/link-gate.js"
 import { createAppRegistry } from "../apps/registry.js"
 
 const SESSION_CHAT = "@agentproto/session-chat"
 const CONFIGURED = `https://me.example.com/d/route-9/apps/${SESSION_CHAT}/ui`
 
-/** The role, with both settings read through the daemon's own readers. Always put back: these are module-level. */
+/** The role, with both settings read through the daemon's own reader. Always put back: it is module-level. */
 async function withSettings<T>(pageDecides: boolean, uiBaseUrl: string | undefined, run: () => Promise<T> | T): Promise<T> {
-  const restoreBase = installApprovalPageApp(async () => uiBaseUrl)
-  const restoreFlag = installApprovalPageDecides(async () => pageDecides)
+  const restore = installApprovalPageSettings(async () => ({ uiBaseUrl, pageDecides }))
   try {
     return await run()
   } finally {
-    restoreFlag()
-    restoreBase()
+    restore()
   }
 }
 

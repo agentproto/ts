@@ -15,7 +15,7 @@
 import { APPROVAL_PAGE_APP_ID } from "@agentproto/apps"
 
 import { buildApprovalUrl, checkApprovalUrl } from "../mcp-modern/human-gate.js"
-import { cardPageRefusal } from "./link-gate.js"
+import { cardPageRefusal, currentApprovalPageSettings } from "./link-gate.js"
 
 /** `<device route>?/apps/<app id>/ui<sub-path>`, anchored: the whole path is the app's page, not a prefix of something else. */
 const APP_PAGE_PATH = /^(?:(?<route>\/d\/[^/]+))?\/apps\/(?<app>@[^/]+\/[^/]+|[^/@][^/]*)\/ui(?<rest>(?:\/.*)?)$/
@@ -79,3 +79,31 @@ export function cardPageUrl(settings: CardPageSettings | undefined, approvalId: 
   const refusal = cardPageRefusal(settings?.uiBaseUrl)
   return refusal !== undefined ? { refusal } : buildApprovalUrl(settings?.uiBaseUrl, approvalId)
 }
+
+/** What a card's button carries at this instant: an address and whether the page behind it decides, or the sentence instead. */
+export type CardPage = { url: string; decides: boolean } | { refusal: string; decides: boolean }
+
+/**
+ * What a card's button carries now, from the settings as they stand now.
+ *
+ * The role and the address come from ONE read, the very read `currentApprovalPageApp` judges the exchange with: a card built from
+ * the settings the daemon saw at boot would keep promising a page the operator has since turned off, or stop promising the one just
+ * turned on, until the daemon restarts — and the button would lead to a page the door refuses. An unreadable read carries no
+ * button at all: a card never opens a page by default.
+ */
+export async function currentCardPage(approvalId: string): Promise<CardPage> {
+  const settings = await currentApprovalPageSettings()
+  if (settings === undefined) return { refusal: PAGE_ADDRESS_REFUSAL, decides: false }
+  const decides = settings.pageDecides === true
+  const page = cardPageUrl(settings, approvalId)
+  if (page === undefined) return { refusal: PAGE_ADDRESS_REFUSAL, decides }
+  return typeof page === "string" ? { url: page, decides } : { ...page, decides }
+}
+
+/**
+ * A card's page value with the host's link-policy sentence in front of it: that door decides nothing about this page, so the
+ * sentence replaces the address — and what the settings said about the page still travels with it, for the cards that only need to
+ * know whether a page could answer.
+ */
+export const withLegacyRefusal = (page: CardPage, legacy: string | undefined): CardPage =>
+  legacy === undefined ? page : { refusal: legacy, decides: page.decides }

@@ -52,8 +52,8 @@ function setup(rec: BridgeApprovalRecord, opts: { pageUrl: string; pageDecides?:
     ownerUserIds: ["42"],
     fetchImpl,
     announceOnRequested: false,
-    pageUrl: () => opts.pageUrl,
-    ...(opts.pageDecides === undefined ? {} : { pageDecides: opts.pageDecides }),
+    // The daemon hands back the address and whether the page decides as one value, from one read of its settings.
+    pageUrl: () => (opts.pageDecides === undefined ? opts.pageUrl : { url: opts.pageUrl, decides: opts.pageDecides }),
   })
   return { bridge, keyboards }
 }

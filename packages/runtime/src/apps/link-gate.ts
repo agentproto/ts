@@ -453,9 +453,31 @@ export function approvalPageAppOf(uiBaseUrl: string | undefined): string {
   } catch { /* unreadable: the built-in app */ }
   return BUILTIN_APPROVAL_PAGE_APP
 }
+/** The two settings the approval page depends on. They are read together, never apart: see `currentApprovalPageSettings`. */
+export interface ApprovalPageSettings {
+  uiBaseUrl?: string | undefined
+  /** Whether the page decides — as the daemon can honour it, not only as the file reads: a page is promised only where the
+   *  exchange that would answer it is actually served. The wiring of that route is fixed at boot, so the daemon's reader folds
+   *  that constraint in here rather than leaving a card to promise a page nothing answers. */
+  pageDecides?: boolean | undefined
+}
 
-let readUiBaseUrl: (() => Promise<string | undefined>) | undefined
-let readPageDecides: (() => Promise<boolean>) | undefined
+let readApprovalPageSettings: (() => Promise<ApprovalPageSettings>) | undefined
+/**
+ * Both approval-page settings, read once, at this instant.
+ *
+ * One read, so the app a link must come from and the address a card's button carries cannot be judged on two different states of
+ * the configuration: the operator can change either while the daemon runs, and a button built from one state then leads to a page
+ * the door refuses. An unreadable read says so (`undefined`) instead of guessing — the caller then offers no page at all.
+ */
+export async function currentApprovalPageSettings(): Promise<ApprovalPageSettings | undefined> {
+  if (readApprovalPageSettings === undefined) return { pageDecides: false }
+  try {
+    return await readApprovalPageSettings()
+  } catch {
+    return undefined
+  }
+}
 /**
  * The app an approval link token must come from, and the app whose page a card's button opens, read at each use: both settings
  * can change while the daemon runs.
@@ -465,24 +487,15 @@ let readPageDecides: (() => Promise<boolean>) | undefined
  * (`approvals.uiBaseUrl`), exactly as before. No reader, or a reader that fails: the built-in app alone.
  */
 export async function currentApprovalPageApp(): Promise<string> {
-  try {
-    if (readPageDecides !== undefined && (await readPageDecides()) === true) return APPROVAL_PAGE_APP_ID
-    return approvalPageAppOf(await readUiBaseUrl?.())
-  } catch {
-    return BUILTIN_APPROVAL_PAGE_APP
-  }
+  const settings = await currentApprovalPageSettings()
+  if (settings === undefined) return BUILTIN_APPROVAL_PAGE_APP
+  return settings.pageDecides === true ? APPROVAL_PAGE_APP_ID : approvalPageAppOf(settings.uiBaseUrl)
 }
-/** Sets how `approvals.uiBaseUrl` is read. Returns a function that puts back what was there. */
-export function installApprovalPageApp(read: () => Promise<string | undefined>): () => void {
-  const before = readUiBaseUrl
-  readUiBaseUrl = read
-  return () => { if (readUiBaseUrl === read) readUiBaseUrl = before }
-}
-/** Sets how `approvals.pageDecides` is read: on, the role belongs to the daemon's own page app. Returns a function that puts back what was there. */
-export function installApprovalPageDecides(read: () => Promise<boolean>): () => void {
-  const before = readPageDecides
-  readPageDecides = read
-  return () => { if (readPageDecides === read) readPageDecides = before }
+/** Sets how both settings are read. Returns a function that puts back what was there. */
+export function installApprovalPageSettings(read: () => Promise<ApprovalPageSettings>): () => void {
+  const before = readApprovalPageSettings
+  readApprovalPageSettings = read
+  return () => { if (readApprovalPageSettings === read) readApprovalPageSettings = before }
 }
 
 export type AppLinkApprovalRefusal = "wrong_app" | "claim_mismatch" | "no_telegram_identity" | "not_allowlisted" | "wrong_bot"

@@ -32,7 +32,7 @@ import type { ApprovalRecord } from "../approvals/types.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
-import { installApprovalPageApp } from "../apps/link-gate.js"
+import { installApprovalPageSettings } from "../apps/link-gate.js"
 
 /** The page as it ships: the very file the approvals panel is built from, served here as the app's ui. */
 const PAGE_HTML = readFileSync(new URL("../../../../packages/apps/src/approvals/ui/index.html", import.meta.url), "utf8")
