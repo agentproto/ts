@@ -33,6 +33,7 @@ import {
 } from "./imports.js"
 import { loadWorkspacesConfig } from "../config/workspaces-config.js"
 import { LOCAL_CREDENTIAL_PREFIX, resolveLocalCredentialFile } from "./local-credential-file.js"
+import { markProgramEnv } from "./program-env.js"
 
 export interface ResolvedImportConnection {
   config: McpConnectionConfig
@@ -320,6 +321,7 @@ export async function resolveImportConnection(
     }
   }
 
+  markProgramEnv(config, entry.programEnv ?? "inherited")
   return {
     config,
     ...(stale ? { stale } : {}),

@@ -223,7 +223,7 @@ async function probeServer(entry: ImportedMcpEntry): Promise<ServerProbe> {
   const { type, command, args, cwd, env, url, headers } = entry.snapshot
   const client = await openMcpClient(
     { type, command, args, cwd, env, url, headers },
-    { label: `"${entry.alias}"`, expandHeaders: true },
+    { label: `"${entry.alias}"`, expandHeaders: true, programEnv: "declared" },
   )
   try {
     const tools: string[] = []

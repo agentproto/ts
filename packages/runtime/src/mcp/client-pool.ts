@@ -41,6 +41,7 @@ import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 import { createContentKeyedSchemaValidator } from "./schema-validator-cache.js"
 import { DAEMON_PID_ENV } from "../operator-proof/client.js"
 import { SESSION_ID_ENV } from "../sessions/env.js"
+import { programEnvOf, type ProgramEnv } from "./program-env.js"
 
 /** The connection-relevant slice of a server config — what a transport
  *  needs, nothing about where it was found. `DiscoveredMcp` (and so an
@@ -102,6 +103,30 @@ export function shouldForwardCallerHeaders(config: McpConnectionConfig, optIn = 
   }
 }
 
+const warnedInherited = new Set<string>()
+
+/** Names the variables `env` refers to, with no default, that the daemon does not have. */
+function unsetReferences(env: Record<string, string>): string[] {
+  const names = Object.values(env).flatMap(value =>
+    [...value.matchAll(ENV_PLACEHOLDER)].flatMap(([, name, fallback]) =>
+      fallback === undefined && process.env[name!] === undefined ? [name!] : [],
+    ),
+  )
+  return [...new Set(names)].sort()
+}
+
+/** Once per import and process: names only, never values. */
+function warnInherited(label: string, env: Record<string, string>): void {
+  if (warnedInherited.has(label)) return
+  warnedInherited.add(label)
+  const unset = unsetReferences(env)
+  console.warn(
+    `[mcp] ${label} was accepted with the daemon's whole environment and still gets it. ` +
+      `Its entry declares: ${Object.keys(env).sort().join(", ") || "no variable"}.` +
+      (unset.length > 0 ? ` Referenced and not set for the daemon: ${unset.join(", ")}.` : ""),
+  )
+}
+
 export interface OpenMcpClientOptions {
   /** Prefix for config errors, e.g. `import "chrome-devtools"`. */
   label: string
@@ -116,6 +141,8 @@ export interface OpenMcpClientOptions {
    *  for why the fallback is bundling-topology-dependent and should not be
    *  relied on by a caller in a different tsup entry than the daemon). */
   oauthSecrets?: McpOAuthSecretIO
+  /** stdio: which environment the program gets. Default: what the import behind `config` says, else `inherited`. */
+  programEnv?: ProgramEnv
   /** http/sse only: send the in-flight call's caller headers (see `withCallHeaders`). Default false. */
   forwardCallHeaders?: boolean
 }
@@ -345,8 +372,21 @@ export async function openMcpClient(
     // literal string `${REPLICATE_API_TOKEN}`.
     await installedLaunchGuard()?.admitStart(config, opts.label)
     const expandedEnv = expandEnvPlaceholders(config.env ?? {})
-    // Never the daemon's whole environment: a program gets what its entry declares, over a basic set.
-    const programEnv = { ...basicProgramEnv(), ...expandedEnv, ...ownIdentityEnv() }
+    const mode = opts.programEnv ?? programEnvOf(config)
+    const declaredOnly = mode === "declared"
+    if (declaredOnly) {
+      const unset = unsetReferences(config.env ?? {})
+      if (unset.length > 0) {
+        throw new Error(`${opts.label} is not started: its env refers to variables not set for the daemon: ${unset.join(", ")}`)
+      }
+    } else if (mode === "inherited") {
+      warnInherited(opts.label, config.env ?? {})
+    }
+    const programEnv = {
+      ...(declaredOnly ? basicProgramEnv() : (process.env as Record<string, string>)),
+      ...expandedEnv,
+      ...ownIdentityEnv(),
+    }
     const transport = new StdioClientTransport({
       command: config.command,
       args: config.args ?? [],
@@ -366,8 +406,8 @@ export async function openMcpClient(
     } catch (err) {
       const stderrText = stderrBuf.join("").trim()
       const msg = err instanceof Error ? err.message : String(err)
-      const hint = withheldEnvHint(programEnv, `${msg}\n${stderrText}`)
-      throw new Error(`${msg}${stderrText ? `\nstderr: ${stderrText.slice(-600)}` : ""}\n${hint}`)
+      const hint = declaredOnly ? `\n${withheldEnvHint(programEnv, `${msg}\n${stderrText}`)}` : ""
+      throw new Error(`${msg}${stderrText ? `\nstderr: ${stderrText.slice(-600)}` : ""}${hint}`)
     }
     // Track the spawned server process so a daemon crash takes it down too
     // (see `child-registry.ts`); drop it on close so a reused pid is never
@@ -805,7 +845,7 @@ export class McpClientPool {
    *  names the server in config errors. */
   get(config: McpConnectionConfig, label: string): PooledMcpClient {
     // A connection opened for a session's own mount is never shared with another server of the same shape.
-    const key = `${mcpConfigKey(config)}${ownMounts.has(config) ? ":own" : ""}${headerMounts.has(config) ? ":headers" : ""}`
+    const key = `${mcpConfigKey(config)}${programEnvOf(config) === "declared" ? ":declared" : ""}${ownMounts.has(config) ? ":own" : ""}${headerMounts.has(config) ? ":headers" : ""}`
     let pooled = this.clients.get(key)
     if (!pooled) {
       pooled = new PooledMcpClient(key, config, label, this.opener, this.options)
