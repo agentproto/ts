@@ -86,16 +86,12 @@ const flags = new Set(parsed.args.split(/\s+/).filter((t) => t.startsWith('--'))
 const requestText = parsed.freeText.replace(/--\S+/g, '').trim()
 
 if (PARSE_ONLY) {
-  // Sandbox-capable verbs (the ones the agentproto-workflows cover) route to
-  // the sandboxed lane WHEN a sandbox is configured (reviewerSandbox or a
-  // reviewerPlacement ladder in agentic-review.json) and the target fits (review/fix need a PR).
-  // `/fix --pr` forces pr-delivery — surfaced so the workflow can pass it.
-  const SANDBOX_VERBS = new Set(['review', 'fix', 'pr', 'implement'])
+  // `/review` routes to the sandboxed lane when a sandbox is configured
+  // (reviewerSandbox or a reviewerPlacement ladder in agentic-review.json) and it
+  // targets a PR. The verbs that write run here, with this dispatcher's tools.
   const sandboxConfigured =
     Boolean(String(config.reviewerSandbox ?? '').trim()) || Boolean(config.reviewerPlacement?.ladder?.length)
-  const targetOk =
-    parsed.verb === 'pr' || parsed.verb === 'implement' ? true : Boolean(PR_NUMBER)
-  const sandboxable = SANDBOX_VERBS.has(parsed.verb) && sandboxConfigured && targetOk
+  const sandboxable = parsed.verb === 'review' && sandboxConfigured && Boolean(PR_NUMBER)
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(
       process.env.GITHUB_OUTPUT,

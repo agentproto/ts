@@ -210,3 +210,15 @@ test("the configuration files are put back before and after the agent, and what 
   gone()
 })
 
+test("only /review is routed to the sandbox", t => {
+  const dir = mkdtempSync(join(tmpdir(), "command-route-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  for (const verb of ["review", "fix", "pr", "implement", "help"]) {
+    const output = join(dir, verb)
+    execFileSync(process.execPath, [new URL("agent-command.mjs", import.meta.url).pathname, "--parse-only"], {
+      env: { PATH: process.env.PATH, COMMENT_BODY: `/${verb} x`, PR_NUMBER: "7", GITHUB_OUTPUT: output },
+    })
+    assert.match(readFileSync(output, "utf8"), new RegExp(`^sandboxable=${verb === "review"}$`, "m"), verb)
+  }
+})
+
