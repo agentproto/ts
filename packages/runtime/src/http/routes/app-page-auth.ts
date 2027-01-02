@@ -33,8 +33,11 @@ export interface AppPageAuthDeps {
   /** The app the daemon itself serves the approval page from. Absent: resolved now, from the daemon's own configuration —
    *  never from anything the opener says. Injected by tests. */
   pageAppId?: string
-  /** The request as the daemon holds it. */
-  read(approvalId: string): { id: string; status: string; payloadHash: string } | undefined
+  /**
+   * The request as the daemon holds it — the stored record itself, which is also what the page shows. Passed through untouched on
+   * success, so a page opened through the tunnel never needs the second, unauthenticated read the tunnel refuses.
+   */
+  read(approvalId: string): unknown
   /** The receipt the daemon wrote when it posted this card, as it was written. */
   receiptOf(approvalId: string): { botId: string; chatId: string; alias: string; pageKey: string } | undefined
   /** The token of one credential alias today, or undefined when that alias holds none. */
@@ -76,6 +79,19 @@ export function pageFormOf(body: unknown): PageForm | undefined {
 }
 
 const text = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined)
+
+/** What the exchange needs of a held request, and the record the page will show: one read of the daemon's own store. */
+interface HeldRequest {
+  approval: { id: string; status: string; payloadHash: string }
+  record: Record<string, unknown>
+}
+
+function heldOf(raw: unknown): HeldRequest | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  const [id, status, payloadHash] = [text(record.id), text(record.status), text(record.payloadHash)]
+  return id && status && payloadHash ? { approval: { id, status, payloadHash }, record } : undefined
+}
 
 /** The receipt inside the card's own state (the bridge stores it under `receipt`), or undefined when it is not whole. */
 export function cardReceiptOf(state: unknown): { botId: string; chatId: string; alias: string; pageKey: string } | undefined {
@@ -136,7 +152,8 @@ export async function handleAppPageAuth(
     unavailable("not_the_page_form")
     return
   }
-  const approval = deps.read(form.approvalId)
+  const held = heldOf(deps.read(form.approvalId))
+  const approval = held?.approval
   const receipt = approval === undefined ? undefined : deps.receiptOf(approval.id)
   // The form must name this card's own value: a proof of identity for one request cannot open another.
   if (receipt !== undefined && receipt.pageKey !== form.pageKey) {
@@ -192,6 +209,7 @@ export async function handleAppPageAuth(
     ? deps.mint({ claims, ttlMs: PAGE_SESSION_TTL_MS })
     : mintAppLinkSessionToken({ appId, claims, ttlMs: PAGE_SESSION_TTL_MS, ...(deps.keyPath ? { keyPath: deps.keyPath } : {}) })
   deps.log?.({ reason: "ok", approvalId: result.claims.approvalId, telegramUserId: result.claims.identityId })
-  // The act, and the hash it belongs to — on success only, never beside a refusal.
-  json(200, { ok: true, token: minted.token, exp: minted.exp, appId, claims, act: result.act })
+  // The act, the hash it belongs to, and the request itself — on success only, never beside a refusal. A page opened through the
+  // tunnel shows what came back here: the direct read it used to make is the one the tunnel refuses.
+  json(200, { ok: true, token: minted.token, exp: minted.exp, appId, claims, act: { ...result.act, ...(held === undefined ? {} : { record: held.record }) } })
 }

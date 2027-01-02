@@ -161,7 +161,8 @@ describe("the page's door", () => {
     await handleAppPageAuth(out.res, { approvalId: "apr_1", initData, pageKey: "0123456789abcdef" }, PAGE_APP, d)
 
     expect(out.status()).toBe(200)
-    expect(out.body().act).toEqual({ approvalId: "apr_1", payloadHash: "act-now" })
+    // The act, its hash, and the request itself: what a page opened through the tunnel shows, since the direct read is refused there.
+    expect(out.body().act).toEqual({ approvalId: "apr_1", payloadHash: "act-now", record: PENDING })
     expect(minted).toHaveLength(1)
     expect(minted[0]!.claims).toMatchObject({
       approvalId: "apr_1",

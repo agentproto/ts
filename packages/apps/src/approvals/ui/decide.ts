@@ -13,8 +13,8 @@
 export type DecideOutcome =
   /** No signed proof: this is not a page opened from the card's chat. */
   | { kind: "no-proof" }
-  /** The daemon accepted the proof: the act, its hash, and a session to read and decide it. */
-  | { kind: "ready"; viewedPayloadHash: string }
+  /** The daemon accepted the proof: the act, its hash, the request itself, and a session to read and decide it. */
+  | { kind: "ready"; viewedPayloadHash: string; record: unknown }
   /** The daemon refused, and said only that: the page repeats it and offers no button. */
   | { kind: "refused"; message: string }
   /** The decision went through; `text` says what was recorded. */
@@ -56,6 +56,13 @@ const hashOf = (body: unknown): string | undefined => {
   return typeof hash === "string" && hash !== "" ? hash : undefined
 }
 
+/** The request the daemon handed back with the act: what this page shows, instead of a second read the tunnel would refuse. */
+const recordOf = (body: unknown): unknown => {
+  if (body === null || typeof body !== "object") return undefined
+  const act = (body as Record<string, unknown>).act
+  return act === null || typeof act !== "object" ? undefined : (act as Record<string, unknown>).record
+}
+
 const tokenOf = (body: unknown): string | undefined => {
   if (body === null || typeof body !== "object") return undefined
   const token = (body as Record<string, unknown>).token
@@ -82,7 +89,7 @@ export function createDecider(deps: DeciderDeps): Decider {
       // Half an answer opens nothing: a session without the act it was bound to could not decide honestly.
       if (token === undefined || viewedPayloadHash === undefined) return refused
       session = { token, viewedPayloadHash }
-      return { kind: "ready", viewedPayloadHash }
+      return { kind: "ready", viewedPayloadHash, record: recordOf(reply.body) }
     },
 
     async decide(answer) {

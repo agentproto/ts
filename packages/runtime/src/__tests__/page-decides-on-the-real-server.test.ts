@@ -33,6 +33,7 @@ import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import { installApprovalPageApp } from "../apps/link-gate.js"
+import { singleRequestView } from "@agentproto/approval-ui/read"
 import { openAnswering } from "./helpers/open-answering.js"
 
 function freePort(): Promise<number> {
@@ -200,7 +201,7 @@ const post = async (base: string, path: string, body: unknown, headers: Record<s
 }
 const AUTH = `/apps/${encodeURIComponent(PAGE_APP)}/link-auth`
 
-const ON = { approvalsPageDecides: true }
+const ON = { approvalsPageDecides: true, approvalsPageDecidesNow: async () => true }
 /** La valeur que le bouton de la carte transporte, et que l'echange doit rendre. */
 const CARD_KEY = "0123456789abcdef"
 /** L'etat EXACT que le pont Telegram ecrit (postCard). */
@@ -301,7 +302,34 @@ describe("page qui decide", () => {
       const own = mintAppLinkSessionToken({ appId: PAGE_APP, claims: { approvalId: a.id, telegramUserId: OWNER_TG, authBot: "default", pageOnly: "approval", viewedPayloadHash: a.payloadHash }, ttlMs: 60_000, keyPath }).token
       expect((await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve" }, bearer(own))).status).toBe(403) }, true)
   })
-  it("10. les essais d'un etranger sur une demande bloquent le proprietaire une minute (frein actuel, corrige dans la suite)", () => on(async base => {
+  it("12. le drapeau eteint a chaud : la session deja donnee ne decide plus", async () => {
+    let decides = true
+    await withServer([OWNER_TG], async base => {
+      const a = requestApproval(); card(a.id)
+      const t = await ok(base, a.id)
+      // The setting is read at the decision, not at boot: off, the session this page was given answers nothing more.
+      decides = false
+      const out = await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve", viewedPayloadHash: a.payloadHash }, bearer(t))
+      expect(out.status).toBe(403)
+      expect(engine.get(a.id)?.status).toBe("pending")
+    }, true, { ...ON, approvalsPageDecidesNow: async () => decides })
+  })
+  it("11. par le tunnel : la lecture directe est refusee, l'echange rend la demande et la page decide", () => on(async base => {
+    const a = requestApproval(); card(a.id)
+    // What a phone cannot do: the page's own read of the request, with no token, through the tunnel — refused before it reads.
+    const direct = await fetch(`${base}/approvals/${a.id}`, { headers: { ...FORWARDED, accept: "application/json" } })
+    expect(direct.status).toBe(401)
+    expect(await direct.text()).not.toContain(a.id)
+    const opened = await open(base, a.id)
+    expect(opened.status).toBe(200)
+    // What the daemon handed back IS the request, read by the same reader the link page uses: nothing else is asked for.
+    const act = opened.json.act as Record<string, unknown>
+    expect(singleRequestView(200, act.record)).toMatchObject({ kind: "shown", entry: { id: a.id, state: "pending" } })
+    // and the session this exchange minted answers it, naming the hash of the act it displayed.
+    const decided = await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve", viewedPayloadHash: act.payloadHash }, bearer(opened.json.token))
+    expect(decided.status).toBe(200)
+  }))
+  it("10. les essais d'un etranger n'empechent pas le proprietaire d'ouvrir la sienne", () => on(async base => {
     const a = requestApproval(); card(a.id)
     // A stranger's attempts run out on an allowance of their own, and not one of them is charged to the answer of the human this
     // card reached: the page still opens for them, however many strangers tried.

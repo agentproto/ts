@@ -10,7 +10,10 @@ import { describe, expect, it } from "vitest"
 
 import { answersTheShownAct, createDecider, type DecideReply } from "../approvals/ui/decide.js"
 
-const OK_EXCHANGE: DecideReply = { status: 200, body: { ok: true, token: "session", exp: 1, act: { approvalId: "apr_1", payloadHash: "act-now" } } }
+const OK_EXCHANGE: DecideReply = {
+  status: 200,
+  body: { ok: true, token: "session", exp: 1, act: { approvalId: "apr_1", payloadHash: "act-now", record: { id: "apr_1", status: "pending", title: "Send" } } },
+}
 
 function decider(opts: { initData?: string | undefined; exchange?: DecideReply | undefined; decide?: DecideReply[] } = {}) {
   const exchanges: Array<{ approvalId: string; initData: string }> = []
@@ -40,11 +43,12 @@ describe("the page's decision", () => {
     expect(exchanges).toEqual([])
   })
 
-  it("keeps the session to itself and returns only the act's hash", async () => {
+  it("keeps the session to itself, and hands back the request the daemon showed", async () => {
     const { d, exchanges } = decider()
     const out = await d.exchange()
 
-    expect(out).toEqual({ kind: "ready", viewedPayloadHash: "act-now" })
+    // The request comes WITH the act: a page opened through the tunnel reads nothing on its own.
+    expect(out).toEqual({ kind: "ready", viewedPayloadHash: "act-now", record: { id: "apr_1", status: "pending", title: "Send" } })
     expect(JSON.stringify(out)).not.toContain("session")
     expect(exchanges).toEqual([{ approvalId: "apr_1", initData: "proof", pageKey: "card-key" }])
   })

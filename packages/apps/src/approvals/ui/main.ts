@@ -228,9 +228,10 @@ function boot(): void {
 }
 
 /**
- * The page of one request: what a card's "Voir" opens. It reads the request the link names from the daemon and says what
- * became of it; a refusal, a missing request and an unreadable answer each get their own sentence, never an empty list.
- * It never decides: the answer belongs where the request was sent, and nothing here builds a decision route.
+ * The page of one request: what a card's "Voir" opens, and what the card's own button opens inside Telegram. Opened from a card,
+ * it exchanges the signed proof once, shows the request the daemon handed back with the act, and offers the two answers — a
+ * refusal, a missing request and an unreadable answer each get their own sentence, never an empty list. Opened without a proof
+ * (on this machine, from the link), it only reads and says where the request is answered.
  */
 /** Where the answer belongs when this page cannot take it: the chat the card was sent to, or the window that asked. */
 const ANSWER_ELSEWHERE = "Answer it from the card in your chat, or in the window that asked for it: nothing runs before you answer."
@@ -281,28 +282,20 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
   // While the answer is on its way, the page says it is loading: never "could not be read, try again".
   listEl.innerHTML = `<div class="empty">Loading…</div>`
   void (async () => {
+    // A page opened inside Telegram shows what the exchange handed back and asks the daemon for nothing else: the direct read
+    // here is the one the tunnel refuses, and it is kept for the reader who has no proof — on this machine.
     const shown = await read()
     if (decider === undefined) {
       show(shown.view)
       return
     }
-    if (shown.view.kind === "shown" && shown.view.entry.state === "pending") {
-      const out = await decider.exchange()
-      // The buttons answer the act this page displayed, and only that one: the session is bound to the hash the daemon returned,
-      // so a page whose request moved while it was opening would otherwise decide something its reader never saw. Say where to
-      // answer only when the daemon actually refused: with the setting off, the page reads exactly what it always read.
-      if (answersTheShownAct(out, shown.payloadHash)) {
-        panel = { kind: "ask" }
-        show(shown.view)
-        return
-      }
-      panel = { kind: "none", ...(out.kind === "refused" ? { note: out.message } : {}) }
-      // The act moved: the page shows the one in force now, with no button.
-      show((await read()).view)
-      return
-    }
-    panel = { kind: "none" }
-    show(shown.view)
+    const out = await decider.exchange()
+    const held = out.kind === "ready" ? out.record : undefined
+    // No request handed back, no button: a page that cannot show the act cannot answer it. Where the page also read the request
+    // itself, the two acts must agree — a page whose request moved while it was opening shows the act in force, and offers nothing.
+    const agreed = shown.payloadHash === undefined || answersTheShownAct(out, shown.payloadHash)
+    panel = held !== undefined && agreed ? { kind: "ask" } : { kind: "none", ...(out.kind === "refused" ? { note: out.message } : {}) }
+    show(held === undefined ? shown.view : singleRequestView(200, held))
   })()
   listEl.addEventListener("click", ev => {
     const button = (ev.target as Element | null)?.closest?.("[data-decide-answer]") as HTMLElement | null
