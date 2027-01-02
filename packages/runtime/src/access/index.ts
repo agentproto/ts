@@ -15,6 +15,23 @@ export { accessJournalPath, readAccessJournal, type AccessJournalEntry } from ".
 export { accessRegistryCopyPath, accessRegistryPath, readAccessRegistry, type RegistryRead } from "./read.js"
 export { protectedPathSpellings } from "./protected-files.js"
 export { decodeResource, encodeResource, type ResourceRef } from "./resource-path.js"
+export { SPEAK_PERMISSION, speak, speakPath, type SpeakAnswer, type SpeakReason, type SpeakRecords, type SpeakRequest } from "./speak.js"
+export {
+  SPEAK_ACTS,
+  isOwnerConsent,
+  notTheOperator,
+  ownerConsent,
+  speakCard,
+  speakCardId,
+  writeSpeak,
+  type OwnerConsent,
+  type SpeakAct,
+  type SpeakCard,
+  type SpeakPlan,
+  type SpeakPlanRequest,
+  type TerminalProof,
+  type WriteSpeakOptions,
+} from "./speak-act.js"
 export { readTelegramDoorSwitch, telegramDoorSwitch, type DoorState, type DoorSwitch } from "../apps/owner-opening/access-door.js"
 export { previewTelegramDoor } from "../apps/owner-opening/door-preview.js"
 export { readOwnerOpeningSetting } from "../apps/owner-opening/settings.js"
