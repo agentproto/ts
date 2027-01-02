@@ -12,8 +12,8 @@
 //     lines), and not a refused key (`Invalid credential`, 401), and
 //   · completed no workflow step and delivered nothing (no review, PR or
 //     comment in its artifact ledger), so a second run can never post a
-//     duplicate. A lane cut for silence is also checked against the PR's
-//     reviews on GitHub.
+//     duplicate. Before any move, whatever the reason, the PR's reviews are
+//     read too: a host-side review leaves neither.
 //
 // Each attempt boots its own daemon (the key lives in the daemon env and in
 // `~/.agentproto/config.json`), on its own port, with the time left of the
@@ -94,7 +94,8 @@ function appendSummary(line) {
   }
 }
 
-/** False when this run is not about a PR: nothing could be posted twice. */
+/** False when this run is not about a PR: nothing could be posted twice. A PR
+ *  run that cannot ask GitHub answers true, like an API failure does. */
 async function postedSince(since) {
   const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: api } = process.env
   let pr
@@ -103,7 +104,11 @@ async function postedSince(since) {
   } catch {
     return false
   }
-  if (!pr || !repo || !token) return false
+  if (!pr) return false
+  if (!repo || !token) {
+    log("warning: GITHUB_REPOSITORY or GITHUB_TOKEN is missing, the PR's reviews cannot be read")
+    return true
+  }
   return reviewPostedSince({ api, repo, pr, token, since })
 }
 
@@ -201,7 +206,7 @@ async function main() {
       return code
     }
     const failureClass = decision.reason
-    if (failureClass === "silent" && (await postedSince(startedAt))) {
+    if (await postedSince(startedAt)) {
       log(`${rung.keyEnv}: a review is on the PR since this attempt began (or GitHub did not answer), not rotating`)
       return code
     }

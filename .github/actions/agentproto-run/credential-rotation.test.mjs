@@ -197,6 +197,13 @@ if (process.env.DRIVER_RESULT_FILE) writeFileSync(process.env.DRIVER_RESULT_FILE
 process.exit(plan.exit)
 `
 
+/** Replaces `fetch` in the spawned processes: the PR's reviews are `FAKE_REVIEWS`. */
+const FAKE_GITHUB =
+  "data:text/javascript," +
+  encodeURIComponent(
+    "globalThis.fetch = async () => ({ ok: true, json: async () => JSON.parse(process.env.FAKE_REVIEWS) })",
+  )
+
 function runRotation({ ladder, plan, env = {} }) {
   const dir = mkdtempSync(join(tmpdir(), "credential-rotation-"))
   const home = join(dir, "home")
@@ -219,6 +226,10 @@ function runRotation({ ladder, plan, env = {} }) {
       AGENTPROTO_RUN_DRIVER: driver,
       FAKE_LOG: log,
       GITHUB_OUTPUT: join(dir, "output"),
+      GITHUB_TOKEN: "t",
+      GITHUB_REPOSITORY: "o/r",
+      NODE_OPTIONS: `--import=${FAKE_GITHUB}`,
+      FAKE_REVIEWS: "[]",
       FAKE_PLAN: JSON.stringify(plan),
       ADAPTER: "opencode",
       PROVIDER_KEY_ENV: "OPENCODE_API_KEY",
@@ -391,14 +402,37 @@ test("run-with-rotation: a silent lane moves to the next one and both are journa
   )
 })
 
-test("run-with-rotation: a silent lane does not move on when GitHub cannot say no review was posted", () => {
-  const { status, attempts, stdout } = runRotation({
-    ladder: ROTATION_LADDER,
-    plan: { "zen-a": { exit: 1, errorTexts: [], idleExpired: true }, "zen-b": { exit: 0 } },
-    env: { GITHUB_TOKEN: "t", GITHUB_REPOSITORY: "o/r", GITHUB_API_URL: "http://127.0.0.1:1" },
+const ROTATING_FAILURES = {
+  "usage-limit": { exit: 1, errorTexts: [FREE_CAP] },
+  "credit-exhausted": { exit: 1, errorTexts: ["insufficient balance"] },
+  "key-expired": { exit: 1, errorTexts: ["This API key has expired."] },
+  silent: { exit: 1, errorTexts: [], idleExpired: true },
+  "empty-turn": { exit: 1, errorTexts: ["session x produced an empty turn"] },
+}
+
+for (const [reason, failure] of Object.entries(ROTATING_FAILURES)) {
+  test(`run-with-rotation: ${reason} moves on only while no review is on the PR`, () => {
+    const plan = { "zen-a": failure, "zen-b": { exit: 0 } }
+    const moved = runRotation({ ladder: ROTATION_LADDER, plan })
+    assert.match(moved.stdout, new RegExp(`ZEN_A answered ${reason} .*moving to ZEN_B`))
+    assert.deepEqual(moved.attempts.map(a => a.key), ["zen-a", "zen-b"])
+
+    const reviews = JSON.stringify([{ user: { type: "Bot" }, submitted_at: new Date(Date.now() + 60_000).toISOString() }])
+    const held = runRotation({ ladder: ROTATION_LADDER, plan, env: { FAKE_REVIEWS: reviews } })
+    assert.equal(held.status, 1, held.stdout)
+    assert.deepEqual(held.attempts.map(a => a.key), ["zen-a"])
+    assert.match(held.stdout, /a review is on the PR since this attempt began/)
   })
-  assert.equal(status, 1, stdout)
+}
+
+test("run-with-rotation: a PR run that cannot read the reviews does not move on", () => {
+  const { attempts, stdout } = runRotation({
+    ladder: ROTATION_LADDER,
+    plan: { "zen-a": ROTATING_FAILURES["usage-limit"] },
+    env: { GITHUB_TOKEN: "" },
+  })
   assert.deepEqual(attempts.map(a => a.key), ["zen-a"])
+  assert.match(stdout, /GITHUB_TOKEN is missing/)
 })
 
 test("reviewPostedSince: only a bot review from this attempt counts, and a doubt counts", async () => {
