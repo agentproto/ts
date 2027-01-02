@@ -47,7 +47,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { verifyAppLinkSessionToken, extractAppLinkBearer, isPageOnlyClaim, type VerifiedAppLinkToken } from "./link-token.js"
-import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
+import { APPROVAL_PAGE_APP_ID, isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { readLinkPolicySync } from "../links/read-settings.js"
 import { telegramPolicyRefusal } from "../links/settings.js"
 import { resolvePublicBase } from "../public-origins.js"
@@ -455,9 +455,18 @@ export function approvalPageAppOf(uiBaseUrl: string | undefined): string {
 }
 
 let readUiBaseUrl: (() => Promise<string | undefined>) | undefined
-/** The app an approval link token must come from, read from the setting at each use (`approvals.uiBaseUrl` can change while the daemon runs). No reader, or a reader that fails: the built-in app alone. */
+let readPageDecides: (() => Promise<boolean>) | undefined
+/**
+ * The app an approval link token must come from, and the app whose page a card's button opens, read at each use: both settings
+ * can change while the daemon runs.
+ *
+ * While `approvals.pageDecides` is on, the page is the daemon's own approval page app — it is the page that holds the code the
+ * card's button carries, and the only one that reads one act and answers it. Off, the role is the configured page
+ * (`approvals.uiBaseUrl`), exactly as before. No reader, or a reader that fails: the built-in app alone.
+ */
 export async function currentApprovalPageApp(): Promise<string> {
   try {
+    if (readPageDecides !== undefined && (await readPageDecides()) === true) return APPROVAL_PAGE_APP_ID
     return approvalPageAppOf(await readUiBaseUrl?.())
   } catch {
     return BUILTIN_APPROVAL_PAGE_APP
@@ -468,6 +477,12 @@ export function installApprovalPageApp(read: () => Promise<string | undefined>):
   const before = readUiBaseUrl
   readUiBaseUrl = read
   return () => { if (readUiBaseUrl === read) readUiBaseUrl = before }
+}
+/** Sets how `approvals.pageDecides` is read: on, the role belongs to the daemon's own page app. Returns a function that puts back what was there. */
+export function installApprovalPageDecides(read: () => Promise<boolean>): () => void {
+  const before = readPageDecides
+  readPageDecides = read
+  return () => { if (readPageDecides === read) readPageDecides = before }
 }
 
 export type AppLinkApprovalRefusal = "wrong_app" | "claim_mismatch" | "no_telegram_identity" | "not_allowlisted" | "wrong_bot"

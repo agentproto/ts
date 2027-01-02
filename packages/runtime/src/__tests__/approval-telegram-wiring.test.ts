@@ -68,11 +68,12 @@ describe("the Telegram bridges' wiring in index.ts", () => {
     expect(source).toMatch(/^\s+approvalsHumanTelegramIds,$/m)
   })
 
-  it("builds the card's page URL with the host's buildApprovalUrl over approvals.uiBaseUrl", () => {
+  it("builds the card's page URL from the page's own rule over approvals.uiBaseUrl", () => {
     const start = source.indexOf("createApprovalTelegramBridge({")
     const call = source.slice(start, source.indexOf("approvalTelegram?.start()", start))
     expect(call).toContain("pageUrl:")
-    expect(call).toContain("buildApprovalUrl")
+    // The address rule (which app's page, and the `?approval=` parameter) lives in one module; the host hands it the setting.
+    expect(call).toContain("cardPageUrl(daemonConfig.approvals, approvalId)")
   })
 
 

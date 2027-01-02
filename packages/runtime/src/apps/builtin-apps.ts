@@ -52,6 +52,8 @@ import {
   workBoardApp,
   approvalsPanelApp,
   APPROVALS_PANEL_APP_ID,
+  approvalPageApp,
+  APPROVAL_PAGE_APP_ID,
   makeWorkBoardApp,
   reviewPanelApp,
   makeReviewPanelApp,
@@ -78,6 +80,12 @@ export const STORE_PANEL_APP_ID = storeApp.id ?? "@agentproto/store"
  * invalid or unreadable). The approvals panel is the first: it is served from `resolveBuiltinPanelUi` only (no MCP tool), and an installed app can never take its id.
  */
 export const OWN_ORIGIN_PANEL_APPS: readonly string[] = [APPROVALS_PANEL_APP_ID]
+
+/**
+ * The ids a built-in app serves itself, so an installed app can never take one whatever it declares: the panels of their own origin,
+ * and the approval page app — the page a card's button opens, which answers one request and holds nothing of its own to read.
+ */
+export const RESERVED_BUILTIN_APP_IDS: readonly string[] = [...OWN_ORIGIN_PANEL_APPS, APPROVAL_PAGE_APP_ID]
 
 /**
  * The reads a panel of `OWN_ORIGIN_PANEL_APPS` may make on its own host outside `/apps/<id>/…`: its app id, then the EXACT paths (GET, no query
@@ -381,7 +389,7 @@ export function resolveBuiltinPanelUi(
   if (appId === storeApp.id) {
     return { html: storeApp.ui?.html ?? "", tools: STORE_UI_TOOLS }
   }
-  const handle = [sessionsPanelApp, agentsOverviewApp, bureauSessionsApp, sessionStoryApp, workBoardApp, reviewPanelApp, approvalsPanelApp].find(
+  const handle = [sessionsPanelApp, agentsOverviewApp, bureauSessionsApp, sessionStoryApp, workBoardApp, reviewPanelApp, approvalsPanelApp, approvalPageApp].find(
     h => h.id === appId,
   )
   if (!handle?.ui) return undefined

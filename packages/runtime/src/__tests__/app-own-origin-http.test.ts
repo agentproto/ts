@@ -1052,7 +1052,7 @@ describe("an app recorded under the id of the approvals panel before it existed"
     try { reopened = createAppRegistry({ persistPath }) } finally { console.warn = warn }
     expect(reopened.getApp(PANEL_ID)).toBeUndefined()
     expect(reopened.listApps().map(a => a.appId)).toEqual([OTHER])
-    expect(lines.join("\n")).toMatch(/built-in panel/)
+    expect(lines.join("\n")).toMatch(/built-in app/)
     // A write of the reopened registry (another app installed) must not lose the record that was set aside.
     reopened.upsertApp(record("@acme/third-desk", uiPath))
     const file = readFileSync(persistPath, "utf8")

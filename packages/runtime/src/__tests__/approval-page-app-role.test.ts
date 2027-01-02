@@ -1,0 +1,79 @@
+/**
+ * The page a card's button opens, by ROLE: which app plays it, whether the daemon serves it, and whether the address the card
+ * carries names that same app.
+ *
+ * The daemon's own page app has to be the one the exchange accepts, or the phone opens a page whose code the daemon refuses —
+ * so the last case here compares the id in the card's address with the id the door resolves. Turned off, nothing moves: the role
+ * is the configured page, exactly as before this app existed.
+ */
+import { mkdtemp, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { APPROVAL_PAGE_APP_ID } from "@agentproto/apps"
+import { describe, expect, it } from "vitest"
+
+import { pageAppUrl } from "../apps/approval-page-url.js"
+import { resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { approvalPageAppOf, currentApprovalPageApp, installApprovalPageApp, installApprovalPageDecides } from "../apps/link-gate.js"
+import { createAppRegistry } from "../apps/registry.js"
+
+const SESSION_CHAT = "@agentproto/session-chat"
+const CONFIGURED = `https://me.example.com/d/route-9/apps/${SESSION_CHAT}/ui`
+
+/** The role, with both settings read through the daemon's own readers. Always put back: these are module-level. */
+async function withSettings<T>(pageDecides: boolean, uiBaseUrl: string | undefined, run: () => Promise<T> | T): Promise<T> {
+  const restoreBase = installApprovalPageApp(async () => uiBaseUrl)
+  const restoreFlag = installApprovalPageDecides(async () => pageDecides)
+  try {
+    return await run()
+  } finally {
+    restoreFlag()
+    restoreBase()
+  }
+}
+
+describe("the approval page by role", () => {
+  it("is served by the daemon itself, with no tool at all", () => {
+    const served = resolveBuiltinPanelUi(APPROVAL_PAGE_APP_ID, "http://127.0.0.1:1")
+    expect(served?.html).toContain("<!doctype html")
+    expect(served?.tools).toEqual([])
+  })
+
+  it("off, the role stays the configured page: nothing moves", async () => {
+    await withSettings(false, CONFIGURED, async () => {
+      expect(await currentApprovalPageApp()).toBe(SESSION_CHAT)
+    })
+  })
+
+  it("on, the role is the page app, and the card's address names that same app", async () => {
+    await withSettings(true, CONFIGURED, async () => {
+      const role = await currentApprovalPageApp()
+      expect(role).toBe(APPROVAL_PAGE_APP_ID)
+      const url = pageAppUrl(CONFIGURED, role, "apr_1")
+      expect(url).toBe(`https://me.example.com/d/route-9/apps/${APPROVAL_PAGE_APP_ID}/ui?approval=apr_1`)
+      // What the door resolves for the exchange is what the button's address leads to: one role, one page.
+      expect(approvalPageAppOf(url)).toBe(role)
+    })
+  })
+
+  it("an installed app can never take the page app's id", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "approval-page-registry-"))
+    const uiPath = join(dir, "ui.html")
+    await writeFile(uiPath, "<!doctype html><html><body>NOT-THE-PAGE</body></html>")
+    const persistPath = join(dir, "apps.json")
+    const app = (appId: string) => ({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: uiPath, tools: ["app_data_read"] } })
+    createAppRegistry({ persistPath }).upsertApp(app(APPROVAL_PAGE_APP_ID))
+    const warn = console.warn
+    const lines: string[] = []
+    console.warn = (line: unknown) => { lines.push(String(line)) }
+    let reopened: ReturnType<typeof createAppRegistry>
+    try {
+      reopened = createAppRegistry({ persistPath })
+    } finally {
+      console.warn = warn
+    }
+    expect(reopened.getApp(APPROVAL_PAGE_APP_ID)).toBeUndefined()
+    expect(lines.join("\n")).toMatch(/built-in app/)
+  })
+})
