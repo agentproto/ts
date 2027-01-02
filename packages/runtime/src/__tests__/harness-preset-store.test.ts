@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import type { AuthProfile } from "@agentproto/auth"
 import {
   addHarnessPreset,
@@ -225,5 +225,85 @@ describe("harness-preset store", () => {
     await addHarnessPreset(preset(), okDeps())
     await writeFile(harnessPresetsPath(), "{ not json", "utf8")
     await expect(loadHarnessPresets()).resolves.toEqual({ version: 1, presets: [] })
+  })
+})
+
+describe("harness-preset store with entries it cannot read", () => {
+  const good = preset({ id: "hm-good", isDefault: true })
+  const other = { id: "cc-sub", harnessSlug: "claude-code", name: "Sub", isDefault: true }
+  // e.g. a hand edit, or a field shape written by another release.
+  const broken = { id: "oc-broken", harnessSlug: "opencode", name: "Broken", isDefault: "yes", extra: { keep: 1 } }
+
+  async function seed(body: string): Promise<void> {
+    await mkdir(dirname(harnessPresetsPath()), { recursive: true })
+    await writeFile(harnessPresetsPath(), body, "utf8")
+  }
+  const onDisk = async () => JSON.parse(await readFile(harnessPresetsPath(), "utf8"))
+  const siblings = async () => readdir(dirname(harnessPresetsPath()))
+  let warn: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    warn.mockRestore()
+  })
+
+  it("reads the valid entries and names the one it skips", async () => {
+    await seed(JSON.stringify({ version: 1, presets: [good, broken, other] }))
+    expect((await listHarnessPresets()).map(p => p.id)).toEqual(["hm-good", "cc-sub"])
+    await expect(getDefaultHarnessPreset("claude-code")).resolves.toMatchObject({ id: "cc-sub" })
+    expect(warn.mock.calls.flat().join("\n")).toContain("oc-broken")
+  })
+
+  it.each([
+    ["add", () => addHarnessPreset(preset({ id: "hm-new" }), okDeps())],
+    ["update", () => updateHarnessPreset("hm-good", { name: "Renamed" }, okDeps())],
+    ["set default", () => setDefaultPreset("hermes", "hm-good")],
+    ["remove", () => removeHarnessPreset("hm-good")],
+  ])("keeps the unreadable entry as it was across %s", async (_label, write) => {
+    await seed(JSON.stringify({ version: 1, presets: [good, broken, other], note: "mine" }))
+    await write()
+    const file = await onDisk()
+    expect(file.presets).toContainEqual(broken)
+    expect(file.presets).toContainEqual(other)
+    expect(file.note).toBe("mine")
+  })
+
+  it("lets the unreadable entry be replaced or removed by its id", async () => {
+    await seed(JSON.stringify({ version: 1, presets: [broken] }))
+    await addHarnessPreset(preset({ id: "oc-broken", harnessSlug: "opencode" }), okDeps())
+    expect((await onDisk()).presets).toHaveLength(1)
+    await seed(JSON.stringify({ version: 1, presets: [broken, other] }))
+    await expect(removeHarnessPreset("oc-broken")).resolves.toBe(true)
+    expect((await onDisk()).presets).toEqual([other])
+  })
+
+  it.each([
+    ["is not JSON", "{ not json"],
+    ["is a newer version", JSON.stringify({ version: 2, presets: [other] })],
+    ["has no preset list", JSON.stringify({ version: 1 })],
+  ])("never rewrites a file that %s, and copies it aside", async (_label, body) => {
+    await seed(body)
+    for (const write of [
+      () => addHarnessPreset(preset(), okDeps()),
+      () => removeHarnessPreset("cc-sub"),
+      () => setDefaultPreset("claude-code", "cc-sub"),
+    ]) {
+      await expect(write()).rejects.toThrow(HarnessPresetValidationError)
+    }
+    await expect(readFile(harnessPresetsPath(), "utf8")).resolves.toBe(body)
+    const copies = (await siblings()).filter(name => name.startsWith("harness-presets.json.unreadable-"))
+    expect(copies).toHaveLength(1)
+    await expect(readFile(join(dirname(harnessPresetsPath()), copies[0]!), "utf8")).resolves.toBe(body)
+    await expect(listHarnessPresets()).resolves.toEqual([])
+  })
+
+  it("replaces the file by rename, leaving no temp file", async () => {
+    await addHarnessPreset(preset(), okDeps())
+    const before = (await stat(harnessPresetsPath())).ino
+    await addHarnessPreset(preset({ id: "hm-two" }), okDeps())
+    expect((await stat(harnessPresetsPath())).ino).not.toBe(before)
+    expect((await siblings()).filter(name => name.endsWith(".tmp"))).toEqual([])
   })
 })

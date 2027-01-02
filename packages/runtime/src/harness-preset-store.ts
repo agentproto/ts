@@ -14,6 +14,12 @@
  * `node:fs/promises`, mode 0600, whole-file write) — see
  * `user-presets.ts` / `profile-store.ts` / `llm-endpoint-links-store.ts`.
  *
+ * The file can also be edited by hand or written by another release, so a
+ * write never drops what this one cannot read: an invalid entry is skipped
+ * (with a warning naming it) and written back untouched, and a file that
+ * cannot be read at all is never rewritten: the write is refused and a copy is
+ * left next to it. Writes replace the file atomically.
+ *
  * Invariants enforced on write (validated once, at this boundary, for every
  * CLI/MCP/editor caller):
  *   • at most one `isDefault: true` per `harnessSlug` — the spawn path reads
@@ -29,7 +35,9 @@
 
 import { agentprotoHome } from "./agentproto-home.js"
 import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "./accounts/slots.js"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { writeFileAtomic } from "./automation/atomic-write.js"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import { getAuthProfile, type AuthProfile } from "@agentproto/auth"
@@ -76,12 +84,15 @@ const harnessPresetSchema = z.object({
   turnRetry: turnRetryInputSchema.optional(),
 }) satisfies z.ZodType<HarnessPreset>
 
-const harnessPresetsFileSchema = z.object({
-  version: z.literal(1),
-  presets: z.array(harnessPresetSchema),
-})
+/** The file's envelope only: entries are validated one by one. */
+const harnessPresetsEnvelopeSchema = z
+  .object({ version: z.literal(1), presets: z.array(z.unknown()) })
+  .passthrough()
 
-export type HarnessPresetsFile = z.infer<typeof harnessPresetsFileSchema>
+export interface HarnessPresetsFile {
+  version: 1
+  presets: HarnessPreset[]
+}
 
 /** Thrown when a create/update violates a store invariant (unknown/disabled
  *  profile, a model the profile can't service, …). A validation failure, not
@@ -105,36 +116,110 @@ function defaultValidationDeps(): HarnessPresetValidationDeps {
   return { getProfile: getAuthProfile }
 }
 
-/** Fresh empty file each call — never share the `presets` array, or a later
- *  mutation leaks into every other load in-process (same defense the sibling
- *  stores' `emptyFile()` establish). */
-function emptyFile(): HarnessPresetsFile {
-  return { version: 1, presets: [] }
-}
-
 export function harnessPresetsPath(): string {
   return resolve(agentprotoHome(), "harness-presets.json")
 }
 
-/** Missing or malformed config is treated as empty — a bad preset file must
- *  never prevent the daemon from spawning. Writes always restore valid JSON. */
-export async function loadHarnessPresets(): Promise<HarnessPresetsFile> {
-  try {
-    return harnessPresetsFileSchema.parse(JSON.parse(await readFile(harnessPresetsPath(), "utf8")))
-  } catch {
-    return emptyFile()
-  }
+/** One entry as stored: `preset` is absent when this release cannot read it. */
+interface StoredEntry {
+  raw: unknown
+  preset?: HarnessPreset
 }
 
-async function writeHarnessPresets(file: HarnessPresetsFile): Promise<void> {
+type StoredFile =
+  | { ok: true; envelope: Record<string, unknown>; entries: StoredEntry[] }
+  | { ok: false; reason: string; body?: string }
+
+const warned = new Set<string>()
+
+/** Every spawn reads this file: say each problem once per process. */
+function warnOnce(message: string): void {
+  if (warned.has(message)) return
+  warned.add(message)
+  console.warn(`[harness-presets] ${message}`)
+}
+
+function entryId(raw: unknown): string | undefined {
+  const id = (raw as { id?: unknown } | null)?.id
+  return typeof id === "string" ? id : undefined
+}
+
+async function readStoredFile(): Promise<StoredFile> {
+  const path = harnessPresetsPath()
+  let body: string
+  try {
+    body = await readFile(path, "utf8")
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === "ENOENT") return { ok: true, envelope: { version: 1 }, entries: [] }
+    return { ok: false, reason: `it cannot be opened (${code ?? "unknown error"})` }
+  }
+  let json: unknown
+  try {
+    json = JSON.parse(body)
+  } catch {
+    return { ok: false, reason: "it is not valid JSON", body }
+  }
+  const envelope = harnessPresetsEnvelopeSchema.safeParse(json)
+  if (!envelope.success) return { ok: false, reason: "it is not a version 1 preset list", body }
+  const entries = envelope.data.presets.map((raw, index): StoredEntry => {
+    const parsed = harnessPresetSchema.safeParse(raw)
+    if (parsed.success) return { raw, preset: parsed.data }
+    const id = entryId(raw)
+    const fields = [...new Set(parsed.error.issues.map(i => i.path.join(".") || "entry"))].join(", ")
+    warnOnce(`${path}: ignoring ${id ? `entry "${id}"` : `entry #${index + 1}`}, invalid ${fields}. It is kept in the file.`)
+    return { raw }
+  })
+  return { ok: true, envelope: envelope.data, entries }
+}
+
+/** The readable presets. A file that cannot be read counts as empty here, so it
+ *  never prevents the daemon from spawning. */
+export async function loadHarnessPresets(): Promise<HarnessPresetsFile> {
+  const stored = await readStoredFile()
+  if (!stored.ok) {
+    warnOnce(`${harnessPresetsPath()}: no preset is read, ${stored.reason}.`)
+    return { version: 1, presets: [] }
+  }
+  return { version: 1, presets: stored.entries.flatMap(e => (e.preset ? [e.preset] : [])) }
+}
+
+/** The stored file, for a write: refused when it cannot be read, since writing
+ *  would replace content nothing here has seen. */
+async function openForWrite(): Promise<Extract<StoredFile, { ok: true }>> {
+  const stored = await readStoredFile()
+  if (stored.ok) return stored
+  const path = harnessPresetsPath()
+  let copy = ""
+  if (stored.body !== undefined) {
+    // Named after the content, so repeated refusals keep one copy.
+    const aside = `${path}.unreadable-${createHash("sha256").update(stored.body).digest("hex").slice(0, 12)}`
+    try {
+      await writeFile(aside, stored.body, { encoding: "utf8", mode: 0o600, flag: "wx" })
+      copy = ` A copy is at ${aside}.`
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") copy = ` A copy is at ${aside}.`
+    }
+  }
+  throw new HarnessPresetValidationError(`${path} was left untouched: ${stored.reason}.${copy} Fix or move the file, then retry.`)
+}
+
+/** Position of `id`, preferring a readable entry over an unreadable one. */
+function indexOfId(entries: StoredEntry[], id: string): number {
+  const readable = entries.findIndex(e => e.preset?.id === id)
+  return readable !== -1 ? readable : entries.findIndex(e => entryId(e.raw) === id)
+}
+
+async function writeHarnessPresets(stored: Extract<StoredFile, { ok: true }>): Promise<void> {
   const dir = agentprotoHome()
   await mkdir(dir, { recursive: true })
+  const path = harnessPresetsPath()
+  // Follow a symlinked file rather than replacing the link.
+  const target = await realpath(path).catch(() => path)
+  const file = { ...stored.envelope, presets: stored.entries.map(e => e.preset ?? e.raw) }
   // mode 0600 to match the sibling stores even though this file holds no
   // secret — same-user-only is the house style.
-  await writeFile(harnessPresetsPath(), JSON.stringify(file, null, 2) + "\n", {
-    encoding: "utf8",
-    mode: 0o600,
-  })
+  await writeFileAtomic(target, JSON.stringify(file, null, 2) + "\n")
 }
 
 /** List all presets, optionally filtered to one harness slug. */
@@ -230,16 +315,17 @@ export async function addHarnessPreset(
 ): Promise<HarnessPreset> {
   const validated = harnessPresetSchema.parse(preset)
   await validateProfileBinding(validated, deps)
-  const file = await loadHarnessPresets()
+  const stored = await openForWrite()
   if (validated.isDefault) {
-    for (const p of file.presets) {
-      if (p.harnessSlug === validated.harnessSlug && p.id !== validated.id) p.isDefault = false
+    for (const { preset: p } of stored.entries) {
+      if (p && p.harnessSlug === validated.harnessSlug && p.id !== validated.id) p.isDefault = false
     }
   }
-  const index = file.presets.findIndex(p => p.id === validated.id)
-  if (index === -1) file.presets.push(validated)
-  else file.presets[index] = validated
-  await writeHarnessPresets(file)
+  const index = indexOfId(stored.entries, validated.id)
+  const entry = { raw: validated, preset: validated }
+  if (index === -1) stored.entries.push(entry)
+  else stored.entries[index] = entry
+  await writeHarnessPresets(stored)
   return validated
 }
 
@@ -251,18 +337,18 @@ export async function updateHarnessPreset(
   patch: Partial<Omit<HarnessPreset, "id">>,
   deps: HarnessPresetValidationDeps = defaultValidationDeps(),
 ): Promise<HarnessPreset | undefined> {
-  const existing = await getHarnessPreset(id)
+  const existing = (await openForWrite()).entries.find(e => e.preset?.id === id)?.preset
   if (!existing) return undefined
   return addHarnessPreset({ ...existing, ...patch, id }, deps)
 }
 
 /** Remove a preset by id. Returns true if it existed. */
 export async function removeHarnessPreset(id: string): Promise<boolean> {
-  const file = await loadHarnessPresets()
-  const index = file.presets.findIndex(p => p.id === id)
+  const stored = await openForWrite()
+  const index = indexOfId(stored.entries, id)
   if (index === -1) return false
-  file.presets.splice(index, 1)
-  await writeHarnessPresets(file)
+  stored.entries.splice(index, 1)
+  await writeHarnessPresets(stored)
   return true
 }
 
@@ -277,8 +363,9 @@ export async function setDefaultPreset(
   harnessSlug: string,
   presetId: string,
 ): Promise<HarnessPreset> {
-  const file = await loadHarnessPresets()
-  const target = file.presets.find(p => p.id === presetId)
+  const stored = await openForWrite()
+  const presets = stored.entries.flatMap(e => (e.preset ? [e.preset] : []))
+  const target = presets.find(p => p.id === presetId)
   if (!target) {
     throw new HarnessPresetValidationError(`no harness preset "${presetId}" found.`)
   }
@@ -287,9 +374,9 @@ export async function setDefaultPreset(
       `preset "${presetId}" belongs to harness "${target.harnessSlug}", not "${harnessSlug}".`,
     )
   }
-  for (const p of file.presets) {
+  for (const p of presets) {
     if (p.harnessSlug === harnessSlug) p.isDefault = p.id === presetId
   }
-  await writeHarnessPresets(file)
+  await writeHarnessPresets(stored)
   return target
 }
