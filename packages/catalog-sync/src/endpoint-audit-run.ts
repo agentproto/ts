@@ -36,29 +36,8 @@ function catalogSyncDir(): string {
 const OPENROUTER_ENDPOINTS_URL = "https://openrouter.ai/api/v1/models/{id}/endpoints"
 const ENDPOINTS_SNAPSHOT_ID = "llm-openrouter-endpoints"
 const OPENROUTER_ENDPOINTS_LEDGER = "llm-openrouter-endpoints"
-const HUGGINGFACE_LEDGER = "llm-huggingface"
 const FETCH_TIMEOUT_MS = 15_000
 const CONCURRENCY = 6
-
-/** A `fetched-at` ledger the age half reads, and what its absence means. */
-interface LedgerSpec {
-  id: string
-  source: EndpointAuditRouteAge["source"]
-  /**
-   * True when this audit OWNS the ledger, i.e. it stamps the panels compared
-   * here: absent, the age half simply did not run, so the run is incomplete.
-   * False for a per-host ledger produced by another sync: it dates rows that
-   * also reach `endpoints[]`, so it is read when present, but a checkout
-   * without it must still be able to report a clean run — a job that can never
-   * exit 0 stops being a signal.
-   */
-  required: boolean
-}
-
-const LEDGERS: readonly LedgerSpec[] = [
-  { id: OPENROUTER_ENDPOINTS_LEDGER, source: "openrouter", required: true },
-  { id: HUGGINGFACE_LEDGER, source: "huggingface", required: false },
-]
 
 export interface EndpointAuditOptions {
   /** Compare only the first N routes of the committed panel (0 or absent = all). */
@@ -84,7 +63,10 @@ export interface EndpointAuditRouteDrift {
 }
 
 export interface EndpointAuditRouteAge {
-  source: "openrouter" | "huggingface"
+  /** The panel family this audit compares. Per-host ledgers from other syncs
+   *  date panels this command does not compare, so they are not read here: the
+   *  catalog surfaces already print their `endpointsAsOf`. */
+  source: "openrouter"
   route: string
   asOf: string | null
   verdict: EndpointAgeVerdict
@@ -113,14 +95,13 @@ export interface EndpointAuditRoutePartial {
   unreadable: number
 }
 
-/** An age ledger that could not be opened: the age half of the audit is a
- *  no-op for it, so it is reported instead of contributing zero verdicts. */
+/** The ledger the compared panels are stamped in, when it cannot be opened: the
+ *  age half of this audit is a no-op without it, so it is reported rather than
+ *  contributing zero verdicts. */
 export interface EndpointAuditAgeGap {
   source: EndpointAuditRouteAge["source"]
   ledger: string
   reason: "ledger-missing"
-  /** False for a ledger that belongs to another sync: reported, not fatal. */
-  required: boolean
 }
 
 export interface EndpointAuditReport {
@@ -204,21 +185,19 @@ async function defaultFetchJson(url: string): Promise<unknown> {
 }
 
 /**
- * Age verdicts for every route of a `fetched-at` ledger, or a gap when the
- * ledger cannot be opened. A missing ledger must not read as "no old panels":
- * it means the age half of the audit did not run.
+ * Age verdicts for every route of the ledger the compared panels are stamped in,
+ * or a gap when it cannot be opened. A missing ledger must not read as "no old
+ * panels": it means the age half of this audit did not run.
  */
 function ledgerAges(
-  spec: LedgerSpec,
   today: string,
   maxAgeDays: number,
   catalogDir: string,
 ): { ages: EndpointAuditRouteAge[]; gap?: EndpointAuditAgeGap } {
-  const { id, source, required } = spec
-  const relPath = `ledger/${id}.json`
-  const ledger = readJson(join(catalogDir, "ledger", `${id}.json`))
+  const relPath = `ledger/${OPENROUTER_ENDPOINTS_LEDGER}.json`
+  const ledger = readJson(join(catalogDir, "ledger", `${OPENROUTER_ENDPOINTS_LEDGER}.json`))
   if (!ledger || typeof ledger !== "object") {
-    return { ages: [], gap: { source, ledger: relPath, reason: "ledger-missing", required } }
+    return { ages: [], gap: { source: "openrouter", ledger: relPath, reason: "ledger-missing" } }
   }
   const out: EndpointAuditRouteAge[] = []
   for (const [route, entry] of Object.entries(ledger as Record<string, unknown>)) {
@@ -226,7 +205,7 @@ function ledgerAges(
       entry && typeof entry === "object" && typeof (entry as { fetchedAt?: unknown }).fetchedAt === "string"
         ? (entry as { fetchedAt: string }).fetchedAt
         : null
-    out.push({ source, route, asOf, verdict: endpointPanelAge(asOf, today, maxAgeDays) })
+    out.push({ source: "openrouter", route, asOf, verdict: endpointPanelAge(asOf, today, maxAgeDays) })
   }
   return { ages: out.sort((a, b) => a.route.localeCompare(b.route)) }
 }
@@ -299,13 +278,9 @@ export async function runEndpointAudit(
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, selected.length) }, worker))
 
-  const ages: EndpointAuditRouteAge[] = []
-  const ageGaps: EndpointAuditAgeGap[] = []
-  for (const spec of LEDGERS) {
-    const read = ledgerAges(spec, today, maxAgeDays, catalogDir)
-    ages.push(...read.ages)
-    if (read.gap) ageGaps.push(read.gap)
-  }
+  const panelAges = ledgerAges(today, maxAgeDays, catalogDir)
+  const ages = panelAges.ages
+  const ageGaps: EndpointAuditAgeGap[] = panelAges.gap === undefined ? [] : [panelAges.gap]
 
   return {
     asOf: today,
@@ -326,13 +301,12 @@ export async function runEndpointAudit(
  *
  *   0  checked, and every rule is inside its threshold.
  *   1  a price moved past the thresholds, or a panel is too old: act.
- *   2  the check itself was incomplete (a route, or the ledger this audit owns,
- *      could not be read).
+ *   2  the check itself was incomplete (a route, or the ledger the compared
+ *      panels are stamped in, could not be read).
  *
  * 2 is deliberately distinct: a scheduled job must not report green on a run
- * that proved nothing, nor page someone for a price move it never saw. A gap in
- * another sync's ledger is reported but does not set it: that ledger only adds
- * dates when it is there.
+ * that proved nothing, nor page someone for a price move it never saw. Panels
+ * whose ledger this audit does not own never reach these codes at all.
  */
 export function endpointAuditExitCode(report: EndpointAuditReport): 0 | 1 | 2 {
   if (endpointAuditBreached(report)) return 1
@@ -340,7 +314,7 @@ export function endpointAuditExitCode(report: EndpointAuditReport): 0 | 1 | 2 {
     report.unreachable.length > 0 ||
     report.uncheckable.length > 0 ||
     report.partial.length > 0 ||
-    report.ageGaps.some(gap => gap.required)
+    report.ageGaps.length > 0
   return incomplete ? 2 : 0
 }
 
@@ -391,8 +365,8 @@ export function formatEndpointAudit(report: EndpointAuditReport): string {
   }
   for (const gap of report.ageGaps) {
     lines.push(
-      `  age not verified for ${gap.source}: ${gap.ledger} is missing` +
-        (gap.required ? "" : " (another sync's ledger: ages apply only when present)"),
+      `  age not verified: ${gap.ledger} is missing, so no panel could be aged ` +
+        `(${gap.reason})`,
     )
   }
   if (report.unknownAge.length > 0) {

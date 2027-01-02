@@ -269,24 +269,32 @@ describe("runEndpointAudit — a check it could not make is never a clean one", 
 })
 
 describe("runEndpointAudit — a panel age it cannot read is reported, not silent", () => {
-  it("names every ledger the age check could not open", async () => {
+  it("reports the ledger its own panels are stamped in when it cannot open it", async () => {
     const report = await runEndpointAudit({
       today: "2027-01-01",
       catalogDir: tempCatalog({
         "some/route": [{ tag: "x", pricing: { prompt: "0.0000001", completion: "0.0000002" } }],
       }),
-      fetchJson: async () => ({ data: { endpoints: [] } }),
+      fetchJson: async () => ({
+        data: {
+          endpoints: [{ tag: "x", pricing: { prompt: "0.0000001", completion: "0.0000002" } }],
+        },
+      }),
     })
-    expect(report.ageGaps.map(gap => gap.source).sort()).toEqual(["huggingface", "openrouter"])
-    expect(report.ageGaps.every(gap => gap.reason === "ledger-missing")).toBe(true)
-    // The ledger the compared panels are stamped in is required; the other
-    // sync's is not, so losing only that one cannot block a clean report.
-    expect(report.ageGaps.find(gap => gap.source === "openrouter")?.required).toBe(true)
-    expect(report.ageGaps.find(gap => gap.source === "huggingface")?.required).toBe(false)
+    expect(report.drifted).toEqual([])
+    expect(report.ageGaps).toEqual([
+      {
+        source: "openrouter",
+        ledger: "ledger/llm-openrouter-endpoints.json",
+        reason: "ledger-missing",
+      },
+    ])
+    // Nothing is wrong with the prices, yet the age half never ran: that is an
+    // incomplete check, not a clean one.
     expect(endpointAuditExitCode(report)).toBe(2)
   })
 
-  it("does not call a run incomplete for another sync's absent ledger", async () => {
+  it("ages only the panels it compares, never another sync's", async () => {
     const dir = tempCatalog({
       "some/route": [{ tag: "x", pricing: { prompt: "0.0000001", completion: "0.0000002" } }],
     })
@@ -294,6 +302,14 @@ describe("runEndpointAudit — a panel age it cannot read is reported, not silen
     writeFileSync(
       join(dir, "ledger", "llm-openrouter-endpoints.json"),
       JSON.stringify({ "some/route": { hash: "a".repeat(64), fetchedAt: "2027-01-01" } }),
+    )
+    // A per-host ledger from another sync, with an old panel. This audit does
+    // not compare those panels: counting them stale would fail the run for
+    // something it never checked, and saying "age not verified" for a ledger it
+    // does not own would be permanent noise.
+    writeFileSync(
+      join(dir, "ledger", "llm-huggingface.json"),
+      JSON.stringify({ "org/model": { hash: "b".repeat(64), fetchedAt: "2020-01-01" } }),
     )
     const report = await runEndpointAudit({
       today: "2027-01-01",
@@ -305,12 +321,9 @@ describe("runEndpointAudit — a panel age it cannot read is reported, not silen
       }),
     })
     expect(report.compared).toBe(1)
-    expect(report.drifted).toEqual([])
-    // That other ledger dates rows from another sync: its absence is said out
-    // loud, but it cannot make a run that checked everything it owns unable to
-    // report clean — a job that can never exit 0 stops being a signal.
-    expect(report.ageGaps.map(gap => gap.source)).toEqual(["huggingface"])
-    expect(report.ageGaps[0]?.required).toBe(false)
+    expect(report.stale).toEqual([])
+    expect(report.unknownAge).toEqual([])
+    expect(report.ageGaps).toEqual([])
     expect(endpointAuditExitCode(report)).toBe(0)
   })
 

@@ -243,14 +243,17 @@ catalog-sync audit-endpoints [--json] [--limit N] [--ratio R]
   relative change (`--percent`, default 20 %) — the factor catches a doubled
   cheap rate, the percentage catches a small factor on an expensive one. A host
   that published no price and bills one now is always flagged.
-- It also ages every panel from the `fetched-at` ledgers (the same dates the
-  tools print as `endpointsAsOf`) and reports the ones older than
-  `--max-age-days` (default 30). A panel with no date is reported as
-  **unknown**, never as fresh.
+- It also ages the panels it compares, from the ledger those panels are stamped
+  in (the same dates the tools print as `endpointsAsOf`), and reports the routes
+  older than `--max-age-days` (default 30). A panel with no date is reported as
+  **unknown**, never as fresh. Per-host ledgers written by another sync are not
+  read here: ageing a panel this command never compares would mix scopes and
+  could fail the run for a price nobody looked at. Their dates stay visible
+  through `endpointsAsOf` on the catalog surfaces.
 - Exit 0 when everything it could check is clean, 1 when a price moved or a
   panel went stale, 2 when the check was **incomplete** — a bad flag, a route it
-  could not read, or the ledger this audit owns could not be opened. A run that
-  proved nothing never reports green.
+  could not read, or the ledger its own panels are stamped in could not be
+  opened. A run that proved nothing never reports green.
 - What it could not check is named, never skipped:
   - `unreachable` — the router did not answer;
   - `not checkable` — a 200 that carried no readable host (unexpected shape,
@@ -259,10 +262,7 @@ catalog-sync audit-endpoints [--json] [--limit N] [--ratio R]
   - `partly checked` — the readable rows were compared and the unreadable ones
     counted, so a verdict never claims to cover hosts it never saw;
   - `age not verified` — the ledger the age check reads is absent, which is said
-    out loud rather than contributing zero stale panels. Only the ledger the
-    compared panels are stamped in blocks a clean run: a per-host ledger
-    produced by another sync (the Hugging Face one) is read when present, so its
-    absence is reported without making exit 0 unreachable.
+    out loud rather than contributing zero stale panels.
 - The ledgers ship with the package (`files` includes `ledger`), because the age
   half of this command reads them at runtime; a checkout or install that lacks
   one says so instead of going quiet.
