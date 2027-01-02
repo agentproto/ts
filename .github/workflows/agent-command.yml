@@ -338,7 +338,12 @@ jobs:
         run: |
           # A failed sandbox lane may have left edits here: run the default branch's script.
           git restore --source="$TOOLS_SHA" --worktree -- .github scripts
-          git clean -fdq -- .github scripts
+          for p in $REVIEW_CONFIG_PATHS; do
+            if [ -n "$(git ls-tree --name-only "$TOOLS_SHA" -- "$p"; git ls-files -- "$p")" ]; then
+              git restore --source="$TOOLS_SHA" --worktree -- "$p"
+            fi
+          done
+          git clean -fdq -- .github scripts $REVIEW_CONFIG_PATHS
           node scripts/agent-command.mjs
 
       # The agent may have edited the tree. Before any later step runs a script:
@@ -358,7 +363,7 @@ jobs:
           if [ "$IS_PR" = "true" ]; then
             export GIT_INDEX_FILE="$RUNNER_TEMP/tools-index"
             git read-tree "$TOOLS_SHA"
-            LEFT=$({ git diff --name-only -- .github scripts $REVIEW_CONFIG_PATHS; git ls-files --others --exclude-standard -- .github scripts; printf '%s\n' "$LEFT"; })
+            LEFT=$({ git diff --name-only -- .github scripts $REVIEW_CONFIG_PATHS; git ls-files --others --exclude-standard -- .github scripts $REVIEW_CONFIG_PATHS; printf '%s\n' "$LEFT"; })
             unset GIT_INDEX_FILE
           fi
           LEFT=$(printf '%s\n' "$LEFT" | sed '/^$/d' | sort -u)
@@ -366,7 +371,12 @@ jobs:
             gh api "repos/$REPO/issues/$NUMBER/comments" -f body="$(printf '**Not delivered:** this command cannot change these files. Make these changes by hand:\n\n%s\n' "$(printf '%s\n' "$LEFT" | sed 's/^/- /')")" >/dev/null || echo "::warning::could not comment the files left out: $LEFT"
           fi
           git restore --source="$TOOLS_SHA" --worktree -- .github scripts
-          git clean -fdq -- .github scripts
+          for p in $REVIEW_CONFIG_PATHS; do
+            if [ -n "$(git ls-tree --name-only "$TOOLS_SHA" -- "$p"; git ls-files -- "$p")" ]; then
+              git restore --source="$TOOLS_SHA" --worktree -- "$p"
+            fi
+          done
+          git clean -fdq -- .github scripts $REVIEW_CONFIG_PATHS
 
       # Commit-mode /fix (and any verb that edited the tree without opening its
       # own PR) leaves changes on the checked-out head branch — commit + push.

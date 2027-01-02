@@ -159,3 +159,31 @@ test("a branch name is data, never part of a step's script", () => {
   assert.doesNotMatch(script("Resolve target"), /head\.ref/)
 })
 
+test("the configuration files are put back before and after the agent, and what it made is removed", t => {
+  const f = fixture(t)
+  assert.equal(f.run("Check out the PR head", { HEAD_REF: "feature" }).status, 0)
+  const tools = readFileSync(join(f.dir, "output"), "utf8").match(/^tools=(\w+)$/m)[1]
+  const dirty = () => {
+    f.write("AGENTS.md", "edited")
+    f.write(".claude/settings.json", "{}")
+  }
+  const gone = () => {
+    assert.equal(existsSync(join(f.clone, "AGENTS.md")), false, "absent from the default branch")
+    assert.equal(existsSync(join(f.clone, ".claude/settings.json")), false)
+  }
+  dirty()
+  const before = script("Run agent command").split("node scripts/agent-command.mjs")[0]
+  const run = spawnSync("bash", ["-eo", "pipefail", "-c", before], {
+    cwd: f.clone,
+    encoding: "utf8",
+    env: { ...process.env, TOOLS_SHA: tools, REVIEW_CONFIG_PATHS: paths(YML) },
+  })
+  assert.equal(run.status, 0, run.stderr)
+  gone()
+  dirty()
+  const restore = f.run("Report files left out", { TOOLS_SHA: tools })
+  assert.equal(restore.status, 0, restore.stderr)
+  assert.match(f.log(), /Not delivered[\s\S]*- \.claude\/settings\.json\n- AGENTS\.md/)
+  gone()
+})
+

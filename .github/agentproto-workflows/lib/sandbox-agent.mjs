@@ -23,6 +23,7 @@
 // `scripts/lib/agent-core.mjs` (inlined here because this module runs inside
 // the workflow-loader import, not the scripts toolchain).
 
+import { readFileSync } from "node:fs"
 import {
   CAS_STOP_RULE,
   buildCasPushCommand,
@@ -537,6 +538,18 @@ export const workspaceCwdFor = (config, verb) =>
   sandboxRefFor(config, verb) !== undefined ? "/home/user" : undefined
 
 /**
+ * The paths a box takes from the default branch and never delivers: the tools,
+ * and the project configuration listed by the review jobs (ci.yml holds that
+ * list; it is read here, not copied).
+ */
+export const pinnedBoxPaths = () => {
+  const yml = readFileSync(new URL("../../workflows/ci.yml", import.meta.url), "utf8")
+  const list = yml.match(/^ {2}REVIEW_CONFIG_PATHS: (.+)$/m)?.[1].trim()
+  if (!list) throw new Error("ci.yml no longer lists REVIEW_CONFIG_PATHS")
+  return [".github", "scripts", ...list.split(/\s+/)]
+}
+
+/**
  * Phase-0 workspace bootstrap for a fresh box: clone via the injected
  * GITHUB_TOKEN, optionally fetch a PR head. States up front that there is NO
  * `gh` CLI so the model never reaches for it.
@@ -563,14 +576,16 @@ export const bootstrapBlock = ({ repo, baseRef = "main", prNumber, defaultTools 
       : pinned
         ? [
             `   ${fetch} \\`,
-            `     && { git restore --source=origin/HEAD --worktree -- .github scripts || { rm -rf .github scripts; echo "BOOTSTRAP FAILED"; false; }; }`,
+            `     && { ok=1; for p in ${pinnedBoxPaths().join(" ")}; do`,
+            `          [ -z "$(git ls-tree --name-only origin/HEAD -- "$p"; git ls-files -- "$p")" ] || git restore --source=origin/HEAD --worktree -- "$p" || ok=0`,
+            `        done; [ "$ok" = 1 ] || { rm -rf .github scripts; echo "BOOTSTRAP FAILED"; false; }; }`,
           ]
         : [`   ${fetch}`]),
     `   \`\`\``,
     ...(pinned
       ? [
           `   If this fails or prints BOOTSTRAP FAILED, stop: read no skill, run no repository file, post nothing, and report the failure.`,
-          `   \`.github/\` and \`scripts/\` in this clone are the default branch's. Never commit them. The PR's changes are in \`git diff origin/${baseRef}...HEAD\` (not the working tree); read the PR's version of a file in those folders with \`git show HEAD:<path>\`.`,
+          `   \`.github/\`, \`scripts/\` and the project configuration files in this clone are the default branch's. Never commit them. The PR's changes are in \`git diff origin/${baseRef}...HEAD\` (not the working tree); read the PR's version of a file in those folders with \`git show HEAD:<path>\`.`,
         ]
       : []),
     `2. Run all later git/file commands from this clone${prNumber ? `; the diff base is \`origin/${baseRef}\`` : ""}.`,
@@ -621,19 +636,22 @@ export const restPostReviewBlock = ({ repo, prNumber }) => [
  */
 const commitLines = ({ pinned, repo, prNumber }) => {
   if (!pinned) return []
+  const paths = pinnedBoxPaths()
+  const list = paths.join(" ")
+  const excludes = paths.map((p) => `':(exclude)${p}'`).join(" ")
   const note =
-    "**Not delivered:** this run cannot change files under `.github/` or `scripts/`. These changes were left out and need to be made by hand:"
+    "**Not delivered:** this run cannot change files under `.github/` or `scripts/`, nor the project configuration. These changes were left out and need to be made by hand:"
   const script = `const [note,files]=process.argv.slice(1);process.stdout.write(JSON.stringify({body:note+"\\n\\n"+files.split("\\n").map(f=>"- "+f).join("\\n")}))`
   return [
     `   export GIT_INDEX_FILE="$(mktemp -d)/index" && git read-tree origin/HEAD`,
-    `   REFUSED="$( { git diff --name-only -- .github scripts; git ls-files --others --exclude-standard -- .github scripts; } | sort -u )"`,
+    `   REFUSED="$( { git diff --name-only -- ${list}; git ls-files --others --exclude-standard -- ${list}; } | sort -u )"`,
     `   unset GIT_INDEX_FILE`,
     `   if [ -n "$REFUSED" ]; then`,
-    `     echo "NOT DELIVERED (.github/, scripts/): $REFUSED"`,
+    `     echo "NOT DELIVERED: $REFUSED"`,
     `     node -e '${script}' '${note}' "$REFUSED" \\`,
     `       | curl -fsS -X POST -H "Authorization: Bearer \${GITHUB_TOKEN}" "https://api.github.com/repos/${repo}/issues/${prNumber}/comments" --data-binary @- >/dev/null`,
     `   fi`,
-    `   git reset -q -- .github scripts && git add -A -- . ':(exclude).github' ':(exclude)scripts'`,
+    `   git reset -q -- ${list} && git add -A -- . ${excludes}`,
   ]
 }
 
@@ -651,7 +669,7 @@ const sendLines = (pinned, lines) => {
 const pinnedNotes = (pinned) =>
   pinned
     ? [
-        `   If a requested change is under \`.github/\` or \`scripts/\`, still make it: the commands above leave it out and tell the person. Say the same in your final answer. If they print NOTHING TO DELIVER, nothing was pushed or opened: stop there.`,
+        `   If a requested change is under \`.github/\` or \`scripts/\`, or is to the project configuration, still make it: the commands above leave it out and tell the person. Say the same in your final answer. If they print NOTHING TO DELIVER, nothing was pushed or opened: stop there.`,
       ]
     : []
 
