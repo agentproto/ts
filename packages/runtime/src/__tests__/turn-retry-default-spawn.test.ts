@@ -72,15 +72,26 @@ function makeDeps(registry: SessionsRegistry): SpawnAgentSessionDeps {
 let home: string
 const dirs: string[] = []
 const cleanups: Array<() => Promise<void>> = []
+const savedHome: Record<string, string | undefined> = {}
 
 beforeEach(async () => {
+  // Both, not just HOME: the sandbox cases boot a real in-process daemon, and
+  // every state path it opens derives from `agentprotoHome()`. With only HOME
+  // set, a module that read the home before this hook still resolves the
+  // developer's own `~/.agentproto`, which the test-home guard then refuses.
+  for (const k of ["HOME", "USERPROFILE", "AGENTPROTO_HOME"]) savedHome[k] = process.env[k]
   home = await mkdtemp(join(tmpdir(), "agentproto-tr-default-home-"))
   dirs.push(home)
   process.env.HOME = home
+  process.env.USERPROFILE = home
+  process.env.AGENTPROTO_HOME = join(home, ".agentproto")
 })
 
 afterEach(async () => {
-  if (process.env.HOME === home) delete process.env.HOME
+  for (const [k, v] of Object.entries(savedHome)) {
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
   for (const fn of cleanups.splice(0)) await fn().catch(() => {})
   await rm(home, { recursive: true, force: true })
 })
