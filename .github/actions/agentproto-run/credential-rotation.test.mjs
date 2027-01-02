@@ -169,6 +169,10 @@ test("reviewConfigForRung pinned: the rung's model is the only one the config ca
   assert.deepEqual(out.commands.fix, { skills: ["x"] })
 })
 
+test("reviewConfigForRung pinned: an omitted harness is OpenCode, not the paid default", () => {
+  assert.equal(reviewConfigForRung({ commands: {} }, ZEN_FREE, { pinned: true }).reviewerAdapter, "opencode")
+})
+
 // ── run-with-rotation.mjs against a fake driver ─────────────────────────────
 
 const FAKE_DRIVER = `

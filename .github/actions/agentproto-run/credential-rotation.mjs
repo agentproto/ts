@@ -228,6 +228,8 @@ export function reviewConfigForRung(reviewConfig, model, { pinned = false } = {}
   if (!isPlainObject(reviewConfig) || typeof model !== "string" || !model) return reviewConfig
   if (pinned) {
     const next = pinnedLayer({ ...reviewConfig, reviewerModel: model, ...(reviewConfig.model !== undefined ? { model } : {}) }, model)
+    // A config that names no harness gets the paid default downstream.
+    next.reviewerAdapter = "opencode"
     if (isPlainObject(reviewConfig.commands)) {
       next.commands = Object.fromEntries(Object.entries(reviewConfig.commands).map(([verb, cfg]) => [verb, pinnedLayer(cfg, model)]))
     }

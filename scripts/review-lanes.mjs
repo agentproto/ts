@@ -23,6 +23,10 @@ export const PROVIDERS = {
   "opencode-go": /^OPENCODE_GO_API_KEY(_HODL|_WS01)?$/,
 }
 
+/** The presets the CI review lane runs (ci.yml, `AGENT_REVIEW_PRESETS`): checked whatever
+ *  the config lists. */
+export const CI_REVIEW_PRESETS = ["opencode-deepseek-free", "opencode-step5-free"]
+
 export const isFreeModel = model => /-free$/.test(model) || /\/big-pickle$/.test(model)
 
 export function parseLanes(spec, source = LANES_VARIABLE) {
@@ -88,6 +92,7 @@ export function billedReviewModels(config) {
   }
   const presets = config?.agentPresets ?? {}
   const names = new Set([
+    ...CI_REVIEW_PRESETS,
     ...(config?.agentActions?.review?.presets ?? []),
     ...Object.keys(presets).filter(name => presets[name]?.reviewerAdapter === "opencode"),
   ])

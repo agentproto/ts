@@ -104,3 +104,18 @@ test("a billed target a preset only inherits from the top level is refused", () 
   cloud.cloud = "anthropic"
   assert.match(billedReviewModels(cloud).join(), /\.cloud = anthropic/)
 })
+
+test("the presets the CI lane runs are checked even when the config no longer names them", () => {
+  const ci = readFileSync(".github/workflows/ci.yml", "utf8")
+  const names = /AGENT_REVIEW_PRESETS: (\S+)/.exec(ci)[1].split(",")
+  const bad = config()
+  bad.agentActions.review.presets = []
+  for (const name of names) {
+    delete bad.agentPresets[name].reviewerAdapter
+    delete bad.agentPresets[name].reviewerModel
+  }
+  bad.reviewerAdapter = "claude-sdk"
+  for (const name of names) {
+    assert.ok(billedReviewModels(bad).includes(`agentPresets.${name}.reviewerAdapter = claude-sdk`), name)
+  }
+})
