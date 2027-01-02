@@ -119,7 +119,7 @@ test("a PR head is edited with the default branch's tooling, and what is left ou
   writeFileSync(join(f.dir, "refused-writes"), ".github/tool\n")
   const restore = f.run("Report files left out", { TOOLS_SHA: tools })
   assert.equal(restore.status, 0, restore.stderr)
-  assert.match(f.log(), /pr comment 7[\s\S]*Not delivered[\s\S]*- \.github\/tool\n- scripts\/a\.mjs\n- scripts\/new\.mjs/)
+  assert.match(f.log(), /issues\/7\/comments[\s\S]*Not delivered[\s\S]*- \.github\/tool\n- scripts\/a\.mjs\n- scripts\/new\.mjs/)
   assert.equal(readFileSync(join(f.clone, "scripts/a.mjs"), "utf8"), "default")
   assert.equal(existsSync(join(f.clone, "scripts/new.mjs")), false)
 
@@ -142,3 +142,20 @@ test("the dispatcher's own tools neither run commands nor stage the pinned paths
   assert.deepEqual(Object.keys(buildToolset(["run_command", "write_file"]).impls), ["write_file"])
   assert.deepEqual(stageArgs(), ["add", "-A", "--", ".", ":(exclude).github", ":(exclude)scripts"])
 })
+
+test("on an issue too, the pinned paths are set and a refused write is said on the thread", t => {
+  const f = fixture(t)
+  const head = f.run("Check out the PR head", { IS_PR: "false", HEAD_REF: "main" })
+  assert.equal(head.status, 0, head.stderr)
+  assert.match(readFileSync(join(f.dir, "env"), "utf8"), /^AGENTFLOW_PINNED_PATHS=\.github scripts \.agents .*AGENTS\.md/m)
+  const tools = readFileSync(join(f.dir, "output"), "utf8").match(/^tools=(\w+)$/m)[1]
+  writeFileSync(join(f.dir, "refused-writes"), "scripts/a.mjs\n")
+  const restore = f.run("Report files left out", { TOOLS_SHA: tools, IS_PR: "false" })
+  assert.equal(restore.status, 0, restore.stderr)
+  assert.match(f.log(), /issues\/7\/comments[\s\S]*Not delivered[\s\S]*- scripts\/a\.mjs/)
+})
+
+test("a branch name is data, never part of a step's script", () => {
+  assert.doesNotMatch(script("Resolve target"), /head\.ref/)
+})
+

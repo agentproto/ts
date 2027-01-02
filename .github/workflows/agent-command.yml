@@ -54,6 +54,7 @@ jobs:
       - name: Resolve target (PR vs issue) + comment reactions path
         id: ctx
         env:
+          REVIEW_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           GH_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
         run: |
           REPO="${{ github.repository }}"
@@ -63,7 +64,7 @@ jobs:
             HEAD_SHA=$(gh pr view "$NUM" --repo "$REPO" --json headRefOid -q .headRefOid)
             echo "is_pr=true" >> "$GITHUB_OUTPUT"
             echo "number=$NUM" >> "$GITHUB_OUTPUT"
-            echo "head_ref=${{ github.event.pull_request.head.ref }}" >> "$GITHUB_OUTPUT"
+            echo "head_ref=$REVIEW_HEAD_REF" >> "$GITHUB_OUTPUT"
             echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
             echo "reactions=repos/$REPO/pulls/comments/$CID/reactions" >> "$GITHUB_OUTPUT"
           else
@@ -254,6 +255,10 @@ jobs:
           git config core.hooksPath /dev/null
           TOOLS=$(git rev-parse HEAD)
           echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
+          # Read by scripts/lib/tools.mjs: nothing from this tree is executed, and
+          # these paths stay out of the commits it makes. On an issue too: its text
+          # comes from anyone, and the agent edits the tree it would run.
+          echo "AGENTFLOW_PINNED_PATHS=.github scripts $REVIEW_CONFIG_PATHS" >> "$GITHUB_ENV"
           [ "$IS_PR" = "true" ] || exit 0
           git checkout --quiet -- .
           git fetch --quiet origin "refs/heads/$HEAD_REF"
@@ -264,9 +269,6 @@ jobs:
               git restore --source="$TOOLS" --worktree -- "$p"
             fi
           done
-          # Read by scripts/lib/tools.mjs: nothing from this tree is executed, and
-          # these paths stay out of the commits it makes.
-          echo "AGENTFLOW_PINNED_PATHS=.github scripts $REVIEW_CONFIG_PATHS" >> "$GITHUB_ENV"
 
       - name: Capture base SHA
         id: base
@@ -351,14 +353,17 @@ jobs:
           REPO: ${{ github.repository }}
           NUMBER: ${{ steps.ctx.outputs.number }}
         run: |
+          # Writes the tools refused, plus what a PR's checkout was edited into.
+          LEFT=$(cat "$RUNNER_TEMP/refused-writes" 2>/dev/null || true)
           if [ "$IS_PR" = "true" ]; then
             export GIT_INDEX_FILE="$RUNNER_TEMP/tools-index"
             git read-tree "$TOOLS_SHA"
-            LEFT=$({ git diff --name-only -- .github scripts $REVIEW_CONFIG_PATHS; git ls-files --others --exclude-standard -- .github scripts; cat "$RUNNER_TEMP/refused-writes" 2>/dev/null || true; } | sort -u)
+            LEFT=$({ git diff --name-only -- .github scripts $REVIEW_CONFIG_PATHS; git ls-files --others --exclude-standard -- .github scripts; printf '%s\n' "$LEFT"; })
             unset GIT_INDEX_FILE
-            if [ -n "$LEFT" ]; then
-              gh pr comment "$NUMBER" --repo "$REPO" --body "$(printf '**Not delivered:** this command cannot change these files. Make these changes by hand:\n\n%s\n' "$(printf '%s\n' "$LEFT" | sed 's/^/- /')")" || echo "::warning::could not comment the files left out: $LEFT"
-            fi
+          fi
+          LEFT=$(printf '%s\n' "$LEFT" | sed '/^$/d' | sort -u)
+          if [ -n "$LEFT" ]; then
+            gh api "repos/$REPO/issues/$NUMBER/comments" -f body="$(printf '**Not delivered:** this command cannot change these files. Make these changes by hand:\n\n%s\n' "$(printf '%s\n' "$LEFT" | sed 's/^/- /')")" >/dev/null || echo "::warning::could not comment the files left out: $LEFT"
           fi
           git restore --source="$TOOLS_SHA" --worktree -- .github scripts
           git clean -fdq -- .github scripts
