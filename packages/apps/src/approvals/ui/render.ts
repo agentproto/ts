@@ -2,7 +2,7 @@
  * What the approvals panel shows, as HTML strings built from the daemon's inbox. Pure: no network, no DOM. The text of a request is
  * cleaned by the reader (`cleanText`) and escaped here; nothing in an entry is ever trusted as markup.
  */
-import { cleanText, labelOfValue, type InboxEntry, type InboxPage } from "@agentproto/approval-ui/read"
+import { cleanText, describePreview, FULL, labelOfValue, type InboxEntry, type InboxPage, type SingleRequestView } from "@agentproto/approval-ui/read"
 import { agentKeyOf } from "./draft-model.js"
 
 export type Tab = "pending" | "questions" | "history"
@@ -33,7 +33,10 @@ export function titleOf(e: InboxEntry): string {
   if (e.approval?.withheld !== undefined) return "A request of an app served on its own address. Its content is not shown here: open it in the app."
   if (e.unreadableContent) return "This entry could not be read."
   const text = e.approval?.title || e.prompt?.title || e.prompt?.text || e.prompt?.toolName
-  return text !== undefined && text.trim() !== "" ? cleanText(text, 200) : "Untitled request"
+  if (text === undefined || text.trim() === "") return "Untitled request"
+  const clean = cleanText(text, 200)
+  // A title the page shortens says so: a reader must never take a cut for the whole of what was asked.
+  return cleanText(text, 10_000) === clean ? clean : `${clean.replace(/…$/, "")} (cut: the whole title does not fit here)`
 }
 
 /** When it was opened, in the reader's own words; an unreadable date is shown as it is. */
@@ -60,7 +63,7 @@ export function decidedByText(e: InboxEntry): string | undefined {
   return `${who}${d.channel ? ` (${cleanText(d.channel, 40)})` : ""}`
 }
 
-export function renderEntry(e: InboxEntry, tab: Tab): string {
+export function renderEntry(e: InboxEntry, tab: Tab, options: { prepare?: boolean } = {}): string {
   const withheld = e.approval?.withheld !== undefined
   const state = labelOfValue(undefined, "state", e.state).text
   const rows: Array<[string, string]> = [
@@ -74,7 +77,7 @@ export function renderEntry(e: InboxEntry, tab: Tab): string {
   // Only what still waits has somewhere to be answered.
   if (e.state === "pending") rows.push(["Where to answer", whereOf(e)])
   const dl = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")
-  return `<article class="entry${withheld ? " withheld" : ""}" data-id="${esc(e.id)}"><h3>${esc(titleOf(e))}</h3><span class="tag">${esc(e.source)}</span><dl>${dl}</dl>${cardButtons(e)}</article>`
+  return `<article class="entry${withheld ? " withheld" : ""}" data-id="${esc(e.id)}"><h3>${esc(titleOf(e))}</h3><span class="tag">${esc(e.source)}</span><dl>${dl}</dl>${options.prepare === false ? "" : cardButtons(e)}</article>`
 }
 
 /** The tool a waiting request names, when it names one: a rule for it is prepared from the Rules tab, never sent from here. */
@@ -122,3 +125,59 @@ export const unreadableText = (n: number): string => `${n} ${n === 1 ? "entry" :
 export const MORE_NOTE = "More entries remain than were read. Load more to see the rest."
 
 export const HISTORY_NOTE = "Decided requests, newest opened first. The order is the opening date, not the date of the decision. Held prompts and questions keep no history."
+
+/**
+ * What the page says about the request it was opened for. A person who followed a link to one request always reads what
+ * became of it: waiting, passed, refused, expired, withdrawn, or not readable here. Never an empty list.
+ */
+export function singleNote(view: SingleRequestView): string {
+  switch (view.kind) {
+    case "unknown": return "This daemon does not know this request."
+    case "forbidden": return "This page may not read this request. Open it where it was sent to you."
+    case "unreadable": return "The daemon answered something this page could not read."
+    case "error": return `This request could not be read${view.status !== undefined ? ` (HTTP ${view.status})` : ""}. Try again.`
+    default: return stateNote(view.entry.state)
+  }
+}
+
+/** The state of one request, in one sentence a person can act on. A state this page has not seen is shown as it is. */
+export function stateNote(state: string | undefined): string {
+  switch (state) {
+    case "pending": return "Waiting for an answer. Nothing runs before you answer it where it was sent to you."
+    case "approved": return "Already answered: approved."
+    case "denied": return "Already answered: refused. Nothing was run."
+    case "expired": return "Expired: nothing was launched."
+    case "cancelled": return "Withdrawn: nothing was launched."
+    default: return `State: ${state !== undefined && state !== "" ? cleanText(state, 40) : "unknown"}.`
+  }
+}
+
+/**
+ * The one request a card's link names, with its state in clear. The page never decides: `whereOf` says where the answer
+ * belongs, and nothing here builds a decision route.
+ */
+export function renderSingle(view: SingleRequestView): string {
+  const note = `<p class="note" data-single-note>${esc(singleNote(view))}</p>`
+  return view.kind === "shown" ? `${note}${renderEntry(view.entry, "pending", { prepare: false })}${renderAct(view.entry)}` : note
+}
+
+/**
+ * What the request actually asks for: the preview the daemon wrote (summary, sections, links, files), escaped, with every
+ * cut announced. A title is written by whoever asked; the act is what the daemon holds, and the page shows it or says it
+ * cannot. The rule-preparing buttons are left out here: this page is read, not a place to write a rule.
+ */
+export function renderAct(e: InboxEntry): string {
+  if (e.unreadableContent) return `<section class="act"><p class="note">The content of this request could not be read.</p></section>`
+  if (e.approval?.withheld !== undefined) return `<section class="act"><p class="note">What this request asks is held by the app it belongs to: open it there.</p></section>`
+  const model = describePreview(e.approval?.preview, titleOf(e), FULL)
+  const parts: string[] = []
+  if (model.summary !== undefined) parts.push(`<p class="summary">${esc(model.summary.text)}${model.summary.cut ? " (cut)" : ""}</p>`)
+  for (const s of model.sections) {
+    parts.push(`<section class="act-section"><h4>${esc(s.title)}${s.titleCut ? " (cut)" : ""}</h4><p>${esc(s.text)}${s.textCut ? " (cut)" : ""}</p></section>`)
+  }
+  if (model.links.length > 0) parts.push(`<ul class="act-links">${model.links.map(l => `<li>${esc(l.label)} — ${esc(l.host)}</li>`).join("")}</ul>`)
+  if (model.files.length > 0) parts.push(`<ul class="act-files">${model.files.map(f => `<li>${esc(f)}</li>`).join("")}</ul>`)
+  if (parts.length === 0) parts.push(`<p class="note">This request carries no readable text here.</p>`)
+  if (!model.complete) parts.push(`<p class="note">Part of this request is not shown here: what is missing is counted, not invented.</p>`)
+  return `<section class="act" data-act>${parts.join("")}</section>`
+}

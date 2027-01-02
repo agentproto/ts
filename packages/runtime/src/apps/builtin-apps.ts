@@ -87,6 +87,18 @@ export const OWN_ORIGIN_PANEL_APPS: readonly string[] = [APPROVALS_PANEL_APP_ID]
 export const OWN_ORIGIN_PANEL_READS: Readonly<Record<string, readonly string[]>> = { [APPROVALS_PANEL_APP_ID]: ["/approvals/inbox", "/approvals/rules", "/approvals/rules/preview", "/approvals/rules/draft"] }
 
 /**
+ * The same reads, for the paths that carry an ID instead of being one fixed route: a card's link names one request, so
+ * its page reads `GET /approvals/<id>` on its own host. The pattern names an approval id and nothing else — one path
+ * segment, the daemon's own prefixes (`apr_` for a request, `apd_` for its decision), no `/`, no query — so a word that
+ * merely looks like an id (`/approvals/Rules`) and the operator's routing table (`/approvals/routing`) are still refused
+ * at the edge. What it reaches is narrower than the list the panel already reads, and the route's own
+ * checks still decide what this reader may see.
+ */
+export const OWN_ORIGIN_PANEL_READ_PATTERNS: Readonly<Record<string, readonly RegExp[]>> = {
+  [APPROVALS_PANEL_APP_ID]: [/^\/approvals\/ap[rd]_[A-Za-z0-9]{1,64}$/],
+}
+
+/**
  * The calls a panel of `OWN_ORIGIN_PANEL_APPS` may make with POST on its own host, outside `/apps/<id>/…`: its app id, then the EXACT paths. The edge lets
  * one through only from the panel's own origin (a browser sets `Origin` on a POST and a page cannot forge it), and the route behind it asks for the panel's
  * read grant. None of them writes a rule: they prepare a draft, send it for confirmation elsewhere, and cancel what the same grant sent.

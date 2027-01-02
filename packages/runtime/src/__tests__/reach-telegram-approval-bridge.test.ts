@@ -248,7 +248,7 @@ describe("createApprovalTelegramBridge", () => {
     bridge.stop()
   })
 
-  it("a request that must be reviewed on the page, with no page configured: a notice only, no decision button", async () => {
+  it("a request that must be reviewed on the page, with no page configured: the whole request, no decision button", async () => {
     const bridge = makeBridge({ announceOnRequested: false, pageUrl: undefined })
     bridge.start()
     const files = request({ summary: "Review this file", attachments: ["report.pdf"] })
@@ -257,13 +257,20 @@ describe("createApprovalTelegramBridge", () => {
       tg.calls.length = 0
       expect(await bridge.announce(record.id)).toEqual({ posted: true, fallback: "approval-page-required" })
       const sends = tg.calls.filter(c => c.method === "sendMessage")
-      expect(sends).toHaveLength(1)
-      expect(plain(String(sends[0]!.body.text))).toContain("Cannot be decided from Telegram")
-      expect(plain(String(sends[0]!.body.text))).toContain("approvals.uiBaseUrl")
+      expect(sends.length).toBeGreaterThan(0)
+      const all = sends.map(s => plain(String(s.body.text))).join("\n")
+      // The request reaches the chat in full: with no page that can show it, the
+      // chat is the only place it can be read, and the last line says where it
+      // is answered. Nothing invites the owner to configure a page.
+      expect(all).toContain("linkedin · linkedin_react")
+      expect(all).toContain("shown here in full")
+      expect(all).not.toContain("approvals.uiBaseUrl")
       // No Approve, no Refuse, no link to a page that does not exist.
-      expect(buttons(sends[0]!).map(b => b.text)).toEqual([])
-      for (const row of (sends[0]!.body.reply_markup as { inline_keyboard: Keyboard } | undefined)?.inline_keyboard ?? []) {
-        for (const button of row) expect(button.url).toBeUndefined()
+      for (const send of sends) {
+        expect(buttons(send).map(b => b.text)).toEqual([])
+        for (const row of (send.body.reply_markup as { inline_keyboard: Keyboard } | undefined)?.inline_keyboard ?? []) {
+          for (const button of row) expect(button.url).toBeUndefined()
+        }
       }
       // Nothing was decided: it stays pending for another channel.
       expect(engine.get(record.id)?.status).toBe("pending")
