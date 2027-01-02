@@ -1,3 +1,5 @@
+/// <reference lib="dom" />
+/// <reference lib="dom.iterable" />
 // @vitest-environment jsdom
 /**
  * The real page, loaded the way the daemon serves it: the shipped `index.html` body, in a browser, with the daemon's answers
