@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import matter from "gray-matter"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -114,6 +115,8 @@ async function buildSecretExposedApp(baseDir: string, opts: { id: string; prefix
 
   return dir
 }
+
+preloadModules(() => import("../index.js"))
 
 describe("performExposedToolCall secret forwarding", () => {
   let root: string

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import { verifyChain } from "@agentproto/governance/hash-chain"
 
 import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
@@ -59,6 +60,8 @@ afterEach(() => {
 
 const preview = { to: "you@example.invalid", subject: "Test invoice" }
 const requester = { sessionId: "sess_abc" }
+
+preloadModules(() => import("../approvals/index.js"))
 
 describe("ApprovalsEngine: the requested approver", () => {
   it("is stored on the record as given", () => {

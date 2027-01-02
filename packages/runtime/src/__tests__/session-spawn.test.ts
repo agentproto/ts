@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
@@ -232,6 +233,8 @@ function baseDeps(overrides: Partial<SpawnAgentSessionDeps> = {}): {
   }
   return { registry, deps }
 }
+
+preloadModules(() => import("../http/http-server.js"))
 
 describe("spawnAgentSession", () => {
   // The per-worktree session env file (`<git-dir>/agentproto/session.env`):
@@ -9608,7 +9611,8 @@ describe("spawnAgentSession - spawn proof gate", () => {
     expect(stdioMountReport("observe").counts.no_caller).toBe(0)
   })
 
-  it("(m4) a request body cannot set callerCredentialSessionId", () => {
+  it("(m4) a request body cannot set callerCredentialSessionId", async () => {
+    const { buildSpawnSessionHttpArgs } = await import("../http/http-server.js")
     const args = buildSpawnSessionHttpArgs(
       { adapter: "mock", cwd: "/tmp", callerCredentialSessionId: "sess_evil" },
       "mock",
