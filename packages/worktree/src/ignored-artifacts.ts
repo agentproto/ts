@@ -34,8 +34,8 @@
  * `packages/foo/node_modules/` matches `node_modules` wherever it sits.
  */
 
-import { readdir } from "node:fs/promises"
-import { join } from "node:path"
+import { lstat, readdir, readFile } from "node:fs/promises"
+import { basename, join } from "node:path"
 import { execArgv } from "./exec.js"
 
 /**
@@ -108,8 +108,8 @@ export function isArtifactBasename(
  * ({@link isArtifactBasename}, applied to the entry's last segment). A pattern
  * WITH a `/` is a path glob matched against the entry's path relative to the
  * worktree root — `*` stays inside a segment, `**` crosses segments — and also
- * covers everything under a matching ancestor (`projects/agentproto/*` covers
- * `projects/agentproto/ts/dist`).
+ * covers everything under a matching ancestor (`vendor/<repo>/*` covers
+ * `vendor/<repo>/pkg/dist`).
  */
 export function isArtifactEntry(entry: string, patterns: readonly string[]): boolean {
   const isDirectory = entry.endsWith("/")
@@ -242,10 +242,206 @@ export async function listPreciousIgnoredEntries(
   repoRoot: string,
   worktreePath: string,
   patterns: readonly string[],
+  /** Internal: true while scanning inside a nested repository (see nestedRepoLocalWork). */
+  nestedScan = false,
+  depth = 0,
 ): Promise<string[]> {
-  const precious = preciousIgnoredEntries(await listIgnoredEntries(repoRoot, worktreePath), patterns)
+  const entries = await listIgnoredEntries(repoRoot, worktreePath)
+  const candidates = preciousIgnoredEntries(entries, patterns)
+  // Generated per-package turbo.json overrides (cache: false on build /
+  // check-types) are provisioning output, not work. Only inside a nested
+  // repo: a top-level caller passing [] asked for every ignored entry to
+  // count, and its own repo's files are not our provisioning artefacts.
+  const precious: string[] = []
+  for (const entry of candidates) {
+    if (nestedScan && !entry.endsWith("/") && basename(entry) === "turbo.json") {
+      try {
+        if (isGeneratedTurboConfig(await readFile(join(worktreePath, entry), "utf8"))) continue
+      } catch {
+        // unreadable: keep it
+      }
+    }
+    precious.push(entry)
+  }
   const empty = await Promise.all(precious.map((entry) => entry.endsWith("/") && isEmptyTree(join(worktreePath, entry))))
-  return precious.filter((_, i) => !empty[i])
+  const kept = precious.filter((_, i) => !empty[i])
+  const keptSet = new Set(kept)
+
+  // An ignored directory declared an artifact can still be a nested git
+  // repository (vendor/<repo> inside a monorepo worktree). Its
+  // path matching an artifact glob does not prove its contents are
+  // reconstructible: a local commit, a human edit, a stash or ignored data
+  // inside it would be lost with the worktree. Fail closed when it cannot be
+  // inspected; treat only generated turbo.json changes as provisioning noise.
+  if (depth < MAX_NESTED_REPO_DEPTH) {
+    const artifactDirs = entries.filter((entry) => entry.endsWith("/") && !keptSet.has(entry))
+    for (const entry of artifactDirs) {
+      const abs = join(worktreePath, entry)
+      if (!(await isNestedGitRepo(abs))) continue
+      if ((await nestedRepoLocalWork(repoRoot, abs, patterns, depth + 1)) !== null) {
+        kept.push(entry)
+        keptSet.add(entry)
+      }
+    }
+  }
+  return kept
+}
+
+/** Nested repositories are only inspected this many levels deep. */
+const MAX_NESTED_REPO_DEPTH = 8
+
+async function isNestedGitRepo(dir: string): Promise<boolean> {
+  try {
+    await lstat(join(dir, ".git"))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** True iff `text` is exactly the generated package-level cache-off config
+ *  worktree provisioning writes: `{ extends: ["//"],
+ *  tasks: { build/check-types: { cache: false } } }` (at least one task). */
+export function isGeneratedTurboConfig(text: string): boolean {
+  let cfg: unknown
+  try {
+    cfg = JSON.parse(text)
+  } catch {
+    return false
+  }
+  if (!isPlainObject(cfg)) return false
+  const keys = Object.keys(cfg).sort()
+  if (keys.length !== 2 || keys[0] !== "extends" || keys[1] !== "tasks") return false
+  if (!Array.isArray(cfg.extends) || cfg.extends.length !== 1 || cfg.extends[0] !== "//") return false
+  if (!isPlainObject(cfg.tasks)) return false
+  const tasks = Object.keys(cfg.tasks)
+  if (tasks.length === 0) return false
+  for (const task of tasks) {
+    if (task !== "build" && task !== "check-types") return false
+    const value = cfg.tasks[task]
+    if (!isPlainObject(value)) return false
+    const valueKeys = Object.keys(value)
+    if (valueKeys.length !== 1 || valueKeys[0] !== "cache" || value.cache !== false) return false
+  }
+  return true
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`
+  if (isPlainObject(value)) {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(",")}}`
+  }
+  return JSON.stringify(value)
+}
+
+/** Parse a turbo.json and strip the mechanical `cache: false` this project's
+ *  provisioning adds to build/check-types; null when the text is not JSON. */
+function stripGeneratedTurboCache(text: string): string | null {
+  let cfg: unknown
+  try {
+    cfg = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!isPlainObject(cfg)) return null
+  if (isPlainObject(cfg.tasks)) {
+    for (const task of ["build", "check-types"]) {
+      const value = cfg.tasks[task]
+      if (isPlainObject(value) && value.cache === false) {
+        delete value.cache
+        if (Object.keys(value).length === 0) delete cfg.tasks[task]
+      }
+    }
+    if (Object.keys(cfg.tasks).length === 0) delete cfg.tasks
+  }
+  return canonicalJson(cfg)
+}
+
+/** True iff the working-tree turbo.json differs from HEAD only by the
+ *  mechanical cache:false merge (or is a generated untracked config). */
+function isGeneratedTurboEdit(headText: string | null, workText: string): boolean {
+  if (headText === null) return isGeneratedTurboConfig(workText)
+  const head = stripGeneratedTurboCache(headText)
+  const work = stripGeneratedTurboCache(workText)
+  return head !== null && work !== null && head === work
+}
+
+/** What a nested repository holds that a worktree removal would lose, or
+ *  null when it is clean, pushed and free of precious ignored files. */
+async function nestedRepoLocalWork(
+  repoRoot: string,
+  nestedPath: string,
+  patterns: readonly string[],
+  depth: number,
+): Promise<string | null> {
+  const status = await execArgv(
+    "git",
+    ["--no-optional-locks", "-C", nestedPath, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"],
+    repoRoot,
+  )
+  if (status.exitCode !== 0) return "git status failed"
+  for (const record of status.stdout.split("\0")) {
+    if (!record || record.startsWith("# ")) continue
+    if (record.startsWith("? ")) {
+      const path = record.slice(2)
+      if (path.endsWith("/")) return `uncommitted changes (${path})`
+      if (basename(path) === "turbo.json") {
+        try {
+          if (isGeneratedTurboConfig(await readFile(join(nestedPath, path), "utf8"))) continue
+        } catch {
+          // unreadable: keep it
+        }
+      }
+      return `uncommitted changes (${path})`
+    }
+    if (!record.startsWith("1 ") && !record.startsWith("u ")) return "uncommitted changes"
+    const parts = record.split(" ")
+    const xy = parts[1] ?? ".."
+    const sub = parts[2] ?? ""
+    const path = parts.slice(8).join(" ")
+    if (xy === ".M" && sub === "N..." && basename(path) === "turbo.json") {
+      const head = await execArgv(
+        "git",
+        ["--no-optional-locks", "-C", nestedPath, "show", `HEAD:${path}`],
+        repoRoot,
+      )
+      if (head.exitCode === 0) {
+        let workText: string | null = null
+        try {
+          workText = await readFile(join(nestedPath, path), "utf8")
+        } catch {
+          // deleted after status: keep it
+        }
+        if (workText !== null && isGeneratedTurboEdit(head.stdout, workText)) continue
+      }
+    }
+    return `uncommitted changes (${path})`
+  }
+  const worktrees = await execArgv(
+    "git",
+    ["--no-optional-locks", "-C", nestedPath, "worktree", "list", "--porcelain"],
+    repoRoot,
+  )
+  if (worktrees.exitCode !== 0) return "cannot list nested worktrees"
+  const registered = worktrees.stdout.split("\n").filter((line) => line.startsWith("worktree ")).length
+  if (registered > 1) return `extra worktrees registered (${registered - 1})`
+  const log = await execArgv(
+    "git",
+    ["--no-optional-locks", "-C", nestedPath, "log", "--oneline", "-1", "--branches", "HEAD", "--not", "--remotes"],
+    repoRoot,
+  )
+  if (log.exitCode !== 0) return "cannot read nested commits"
+  if (log.stdout.trim() !== "") return `commits not on a remote (${log.stdout.trim().split("\n")[0]})`
+  const stash = await execArgv("git", ["--no-optional-locks", "-C", nestedPath, "stash", "list"], repoRoot)
+  if (stash.exitCode !== 0) return "cannot read nested stash"
+  if (stash.stdout.trim() !== "") return "stash entries"
+  const ignored = await listPreciousIgnoredEntries(repoRoot, nestedPath, patterns, true, depth)
+  if (ignored.length > 0) return `ignored files (${ignored[0]})`
+  return null
 }
 
 /**

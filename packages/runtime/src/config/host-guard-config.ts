@@ -34,6 +34,8 @@ export interface HostGuardHealthConfig {
 /** `hostGuard` block in config.json. */
 export interface HostGuardConfig {
   health?: HostGuardHealthConfig
+  /** Low-disk alert threshold (GiB) for the volumes holding the repo and the worktrees root. Default 20. */
+  diskFreeGb?: number
   [unknown: string]: unknown
 }
 
@@ -63,6 +65,7 @@ const hostGuardHealthConfigSchema: z.ZodType<HostGuardHealthConfig> = z
 export const hostGuardConfigSchema: z.ZodType<HostGuardConfig> = z
   .object({
     health: hostGuardHealthConfigSchema.optional(),
+    diskFreeGb: z.number().nonnegative().optional(),
   })
   .passthrough()
 

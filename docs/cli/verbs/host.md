@@ -257,6 +257,8 @@ per pid, naming the owning session and this command. The built-in
 `Bash(agentproto host stop-process:*)` without a prompt and nothing else (`{}`
 removes every grant).
 
+It also checks free space on the volumes holding the repository it runs in and the configured worktrees root, and escalates once when free space drops below the `--disk-free-gb` threshold (default: config `hostGuard.diskFreeGb`, else 20 GiB). It resets after recovery, so staying below does not alert on every pass; `--disk-path` selects paths explicitly and `--no-disk-alert` disables the check.
+
 It also alerts when the daemon itself holds more than the `daemon mem` limit,
 whatever the host level: once per daemon process, then every `--renotify-after`
 minutes while it stays over. The alert never restarts the daemon.

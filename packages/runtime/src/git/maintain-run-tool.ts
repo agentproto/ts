@@ -220,6 +220,11 @@ export const maintainRunInputShape = {
 	notify: notifySchema
 		.optional()
 		.describe("Report target `{ provider?, alias?, address?, source? }`. Default: config `maintain.notify`, else none."),
+	lowDiskFreeGb: z
+		.number()
+		.nonnegative()
+		.optional()
+		.describe("Alert through the notify target when free space on the repo/worktree volume drops below this many GiB. Default: config `maintain.lowDiskFreeGb`, else the workflow's (20)."),
 	supervisorSessionId: z
 		.string()
 		.min(1)
@@ -385,6 +390,7 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 		...(input.maxReviews !== undefined ? { maxReviews: input.maxReviews } : {}),
 		...(input.reviewPreset !== undefined ? { reviewPreset: input.reviewPreset } : {}),
 		...(input.notify !== undefined ? { notify: input.notify } : {}),
+		...(input.lowDiskFreeGb !== undefined ? { lowDiskFreeGb: input.lowDiskFreeGb } : {}),
 	}
 	const concurrency = maintain.concurrency ?? DEFAULT_MAINTAIN_CONCURRENCY
 	const modelInputs = reviewModelWorkflowInputs(input.models)

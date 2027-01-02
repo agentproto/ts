@@ -69,7 +69,8 @@
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { execFile } from "node:child_process"
 import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { homedir } from "node:os"
+import { dirname, join, resolve } from "node:path"
 import { parseArgs, promisify } from "node:util"
 import type { HostLoadReport, HostProcess, SessionDescriptor } from "@agentproto/runtime"
 import { discoverDaemon, httpGetJson, httpPostJson, printNoDaemonError } from "./_daemon-helpers.js"
@@ -84,6 +85,13 @@ import {
   type HostHealthThresholds,
 } from "./host-health.js"
 import { formatBytes } from "./sessions-stats.js"
+import {
+  DEFAULT_GUARD_DISK_FREE_GB,
+  decideDiskLowAlert,
+  probeLowestDiskFree,
+  type DiskLowAlertMemory,
+  type GuardDiskFree,
+} from "./host-guard-disk.js"
 
 export const GUARD_ESCALATION_LABEL = "host-guard-escalation"
 export const DEFAULT_GUARD_LOG_PATH = join(agentprotoHome(), "host-guard.log")
@@ -149,6 +157,25 @@ async function loadHealthThresholds(): Promise<HostHealthThresholds> {
     onWarning: (msg) => process.stderr.write(`agentproto host guard: ${msg}\n`),
   })
   return "thresholds" in resolved ? resolved.thresholds : DEFAULT_HEALTH_THRESHOLDS
+}
+
+/** Threshold and default watched paths for the low-disk alert. */
+async function loadGuardDiskOptions(): Promise<{ thresholdGb?: number; paths: string[] }> {
+  const paths = [process.cwd()]
+  let thresholdGb: number | undefined
+  try {
+    const { loadConfig } = await import("@agentproto/runtime/config")
+    const cfg = await loadConfig()
+    const t = cfg.hostGuard?.diskFreeGb
+    if (typeof t === "number" && Number.isFinite(t) && t >= 0) thresholdGb = t
+    const root = process.env.AGENTPROTO_WORKTREES_ROOT || cfg.worktrees?.root || join(homedir(), ".agentproto", "worktrees")
+    const expanded = root === "~" ? homedir() : root.startsWith("~/") ? join(homedir(), root.slice(2)) : root
+    const worktreesRoot = resolve(expanded)
+    if (!paths.includes(worktreesRoot)) paths.push(worktreesRoot)
+  } catch {
+    // Config unreadable: default threshold and cwd only.
+  }
+  return { ...(thresholdGb !== undefined ? { thresholdGb } : {}), paths }
 }
 
 export const DEFAULT_GUARD_POLICY: GuardPolicy = {
@@ -545,6 +572,8 @@ export interface GuardLevelMemory {
   scanKeys?: string[]
   /** Last alert about the daemon's own memory ({@link decideDaemonMemoryAlert}). */
   daemonMemory?: DaemonMemoryAlert
+  /** Last low-disk episode ({@link decideDiskLowAlert}). */
+  diskLow?: DiskLowAlertMemory
 }
 
 export interface DaemonMemoryAlert {
@@ -745,6 +774,17 @@ export async function readGuardLevel(path: string = DEFAULT_GUARD_LEVEL_PATH): P
       ...(typeof parsed.daemonMemory?.pid === "number" && isDate(parsed.daemonMemory.alertedAt)
         ? { daemonMemory: { pid: parsed.daemonMemory.pid, alertedAt: parsed.daemonMemory.alertedAt } }
         : {}),
+      ...(parsed.diskLow && typeof parsed.diskLow === "object" && typeof parsed.diskLow.low === "boolean"
+        ? {
+            diskLow: {
+              low: parsed.diskLow.low,
+              ...(isDate(parsed.diskLow.alertedAt) ? { alertedAt: parsed.diskLow.alertedAt } : {}),
+              ...(typeof parsed.diskLow.path === "string" ? { path: parsed.diskLow.path } : {}),
+              ...(typeof parsed.diskLow.freeGb === "number" ? { freeGb: parsed.diskLow.freeGb } : {}),
+              ...(typeof parsed.diskLow.thresholdGb === "number" ? { thresholdGb: parsed.diskLow.thresholdGb } : {}),
+            },
+          }
+        : {}),
     }
   } catch {
     return null
@@ -886,6 +926,10 @@ own session. Nothing is spawned before cleanup.
                          crossing escalates, even a host flapping around a level
   --settle <ms>          wait after closing before re-checking (default 3000)
   --budget <ms>          host sample budget (same as host health --budget)
+  --disk-free-gb <GB>    alert when free space on the repo/worktrees volume drops below this many GiB
+                         (default: config hostGuard.diskFreeGb, else 20)
+  --disk-path <path>     path whose volume to watch (repeatable; default: cwd and configured worktrees root)
+  --no-disk-alert        disable the low-disk alert
 `
 
 interface GuardFlags {
@@ -902,6 +946,9 @@ interface GuardFlags {
   policy: Partial<GuardPolicy>
   settleMs: number
   budgetMs: number | undefined
+  diskAlert: boolean
+  diskFreeGb: number | undefined
+  diskPaths: string[] | undefined
 }
 
 function parseGuardFlags(args: readonly string[]): { flags: GuardFlags } | { error: string } {
@@ -931,6 +978,9 @@ function parseGuardFlags(args: readonly string[]): { flags: GuardFlags } | { err
         "crit-min-idle": { type: "string" },
         settle: { type: "string" },
         budget: { type: "string" },
+        "disk-free-gb": { type: "string" },
+        "disk-path": { type: "string", multiple: true },
+        "no-disk-alert": { type: "boolean" },
       },
     }).values
   } catch (err) {
@@ -949,7 +999,8 @@ function parseGuardFlags(args: readonly string[]): { flags: GuardFlags } | { err
   const settle = num(values.settle, "settle", 0)
   const budget = num(values.budget, "budget", 300)
   const renotifyAfter = num(values["renotify-after"], "renotify-after", 0)
-  for (const v of [warnClose, critClose, minIdle, critMinIdle, settle, budget, renotifyAfter]) {
+  const diskFreeGb = num(values["disk-free-gb"], "disk-free-gb", 0)
+  for (const v of [warnClose, critClose, minIdle, critMinIdle, settle, budget, renotifyAfter, diskFreeGb]) {
     if (typeof v === "string") return { error: v }
   }
   const escalateOn = values["escalate-on"] ?? "crit"
@@ -988,6 +1039,9 @@ function parseGuardFlags(args: readonly string[]): { flags: GuardFlags } | { err
       policy,
       settleMs: typeof settle === "number" ? settle : 3000,
       budgetMs: typeof budget === "number" ? budget : undefined,
+      diskAlert: values["no-disk-alert"] !== true,
+      diskFreeGb: typeof diskFreeGb === "number" ? diskFreeGb : undefined,
+      diskPaths: Array.isArray(values["disk-path"]) ? (values["disk-path"] as string[]) : undefined,
     },
   }
 }
@@ -1083,6 +1137,7 @@ function humanReport(report: {
   after: { verdict: HealthVerdict; reasons: readonly string[] } | null
   escalation: string
   logPath: string | null
+  diskFree?: GuardDiskFree | null
 }): string {
   const s = report.selection
   const lines: string[] = []
@@ -1100,6 +1155,11 @@ function humanReport(report: {
   if (report.after) {
     lines.push(`  after cleanup: ${report.after.verdict}${report.after.reasons.length > 0 ? " — " + report.after.reasons.join("; ") : ""}`)
   }
+  if (report.diskFree?.low) {
+    lines.push(
+      `  low disk: ${formatBytes(report.diskFree.freeBytes)} free on ${report.diskFree.path} (threshold ${report.diskFree.thresholdGb} GiB)`,
+    )
+  }
   if (report.escalation !== "none") lines.push(`  escalation: ${report.escalation}`)
   if (report.logPath) lines.push(`  log: ${report.logPath}`)
   return lines.join("\n") + "\n"
@@ -1107,12 +1167,14 @@ function humanReport(report: {
 
 function escalationPrompt(args: {
   level: HealthVerdict
-  reason: EscalationDecision["reason"] | "fs-scan" | "daemon-memory"
+  reason: EscalationDecision["reason"] | "fs-scan" | "daemon-memory" | "disk-free"
   scans: readonly GuardScan[]
   /** Set when the daemon is over its memory limit. */
   daemonMemory: { pid: number; bytes: number } | null
   /** Configured daemon-memory warning limit (GB), for the message. */
   daemonMemoryLimitGb: number
+  /** Lowest free-space reading on the repo/worktree volumes, when low. */
+  diskFree?: GuardDiskFree | null
   sinceMin: number
   healthReasons: readonly string[]
   closed: readonly { id: string; label: string; idleSec: number }[]
@@ -1125,11 +1187,14 @@ function escalationPrompt(args: {
     s =>
       `- ${s.id} ${sessionLabel(s)} status=${s.status ?? "?"} busy=${s.busy === true} keepAlive=${s.keepAlive === true} idle=${Math.round(idleMsOf(s, Date.now()) / 1000)}s`,
   )
+  const diskFreeGb = ((args.diskFree?.freeBytes ?? 0) / 1024 ** 3).toFixed(1)
   const headline =
     args.reason === "fs-scan"
       ? `HOST GUARD ESCALATION — a whole-disk scan is running on the host (host level ${args.level}).`
       : args.reason === "daemon-memory"
         ? `HOST GUARD ESCALATION — the daemon itself holds ${formatBytes(args.daemonMemory?.bytes ?? 0)} of memory (host level ${args.level}).`
+      : args.reason === "disk-free"
+        ? `HOST GUARD ESCALATION — low disk space on the volume holding the repo or worktrees (${diskFreeGb} GiB free on ${args.diskFree?.path ?? "?"}).`
       : args.reason === "still-crit"
         ? `HOST GUARD ESCALATION — the host has stayed CRIT for ${args.sinceMin} min, after the automated cleanup pass.`
         : `HOST GUARD ESCALATION — the host just reached ${args.level} and is still ${args.level} after the automated cleanup pass.`
@@ -1168,6 +1233,13 @@ function escalationPrompt(args: {
           "",
         ]
       : []),
+    ...(args.diskFree?.low
+      ? [
+          `Low disk space: ${formatBytes(args.diskFree.freeBytes)} free of ${formatBytes(args.diskFree.totalBytes)} on ${args.diskFree.path}, below the ${args.diskFree.thresholdGb} GiB threshold.`,
+          "- free space before the volume fills up: clean merged worktrees, caches or large artifacts; report what was freed.",
+          "",
+        ]
+      : []),
     "Instructions:",
     "1. Do NOT start heavy workflows, big sandboxes, or large builds until `agentproto host health` is OK or WARN.",
     "2. Find what is consuming the host (`agentproto host load --full`); report the top processes and their owning sessions.",
@@ -1201,6 +1273,10 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
   }
 
   const thresholds = await loadHealthThresholds()
+  const diskOptions = flags.diskAlert ? await loadGuardDiskOptions() : { paths: [] as string[] }
+  const diskThresholdGb = flags.diskFreeGb ?? diskOptions.thresholdGb ?? DEFAULT_GUARD_DISK_FREE_GB
+  const diskPaths = flags.diskPaths?.length ? flags.diskPaths : diskOptions.paths
+  const diskFree = flags.diskAlert ? await probeLowestDiskFree(diskPaths, diskThresholdGb) : null
   let health: ReturnType<typeof computeHostHealth>
   let sessions: SessionDescriptor[]
   let scans: GuardScan[] = []
@@ -1355,19 +1431,33 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
     nowMs: Date.now(),
     renotifyAfterMs: flags.renotifyAfterMs,
   })
-  const escalateNow = decision.escalate || scanMemory.fresh.length > 0 || alertDaemonMemory
+  const diskDecision = decideDiskLowAlert({
+    reading: diskFree,
+    previous: previousLevel?.diskLow,
+    thresholdGb: diskThresholdGb,
+    nowMs: Date.now(),
+  })
+  const escalateNow = decision.escalate || scanMemory.fresh.length > 0 || alertDaemonMemory || diskDecision.alert
   const escalationReason = decision.escalate
     ? decision.reason
     : alertDaemonMemory && scanMemory.fresh.length === 0
       ? "daemon-memory"
-      : "fs-scan"
+      : diskDecision.alert && scanMemory.fresh.length === 0
+        ? "disk-free"
+        : "fs-scan"
   const keptDaemonMemory = previousLevel?.daemonMemory ? { daemonMemory: previousLevel.daemonMemory } : {}
-  let memory: GuardLevelMemory = { ...decision.memory, scanKeys: scanMemory.keepIfNotSent, ...keptDaemonMemory }
+  let memory: GuardLevelMemory = {
+    ...decision.memory,
+    scanKeys: scanMemory.keepIfNotSent,
+    ...keptDaemonMemory,
+    diskLow: diskDecision.memory,
+  }
   const memoryIfSent: GuardLevelMemory = {
     ...(decision.escalate ? decision.memoryIfSent : decision.memory),
     scanKeys: scanMemory.keepIfSent,
     ...keptDaemonMemory,
     ...(daemonOverLimit ? { daemonMemory: { pid: daemonOverLimit.pid, alertedAt: new Date().toISOString() } } : {}),
+    diskLow: diskDecision.memoryIfSent,
   }
 
   if (!flags.dryRun && flags.escalate && escalateNow) {
@@ -1377,6 +1467,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
       scans,
       daemonMemory: daemonOverLimit,
       daemonMemoryLimitGb: limitGb,
+      diskFree,
       sinceMin: Math.max(0, Math.round((Date.now() - Date.parse(decision.memory.since)) / 60_000)),
       healthReasons: after && after.reasons.length > 0 ? after.reasons : health.reasons,
       closed,
@@ -1442,6 +1533,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
     },
     scans,
     daemonMemory,
+    diskFree,
     escalation,
   }
   if (flags.log) {
@@ -1464,6 +1556,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
         after,
         escalation,
         logPath: flags.log,
+        diskFree,
       }),
     )
   }

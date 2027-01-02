@@ -529,6 +529,7 @@ export interface MaintainRunOptions {
 	maxReviews?: number
 	reviewPreset?: string
 	notify?: MaintainNotifyConfig
+	lowDiskFreeGb?: number
 }
 
 /**
@@ -544,6 +545,7 @@ export function maintainWorkflowInput(
 	const maxReviews = opts.maxReviews ?? maintain.maxReviews
 	const reviewPreset = opts.reviewPreset ?? maintain.reviewPreset
 	const notify = opts.notify ?? maintain.notify
+	const lowDiskFreeGb = opts.lowDiskFreeGb ?? maintain.lowDiskFreeGb
 	return {
 		repoRoot: repo,
 		applyMerged: opts.applyMerged === true,
@@ -554,5 +556,6 @@ export function maintainWorkflowInput(
 		...(reviewPreset !== undefined ? { reviewPreset } : {}),
 		...(maxReviews !== undefined ? { maxReviews } : {}),
 		...(notify !== undefined ? { notify } : {}),
+		...(lowDiskFreeGb !== undefined ? { lowDiskFreeGb } : {}),
 	}
 }

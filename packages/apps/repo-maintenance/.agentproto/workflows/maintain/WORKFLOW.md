@@ -188,6 +188,12 @@ inputs:
       agentpush) and is ignored by telegram. The legacy `channel` field:
       `channel: telegram|agentpush` names the provider, any other value is the
       agentpush channel.
+  lowDiskFreeGb:
+    type: number
+    description: >-
+      Alert through `notify` when free space on the volume holding the repo
+      or its worktrees drops below this many GiB. Unset: the daemon config
+      `maintain.lowDiskFreeGb`, else the workflow default (20).
 outputs: {}
 steps:
   - id: modelRoles
@@ -645,6 +651,15 @@ steps:
     name: Parts that failed or were skipped, and why
     description: Entry-based - listed at the top of the report and in the run output.
 
+  - id: diskSpace
+    kind: transform
+    name: Check free disk space before saturation
+    description: >-
+      Entry-based — computes free space on the volumes holding the repo and
+      its plan worktrees against `lowDiskFreeGb` (input > config, default 20
+      GiB). A low reading is named at the top of the report and triggers the
+      existing notify step.
+
   - id: report
     kind: transform
     name: Build the markdown summary
@@ -741,6 +756,7 @@ steps:
 
 result:
   report: $steps.reportFinal
+  diskSpace: $steps.diskSpace
   gaps: $steps.gaps
   runHealth: $steps.runHealth
   salvage: $steps.salvageFollowUp

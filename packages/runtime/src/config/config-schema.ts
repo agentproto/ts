@@ -31,7 +31,7 @@ import { MEMORY_CONFIG_KEYS, memoryConfigSchema } from "./memory-config.js"; imp
 import { TASK_STEWARD_CONFIG_KEYS, taskStewardSchema } from "./task-steward-config.js"
 import { SESSION_ARTIFACT_CONFIG_KEYS, sessionArtifactAllowedDirsSchema } from "./artifact-allowlist-config.js"
 import { TOOL_FAILURE_NOTICE_CONFIG_KEYS, toolFailureNoticeConfigSchema } from "./tool-failure-notice-config.js"; import { MCP_CONSENT_CONFIG_KEYS } from "../mcp/consent/config-keys.js"; import { DRIVE_SHARE_CONFIG_KEYS } from "./drive-share-config-keys.js"
-import { DAEMON_SERVICE_KEYS } from "./daemon-service-keys.js"; import { WORKTREE_GC_CONFIG_KEYS } from "./worktree-gc-config.js"; import { FOLLOW_CONFIG_KEYS } from "./follow-config-schema.js"
+import { DAEMON_SERVICE_KEYS } from "./daemon-service-keys.js"; import { WORKTREE_GC_CONFIG_KEYS } from "./worktree-gc-config.js"; import { FOLLOW_CONFIG_KEYS } from "./follow-config-schema.js"; import { MAINTAIN_LOW_DISK_CONFIG_KEYS } from "./maintain-low-disk-config.js"
 import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
 import { ANONYMOUS_OPERATOR_CONFIG_KEYS, ANONYMOUS_OPERATOR_SCHEMA, ORIGIN_AS_TOKEN_SCHEMA } from "../operator-proof/config-key.js"
 import { APP_DATA_BINDS_CONFIG_KEYS, appDataBindsSchema } from "../apps/data-bindings-config.js"
@@ -543,7 +543,7 @@ export const maintainConfigSchema: z.ZodType<MaintainConfig> = z
     maxReviews: z.number().int().min(1).optional(),
     reviewPreset: z.enum(MODEL_ROLE_PRESET_NAMES).optional(),
     notify: maintainNotifyConfigSchema.optional(),
-    concurrency: z.number().int().min(1).optional(),
+    concurrency: z.number().int().min(1).optional(), lowDiskFreeGb: z.number().nonnegative().optional(),
     salvage: z.object({ openDraftPrs: z.boolean().optional() }).passthrough().optional(),
   })
   .passthrough()
@@ -1416,7 +1416,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Approval page base URL",
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
-  ...LINK_ANSWER_BOTS_CONFIG_KEYS, ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...ANONYMOUS_OPERATOR_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TASK_BURST_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...INHERIT_DENY_CONFIG_KEYS, ...REACH_TELLS_CONFIG_KEYS, ...CHECKPOINT_PUSH_CONFIG_KEYS, ...APP_CALL_DECLARED_CONFIG_KEYS, ...APPS_ISOLATED_CONFIG_KEYS, ...APPS_FRAMED_CONFIG_KEYS, ...APPS_DOOR_CONFIG_KEYS, ...APPS_OWNER_OPENING_CONFIG_KEYS, ...APPS_LINK_POLICY_CONFIG_KEYS, ...ACCESS_CONFIG_KEYS, ...ACCOUNTS_PHONE_CONNECT_CONFIG_KEYS, ...TASK_STEWARD_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS, ...USAGE_CONFIG_KEYS, ...FOLLOW_CONFIG_KEYS, ...WORKTREE_GC_CONFIG_KEYS, ...RENDER_CONFIG_KEYS, ...TOOL_FAILURE_NOTICE_CONFIG_KEYS, ...MCP_CONSENT_CONFIG_KEYS, ...APPROVAL_PAGE_CONFIG_KEYS, ...DRIVE_SHARE_CONFIG_KEYS,
+  ...LINK_ANSWER_BOTS_CONFIG_KEYS, ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...ANONYMOUS_OPERATOR_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TASK_BURST_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...INHERIT_DENY_CONFIG_KEYS, ...REACH_TELLS_CONFIG_KEYS, ...CHECKPOINT_PUSH_CONFIG_KEYS, ...APP_CALL_DECLARED_CONFIG_KEYS, ...APPS_ISOLATED_CONFIG_KEYS, ...APPS_FRAMED_CONFIG_KEYS, ...APPS_DOOR_CONFIG_KEYS, ...APPS_OWNER_OPENING_CONFIG_KEYS, ...APPS_LINK_POLICY_CONFIG_KEYS, ...ACCESS_CONFIG_KEYS, ...ACCOUNTS_PHONE_CONNECT_CONFIG_KEYS, ...TASK_STEWARD_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS, ...USAGE_CONFIG_KEYS, ...FOLLOW_CONFIG_KEYS, ...WORKTREE_GC_CONFIG_KEYS, ...MAINTAIN_LOW_DISK_CONFIG_KEYS, ...RENDER_CONFIG_KEYS, ...TOOL_FAILURE_NOTICE_CONFIG_KEYS, ...MCP_CONSENT_CONFIG_KEYS, ...APPROVAL_PAGE_CONFIG_KEYS, ...DRIVE_SHARE_CONFIG_KEYS,
   {
     path: "approvals.defaultTtlMs",
     schema: z.number().int().min(0),

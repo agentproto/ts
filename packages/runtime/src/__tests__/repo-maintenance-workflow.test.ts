@@ -295,6 +295,7 @@ describe("repo-maintenance maintain workflow — shape", () => {
       "runHealth:transform",
       "leftoverQuestions:transform",
       "partFailures:transform",
+      "diskSpace:transform",
       "report:transform",
       "notifyPlan:transform",
       "shouldNotify:transform",

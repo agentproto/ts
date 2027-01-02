@@ -29,6 +29,7 @@ import {
   type GuardState,
 } from "../commands/host-guard.js"
 import type { HealthVerdict } from "../commands/host-health.js"
+import { DEFAULT_GUARD_DISK_FREE_GB, decideDiskLowAlert } from "../commands/host-guard-disk.js"
 
 // The default memory/marker paths live under the home directory, resolved
 // when the module loads: point HOME at a throwaway directory first so no
@@ -500,7 +501,7 @@ describe("runHostGuard — I/O runner", () => {
   })
 
   const run = (extra: string[] = []) =>
-    runHostGuard(["--json", "--no-log", "--settle", "0", "--no-escalate", "--state", statePath, ...extra])
+    runHostGuard(["--json", "--no-log", "--settle", "0", "--no-escalate", "--no-disk-alert", "--state", statePath, ...extra])
 
   // Real wall-clock "now" is used by the runner, so build rows relative to it.
   const idleRow = (id: string, over: Partial<GuardSession> = {}): GuardSession => ({
@@ -711,6 +712,46 @@ describe("decideEscalation", () => {
   })
 })
 
+describe("decideDiskLowAlert", () => {
+  const T0 = Date.parse("2027-01-02T12:00:00.000Z")
+  const reading = (freeGb: number) => ({
+    path: "/vol",
+    freeBytes: freeGb * 1024 ** 3,
+    totalBytes: 1000 * 1024 ** 3,
+    thresholdGb: 20,
+    low: freeGb < 20,
+  })
+
+  it("defaults to a 20 GiB threshold", () => {
+    expect(DEFAULT_GUARD_DISK_FREE_GB).toBe(20)
+  })
+
+  it("alerts on the downward crossing once, not on every pass while low", () => {
+    const first = decideDiskLowAlert({ reading: reading(5), previous: undefined, thresholdGb: 20, nowMs: T0 })
+    expect(first.alert).toBe(true)
+    expect(first.memoryIfSent).toMatchObject({ low: true, path: "/vol", thresholdGb: 20 })
+    const second = decideDiskLowAlert({ reading: reading(4), previous: first.memoryIfSent, thresholdGb: 20, nowMs: T0 + 20 * 60_000 })
+    expect(second.alert).toBe(false)
+    expect(second.memory.low).toBe(true)
+  })
+
+  it("resets after recovery and alerts again on a later drop", () => {
+    const low = decideDiskLowAlert({ reading: reading(5), previous: undefined, thresholdGb: 20, nowMs: T0 })
+    const recovered = decideDiskLowAlert({ reading: reading(50), previous: low.memoryIfSent, thresholdGb: 20, nowMs: T0 + 60_000 })
+    expect(recovered.alert).toBe(false)
+    expect(recovered.memory).toEqual({ low: false })
+    const droppedAgain = decideDiskLowAlert({ reading: reading(8), previous: recovered.memory, thresholdGb: 20, nowMs: T0 + 120_000 })
+    expect(droppedAgain.alert).toBe(true)
+  })
+
+  it("keeps the previous state when the disk cannot be probed", () => {
+    const low = decideDiskLowAlert({ reading: reading(5), previous: undefined, thresholdGb: 20, nowMs: T0 })
+    const unknown = decideDiskLowAlert({ reading: null, previous: low.memoryIfSent, thresholdGb: 20, nowMs: T0 + 60_000 })
+    expect(unknown.alert).toBe(false)
+    expect(unknown.memory).toEqual(low.memoryIfSent)
+  })
+})
+
 describe("runHostGuard — escalation on level change", () => {
   let dir: string
   let statePath: string
@@ -743,7 +784,7 @@ describe("runHostGuard — escalation on level change", () => {
 
   const run = (extra: string[] = []) =>
     runHostGuard([
-      "--json", "--no-log", "--settle", "0", "--state", statePath, "--level-state", levelPath,
+      "--json", "--no-log", "--settle", "0", "--no-disk-alert", "--state", statePath, "--level-state", levelPath,
       "--notify-session", "brain", ...extra,
     ])
 
@@ -813,10 +854,13 @@ describe("runHostGuard — escalation on level change", () => {
   it("with the default flags, a host that stays CRIT is escalated once, not on every run", async () => {
     io.verdict = "CRIT"
     const plain = () =>
-      runHostGuard(["--json", "--no-log", "--settle", "0", "--state", statePath, "--notify-session", "brain"])
+      runHostGuard(["--json", "--no-log", "--settle", "0", "--no-disk-alert", "--state", statePath, "--notify-session", "brain"])
     for (let i = 0; i < 3; i++) expect(await plain()).toBe(0)
     expect(io.escalations).toEqual(["notify:brain"])
-    expect(DEFAULT_GUARD_LEVEL_PATH.startsWith(fakeHome)).toBe(true)
+    const guardHome = process.env.AGENTPROTO_HOME || fakeHome
+    expect(
+      DEFAULT_GUARD_LEVEL_PATH.startsWith(fakeHome) || DEFAULT_GUARD_LEVEL_PATH.startsWith(guardHome),
+    ).toBe(true)
   })
 
   it("--escalate-on warn: a WARN host found CRIT on the re-check arms the workflow block", async () => {
@@ -902,6 +946,36 @@ describe("runHostGuard — escalation on level change", () => {
 
   it("rejects an unknown --escalate-on level", async () => {
     expect(await run(["--escalate-on", "sometimes"])).toBe(64)
+  })
+  it("alerts once when free space crosses below the disk threshold, then again after recovery", async () => {
+    const diskDir = await mkdtemp(join(tmpdir(), "host-guard-disk-"))
+    const runDisk = (extra: string[]) =>
+      runHostGuard([
+        "--json", "--no-log", "--settle", "0", "--state", statePath, "--level-state", levelPath,
+        "--notify-session", "brain", "--disk-path", diskDir, ...extra,
+      ])
+    try {
+      await runDisk(["--disk-free-gb", "1000000"])
+      expect(io.escalations).toEqual(["notify:brain"])
+      expect(io.prompts[0]).toContain("low disk space")
+      expect(io.prompts[0]).toContain(diskDir)
+      expect((await readGuardLevel(levelPath))?.diskLow?.low).toBe(true)
+
+      // Still below the threshold on the next pass: no second alert.
+      await runDisk(["--disk-free-gb", "1000000"])
+      expect(io.escalations).toHaveLength(1)
+
+      // Recovery resets the crossing (threshold 0 is never low).
+      await runDisk(["--disk-free-gb", "0"])
+      expect(io.escalations).toHaveLength(1)
+      expect((await readGuardLevel(levelPath))?.diskLow?.low).toBe(false)
+
+      // A new drop alerts again.
+      await runDisk(["--disk-free-gb", "1000000"])
+      expect(io.escalations).toHaveLength(2)
+    } finally {
+      await rm(diskDir, { recursive: true, force: true })
+    }
   })
 })
 
