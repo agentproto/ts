@@ -981,7 +981,7 @@ describe("computerSandboxProvider.boot diagnostics on a failed running box", () 
     )
   }
 
-  it("attaches a redacted in-box snapshot to the error and still reclaims the box when the daemon never becomes healthy", async () => {
+  it("logs a redacted in-box snapshot, keeps it out of the error and reclaims the box when the daemon never becomes healthy", async () => {
     controller.serveFixesHealth = false
     controller.options.execOutcome = (argv) => {
       const script = argv[2] ?? ""
@@ -1015,23 +1015,23 @@ describe("computerSandboxProvider.boot diagnostics on a failed running box", () 
       caught = err
     }
 
-    const err = caught as Error & { bootDiagnostics?: string }
+    const err = caught as Error
     expect(err).toBeInstanceOf(Error)
-    expect(err.bootDiagnostics).toBeTruthy()
-    expect(err.bootDiagnostics).toContain("## ip -br addr")
-    expect(err.bootDiagnostics).toContain("eth0")
-    expect(err.bootDiagnostics).toContain("default via 10.0.0.1")
-    expect(err.bootDiagnostics).toContain("nameserver 10.0.0.2")
-    expect(err.bootDiagnostics).toContain("EADDRNOTAVAIL")
-    expect(err.bootDiagnostics).toContain("## agentproto processes")
+    const journal = logs.join("\n")
+    expect(journal).toContain("boot diagnostics")
+    expect(journal).toContain("## ip -br addr")
+    expect(journal).toContain("eth0")
+    expect(journal).toContain("default via 10.0.0.1")
+    expect(journal).toContain("nameserver 10.0.0.2")
+    expect(journal).toContain("EADDRNOTAVAIL")
+    expect(journal).toContain("## agentproto processes")
     // Secrets echoed by the daemon start line / process table are redacted.
-    expect(err.bootDiagnostics).not.toContain("token-abcdef-secret")
-    expect(err.bootDiagnostics).not.toContain("abcdef123456")
-    expect(err.bootDiagnostics).toContain("<redacted>")
-    // The same snapshot rides the phase error message and the boot log.
-    expect(err.message).toContain("--- boot diagnostics ---")
-    expect(err.message).toContain("EADDRNOTAVAIL")
-    expect(logs.join("\n")).toContain("boot diagnostics")
+    expect(journal).not.toContain("token-abcdef-secret")
+    expect(journal).not.toContain("abcdef123456")
+    expect(journal).toContain("<redacted>")
+    // The error a caller reads carries none of it.
+    expect(err.message).toContain("see the boot log")
+    expect(JSON.stringify({ ...err, message: err.message })).not.toMatch(/EADDRNOTAVAIL|eth0|nameserver/)
     expect(controller.removed).toHaveLength(1)
   }, 20_000)
 
@@ -1043,18 +1043,17 @@ describe("computerSandboxProvider.boot diagnostics on a failed running box", () 
     }
 
     const started = Date.now()
+    const logs: string[] = []
     let caught: unknown
     try {
-      await computerSandboxProvider.boot(spec(controller.url), bootOpts)
+      await computerSandboxProvider.boot(spec(controller.url), { ...bootOpts, log: (line: string) => logs.push(line) })
     } catch (err) {
       caught = err
     }
     const elapsed = Date.now() - started
 
-    const err = caught as Error & { bootDiagnostics?: string }
-    expect(err).toBeInstanceOf(Error)
-    expect(err.bootDiagnostics).toBeTruthy()
-    expect(err.bootDiagnostics).toContain("timed out after")
+    expect(caught).toBeInstanceOf(Error)
+    expect(logs.join("\n")).toContain("timed out after")
     expect(elapsed).toBeLessThan(10_000)
     expect(controller.removed).toHaveLength(1)
   }, 20_000)

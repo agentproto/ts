@@ -107,19 +107,26 @@ describe("tar workspace checkpoint", () => {
     expect(existsSync(join(freshDir, "build-out"))).toBe(false)
   })
 
-  it("leaves agentproto's own files out when the work dir is a home", async () => {
-    await seedBox()
-    const own = [
-      ".agentproto/config.json",
-      ".agentproto-daemon.token",
-      ".agentproto-supervisor/agentproto.env",
-      ".agentproto-bootstrap/agentproto.env",
-    ]
-    for (const file of own) {
-      await mkdir(join(boxDir, dirname(file)), { recursive: true })
-      await writeFile(join(boxDir, file), "own\n")
+  const ownFiles = [
+    ".agentproto/config.json",
+    ".agentproto-daemon.token",
+    ".agentproto-supervisor/agentproto.env",
+    ".agentproto-bootstrap/agentproto.env",
+  ]
+  const projectFiles = [".agentproto/agents/a/AGENT.md", ".agentproto/workflows/w.md"]
+
+  async function put(dir: string, files: string[]): Promise<void> {
+    for (const file of files) {
+      await mkdir(join(dir, dirname(file)), { recursive: true })
+      await writeFile(join(dir, file), "x\n")
     }
+  }
+
+  /** Pack `boxDir` with the box's `$HOME` set to `home`, and restore it. */
+  async function roundTrip(home: string): Promise<string> {
+    vi.stubEnv("HOME", home)
     const record = await runTarCheckpoint({ exec: localExec, readFile: boxReadFile, target: { dir: boxDir }, outDir: sessionDir })
+    vi.unstubAllEnvs()
     expect(record.status).toBe("saved")
     const freshDir = join(root, "fresh-box", "work")
     await restoreTarCheckpoint({
@@ -128,8 +135,30 @@ describe("tar workspace checkpoint", () => {
       target: { dir: freshDir },
       archivePath: tarArchivePath(sessionDir),
     })
-    expect(existsSync(join(freshDir, "src", "index.ts"))).toBe(true)
-    expect(own.filter(file => existsSync(join(freshDir, file)))).toEqual([])
+    return freshDir
+  }
+
+  it("leaves the daemon's own files out when the work dir is the home", async () => {
+    await put(boxDir, [...ownFiles, ...projectFiles.map(file => `proj/${file}`)])
+    const fresh = await roundTrip(boxDir)
+    expect(ownFiles.filter(file => existsSync(join(fresh, file)))).toEqual([])
+    expect(projectFiles.filter(file => !existsSync(join(fresh, "proj", file)))).toEqual([])
+  })
+
+  it("leaves them out when the home is inside the work dir", async () => {
+    await put(join(boxDir, "user"), ownFiles)
+    await put(boxDir, projectFiles)
+    const fresh = await roundTrip(join(boxDir, "user"))
+    expect(ownFiles.filter(file => existsSync(join(fresh, "user", file)))).toEqual([])
+    expect(projectFiles.filter(file => !existsSync(join(fresh, file)))).toEqual([])
+  })
+
+  it("keeps a project's .agentproto folder", async () => {
+    await put(boxDir, projectFiles)
+    const home = join(root, "home")
+    await mkdir(home)
+    const fresh = await roundTrip(home)
+    expect(projectFiles.filter(file => !existsSync(join(fresh, file)))).toEqual([])
   })
 
   it("skips (and leaves the archive in the box) when over the size cap", async () => {
