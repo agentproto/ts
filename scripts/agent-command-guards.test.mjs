@@ -72,6 +72,42 @@ test("no code is written from an issue opened outside the project", t => {
   assert.match(dispatch(t, "/explain why", "NONE"), /^model$/m)
 })
 
+/** The issue text `command` gets back, its author having no write access. */
+function readsIssue(t, command, association) {
+  const box = sandbox(t)
+  writeFileSync(join(box.dir, "bin", "gh"), `#!/bin/sh
+case "$*" in
+  *permission*) echo read ;;
+  "issue view"*) echo '{"title":"the title","body":"the body","author":{"login":"s"},"comments":[]}' ;;
+esac
+`, { mode: 0o755 })
+  const stub = `import { appendFileSync } from "node:fs"
+let turn = 0
+globalThis.fetch = async (url, options) => {
+  if (turn++) { appendFileSync(${JSON.stringify(box.log)}, options.body); throw new Error("done") }
+  const content = [{ type: "tool_use", id: "t1", name: "gh_get_issue", input: { number: "9" } }]
+  return new Response(JSON.stringify({ content, stop_reason: "tool_use", usage: {} }), { headers: { "content-type": "application/json" } })
+}`
+  spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(stub)}`, here("agent-command.mjs").pathname], {
+    encoding: "utf8",
+    env: { ...box.env, CLAUDE_CODE_OAUTH_TOKEN: "fake", COMMENT_BODY: command, ISSUE_NUMBER: "9", ISSUE_ASSOCIATION: association, AGENTFLOW_PINNED_PATHS: ".github scripts" },
+  })
+  return box.calls().slice(box.calls().indexOf("tool_result"))
+}
+
+test("/explain reads the issue it was asked on, whoever opened it", t => {
+  assert.match(readsIssue(t, "/explain why", "NONE"), /tool_result[\s\S]*the body/)
+})
+
+test("a command that writes does not get the text of an author without write access", t => {
+  // A collaborator may be read-only: the association lets the command run.
+  for (const command of ["/implement", "/pr do it", "@agentproto-bot please do it"]) {
+    const result = readsIssue(t, command, "COLLABORATOR")
+    assert.match(result, /tool_result[\s\S]*withheld/, command)
+    assert.doesNotMatch(result, /the title|the body/, command)
+  }
+})
+
 test("the sandbox gets a token limited to reading code and writing the review", () => {
   const yml = readFileSync(here("../.github/workflows/agent-command.yml"), "utf8")
   const steps = yml.split(/\n(?= {6}- )/)

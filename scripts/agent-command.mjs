@@ -26,7 +26,7 @@ import { appendFileSync } from 'node:fs'
 import {
   loadConfig, resolveCommandConfig, loadSkills, renderSkillsBlock, runAgentLoop, ROOT,
 } from './lib/agent-core.mjs'
-import { buildToolset, pinnedPaths } from './lib/tools.mjs'
+import { buildToolset, canWrite, pinnedPaths } from './lib/tools.mjs'
 
 const apiKey = process.env.CLAUDE_CODE_OAUTH_TOKEN
 const COMMENT_BODY = process.env.COMMENT_BODY ?? ''
@@ -141,6 +141,8 @@ async function runFlow({ command, system, toolNames, userPrompt, maxTokens = 819
   const skills = loadSkills(rc.skills ?? [], { allowExternal: rc.externalSkills?.allow ?? [] })
   const { defs, impls } = buildToolset(toolNames, {
     prNumber: PR_NUMBER, number: PR_NUMBER ?? ISSUE_NUMBER, dryRun: false, baseRef: 'origin/main',
+    // `/explain` only reads and comments: it gets the issue it was asked on, whoever opened it.
+    openIssue: command === 'explain' && !PR_NUMBER ? ISSUE_NUMBER : null,
   })
   console.log(`   model=${rc.model}  skills=[${skills.map((s) => s.name).join(', ')}]  tools=[${defs.map((d) => d.name).join(', ')}]`)
   const result = await runAgentLoop({
@@ -187,15 +189,6 @@ if (ISSUE_NUMBER && !PR_NUMBER && WRITES_CODE.includes(parsed.verb) && !ISSUE_TR
   process.exit(0)
 }
 
-const canWrite = (login) => {
-  try {
-    const out = execFileSync('gh', ['api', `repos/{owner}/{repo}/collaborators/${login}/permission`, '--jq', '.permission'],
-      { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
-    return ['admin', 'write'].includes(out.trim())
-  } catch {
-    return false
-  }
-}
 if (ISSUE_NUMBER && !PR_NUMBER && parsed.verb === 'wiki' && !canWrite(process.env.ISSUE_AUTHOR ?? '')) {
   postComment('`/wiki` needs an issue opened by someone with write access to the repository.')
   process.exit(0)
