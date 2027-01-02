@@ -32,7 +32,7 @@
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { hiddenCharIn } from "../approvals/rules-change/hidden-chars.js"
-import { LOCAL_FILE_RESERVED_ARGS } from "./local-file-transfer.js"
+import { LOCAL_FILE_RESERVED_ARGS } from "./local-file-args.js"
 import { withConfigLock } from "../config/config-lock.js"
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"

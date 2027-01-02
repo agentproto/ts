@@ -20,6 +20,12 @@ import { basename, isAbsolute, relative, resolve as resolvePath } from "node:pat
 import { PREVIEW_MAX_STRING } from "../approvals/masked-preview.js"
 import { redactArgs, redactUrl } from "./discovery/redact.js"
 import type { ImportedMcpLocalFileAction } from "./imports.js"
+import {
+  LOCAL_FILE_COMMAND_ARG,
+  LOCAL_FILE_DESTINATION_ARG,
+  LOCAL_FILE_SHA256_ARG,
+  LOCAL_FILE_SIZE_ARG,
+} from "./local-file-args.js"
 import { isSecretParam, SECRET_SHAPE } from "./secret-detection.js"
 import { hiddenValueMark } from "./server-identity.js"
 
@@ -52,21 +58,7 @@ export interface LocalFileRunError {
 
 export type LocalFileOutcome = LocalFileRunResult | LocalFileRunError
 
-/** The argument names added by the daemon. They describe the content the agreement covers. */
-export const LOCAL_FILE_SIZE_ARG = "fileSizeBytes"
-export const LOCAL_FILE_SHA256_ARG = "fileSha256"
-/** What the import says of the destination: its words, not something the daemon computed. */
-export const LOCAL_FILE_DESTINATION_ARG = "destinationDeclaredByImport"
-/** The configured companion command: shown, and part of the content the agreement covers. */
-export const LOCAL_FILE_COMMAND_ARG = "fileCommand"
-/** A path argument under one of these names would be replaced on the card. */
-export const LOCAL_FILE_RESERVED_ARGS: ReadonlySet<string> = new Set([
-  LOCAL_FILE_SIZE_ARG,
-  LOCAL_FILE_SHA256_ARG,
-  LOCAL_FILE_COMMAND_ARG,
-  LOCAL_FILE_DESTINATION_ARG,
-  "fileDestination",
-])
+export { LOCAL_FILE_COMMAND_ARG, LOCAL_FILE_DESTINATION_ARG, LOCAL_FILE_SHA256_ARG, LOCAL_FILE_SIZE_ARG }
 
 const UNKNOWN_SEND_OUTCOME =
   "the outcome of this send is unknown: the destination may already hold the file, so check before sending it again"
