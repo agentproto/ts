@@ -63,7 +63,11 @@ import { consentSecretRef, resolveConsentSecrets, type ConsentKeychainRead } fro
 export const MCP_IMPORT_COMMIT_PATH = "/mcps/imports/commit"
 const BODY_MAX = 4096
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/
-const MAX_TOOL_LIST_PAGES = 50
+export const MCP_IMPORT_MAX_TOOL_PAGES = 50
+
+export class ToolListTooLongError extends Error {
+  readonly code = "tools_too_long" as const
+}
 
 export class ImportCommitRefused extends Error {
   constructor(
@@ -100,16 +104,18 @@ async function defaultListTools(config: McpConnectionConfig, label: string): Pro
   try {
     const tools: ListedTool[] = []
     let cursor: string | undefined
-    for (let page = 0; page < MAX_TOOL_LIST_PAGES; page++) {
+    for (let page = 0; page < MCP_IMPORT_MAX_TOOL_PAGES; page++) {
       const result = await client.listTools(cursor !== undefined ? { cursor } : undefined)
       for (const tool of result.tools) {
         const hint = tool.annotations?.readOnlyHint
         tools.push({ name: tool.name, ...(typeof hint === "boolean" ? { readOnlyHint: hint } : {}) })
       }
-      if (!result.nextCursor) break
+      if (!result.nextCursor) return tools
       cursor = result.nextCursor
     }
-    return tools
+    throw new ToolListTooLongError(
+      `the server lists more than ${MCP_IMPORT_MAX_TOOL_PAGES} pages of tools: the list is too long to be approved`,
+    )
   } finally {
     await safeClose(client)
   }
@@ -249,13 +255,14 @@ function assertFreshToolsMatchApproved(content: McpImportContent, tools: readonl
 
 /** The allow-list saved is derived from the fresh server answer, never copied from the request. */
 function savedAllowTools(content: McpImportContent, tools: readonly ListedTool[]): string[] | undefined {
+  // The same name check as the read-only path, whichever mode: a name holding pattern characters is refused whole.
+  let readOnly: string[] = []
+  try {
+    readOnly = readOnlyAllowTools(tools)
+  } catch (err) {
+    refuse("invalid_tool_name", err instanceof Error ? err.message : "a listed tool name is not acceptable", 422)
+  }
   if (content.readOnly) {
-    let readOnly: string[] = []
-    try {
-      readOnly = readOnlyAllowTools(tools)
-    } catch (err) {
-      refuse("invalid_tool_name", err instanceof Error ? err.message : "a listed tool name is not acceptable", 422)
-    }
     if (content.allowTools === null) return readOnly
     const approved = new Set(content.allowTools)
     return readOnly.filter(name => matchesAnyToolPattern(approved, name))
@@ -400,9 +407,7 @@ export async function handleImportCommit(
       refuse("owner_presence_required", "the owner's presence does not cover this payload", 403)
     }
 
-    // Spend the one approval before the external work: one accord = one import, never a second attempt.
-    engine.consume(requestId, asker.requester, payload)
-
+    // Local keychain read only: a missing value or a placeholder refuses before the approval is spent.
     const names = content.transport === "stdio" ? content.envNames : content.headerNames
     const readSecret = opts.readConsentSecret ?? defaultReadConsentSecret()
     const resolution = await resolveConsentSecrets(requestId, names, async ref => {
@@ -429,10 +434,14 @@ export async function handleImportCommit(
     }
     const connection = connectionOfApproved(content, resolution.values)
 
+    // Spend the one approval just before contacting the server: one accord = one import, never a second attempt.
+    engine.consume(requestId, asker.requester, payload)
+
     let tools: ListedTool[] = []
     try {
       tools = await (opts.listTools ?? defaultListTools)(connection, `import "${content.alias}"`)
     } catch (err) {
+      if (err instanceof ToolListTooLongError) return refuse("tools_too_long", err.message, 422)
       const text = err instanceof Error ? err.message : String(err)
       return refuse("server_unreachable", `the server could not be listed: ${redactValues(text, resolution.values.values()).slice(0, 1000)}`, 502)
     }

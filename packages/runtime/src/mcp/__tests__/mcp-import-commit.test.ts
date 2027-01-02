@@ -12,6 +12,9 @@ import { createServer, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { Server as McpProtocolServer } from "@modelcontextprotocol/sdk/server/index.js"
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
+import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../../approvals/engine.js"
 import { isOwnerPresence } from "../../approvals/owner-presence.js"
@@ -26,6 +29,7 @@ import type { McpConnectionConfig } from "../client-pool.js"
 import { handleImportCommit, requireOwnerPresence } from "../consent/commit.js"
 import { handleImportPropose, MCP_IMPORT_PROPOSE_PATH } from "../consent/propose.js"
 import { consentSecretRef } from "../consent/secret-source.js"
+import { readOnlyAllowTools } from "../library/read-only.js"
 import { approvalTrustOptions, telegramApprovalSurfaces } from "../../reach/telegram-approval-surfaces.js"
 
 const OWNER = "42"
@@ -50,6 +54,7 @@ let program: string
 let tools: Tool[]
 let listerCalls: Array<{ config: McpConnectionConfig; label: string }>
 let listerError: Error | undefined
+let useDefaultLister: boolean
 let secrets: Map<string, string>
 let sent: Array<{ method: string; body: Record<string, any> }>
 const spies: Array<{ mockRestore: () => void }> = []
@@ -92,6 +97,7 @@ beforeEach(async () => {
   engines = []
   listerCalls = []
   listerError = undefined
+  useDefaultLister = false
   tools = []
   secrets = new Map()
   sent = []
@@ -111,11 +117,15 @@ beforeEach(async () => {
         if (req.url === COMMIT_PATH) {
           return await handleImportCommit(req, res, engine, {
             readConsentSecret: async (ref: string) => secrets.get(ref),
-            listTools: async (config: McpConnectionConfig, label: string) => {
-              listerCalls.push({ config, label })
-              if (listerError) throw listerError
-              return tools
-            },
+            ...(useDefaultLister
+              ? {}
+              : {
+                  listTools: async (config: McpConnectionConfig, label: string) => {
+                    listerCalls.push({ config, label })
+                    if (listerError) throw listerError
+                    return tools
+                  },
+                }),
           })
         }
         json(res, 404, { error: "not_found" })
@@ -240,6 +250,62 @@ describe("D5 PR 2 — the commit", () => {
     expect(entry.allowTools).toEqual(["a"])
   })
 
+  it("P3 refuses a listed action named like a pattern in the non-read-only path, with the same refusal as the read-only path", async () => {
+    await setup()
+    const badName = "bad*"
+    const { body } = await propose({ url: "https://mcp.example.com/mcp", alias: "pattern-name", allowTools: [badName] })
+    await approve(body.requestId)
+    tools = [{ name: badName, readOnlyHint: true }]
+    const expected = (() => {
+      try {
+        readOnlyAllowTools(tools)
+        return ""
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err)
+      }
+    })()
+    expect(expected).toContain("pattern character")
+    const r = await commit(body.requestId)
+    expect([r.status, r.body.error]).toEqual([422, "invalid_tool_name"])
+    expect(r.body.message).toBe(expected)
+    expect(existsSync(importsFile())).toBe(false)
+  })
+
+  it("P3 refuses a tool list longer than the pagination bound instead of cutting it silently", async () => {
+    await setup()
+    const pageServer = createServer(async (req, res) => {
+      const mcp = new McpProtocolServer({ name: "many-pages", version: "0" }, { capabilities: { tools: {} } })
+      mcp.setRequestHandler(ListToolsRequestSchema, async (request: { params?: { cursor?: string } }) => {
+        const page = Number(request.params?.cursor ?? "0")
+        return {
+          tools: [{ name: `tool_${page}`, description: "x", inputSchema: { type: "object" } }],
+          ...(page < 50 ? { nextCursor: String(page + 1) } : {}),
+        }
+      })
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
+      res.on("close", () => {
+        void transport.close()
+        void mcp.close()
+      })
+      await mcp.connect(transport)
+      await transport.handleRequest(req, res)
+    })
+    const pageUrl = `${await listen(pageServer)}/mcp`
+    try {
+      const { body } = await propose({ url: pageUrl, alias: "too-many" })
+      await approve(body.requestId)
+      useDefaultLister = true
+      const r = await commit(body.requestId)
+      expect([r.status, r.body.error]).toEqual([422, "tools_too_long"])
+      expect(r.body.message).toMatch(/too long to be approved/i)
+      expect(existsSync(importsFile())).toBe(false)
+      expect(engine.get(body.requestId)!.status).toBe("consumed")
+    } finally {
+      pageServer.closeAllConnections?.()
+      await new Promise<void>(done => pageServer.close(() => done()))
+    }
+  }, 20_000)
+
   it("P4 re-checks alias collision at commit and never replaces an import in silence", async () => {
     await setup()
     const { body } = await propose({ url: "https://mcp.example.com/mcp", alias: "Taken" })
@@ -311,6 +377,30 @@ describe("D5 PR 2 — the commit", () => {
     for (const text of [JSON.stringify(envMissing.body), ...logs]) expect(text).not.toContain(envSecret)
   })
 
+  it("P5 a missing secret refuses without spending the approval; once provided, the same approval commits once", async () => {
+    await setup()
+    const secret = "d5-fixture-retry-secret-never-shown"
+    const { body } = await propose({ url: "https://mcp.example.com/mcp", alias: "retry-secret", headerNames: ["X-Token"] })
+    await approve(body.requestId)
+    tools = [{ name: "a" }]
+    const missing = await commit(body.requestId)
+    expect([missing.status, missing.body.error]).toEqual([409, "secret_missing"])
+    expect(engine.get(body.requestId)!.status).toBe("approved")
+    expect(engine.ownerPresence(body.requestId)).toBeDefined()
+    expect(existsSync(importsFile())).toBe(false)
+    expect(listerCalls).toHaveLength(0)
+
+    secrets.set(consentSecretRef(body.requestId, "X-Token"), secret)
+    const ok = await commit(body.requestId)
+    expect(ok.status).toBe(201)
+    expect(engine.get(body.requestId)!.status).toBe("consumed")
+    expect((await readImports()).map(e => e.alias)).toEqual(["retry-secret"])
+    expect(listerCalls).toHaveLength(1)
+    const again = await commit(body.requestId)
+    expect([again.status, again.body.error]).toEqual([409, "approval_already_consumed"])
+    expect((await readImports()).map(e => e.alias)).toEqual(["retry-secret"])
+  })
+
   it("P5 redacts a secret value from a failed server probe, never showing or logging it", async () => {
     await setup()
     const secret = "d5-fixture-probe-secret-never-shown"
@@ -343,6 +433,7 @@ describe("D5 PR 2 — the commit", () => {
     expect(JSON.stringify(r.body)).not.toContain("d5-expanded-never")
     expect(listerCalls).toHaveLength(0)
     expect(existsSync(importsFile())).toBe(false)
+    expect(engine.get(body.requestId)!.status).toBe("approved")
   })
 
   it("P7 freezes the absolute command path in the approved content and refuses a command longer than 500 characters without cutting the card", async () => {
