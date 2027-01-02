@@ -61,7 +61,7 @@ import { expandEnvPlaceholders, mcpConfigKey, type LaunchGuard, type McpConnecti
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { discoverMcps } from "./discovery.js"
 import { resolveImportConnection } from "./import-resolve.js"
-import { loadImportedMcps, type ImportedMcpEntry } from "./imports.js"
+import { isLiteralSecretValue, loadImportedMcps, mcpSecretRef, type ImportedMcpEntry } from "./imports.js"
 import { isLoaderEnv } from "./loader-env.js"
 import { importIdentity, serverIdentity } from "./server-identity.js"
 
@@ -255,13 +255,27 @@ async function storedConnection(entry: ImportedMcpEntry): Promise<McpConnectionC
 }
 
 /**
- * What the daemon writes beside an acceptance it made for an import: the import it was made for, and the server identity
- * that import resolves to right now (unknown stays absent, never guessed). Only the daemon writes this record, so it is
- * the one piece of evidence that a start of this server was already accepted here.
+ * What the daemon writes beside an acceptance it made for an import: the import, and the identity of the connection that
+ * was ACCEPTED (`config`, what the card showed), never of what its source reads at that moment. A literal the import is
+ * about to move to the secret store enters as the reference it will get.
  */
-async function acceptanceOf(entry: ImportedMcpEntry): Promise<{ importId: string; identity?: string }> {
-  const identity = await importIdentity(entry)
+function acceptanceOf(entry: ImportedMcpEntry, config: McpConnectionConfig): { importId: string; identity?: string } {
+  const env = { ...(entry.secretRefs?.env ?? {}) }
+  if (getMcpCredentialDeps().storeMcpSecret) {
+    for (const [name, value] of Object.entries(entry.snapshot.env ?? {})) if (isLiteralSecretValue(value)) env[name] ??= mcpSecretRef(entry.id, "env", name)
+  }
+  const identity = serverIdentity(config, { secretRefs: { ...entry.secretRefs, env } })
   return { importId: entry.id, ...(identity !== undefined ? { identity } : {}) }
+}
+
+/** Does every value a reference fills come from the secret store? A reference enters the identity as itself, so a value from anywhere else would go unseen. */
+async function refsHold(config: McpConnectionConfig, entry: ImportedMcpEntry): Promise<boolean> {
+  const read = getMcpCredentialDeps().resolveMcpSecret
+  for (const [name, ref] of Object.entries(entry.secretRefs?.env ?? {})) {
+    const value = await read?.(ref).catch(() => undefined)
+    if (value === undefined || value !== config.env?.[name]) return false
+  }
+  return true
 }
 
 /**
@@ -402,6 +416,7 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
       if (entry === undefined || entry.snapshot.type !== "stdio") continue
       if ((await importIdentity(entry)) !== record.identity) continue
       if (serverIdentity(config, entry) !== record.identity) continue
+      if (!(await refsHold(config, entry))) continue
       return record
     }
     return undefined
@@ -436,7 +451,7 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
     const found = inPlace.filter(f => loads(f.config) === undefined)
     const records: Approval[] = []
     for (const f of found) {
-      const accepted = f.entry === undefined ? undefined : await acceptanceOf(f.entry)
+      const accepted = f.entry === undefined ? undefined : acceptanceOf(f.entry, f.config)
       records.push({ digest: digestOf(f.config), label: f.label, at: new Date().toISOString(), ...(accepted ?? {}) })
     }
     await update(() => [...new Map(records.map(r => [r.digest, r])).values()])
@@ -456,7 +471,7 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
       await seeded
       const config = await storedConnection(entry)
       const label = `import "${entry.alias}"`
-      const accepted = await acceptanceOf(entry)
+      const accepted = acceptanceOf(entry, config)
       if (startsAsOperator()) return recordAsWritten(config, label, accepted)
       if (isOperatorBridge(config)) throw new Error(`${label}: only the operator's own tools import the operator bridge.`)
       if (!(await onRecord(config))) await ask(config, label, accepted)
