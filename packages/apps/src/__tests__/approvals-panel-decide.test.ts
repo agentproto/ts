@@ -12,7 +12,7 @@ import { answersTheShownAct, createDecider, launchProofOf, proofOf, type DecideR
 
 const OK_EXCHANGE: DecideReply = {
   status: 200,
-  body: { ok: true, token: "session", exp: 1, act: { approvalId: "apr_1", payloadHash: "act-now", record: { id: "apr_1", status: "pending", title: "Send" } } },
+  body: { ok: true, token: "session", exp: 1, act: { approvalId: "apr_1", payloadHash: "act-now", record: { id: "apr_1", status: "pending", title: "Send", payloadHash: "act-now" } } },
 }
 
 function decider(opts: { initData?: string | undefined; exchange?: DecideReply | undefined; decide?: DecideReply[] } = {}) {
@@ -48,7 +48,7 @@ describe("the page's decision", () => {
     const out = await d.exchange()
 
     // The request comes WITH the act: a page opened through the tunnel reads nothing on its own.
-    expect(out).toEqual({ kind: "ready", viewedPayloadHash: "act-now", record: { id: "apr_1", status: "pending", title: "Send" } })
+    expect(out).toEqual({ kind: "ready", viewedPayloadHash: "act-now", record: { id: "apr_1", status: "pending", title: "Send", payloadHash: "act-now" } })
     expect(JSON.stringify(out)).not.toContain("session")
     expect(exchanges).toEqual([{ approvalId: "apr_1", initData: "proof", pageKey: "card-key" }])
   })
@@ -106,7 +106,7 @@ describe("the page's decision", () => {
   it("decides with the hash it was given, and with that session only", async () => {
     const { d, decisions } = decider()
     await d.exchange()
-    expect(await d.decide("approve")).toEqual({ kind: "decided", text: "Approved." })
+    expect(await d.decide("approve")).toMatchObject({ kind: "decided", text: "Approved." })
     expect(decisions).toEqual([{ body: { decision: "approve", viewedPayloadHash: "act-now" }, token: "session" }])
   })
 
@@ -118,7 +118,7 @@ describe("the page's decision", () => {
       ],
     })
     await d.exchange()
-    expect(await d.decide("deny")).toEqual({ kind: "decided", text: "Refused." })
+    expect(await d.decide("deny")).toMatchObject({ kind: "decided", text: "Refused." })
     expect(await d.decide("deny")).toMatchObject({ kind: "refused" })
     expect(decisions).toHaveLength(1)
   })

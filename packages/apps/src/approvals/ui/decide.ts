@@ -18,7 +18,7 @@ export type DecideOutcome =
   /** The daemon refused, and said only that: the page repeats it and offers no button. */
   | { kind: "refused"; message: string }
   /** The decision went through; `text` says what was recorded. */
-  | { kind: "decided"; text: string }
+  | { kind: "decided"; text: string; record: unknown }
 
 export interface DecideReply {
   status: number
@@ -89,7 +89,10 @@ export function createDecider(deps: DeciderDeps): Decider {
       // Half an answer opens nothing: a session without the act it was bound to could not decide honestly.
       if (token === undefined || viewedPayloadHash === undefined) return refused
       session = { token, viewedPayloadHash }
-      return { kind: "ready", viewedPayloadHash, record: recordOf(reply.body) }
+      // The request handed back must be the one asked for, and hold the very act the session is bound to.
+      const record = recordOf(reply.body) as { id?: unknown; payloadHash?: unknown } | null | undefined
+      const whole = record?.id === deps.approvalId && record.payloadHash === viewedPayloadHash
+      return { kind: "ready", viewedPayloadHash, record: whole ? record : undefined }
     },
 
     async decide(answer) {
@@ -102,7 +105,7 @@ export function createDecider(deps: DeciderDeps): Decider {
       if (reply.status === 200) {
         // One session, one decision: a second answer must come from a fresh exchange, never from a replay of this one.
         session = undefined
-        return { kind: "decided", text: answer === "approve" ? "Approved." : "Refused." }
+        return { kind: "decided", text: answer === "approve" ? "Approved." : "Refused.", record: reply.body }
       }
       // A session is spent by its use and by the act moving: either way, the page says so and goes back to the card.
       session = undefined

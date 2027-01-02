@@ -44,6 +44,8 @@ export interface AppPageAuthDeps {
   botTokenOf(alias: string): Promise<string | undefined>
   /** `approvals.humanTelegramIds`. */
   ownerIds: readonly string[]
+  /** The setting, read at each exchange: turned off, this door hands out no act and no session. Absent: judged as on. */
+  decidesNow?: () => Promise<boolean>
   /** One proof, one request: records the proof as spent on this request, or says it already served. Asked on top of this door's own record. */
   useProof?(initData: string, botId: string, signedPayload: string): Promise<"ok" | "used" | "unavailable">
   /** Injected by tests; a route-wide brake otherwise. Never shared with the link exchange's own limits. */
@@ -114,6 +116,9 @@ function spendProof(initData: string): boolean {
   return true
 }
 
+/** Whether this proof already served here. Asked before any allowance: a proof seen twice must not spend its owner's tries. */
+const alreadySpent = (initData: string): boolean => (spentProofs.get(Buffer.from(new URLSearchParams(initData).get("hash") ?? "", "hex").toString("hex")) ?? 0) > Date.now()
+
 const oncePerRoute = (): PageAttempts => createPageAttempts()
 
 /** One brake for the whole process, so its allowance is the route's own and not one per request. */
@@ -147,6 +152,10 @@ export async function handleAppPageAuth(
     unavailable("another_app")
     return
   }
+  if (deps.decidesNow !== undefined && (await deps.decidesNow()) !== true) {
+    unavailable("page_decides_off")
+    return
+  }
   const form = pageFormOf(body)
   if (form === undefined) {
     unavailable("not_the_page_form")
@@ -158,6 +167,10 @@ export async function handleAppPageAuth(
   // The form must name this card's own value: a proof of identity for one request cannot open another.
   if (receipt !== undefined && receipt.pageKey !== form.pageKey) {
     unavailable("another_card")
+    return
+  }
+  if (alreadySpent(form.initData)) {
+    unavailable("proof_used")
     return
   }
   // The token of the bot that carried this card, resolved now: an alias whose credential is gone, or names nobody, proves nothing.

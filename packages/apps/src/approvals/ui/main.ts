@@ -2,7 +2,7 @@ import "./style.css"
 import { poll } from "@agentproto/app-client/poll"
 import { approvalIdFromSearch, inboxUnavailable, readInbox, singleRequestView, type SingleRequestView } from "@agentproto/approval-ui/read"
 import { emptyText, HISTORY_NOTE, MORE_NOTE, problemText, renderEntry, renderSingle, unreadableText, type DecisionPanel, type Tab } from "./render.js"
-import { answersTheShownAct, appIdOfPath, cardKeyOfSearch, createDecider, initDataOf } from "./decide.js"
+import { answersTheShownAct, appIdOfPath, cardKeyOfSearch, createDecider, proofOf } from "./decide.js"
 import { createStore, sourceOf, type Outcome, type Source } from "./state.js"
 import { createRulesClient, takeCode, type Problem } from "./rules-client.js"
 import { GRANT_NOTE, problemTextFor, renderPreview, renderRules } from "./rules-render.js"
@@ -19,6 +19,9 @@ const TABS: readonly Shown[] = ["pending", "questions", "history", "rules"]
 
 /** The one request a card's link names (`?approval=<id>`), if any: that page shows it instead of the list. */
 const SINGLE = approvalIdFromSearch(window.location.search)
+
+/** The signed proof Telegram put in the fragment: read before the next line erases it, and kept in this page's memory only. */
+const LAUNCH_HASH = window.location.hash
 
 // The one-time code of the address is taken, and the fragment erased, before anything else runs: it never stays in the address bar or the history.
 const CODE = takeCode(window.location, window.history)
@@ -254,7 +257,7 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
   // The proof lives in the Mini App's own window; the app this page belongs to is the one in its address. Either one missing
   // and the page reads only, which is what it did before.
   const appId = appIdOfPath(window.location.pathname)
-  const proof = proofOf(window as unknown, window.location.hash)
+  const proof = proofOf(window as unknown, LAUNCH_HASH)
   const cardKey = cardKeyOfSearch(window.location.search)
   const decider =
     appId !== undefined && proof !== undefined && cardKey !== undefined
@@ -267,6 +270,8 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
         })
       : undefined
   let panel: DecisionPanel = { kind: "none" }
+  // What the exchange handed back: a phone cannot read the request again, so this stays on screen after the answer.
+  let heldView: SingleRequestView | undefined
   // The view, and the hash of the act it was built from: the page may only answer the act it is showing, so both travel together.
   const read = async (): Promise<{ view: SingleRequestView; payloadHash: string | undefined }> => {
     try {
@@ -295,7 +300,8 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
     // itself, the two acts must agree — a page whose request moved while it was opening shows the act in force, and offers nothing.
     const agreed = shown.payloadHash === undefined || answersTheShownAct(out, shown.payloadHash)
     panel = held !== undefined && agreed ? { kind: "ask" } : { kind: "none", ...(out.kind === "refused" ? { note: out.message } : {}) }
-    show(held === undefined ? shown.view : singleRequestView(200, held))
+    heldView = held === undefined ? undefined : singleRequestView(200, held)
+    show(heldView ?? shown.view)
   })()
   listEl.addEventListener("click", ev => {
     const button = (ev.target as Element | null)?.closest?.("[data-decide-answer]") as HTMLElement | null
@@ -305,8 +311,10 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
     void (async () => {
       const out = await decider.decide(answer)
       panel = out.kind === "decided" || out.kind === "refused" ? { kind: "state", text: out.kind === "decided" ? out.text : out.message } : { kind: "none", note: ANSWER_ELSEWHERE }
-      // The request's own state is read again: after an answer, after a refusal, the page shows what the daemon holds now.
-      show((await read()).view)
+      // What the daemon holds now: its own answer to the decision, else a fresh read, else (through the tunnel) the act on screen.
+      const after = out.kind === "decided" ? singleRequestView(200, out.record) : undefined
+      const fresh = after?.kind === "shown" ? after : (await read()).view
+      show(fresh.kind === "shown" ? fresh : heldView ?? fresh)
     })()
   })
 }

@@ -162,7 +162,8 @@ export function renderSingle(view: SingleRequestView, panel: DecisionPanel = { k
   if (panel.kind === "ask" && view.kind === "shown" && !actIsWhole(view.entry)) panel = { kind: "none", note: "Part of this request cannot be shown here, so it cannot be answered here." }
   const asking = panel.kind === "ask" && view.kind === "shown" && view.entry.state === "pending"
   const note = `<p class="note" data-single-note>${esc(asking ? "Waiting for your answer. Nothing runs before you answer." : singleNote(view))}</p>`
-  if (view.kind !== "shown") return note
+  // Nothing to show, but the daemon may have said why ("too many attempts"): that sentence is not lost.
+  if (view.kind !== "shown") return `${note}${panel.kind === "ask" ? "" : renderDecision(panel)}`
   return `${note}${renderEntry(view.entry, "pending", { prepare: false })}${renderAct(view.entry)}${renderDecision(panel)}`
 }
 

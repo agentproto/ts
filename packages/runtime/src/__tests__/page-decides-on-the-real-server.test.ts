@@ -312,7 +312,6 @@ describe("page qui decide", () => {
     const html = await res.text()
     // Nothing of this page is fetched from a host other than the daemon: the signed proof rides in the address Telegram opens it
     // with (`#tgWebAppData=`), which is the way the daemon's own opening page has always read it.
-    writeFileSync("/tmp/served-page.html", html)
     expect(html).toContain("./main.ts")
     // Nothing is fetched from another host to make the page work: no Telegram script, no script from outside at all.
     expect(html).not.toContain("telegram-web-app.js")
