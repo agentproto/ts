@@ -782,7 +782,10 @@ describe("Drive share relay", () => {
     armed = true
     await decide(engine, first.id)
     // Closed, not sent: what the confirmation was going to be about moved before it left.
-    expect(await pending).toMatchObject({ ok: false, effect: "closed" })
+    const out = (await pending) as { ok: boolean; effect?: string; error?: string }
+    expect(out).toMatchObject({ ok: false, effect: "closed" })
+    // An origin that no longer matches is the same refusal as the one made before the rules, in the same words.
+    if (fact === "origin") expect(out.error).toContain("the stored Google Drive login can no longer be verified")
     expect(drive.replays()).toHaveLength(0)
     expect(rulesReads).toBe(3)
   }, 60_000)

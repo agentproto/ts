@@ -543,13 +543,18 @@ export class DriveShareRelay {
       return { outcome: "changed", rules }
     }
     // A card covers all four facts, and the rules were read after the others: read the others once more
-    // here, so a change made while the rules were being read is seen before the confirmation is sent.
-    const afterBinding = await this.deps.getBinding()
+    // here, so a change made while the rules were being read is seen before the confirmation is sent. Read
+    // together, so that they describe one moment rather than four in a row.
+    const [afterBinding, afterEntry, afterOrigin, afterLogin] = await Promise.all([
+      this.deps.getBinding(),
+      this.deps.getEntry(authority.importId),
+      this.deps.getOAuthOrigin(current),
+      this.deps.getLogin(current),
+    ])
     if (!afterBinding || afterBinding.importId !== binding.importId || afterBinding.endpoint !== binding.endpoint) return changed
-    const afterEntry = await this.deps.getEntry(authority.importId)
     if (!afterEntry || importFingerprintOf(afterEntry) !== importFingerprintOf(current)) return changed
-    if ((await this.deps.getOAuthOrigin(afterEntry)) !== origin) return changed
-    if ((await this.deps.getLogin(afterEntry)) !== seenLogin) return refused(RECONNECTED_MESSAGE)
+    if (afterOrigin !== origin) return refused("the stored Google Drive login can no longer be verified")
+    if (afterLogin !== seenLogin) return refused(RECONNECTED_MESSAGE)
     return { outcome: "same" }
   }
 }
