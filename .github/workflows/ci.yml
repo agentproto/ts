@@ -960,12 +960,12 @@ jobs:
       reviewer__auth_mode: ${{ steps.reviewer.outputs.auth-mode }}
       reviewer__outcome: ${{ steps.reviewer.outputs.outcome }}
       reviewer__provenance: ${{ steps.reviewer.outputs.provenance }}
+      lane__model: ${{ steps.reviewer-agentproto.outputs.model }}
+      lane__key: ${{ steps.reviewer-agentproto.outputs.credential }}
       reviewer_agentproto__status: ${{ steps.reviewer-agentproto.outputs.status }}
       reviewer_agentproto__summary: ${{ steps.reviewer-agentproto.outputs.summary }}
       reviewer_agentproto__summary_title: ${{ steps.reviewer-agentproto.outputs.summary-title }}
       reviewer_agentproto__summary_verdict: ${{ steps.reviewer-agentproto.outputs.summary-verdict }}
-      reviewer_agentproto_fallback__summary_verdict: ${{ steps.reviewer-agentproto-fallback.outputs.summary-verdict }}
-      reviewer_agentproto_opencode__summary_verdict: ${{ steps.reviewer-agentproto-opencode.outputs.summary-verdict }}
       handover__bytes: ${{ steps.handover.outputs.bytes }}
     permissions:
       contents: write       # the reviewer lanes push their scratch branch
@@ -1217,137 +1217,42 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # The one list of (model, key name): repo variable AGENT_REVIEW_LANES, else
+      # `reviewLanes.list` of the base branch's config. Free models only; a billed
+      # or malformed entry fails here with its text (scripts/review-lanes.mjs).
       - name: Determine review mode
         id: mode
         if: |
           steps.prstate.outputs.skip != 'true' &&
           steps.bypass.outputs.skip != 'true'
+        env:
+          AGENT_REVIEW_LANES: ${{ vars.AGENT_REVIEW_LANES }}
+          GH_TOKEN: ${{ steps.setup.outputs.token }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          # The automatic reviewer runs on OpenCode's hosted free Zen routes.
-          # This step only checks the credential needed by that free lane.
-          if [ -n "${{ secrets.OPENCODE_API_KEY_HODL }}" ] || [ -n "${{ secrets.OPENCODE_API_KEY_WS03 }}" ] || [ -n "${{ secrets.OPENCODE_API_KEY }}" ]; then
-            echo "mode=agentproto" >> "$GITHUB_OUTPUT"
-            echo "Using agentproto lane (OpenCode free model)"
-          else
-            echo "mode=none" >> "$GITHUB_OUTPUT"
-            echo "::error::No OpenCode credential (OPENCODE_API_KEY_HODL/_WS03/OPENCODE_API_KEY) — the reviewer cannot authenticate."
-          fi
-
-          # Cross-ACCOUNT fallback ladder — distinct from the auth-MODE
-          # fallback above. CLAUDE_CODE_OAUTH_TOKEN_FALLBACK is a second
-          # `claude setup-token`-minted OAuth token from a SEPARATE Anthropic
-          # subscription account, kept for the case where the PRIMARY
-          # account's token is dead/expired/rate-limited rather than simply
-          # absent (absent is already handled by mode=none above). Computed
-          # once here as a step output — rather than testing the secret's
-          # non-emptiness inline in each downstream step's `if:` — so every
-          # gate below reads a plain boolean and a still-unset secret degrades
-          # to a quiet skip of the retry step (see its own comment) instead of
-          # write-config.mjs hard-erroring on an empty credential with no
-          # adapter options set, which would turn "haven't added the secret
-          # yet" into a red job instead of a no-op.
-          if [ -n "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK }}" ]; then
-            echo "has-fallback-account=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has-fallback-account=false" >> "$GITHUB_OUTPUT"
-            echo "No CLAUDE_CODE_OAUTH_TOKEN_FALLBACK secret configured — the cross-account retry step will no-op if the primary account fails."
-          fi
-
-          # A second free OpenCode model is retained as a provider-side
-          # fallback when the primary free route is rate-limited. Prefer the
-          # independent ws03/ws02 accounts when configured, otherwise retry on
-          # the primary credential so model rotation still works.
-          #
-          # Deliberately NOT widened with OPENCODE_GO_API_KEY: the fallback
-          # preset is a ZEN model, and a Go-route key cannot fund it. A
-          # Go-ONLY configuration therefore arms the primary tier and silently
-          # disarms this one — which is fine (the Zen fallback would fail
-          # anyway), but worth knowing when reading a run's tier ladder.
-          if [ -n "${{ secrets.OPENCODE_API_KEY_HODL }}" ] || [ -n "${{ secrets.OPENCODE_API_KEY_WS03 }}" ] || [ -n "${{ secrets.OPENCODE_API_KEY }}" ]; then
-            echo "has-opencode-fallback=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has-opencode-fallback=false" >> "$GITHUB_OUTPUT"
-            echo "No OPENCODE_API_KEY secret configured — the OpenCode free fallback will no-op."
-          fi
+          BASE_CONFIG=$(gh api "repos/${{ github.repository }}/contents/.github/agentic-review.json?ref=$BASE_REF" -H "Accept: application/vnd.github.raw")
+          export BASE_CONFIG
+          node scripts/review-lanes.mjs
+          echo "mode=agentproto" >> "$GITHUB_OUTPUT"
 
       - name: Resolve agentproto CLI source/version
         id: cliver
         if: steps.prstate.outputs.skip != 'true'
         env:
           REVIEW_CONFIG: ${{ steps.config.outputs.json }}
-          # Owner-controlled allow-list of metered model ids (repo VARIABLE, not
-          # the PR-editable config file) — the escape hatch that lets an
-          # explicitly-sanctioned paid model through while still failing closed
-          # on a model a PR slipped into the config.
-          ALLOWED_METERED_MODELS: ${{ vars.AGENT_ALLOWED_METERED_MODELS }}
-          # Owner-controlled model override (repo VARIABLE): wins over the
-          # config's `reviewerModel` and goes through the same free/metered
-          # guard below, so it cannot route reviews to an unsanctioned paid id.
-          # It reaches the workflow through the lane's `model` input: the
-          # credential ladder writes the rung model into the reviewConfig the
-          # workflow's `model` selector reads, and only keys funding its route
-          # run it (a Go id skips the Zen keys).
-          AGENT_REVIEW_MODEL: ${{ vars.AGENT_REVIEW_MODEL }}
+          # First entry of the lane list; each rung of the ladder sets its own.
+          LANE_MODEL: ${{ steps.mode.outputs.model }}
         run: |
-          CONFIG="$REVIEW_CONFIG"
-          CLI_SOURCE=$(printf '%s' "$CONFIG" | jq -r '.cliSource // "npm"')
-          CLI_VERSION=$(printf '%s' "$CONFIG" | jq -r '.cliVersion // "latest"')
-          # OpenCode's hosted free routes authenticate headlessly with an API
-          # key, while the selected model remains zero-priced.
-          AUTH_MODE=$(printf '%s' "$CONFIG" | jq -r '.reviewerAuthMode // "subscription"')
-          # Reviewer adapter. The free routes are available only through the
-          # OpenCode harness, not through a direct provider API.
-          ADAPTER=$(printf '%s' "$CONFIG" | jq -r '.reviewerAdapter // "claude-code"')
-          # Model id override for the reviewer (reviewerModel) — forwarded to
-          # the workflow step's `model` selector and (for opencode-style
-          # adapters that route by model id) the provider key env.
-          REVIEWER_MODEL=$(printf '%s' "$CONFIG" | jq -r '.reviewerModel // ""')
-          if [ -n "${AGENT_REVIEW_MODEL// }" ]; then
-            REVIEWER_MODEL="$AGENT_REVIEW_MODEL"
-            echo "Reviewer model overridden by the AGENT_REVIEW_MODEL repo variable: $REVIEWER_MODEL"
-          fi
-          FALLBACK_MODEL=$(printf '%s' "$CONFIG" | jq -r '.reviewerFallbackModels[0] // ""')
-          HAS_CLOUD=$(printf '%s' "$CONFIG" | jq -r '(.resolvedAgentAction.presets // []) | index("claude-cloud") != null')
-          # Fail closed on a metered route UNLESS it is owner-sanctioned.
-          # `.github/agentic-review.json` is PR-editable and its `reviewerModel`
-          # flows straight into the `model:`/`provider-key` of the
-          # OPENCODE_API_KEY-funded lane, so a PR could otherwise silently
-          # route reviews to a paid model and spend on that key. On the
-          # opencode adapter a model is allowed only if it is a zero-priced
-          # free id (suffix `-free`, or `big-pickle`) OR appears in the
-          # owner-controlled `AGENT_ALLOWED_METERED_MODELS` repo variable — a
-          # PR cannot set that variable, so the metered escape hatch stays
-          # owner-only. The claude-cloud preset (subscription-billed) is
-          # exempt. This replaces the guard from origin/main that refused any
-          # non-subscription auth-mode, which the free-route migration retired.
-          allowed_metered() {
-            [ -n "$ALLOWED_METERED_MODELS" ] || return 1
-            printf '%s' "$ALLOWED_METERED_MODELS" | tr ', ' '\n\n' | grep -qxF "$1"
-          }
-          if [ "$ADAPTER" = "opencode" ] || [ "$ADAPTER" = "opencode-go" ]; then
-            for m in "$REVIEWER_MODEL" "$FALLBACK_MODEL"; do
-              [ -z "$m" ] && continue
-              case "$m" in
-                */big-pickle|*-free) ;;
-                *)
-                  if allowed_metered "$m"; then
-                    echo "::warning::Reviewer model '$m' is metered but owner-sanctioned via AGENT_ALLOWED_METERED_MODELS."
-                  else
-                    echo "::error::.github/agentic-review.json routes the opencode reviewer to a metered model '$m' (adapter=$ADAPTER). Reviews must use a zero-priced free id (suffix '-free' or 'big-pickle'), or the id must be listed in the AGENT_ALLOWED_METERED_MODELS repo variable."
-                    exit 1
-                  fi
-                  ;;
-              esac
-            done
-          fi
+          CLI_SOURCE=$(printf '%s' "$REVIEW_CONFIG" | jq -r '.cliSource // "npm"')
+          CLI_VERSION=$(printf '%s' "$REVIEW_CONFIG" | jq -r '.cliVersion // "latest"')
+          AUTH_MODE=$(printf '%s' "$REVIEW_CONFIG" | jq -r '.reviewerAuthMode // "api-key"')
+          ADAPTER=$(printf '%s' "$REVIEW_CONFIG" | jq -r '.reviewerAdapter // "opencode"')
           echo "cli-source=$CLI_SOURCE" >> "$GITHUB_OUTPUT"
           echo "cli-version=$CLI_VERSION" >> "$GITHUB_OUTPUT"
           echo "auth-mode=$AUTH_MODE" >> "$GITHUB_OUTPUT"
           echo "adapter=$ADAPTER" >> "$GITHUB_OUTPUT"
-          echo "model=$REVIEWER_MODEL" >> "$GITHUB_OUTPUT"
-          echo "fallback-model=$FALLBACK_MODEL" >> "$GITHUB_OUTPUT"
-          echo "has-cloud=$HAS_CLOUD" >> "$GITHUB_OUTPUT"
-          echo "Using agentproto CLI source=$CLI_SOURCE (version=$CLI_VERSION) adapter=$ADAPTER auth-mode=$AUTH_MODE model=$REVIEWER_MODEL fallback=$FALLBACK_MODEL cloud-fallback=$HAS_CLOUD"
+          echo "model=$LANE_MODEL" >> "$GITHUB_OUTPUT"
+          echo "Using agentproto CLI source=$CLI_SOURCE (version=$CLI_VERSION) adapter=$ADAPTER auth-mode=$AUTH_MODE model=$LANE_MODEL"
 
       - name: Build local agentproto CLI
         if: |
@@ -1355,75 +1260,17 @@ jobs:
           steps.cliver.outputs.cli-source == 'workspace'
         env:
           ADAPTER: ${{ steps.cliver.outputs.adapter }}
-          HAS_OPENCODE_FALLBACK: ${{ steps.mode.outputs.has-opencode-fallback }}
-          HAS_CLOUD: ${{ steps.cliver.outputs.has-cloud }}
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
           TURBO_SCM_BASE: origin/main
         run: |
           pnpm install --frozen-lockfile
-          FILTERS="--filter @agentproto/cli... --filter @agentproto/adapter-${ADAPTER}..."
-          # The opencode-go fallback tier spawns a DIFFERENT adapter than this
-          # job's primary lane — build its package too when the secret is set,
-          # or the tier's box daemon can't resolve `@agentproto/adapter-opencode`.
-          if [ "$HAS_OPENCODE_FALLBACK" = "true" ]; then
-            FILTERS="$FILTERS --filter @agentproto/adapter-opencode..."
-          fi
-          if [ "$HAS_CLOUD" = "true" ]; then
-            FILTERS="$FILTERS --filter @agentproto/adapter-claude-code-cloud..."
-          fi
-          pnpm build $FILTERS
+          pnpm build --filter @agentproto/cli... --filter "@agentproto/adapter-${ADAPTER}..."
 
-      - name: Install Claude Code Cloud runtime
-        if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
-          steps.cliver.outputs.has-cloud == 'true'
-        run: npm install --global @anthropic-ai/claude-code@2.1.300
-
-      - name: Trust this disposable checkout for Claude Cloud
-        if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
-          steps.cliver.outputs.has-cloud == 'true'
-        run: |
-          node -e '
-            const fs=require("fs"),os=require("os"),path=require("path");
-            const p=path.join(os.homedir(),".claude.json");
-            let c={}; try{c=JSON.parse(fs.readFileSync(p,"utf8"))}catch{}
-            c.projects ||= {};
-            c.projects[fs.realpathSync(process.env.GITHUB_WORKSPACE)]={hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true};
-            fs.writeFileSync(p,JSON.stringify(c));
-          '
-
-      # Seed claude-code's trust/onboarding state so it doesn't hit an
-      # interactive trust dialog headless (a clean runner has no ~/.claude.json,
-      # so Claude Code raises a trust prompt and the turn comes back empty).
-      - name: Seed claude-code trust/onboarding (headless)
-        if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
-          steps.mode.outputs.mode == 'agentproto' &&
-          steps.cliver.outputs.adapter == 'claude-code'
-        run: |
-          node -e '
-            const fs=require("fs"),os=require("os"),path=require("path");
-            const p=path.join(os.homedir(),".claude.json");
-            let c={}; try{c=JSON.parse(fs.readFileSync(p,"utf8"))}catch{}
-            c.hasCompletedOnboarding=true;
-            c.projects=c.projects||{};
-            const cwd=process.env.GITHUB_WORKSPACE;
-            c.projects[cwd]=Object.assign({},c.projects[cwd],{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true});
-            fs.writeFileSync(p,JSON.stringify(c,null,2));
-            console.log("seeded "+p+" (onboarding + trust) for "+cwd);
-          '
-
-      # Primary OpenCode lane. A provider failure falls through to a second
-      # explicit OPENCODE_API_KEY-funded route below. The default model is a
-      # zero-priced free id, but a paid id can be selected when it is listed in
-      # the owner-only AGENT_ALLOWED_METERED_MODELS variable (the resolver
-      # fails closed otherwise) — so "no metered route" is not guaranteed.
+      # One run walks the whole list: an empty or capped key moves to the next
+      # entry in seconds. There is no billed rung and no other reviewer tier: when
+      # every free entry is empty the PR waits.
       - name: Run agentic PR reviewer (agentproto lane)
         id: reviewer-agentproto
         if: |
@@ -1451,69 +1298,35 @@ jobs:
           # home daemon does — join-token-registry.ts synthesizes
           # "<token name> #<pr>" from these labels when the box doesn't
           # self-report one. No AGENTPROTO_JOIN_PROVIDER here: reviewerPlacement
-          # is a ladder in the config order (computer, e2b, computer with the
-          # paid fallback model), which AGENT_REVIEW_PLACEMENT can reorder, so
+          # is a ladder in the config order (computer,
+          # then e2b), which AGENT_REVIEW_PLACEMENT can reorder, so
           # reviewerPlacementFor defaults it to the first rung's provider.
           AGENTPROTO_JOIN_LABELS: "pr=${{ github.event.pull_request.number }},repo=${{ github.repository }},run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          # The paid usage-limit fallback rung (opencode-go/*) needs its own key:
-          # Zen and Go both read OPENCODE_API_KEY, which the api-key input below
-          # fills with ONE of them. reviewerPlacementFor/reviewerTurnRetryFor
-          # read these two from the daemon env, drop the paid id when the key is
-          # absent or the id is not in the owner-only allowlist, and pass the Go
-          # key into the box as OPENCODE_GO_API_KEY (never as OPENCODE_API_KEY).
-          OPENCODE_GO_API_KEY: ${{ (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY) }}
-          AGENT_ALLOWED_METERED_MODELS: ${{ vars.AGENT_ALLOWED_METERED_MODELS }}
           # Owner-controlled placement preference (repo VARIABLE, e.g. `e2b` or
           # `e2b,computer`): reorders reviewerPlacement.ladder without a PR.
           # reviewerPlacementFor reads it; unset = the config order.
           AGENT_REVIEW_PLACEMENT: ${{ vars.AGENT_REVIEW_PLACEMENT }}
-          # Credential ladder (`credential-ladder` below): every key this lane
-          # may rotate through, each under its own name. run-with-rotation.mjs
-          # removes them all from the daemon env and hands the daemon only the
-          # active rung's key, so a key whose quota or credit is exhausted moves
-          # the review to the next key, then to Go flash on a Go key.
-          OPENCODE_API_KEY_HODL: ${{ secrets.OPENCODE_API_KEY_HODL }}
+          # Every key the list may name, under its secret name. run-with-rotation.mjs
+          # removes them all from the daemon env and hands over only the active one.
+          # PINNED: each rung runs its own model, in list order.
+          CREDENTIAL_LADDER_PINNED: "true"
+          OPENCODE_API_KEY_WS001: ${{ secrets.OPENCODE_API_KEY_WS001 }}
           OPENCODE_API_KEY_WS03: ${{ secrets.OPENCODE_API_KEY_WS03 }}
-          OPENCODE_API_KEY_DEFAULT: ${{ secrets.OPENCODE_API_KEY }}
-          OPENCODE_GO_API_KEY_HODL: ${{ secrets.OPENCODE_GO_API_KEY_HODL }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_API_KEY_HODL: ${{ secrets.OPENCODE_API_KEY_HODL }}
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
           OPENCODE_GO_API_KEY_WS01: ${{ secrets.OPENCODE_GO_API_KEY_WS01 }}
-          OPENCODE_GO_API_KEY_DEFAULT: ${{ secrets.OPENCODE_GO_API_KEY }}
+          OPENCODE_GO_API_KEY_HODL: ${{ secrets.OPENCODE_GO_API_KEY_HODL }}
         with:
           adapter: ${{ steps.cliver.outputs.adapter }}
-          # Zen keys fund the lane's free model; Go keys run Go flash (a metered
-          # id, used only while it is listed in AGENT_ALLOWED_METERED_MODELS)
-          # and are also exported as OPENCODE_GO_API_KEY for the Go provider.
-          # Go keys: _HODL = ws01 hodl org, _WS01 = ws01 agentik org, _DEFAULT =
-          # OPENCODE_GO_API_KEY. the Go keys go FIRST in the order HODL, WS01, DEFAULT (DEFAULT, the DeveloperWs003 key, ran out of allowance on 2026-12-11, so it is last): on 2026-11-26 the free Zen ids
-          # answered FreeUsageLimitError on every Zen key (even a new one), so a
-          # review spent ~50 s on dead Zen rungs before reaching a Go key. The
-          # Zen keys stay behind the Go keys, in their old order.
-          # A Go lane model (AGENT_REVIEW_MODEL) skips the Zen keys. A Zen lane
-          # model no longer starts free: the first attempt runs on the Go key
-          # with Go flash (metered, owner-allowlisted), and the free Zen keys are
-          # only tried once that key hits its cap. Deliberate while the free Zen
-          # ids are refused; move the Go rung back to the end to restore free-first.
-          credential-ladder: |
-            OPENCODE_GO_API_KEY_HODL opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_WS01 opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_DEFAULT opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_HODL opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_WS01 opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_DEFAULT opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
-            OPENCODE_API_KEY_HODL opencode
-            OPENCODE_API_KEY_WS03 opencode
-            OPENCODE_API_KEY_DEFAULT opencode
-          # The key authenticates OpenCode. It is selected by the resolved
-          # model's route (opencode-go/* -> a Go-credit key, opencode/* -> a
-          # Zen key). The resolver step above fails closed unless the model is
-          # a zero-priced free id OR an owner-sanctioned metered id.
+          credential-ladder: ${{ steps.mode.outputs.ladder }}
           auth-mode: ${{ steps.cliver.outputs.auth-mode }}
-          api-key: ${{ (startsWith(steps.cliver.outputs.model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
-          provider-key: ${{ (startsWith(steps.cliver.outputs.model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
+          api-key: ${{ secrets.OPENCODE_API_KEY_WS001 || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
+          provider-key: ${{ secrets.OPENCODE_API_KEY_WS001 || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
           provider-key-env: OPENCODE_API_KEY
           model: ${{ steps.cliver.outputs.model }}
           # Sandbox for the reviewer session: a placement ladder in the config
-          # order (computer fleet, e2b, computer with the paid fallback model;
+          # order (computer fleet, then e2b;
           # reviewerPlacement in .github/agentic-review.json), which the
           # AGENT_REVIEW_PLACEMENT repo variable can reorder. The
           # daemon-internal spawn failure on the runner does not reproduce
@@ -1695,508 +1508,28 @@ jobs:
             echo "posted=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Cross-account retry: the exact same agentproto lane and workflow,
-      # under a SECOND Anthropic subscription account's OAuth token, so a
-      # dead/expired/rate-limited PRIMARY token doesn't fall all the way
-      # through to the legacy API-key reviewer (a different code path on the
-      # same org/credit pool, not a genuinely independent account) before a
-      # cheaper same-lane retry is even tried. Fires whenever no review has
-      # landed yet for this SHA (the postcheck above) AND a fallback token is
-      # actually configured — see "Determine review mode" for why
-      # has-fallback-account is a step output rather than an inline secret
-      # test. Gated to auth-mode=='subscription': the fallback secret is
-      # specifically a second OAuth token, so under api-key billing it would
-      # resolve to the exact same credential as the primary attempt
-      # (write-config.mjs only reads the credential matching auth-mode) and
-      # just re-run the identical failure for free.
-      #
-      # Deliberately NOT gated on `reviewer-agentproto.outcome`/`outputs.status`
-      # — a real 429 on the primary account (PR #951's own review run) proved
-      # those self-reported signals lie: the composite action step still
-      # exits `outcome: success` / `status: done` (the daemon's workflow run
-      # DID reach a terminal state) even though the embedded agent turn
-      # returned "API Error: Request rejected (429)" and posted nothing. The
-      # only signal actually worth trusting is `postcheck.outputs.posted` —
-      # a real row on the PR for this SHA — which is already required above.
-      - name: Run agentic PR reviewer (agentproto lane, fallback account)
-        id: reviewer-agentproto-fallback
-        # `posted != 'unknown'`: when the postcheck couldn't reach GitHub at
-        # all it can't prove the primary DIDN'T post — arming another posting
-        # tier on that blindness risks a duplicate review. Empty (step
-        # skipped) still passes both inequalities, preserving the
-        # mode=='legacy' free-pass documented on the legacy step.
-        if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
-          steps.mode.outputs.mode == 'agentproto' &&
-          steps.postcheck.outputs.posted != 'true' &&
-          steps.postcheck.outputs.posted != 'unknown' &&
-          steps.mode.outputs.has-fallback-account == 'true' &&
-          steps.cliver.outputs.auth-mode == 'subscription'
-        continue-on-error: true
-        uses: ./.github/actions/agentproto-run
-        env:
-          GITHUB_TOKEN: ${{ steps.setup.outputs.token }}
-          # Same join-token passthrough as the primary attempt above — this
-          # is still a sandboxed (auto) reviewer run, just billed to the fallback
-          # account. See that step's comment for the no-op-on-fork guarantee.
-          AGENTPROTO_JOIN: ${{ secrets.AGENTPROTO_JOIN }}
-          AGENTPROTO_JOIN_LABELS: "pr=${{ github.event.pull_request.number }},repo=${{ github.repository }},run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-        with:
-          adapter: ${{ steps.cliver.outputs.adapter }}
-          auth-mode: ${{ steps.cliver.outputs.auth-mode }}
-          # The only thing that changes vs the primary attempt above: a
-          # second subscription account's OAuth token. Everything else
-          # (adapter, sandbox, tracing, workflow) is identical, so a review
-          # that succeeds here is indistinguishable in substance from one the
-          # primary account would have posted.
-          oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK }}
-          model: ${{ steps.cliver.outputs.model }}
-          e2b-api-key: ${{ secrets.E2B_API_KEY }}
-          # Computer fleet legs of the placement ladder: see the primary lane step.
-          computer-controller-url: ${{ secrets.COMPUTER_FLEET_URL }}
-          computer-token: ${{ secrets.COMPUTER_CI_TOKEN }}
-          computer-tenant-id: ${{ secrets.COMPUTER_CI_TENANT }}
-          computer-access-client-id: ${{ secrets.COMPUTER_ACCESS_CLIENT_ID }}
-          computer-access-client-secret: ${{ secrets.COMPUTER_ACCESS_CLIENT_SECRET }}
-          # Langfuse tracing, same secret fallback as the primary lane step:
-          # AGENTPROTO_* preferred, LANGFUSE_* when it is absent.
-          langfuse-public-key: ${{ secrets.LANGFUSE_AGENTPROTO_PUBLIC_KEY || secrets.LANGFUSE_PUBLIC_KEY }}
-          langfuse-secret-key: ${{ secrets.LANGFUSE_AGENTPROTO_SECRET_KEY || secrets.LANGFUSE_SECRET_KEY }}
-          langfuse-base-url: ${{ secrets.LANGFUSE_AGENTPROTO_BASE_URL || secrets.LANGFUSE_BASE_URL }}
-          langfuse-project: ${{ secrets.LANGFUSE_AGENTPROTO_PROJECT || secrets.LANGFUSE_PROJECT }}
-          workflow-path: .github/agentproto-workflows/pr-review/WORKFLOW.md
-          cli-source: ${{ steps.cliver.outputs.cli-source }}
-          cli-version: ${{ steps.cliver.outputs.cli-version }}
-          workflow-input: |
-            {
-              "prNumber": ${{ github.event.pull_request.number }},
-              "baseRef": "${{ github.base_ref }}",
-              "repo": "${{ github.repository }}",
-              "lastReviewedSha": "${{ steps.lastreview.outputs.sha }}",
-              "priorReviewBody": ${{ toJSON(steps.lastreview.outputs.body) }},
-              "githubToken": "${{ steps.setup.outputs.token }}",
-              "reviewConfig": ${{ toJSON(fromJSON(steps.config.outputs.json || '{}')) }}
-            }
-          timeout-minutes: 50
-
-      # Second tier of the same "review already posted?" guard as the
-      # postcheck step above — the fallback account's session can ALSO post
-      # successfully and then report a turn-level failure during wind-down
-      # (the exact race the first postcheck exists for; see PR #494 in that
-      # step's comment), so legacy must not be armed off a stale first-tier
-      # `posted=false` alone once a SECOND attempt has run. Mirrors the
-      # fallback step's own `if:` exactly (see that step's comment for why it
-      # no longer checks `reviewer-agentproto.outcome`/`outputs.status`) so
-      # this always runs exactly when the fallback step did, and skips
-      # (outputs stay empty, safely `!= 'true'` downstream) whenever the
-      # fallback step itself was skipped.
-      - name: Check whether a review was already posted (before legacy fallback)
-        id: postcheck-fallback
-        # `posted != 'unknown'` mirrors the fallback-account step (see its
-        # comment); continue-on-error + retries + posted=unknown mirror the
-        # first postcheck — a transient API failure between tiers must
-        # neither kill the job nor arm the legacy tier blind.
-        if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
-          steps.mode.outputs.mode == 'agentproto' &&
-          steps.postcheck.outputs.posted != 'true' &&
-          steps.postcheck.outputs.posted != 'unknown' &&
-          steps.mode.outputs.has-fallback-account == 'true' &&
-          steps.cliver.outputs.auth-mode == 'subscription'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.setup.outputs.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          # The fallback-account tier's own artifact ledger — same
-          # ledger-first reasoning as the postcheck step above.
-          REVIEWER_ARTIFACTS: ${{ steps.reviewer-agentproto-fallback.outputs.artifacts }}
-          JOB_START: ${{ steps.headsha.outputs.job-start }}
-        run: |
-          # Ledger-first, same reasoning as the postcheck step above: the
-          # fallback-account tier can ALSO push its own changeset mid-turn
-          # and move the head before this step's live recount runs.
-          if node -e '
-            import("./scripts/lib/artifact-ledger.mjs").then(({ parseArtifacts, pickArtifact }) => {
-              const artifacts = parseArtifacts(process.env.REVIEWER_ARTIFACTS)
-              process.exit(pickArtifact(artifacts, "review") ? 0 : 1)
-            })
-          '; then
-            echo "Fallback-account artifact ledger already records a posted review — trusting it over a live-head recount."
-            echo "posted=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Re-resolve the head LIVE, same reasoning as the postcheck step
-          # above (see its comment) — the checkout-time steps.headsha sha can
-          # be stale by the time a review actually posts and gets its
-          # commit_id stamped.
-          resolve_sha() {
-            gh pr view "$PR_NUMBER" --repo "${{ github.repository }}" --json headRefOid --jq .headRefOid
-          }
-          # Same --paginate + `jq -s add` recipe as the postcheck step above —
-          # see its comment for why a naive `--paginate --jq` miscounts.
-          # Count THIS job's bot reviews by submission time, not by head sha:
-          # the head can move under the recount (the reviewer's own changeset
-          # push did exactly that on PR #1137 and #1576); a submitted_at
-          # cannot. An empty JOB_START degrades to "any bot review ever",
-          # which only ever disarms the fallback tiers (no duplicate risk).
-          count_reviews() {
-            gh api --paginate "repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews" \
-              | jq -s --arg since "$JOB_START" 'add | [.[] | select(.user.type=="Bot" and .submitted_at >= $since)] | length'
-          }
-          COUNT=""
-          for attempt in 1 2 3; do
-            if SHA=$(resolve_sha) && COUNT=$(count_reviews "$SHA"); then break; fi
-            COUNT=""
-            [ "$attempt" -lt 3 ] && sleep $((attempt * 10))
-          done
-          if [ -z "$COUNT" ]; then
-            echo "::warning::postcheck-fallback: GitHub API unreachable after 3 attempts — posted=unknown (legacy tier stays disarmed; verify decides)."
-            echo "posted=unknown" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # A zero count is only trusted after the listing settles. A review
-          # can post SECONDS before this step runs and still be invisible to
-          # the reviews listing for a while (GitHub eventual consistency);
-          # concluding false on the first read arms the fallback tiers for a
-          # genuine duplicate. Live on PR #1241: the primary lane posted
-          # APPROVE, this recount read 0 within ~1s, and the legacy API-key
-          # tier fired a second review against the same head. Same failure
-          # class as the head-drift case above (PR #1137) — there the head
-          # moves under the recount, here the read lags the write.
-          settle_recount() {
-            SHA=""
-            COUNT=""
-            local attempt
-            for attempt in 1 2 3; do
-              if SHA=$(resolve_sha) && COUNT=$(count_reviews "$SHA"); then return 0; fi
-              COUNT=""
-              [ "$attempt" -lt 3 ] && sleep $((attempt * 10))
-            done
-            return 1
-          }
-          SETTLE_PASSES=0
-          while [ "$COUNT" -eq 0 ] 2>/dev/null && [ "$SETTLE_PASSES" -lt 2 ]; do
-            SETTLE_PASSES=$((SETTLE_PASSES + 1))
-            echo "Zero bot reviews since job start $JOB_START so far (live head $SHA) — settle pass $SETTLE_PASSES/2 (post-fallback-account check)…"
-            sleep 10
-            if ! settle_recount; then
-              echo "::warning::postcheck-fallback: GitHub API unreachable during a settle pass — posted=unknown (legacy tier stays disarmed; verify decides)."
-              echo "posted=unknown" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "Bot reviews posted since job start $JOB_START (live head $SHA, post-fallback-account check): $COUNT"
-          if [ "$COUNT" -gt 0 ] 2>/dev/null; then
-            echo "posted=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "posted=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      # Switch only the model for the second free-model attempt. Everything
-      # else stays identical to the primary review configuration.
-      - name: Build OpenCode free fallback review config
-        id: opencode-config
-        if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.mode.outputs.has-opencode-fallback == 'true' &&
-          steps.cliver.outputs.fallback-model != ''
-        env:
-          BASE_CONFIG: ${{ steps.config.outputs.json }}
-          FALLBACK_MODEL: ${{ steps.cliver.outputs.fallback-model }}
-        run: |
-          OVERRIDE=$(printf '%s' "$BASE_CONFIG" \
-            | jq -c --arg model "$FALLBACK_MODEL" '. + {
-                reviewerAdapter: "opencode",
-                model: $model,
-                reviewerModel: $model,
-                reviewerSandboxEnv: ["OPENCODE_API_KEY", "GITHUB_TOKEN"]
-              }')
-          {
-            echo "json<<__OPENCODE_CONFIG_EOF__"
-            echo "$OVERRIDE"
-            echo "__OPENCODE_CONFIG_EOF__"
-          } >> "$GITHUB_OUTPUT"
-          echo "$OVERRIDE" | jq -r '"adapter=\(.reviewerAdapter) model=\(.reviewerModel)"'
-
-      # Second explicit free route, run only when earlier tiers posted nothing.
-      - name: Run agentic PR reviewer (agentproto lane, OpenCode free fallback)
-        id: reviewer-agentproto-opencode
-        # Same "posted != 'unknown'" blindness rule as the fallback-account
-        # tier: if the LAST postcheck couldn't reach the API it can't prove
-        # the previous tier didn't post — don't arm another posting tier on
-        # that blind spot.
-        if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
-          steps.mode.outputs.mode == 'agentproto' &&
-          steps.postcheck.outputs.posted != 'true' &&
-          steps.postcheck.outputs.posted != 'unknown' &&
-          steps.postcheck-fallback.outputs.posted != 'true' &&
-          steps.postcheck-fallback.outputs.posted != 'unknown' &&
-          steps.mode.outputs.has-opencode-fallback == 'true' &&
-          steps.cliver.outputs.fallback-model != ''
-        continue-on-error: true
-        uses: ./.github/actions/agentproto-run
-        env:
-          GITHUB_TOKEN: ${{ steps.setup.outputs.token }}
-          AGENTPROTO_JOIN: ${{ secrets.AGENTPROTO_JOIN }}
-          AGENTPROTO_JOIN_LABELS: "pr=${{ github.event.pull_request.number }},repo=${{ github.repository }},run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          OPENCODE_GO_API_KEY: ${{ (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY) }}
-          AGENT_ALLOWED_METERED_MODELS: ${{ vars.AGENT_ALLOWED_METERED_MODELS }}
-          # Credential ladder (`credential-ladder` below): every key this lane
-          # may rotate through, each under its own name. run-with-rotation.mjs
-          # removes them all from the daemon env and hands the daemon only the
-          # active rung's key, so a key whose quota or credit is exhausted moves
-          # the review to the next key, then to Go flash on a Go key.
-          OPENCODE_API_KEY_HODL: ${{ secrets.OPENCODE_API_KEY_HODL }}
-          OPENCODE_API_KEY_WS03: ${{ secrets.OPENCODE_API_KEY_WS03 }}
-          OPENCODE_API_KEY_DEFAULT: ${{ secrets.OPENCODE_API_KEY }}
-          OPENCODE_GO_API_KEY_HODL: ${{ secrets.OPENCODE_GO_API_KEY_HODL }}
-          OPENCODE_GO_API_KEY_WS01: ${{ secrets.OPENCODE_GO_API_KEY_WS01 }}
-          OPENCODE_GO_API_KEY_DEFAULT: ${{ secrets.OPENCODE_GO_API_KEY }}
-        with:
-          adapter: opencode
-          auth-mode: api-key
-          # Zen keys fund the lane's free model; Go keys run Go flash (a metered
-          # id, used only while it is listed in AGENT_ALLOWED_METERED_MODELS)
-          # and are also exported as OPENCODE_GO_API_KEY for the Go provider.
-          # Go keys: _HODL = ws01 hodl org, _WS01 = ws01 agentik org, _DEFAULT =
-          # OPENCODE_GO_API_KEY. the Go keys go FIRST in the order HODL, WS01, DEFAULT (DEFAULT, the DeveloperWs003 key, ran out of allowance on 2026-12-11, so it is last): on 2026-11-26 the free Zen ids
-          # answered FreeUsageLimitError on every Zen key (even a new one), so a
-          # review spent ~50 s on dead Zen rungs before reaching a Go key. The
-          # Zen keys stay behind the Go keys, in their old order.
-          # A Go lane model (AGENT_REVIEW_MODEL) skips the Zen keys. A Zen lane
-          # model no longer starts free: the first attempt runs on the Go key
-          # with Go flash (metered, owner-allowlisted), and the free Zen keys are
-          # only tried once that key hits its cap. Deliberate while the free Zen
-          # ids are refused; move the Go rung back to the end to restore free-first.
-          credential-ladder: |
-            OPENCODE_GO_API_KEY_HODL opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_WS01 opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_DEFAULT opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_HODL opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_WS01 opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_DEFAULT opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
-            OPENCODE_API_KEY_WS03 opencode
-            OPENCODE_API_KEY_HODL opencode
-            OPENCODE_API_KEY_DEFAULT opencode
-          api-key: ${{ (startsWith(steps.cliver.outputs.fallback-model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY }}
-          provider-key: ${{ (startsWith(steps.cliver.outputs.fallback-model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY }}
-          provider-key-env: OPENCODE_API_KEY
-          model: ${{ steps.cliver.outputs.fallback-model }}
-          e2b-api-key: ${{ secrets.E2B_API_KEY }}
-          # Computer fleet legs of the placement ladder: see the primary lane step.
-          computer-controller-url: ${{ secrets.COMPUTER_FLEET_URL }}
-          computer-token: ${{ secrets.COMPUTER_CI_TOKEN }}
-          computer-tenant-id: ${{ secrets.COMPUTER_CI_TENANT }}
-          computer-access-client-id: ${{ secrets.COMPUTER_ACCESS_CLIENT_ID }}
-          computer-access-client-secret: ${{ secrets.COMPUTER_ACCESS_CLIENT_SECRET }}
-          # Langfuse tracing, same secret fallback as the primary lane step:
-          # AGENTPROTO_* preferred, LANGFUSE_* when it is absent.
-          langfuse-public-key: ${{ secrets.LANGFUSE_AGENTPROTO_PUBLIC_KEY || secrets.LANGFUSE_PUBLIC_KEY }}
-          langfuse-secret-key: ${{ secrets.LANGFUSE_AGENTPROTO_SECRET_KEY || secrets.LANGFUSE_SECRET_KEY }}
-          langfuse-base-url: ${{ secrets.LANGFUSE_AGENTPROTO_BASE_URL || secrets.LANGFUSE_BASE_URL }}
-          langfuse-project: ${{ secrets.LANGFUSE_AGENTPROTO_PROJECT || secrets.LANGFUSE_PROJECT }}
-          workflow-path: .github/agentproto-workflows/pr-review/WORKFLOW.md
-          cli-source: ${{ steps.cliver.outputs.cli-source }}
-          cli-version: ${{ steps.cliver.outputs.cli-version }}
-          workflow-input: |
-            {
-              "prNumber": ${{ github.event.pull_request.number }},
-              "baseRef": "${{ github.base_ref }}",
-              "repo": "${{ github.repository }}",
-              "lastReviewedSha": "${{ steps.lastreview.outputs.sha }}",
-              "priorReviewBody": ${{ toJSON(steps.lastreview.outputs.body) }},
-              "githubToken": "${{ steps.setup.outputs.token }}",
-              "reviewConfig": ${{ toJSON(fromJSON(steps.opencode-config.outputs.json || '{}')) }}
-            }
-          timeout-minutes: 50
-
-      # Third tier of the same guard as postcheck / postcheck-fallback: the
-      # opencode-go tier's session can also post successfully and then fail
-      # during wind-down, so the gate downstream must not arm off its
-      # self-report alone. Mirrors the two earlier checks exactly (see their
-      # comments for the duplicate-review reasoning).
-      - name: Check whether a review was already posted (post-opencode-go check)
-        id: postcheck-opencode
-        if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
-          steps.mode.outputs.mode == 'agentproto' &&
-          steps.postcheck.outputs.posted != 'true' &&
-          steps.postcheck.outputs.posted != 'unknown' &&
-          steps.postcheck-fallback.outputs.posted != 'true' &&
-          steps.postcheck-fallback.outputs.posted != 'unknown' &&
-          steps.mode.outputs.has-opencode-fallback == 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.setup.outputs.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REVIEWER_ARTIFACTS: ${{ steps.reviewer-agentproto-opencode.outputs.artifacts }}
-          JOB_START: ${{ steps.headsha.outputs.job-start }}
-        run: |
-          if node -e '
-            import("./scripts/lib/artifact-ledger.mjs").then(({ parseArtifacts, pickArtifact }) => {
-              const artifacts = parseArtifacts(process.env.REVIEWER_ARTIFACTS)
-              process.exit(pickArtifact(artifacts, "review") ? 0 : 1)
-            })
-          '; then
-            echo "opencode-go artifact ledger already records a posted review — trusting it over a live-head recount."
-            echo "posted=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          resolve_sha() {
-            gh pr view "$PR_NUMBER" --repo "${{ github.repository }}" --json headRefOid --jq .headRefOid
-          }
-          count_reviews() {
-            gh api --paginate "repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews" \
-              | jq -s --arg since "$JOB_START" 'add | [.[] | select(.user.type=="Bot" and .submitted_at >= $since)] | length'
-          }
-          COUNT=""
-          for attempt in 1 2 3; do
-            if SHA=$(resolve_sha) && COUNT=$(count_reviews "$SHA"); then break; fi
-            COUNT=""
-            [ "$attempt" -lt 3 ] && sleep $((attempt * 10))
-          done
-          if [ -z "$COUNT" ]; then
-            echo "::warning::postcheck-opencode: GitHub API unreachable after 3 attempts — posted=unknown (downstream tiers stay disarmed; verify decides)."
-            echo "posted=unknown" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          settle_recount() {
-            SHA=""
-            COUNT=""
-            local attempt
-            for attempt in 1 2 3; do
-              if SHA=$(resolve_sha) && COUNT=$(count_reviews "$SHA"); then return 0; fi
-              COUNT=""
-              [ "$attempt" -lt 3 ] && sleep $((attempt * 10))
-            done
-            return 1
-          }
-          SETTLE_PASSES=0
-          while [ "$COUNT" -eq 0 ] 2>/dev/null && [ "$SETTLE_PASSES" -lt 2 ]; do
-            SETTLE_PASSES=$((SETTLE_PASSES + 1))
-            echo "Zero bot reviews since job start $JOB_START so far (live head $SHA) — settle pass $SETTLE_PASSES/2 (post-opencode-go check)…"
-            sleep 10
-            if ! settle_recount; then
-              echo "::warning::postcheck-opencode: GitHub API unreachable during a settle pass — posted=unknown (downstream tiers stay disarmed; verify decides)."
-              echo "posted=unknown" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "Bot reviews posted since job start $JOB_START (live head $SHA, post-opencode-go check): $COUNT"
-          if [ "$COUNT" -gt 0 ] 2>/dev/null; then
-            echo "posted=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "posted=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Run agentic PR reviewer (Claude Cloud fallback)
-        id: reviewer-claude-cloud
-        if: |
-          steps.prstate.outputs.skip != 'true' &&
-          steps.bypass.outputs.skip != 'true' &&
-          steps.mode.outputs.mode == 'agentproto' &&
-          steps.cliver.outputs.has-cloud == 'true' &&
-          steps.postcheck.outputs.posted != 'true' &&
-          steps.postcheck.outputs.posted != 'unknown' &&
-          steps.postcheck-fallback.outputs.posted != 'true' &&
-          steps.postcheck-fallback.outputs.posted != 'unknown' &&
-          steps.postcheck-opencode.outputs.posted != 'true' &&
-          steps.postcheck-opencode.outputs.posted != 'unknown'
-        continue-on-error: true
-        timeout-minutes: 45
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_HODL }}
-          CLAUDE_CLOUD_OAUTH_TOKEN: ${{ secrets.CLAUDE_CLOUD_OAUTH_TOKEN }}
-          CLAUDE_CLOUD_ORG_UUID: ${{ secrets.CLAUDE_CLOUD_ORG_UUID }}
-          GITHUB_TOKEN: ${{ steps.setup.outputs.token }}
-          GH_TOKEN: ${{ steps.setup.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          node scripts/cloud-review-prompt.mjs > "$RUNNER_TEMP/cloud-review.prompt"
-          node scripts/claude-cloud-ci.mjs \
-            --prompt-file "$RUNNER_TEMP/cloud-review.prompt" \
-            --output "$RUNNER_TEMP/cloud-review.json" \
-            --label ci-pr-review-fallback
-          node scripts/post-cloud-review.mjs "$RUNNER_TEMP/cloud-review.json"
-
       - name: Propagate reviewer outcome for gate
         id: reviewer
         if: |
           steps.prstate.outputs.skip != 'true' &&
           steps.bypass.outputs.skip != 'true'
         env:
-          # Provenance is JSON (session labels, model ids, …), not a
-          # controlled enum like `status`/`posted` below — route it through
-          # env instead of inline `${{ }}` interpolation into the script body,
-          # for the same shell-injection reason the "Check for changeset" step
-          # above documents for PR_TITLE.
-          PRIMARY_PROVENANCE: ${{ steps.reviewer-agentproto.outputs.provenance }}
-          FALLBACK_PROVENANCE: ${{ steps.reviewer-agentproto-fallback.outputs.provenance }}
-          OPENCODE_PROVENANCE: ${{ steps.reviewer-agentproto-opencode.outputs.provenance }}
-          CLOUD_PROVENANCE: ${{ steps.reviewer-claude-cloud.outputs.provenance }}
-          # The artifact ledger (review id recorded at creation time) travels the
-          # same tier-selection path as provenance below, so the review-footer
-          # stamp keys off the id the winning account actually posted under.
-          PRIMARY_ARTIFACTS: ${{ steps.reviewer-agentproto.outputs.artifacts }}
-          FALLBACK_ARTIFACTS: ${{ steps.reviewer-agentproto-fallback.outputs.artifacts }}
-          OPENCODE_ARTIFACTS: ${{ steps.reviewer-agentproto-opencode.outputs.artifacts }}
+          # Provenance is JSON (session labels, model ids): through env, never
+          # interpolated into the script body.
+          PROVENANCE: ${{ steps.reviewer-agentproto.outputs.provenance }}
+          ARTIFACTS: ${{ steps.reviewer-agentproto.outputs.artifacts }}
         run: |
           # A posted review IS lane success, even when the native session
-          # errored after posting (post-review wind-down — see the postcheck
-          # step(s)). The verify step below independently re-proves the
-          # review row before the gate trusts this. Both accounts land in the
-          # same "agentproto" mode for the gate/stamp — a review posted under
-          # the fallback account is not a lesser outcome than one posted
-          # under the primary account.
+          # errored after posting (see the postcheck step).
           if [ "${{ steps.reviewer-agentproto.outputs.status }}" = "done" ] \
-            || [ "${{ steps.postcheck.outputs.posted }}" = "true" ] \
-            || [ "${{ steps.reviewer-agentproto-fallback.outputs.status }}" = "done" ] \
-            || [ "${{ steps.postcheck-fallback.outputs.posted }}" = "true" ] \
-            || [ "${{ steps.reviewer-agentproto-opencode.outputs.status }}" = "done" ] \
-            || [ "${{ steps.postcheck-opencode.outputs.posted }}" = "true" ] \
-            || [ "${{ steps.reviewer-claude-cloud.outputs.posted }}" = "true" ]; then
+            || [ "${{ steps.postcheck.outputs.posted }}" = "true" ]; then
             echo "outcome=success" >> "$GITHUB_OUTPUT"
             echo "mode=agentproto" >> "$GITHUB_OUTPUT"
-            if [ "${{ steps.reviewer-claude-cloud.outputs.posted }}" = "true" ]; then
-              echo "auth-mode=cloud" >> "$GITHUB_OUTPUT"
-            else
-              echo "auth-mode=${{ steps.cliver.outputs.auth-mode }}" >> "$GITHUB_OUTPUT"
-            fi
+            echo "auth-mode=${{ steps.cliver.outputs.auth-mode }}" >> "$GITHUB_OUTPUT"
           else
             echo "outcome=failure" >> "$GITHUB_OUTPUT"
             echo "mode=none" >> "$GITHUB_OUTPUT"
-            echo "::warning::Reviewer attempts ended without a successful outcome or a confirmed GitHub review. See the reviewer attempt logs."
-          fi
-
-          # Which tier's session actually produced the review — feeds the
-          # "Stamp review provenance footer" step below so it cites the
-          # account/session that posted, not the failed primary attempt's
-          # (possibly empty) provenance when the fallback account is the one
-          # that succeeded.
-          if [ "${{ steps.reviewer-claude-cloud.outputs.posted }}" = "true" ]; then
-            PROVENANCE="$CLOUD_PROVENANCE"
-            ARTIFACTS=""
-          elif [ "${{ steps.reviewer-agentproto.outputs.status }}" = "done" ]; then
-            PROVENANCE="$PRIMARY_PROVENANCE"
-            ARTIFACTS="$PRIMARY_ARTIFACTS"
-          elif [ "${{ steps.reviewer-agentproto-fallback.outputs.status }}" = "done" ]; then
-            PROVENANCE="$FALLBACK_PROVENANCE"
-            ARTIFACTS="$FALLBACK_ARTIFACTS"
-          elif [ "${{ steps.reviewer-agentproto-opencode.outputs.status }}" = "done" ]; then
-            PROVENANCE="$OPENCODE_PROVENANCE"
-            ARTIFACTS="$OPENCODE_ARTIFACTS"
-          else
-            PROVENANCE="$PRIMARY_PROVENANCE"
-            ARTIFACTS="$PRIMARY_ARTIFACTS"
+            echo "::warning::No free review lane posted a review. The PR waits: these lanes never move to a billed model. See the reviewer log."
           fi
           {
             echo "provenance<<__PROVENANCE_EOF__"
@@ -2343,7 +1676,7 @@ jobs:
 
       - name: Build git-cas
         if: needs.pr-review.outputs.prstate__skip != 'true'
-        run: pnpm install --frozen-lockfile --filter @agentproto/git-cas... && pnpm --filter @agentproto/git-cas build
+        run: pnpm install --frozen-lockfile --filter @agentproto/git-cas... --filter @agentproto/pr-provenance-core... && pnpm --filter @agentproto/git-cas --filter @agentproto/pr-provenance-core build
 
       # Stand on the commit the reviewer reviewed (the branch may have moved
       # since: the CAS pushes below then park, as before) and restore the
@@ -2786,8 +2119,6 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ steps.verify.outputs.reviewed_sha }}
           VERDICT_PRIMARY: ${{ needs.pr-review.outputs.reviewer_agentproto__summary_verdict }}
-          VERDICT_FALLBACK: ${{ needs.pr-review.outputs.reviewer_agentproto_fallback__summary_verdict }}
-          VERDICT_OPENCODE: ${{ needs.pr-review.outputs.reviewer_agentproto_opencode__summary_verdict }}
         run: node .github/agentproto-workflows/lib/reconcile-review-state.mjs
 
       # Stamp a DETERMINISTIC @agentproto-bot provenance footer (session id +
@@ -2816,6 +2147,9 @@ jobs:
           # Artifact ledger (review id at creation time) — the stamp keys off
           # this id; empty ⇒ it falls back to sha discovery with a ::warning::.
           ARTIFACTS: ${{ needs.pr-review.outputs.reviewer__artifacts }}
+          # The entry of the lane list that ran: its model and the secret NAME.
+          LANE_MODEL: ${{ needs.pr-review.outputs.lane__model }}
+          LANE_KEY: ${{ needs.pr-review.outputs.lane__key }}
           # The sha verify actually found the review on: the live head, or the
           # reviewed commit when this job's own changeset commit moved the
           # head past it (PR #1105 — the footer was silently skipped).
@@ -3237,37 +2571,23 @@ jobs:
             echo "::warning::Auto-fix loop exhausted ($ITER >= $MAX_ITER) - escalated to a human."
           fi
 
-      # The auto-fix loop is pinned to commit-mode (push onto the PR branch) so
-      # the review→fix→re-review cycle stays tight. Stacked-PR delivery is an
-      # on-demand choice via `/fix --pr` (config.fixDelivery sets that default).
-      #
-      # Single backend: the free OpenCode Zen route
-      # (opencode/deepseek-v4.1-flash-free). It runs on the CI checkout through
-      # the same agentproto lane as the reviewer, in the host (no e2b) so the
-      # model can write the files the job commits. No Anthropic API key, no
-      # Claude Code Cloud session, and no Go subscription key is used.
-      - name: Resolve fixer model
+      # The one list of (model, key name): repo variable AGENT_REVIEW_LANES, else
+      # `reviewLanes.list` of the base branch's config. Free models only; a billed
+      # or malformed entry fails here with its text (scripts/review-lanes.mjs).
+      - name: Resolve fixer lanes
         id: fixcfg
         if: |
           steps.decision.outputs.value == 'CHANGES_REQUESTED' &&
           steps.budget.outputs.exhausted != 'true' &&
           steps.precheck.outputs.moved != 'true'
         env:
-          KEY_ZEN: ${{ secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
+          AGENT_REVIEW_LANES: ${{ vars.AGENT_REVIEW_LANES }}
+          GH_TOKEN: ${{ steps.setup.outputs.token }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          MODEL=$(jq -r '.commands.fix.reviewerModel // .agentPresets["opencode-deepseek-free"].reviewerModel // "opencode/deepseek-v4.1-flash-free"' .github/agentic-review.json)
-          echo "model=$MODEL" >> "$GITHUB_OUTPUT"
-          # The fixer is free by default; a Go model would need a Go-credit key,
-          # which this lane deliberately does not use.
-          if [[ "$MODEL" == opencode-go/* ]]; then
-            echo "::error::Auto-fix model '$MODEL' is a Go route; the auto-fix lane only runs free Zen ids."
-            exit 1
-          fi
-          if [ -z "$KEY_ZEN" ]; then
-            echo "::error::No OpenCode Zen credential (OPENCODE_API_KEY_HODL/_WS03/OPENCODE_API_KEY) - the auto-fix cannot authenticate."
-            exit 1
-          fi
-          echo "Auto-fix model: $MODEL"
+          BASE_CONFIG=$(gh api "repos/${{ github.repository }}/contents/.github/agentic-review.json?ref=$BASE_REF" -H "Accept: application/vnd.github.raw")
+          export BASE_CONFIG
+          node scripts/review-lanes.mjs
 
       - name: Build the agentproto CLI + OpenCode adapter for the fixer
         if: |
@@ -3295,22 +2615,22 @@ jobs:
           # session's gh CLI can read the PR and its reviews.
           GITHUB_TOKEN: ${{ steps.setup.outputs.token }}
           GH_TOKEN: ${{ steps.setup.outputs.token }}
-          # Zen-only credential ladder: a key whose quota or credit is
-          # exhausted moves the fixer to the next Zen key. No Go rung: the
-          # fixer never uses a Go subscription key.
-          OPENCODE_API_KEY_HODL: ${{ secrets.OPENCODE_API_KEY_HODL }}
+          # Same free-only lane list as the reviewer: an empty or capped key moves
+          # the fixer to the next entry (a Go key only ever runs a free id).
+          CREDENTIAL_LADDER_PINNED: "true"
+          OPENCODE_API_KEY_WS001: ${{ secrets.OPENCODE_API_KEY_WS001 }}
           OPENCODE_API_KEY_WS03: ${{ secrets.OPENCODE_API_KEY_WS03 }}
-          OPENCODE_API_KEY_DEFAULT: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_API_KEY_HODL: ${{ secrets.OPENCODE_API_KEY_HODL }}
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+          OPENCODE_GO_API_KEY_WS01: ${{ secrets.OPENCODE_GO_API_KEY_WS01 }}
+          OPENCODE_GO_API_KEY_HODL: ${{ secrets.OPENCODE_GO_API_KEY_HODL }}
         with:
           adapter: opencode
           auth-mode: api-key
-          credential-ladder: |
-            OPENCODE_API_KEY_HODL opencode
-            OPENCODE_API_KEY_WS03 opencode
-            OPENCODE_API_KEY_DEFAULT opencode
-          # Free Zen key. The fixer never uses a Go subscription key.
-          api-key: ${{ secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
-          provider-key: ${{ secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
+          credential-ladder: ${{ steps.fixcfg.outputs.ladder }}
+          api-key: ${{ secrets.OPENCODE_API_KEY_WS001 || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
+          provider-key: ${{ secrets.OPENCODE_API_KEY_WS001 || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
           provider-key-env: OPENCODE_API_KEY
           model: ${{ steps.fixcfg.outputs.model }}
           workflow-path: .github/agentproto-workflows/review-fix/WORKFLOW.md

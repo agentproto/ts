@@ -157,7 +157,8 @@ export function parseCredentialLadder(spec) {
  *     skipped (one secret copied under two names would only be rotated onto
  *     itself); the same key may appear again with a different model;
  *   · the rung model is the lane model when it is on the rung's route, else
- *     the rung's own MODEL, else the rung is skipped;
+ *     the rung's own MODEL, else the rung is skipped. With `pinned`, a rung
+ *     that names a MODEL runs that one (an ordered list of model and key);
  *   · a rung model other than the lane model must be zero-priced or listed in
  *     `allowedMetered` (the owner-only AGENT_ALLOWED_METERED_MODELS), the same
  *     fail-closed rule as the metered guard: the lane model already passed it;
@@ -167,7 +168,7 @@ export function parseCredentialLadder(spec) {
  * Returns `{ rungs, skipped }`; `skipped` holds one log line per dropped rung
  * (env names and models only, never a value).
  */
-export function resolveCredentialRungs({ ladder, env, laneModel, allowedMetered = [], exhausted = [] }) {
+export function resolveCredentialRungs({ ladder, env, laneModel, allowedMetered = [], exhausted = [], pinned = false }) {
   const rungs = []
   const skipped = []
   const seen = new Map()
@@ -179,7 +180,7 @@ export function resolveCredentialRungs({ ladder, env, laneModel, allowedMetered 
       continue
     }
     let model
-    if (lane && routeOf(lane) === entry.route) model = lane
+    if (lane && routeOf(lane) === entry.route && !(pinned && entry.model)) model = lane
     else if (entry.model) model = entry.model
     else {
       skipped.push(`${entry.keyEnv} funds the ${entry.route} route, the lane model ${lane || "(none)"} is not on it`)
@@ -219,9 +220,21 @@ const isPlainObject = v => v !== null && typeof v === "object" && !Array.isArray
  * empty turn). Per-verb `commands.<verb>.reviewerModel` overrides and
  * `reviewerTurnRetry.rotate` targets on another route are moved to / dropped
  * for the rung model, since the rung's key cannot fund them.
+ *
+ * With `pinned` (the ordered list of model and key) the list is the only source
+ * of models: see {@link pinnedLayer}.
  */
-export function reviewConfigForRung(reviewConfig, model) {
+export function reviewConfigForRung(reviewConfig, model, { pinned = false } = {}) {
   if (!isPlainObject(reviewConfig) || typeof model !== "string" || !model) return reviewConfig
+  if (pinned) {
+    const next = pinnedLayer({ ...reviewConfig, reviewerModel: model, ...(reviewConfig.model !== undefined ? { model } : {}) }, model)
+    // A config that names no harness gets the paid default downstream.
+    next.reviewerAdapter = "opencode"
+    if (isPlainObject(reviewConfig.commands)) {
+      next.commands = Object.fromEntries(Object.entries(reviewConfig.commands).map(([verb, cfg]) => [verb, pinnedLayer(cfg, model)]))
+    }
+    return next
+  }
   const route = routeOf(model)
   const next = { ...reviewConfig, reviewerModel: model, ...(reviewConfig.model !== undefined ? { model } : {}) }
   if (isPlainObject(reviewConfig.commands)) {
@@ -243,9 +256,32 @@ export function reviewConfigForRung(reviewConfig, model) {
   return next
 }
 
+/** One config layer (global or per verb) that can name no other model and no
+ *  other harness than the rung's: retry rotation and fallback targets,
+ *  placement rung models and per-rung retry policies are all removed. */
+function pinnedLayer(layer, model) {
+  if (!isPlainObject(layer)) return layer
+  const next = { ...layer }
+  delete next.cloud
+  delete next.reviewerFallbackModels
+  if (next.reviewerModel !== undefined) next.reviewerModel = model
+  if (next.reviewerAdapter !== undefined) next.reviewerAdapter = "opencode"
+  if (isPlainObject(next.reviewerTurnRetry)) {
+    const { rotate: _r, rotateOn: _o, fallback: _f, ...retry } = next.reviewerTurnRetry
+    next.reviewerTurnRetry = retry
+  }
+  if (Array.isArray(next.reviewerPlacement?.ladder)) {
+    next.reviewerPlacement = {
+      ...next.reviewerPlacement,
+      ladder: next.reviewerPlacement.ladder.map(({ model: _m, turnRetry: _t, ...rung }) => rung),
+    }
+  }
+  return next
+}
+
 /** WORKFLOW_INPUT (a JSON string) with its `reviewConfig` moved to the rung
  *  model. A non-JSON input or one without a reviewConfig is returned as is. */
-export function workflowInputForRung(workflowInput, model) {
+export function workflowInputForRung(workflowInput, model, options) {
   let parsed
   try {
     parsed = JSON.parse(workflowInput)
@@ -253,7 +289,7 @@ export function workflowInputForRung(workflowInput, model) {
     return workflowInput
   }
   if (!isPlainObject(parsed) || !isPlainObject(parsed.reviewConfig)) return workflowInput
-  return JSON.stringify({ ...parsed, reviewConfig: reviewConfigForRung(parsed.reviewConfig, model) })
+  return JSON.stringify({ ...parsed, reviewConfig: reviewConfigForRung(parsed.reviewConfig, model, options) })
 }
 
 /** `~/.agentproto/config.json` with the adapter's api-key auth and model

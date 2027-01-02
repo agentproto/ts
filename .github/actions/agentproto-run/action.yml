@@ -285,6 +285,11 @@ outputs:
       Env NAME (never the value) of the `credential-ladder` rung the last
       attempt ran on. Empty without a ladder.
     value: ${{ steps.run.outputs.credential }}
+  model:
+    description: >
+      Model of the `credential-ladder` rung the last attempt ran on. Empty
+      without a ladder.
+    value: ${{ steps.run.outputs.model }}
 
 runs:
   using: composite
