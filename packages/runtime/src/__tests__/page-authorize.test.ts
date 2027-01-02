@@ -137,6 +137,13 @@ describe("which human a card reached", () => {
     const result = await authorizePageExchange(
       input({ receipt: { botId: "123456", chatId: "-100200", alias: "default" } }).base,
     )
-    expect(result).toEqual({ ok: false, reason: "identity_refused", status: PAGE_REFUSAL.status })
+    // A receipt that can name nobody is a receipt problem, said as such, and it is judged before any human is compared.
+    expect(result).toEqual({ ok: false, reason: "receipt_changed", status: PAGE_REFUSAL.status })
+  })
+
+  it("judges that before the proof, so no token of the wrong bot is even looked at", async () => {
+    const { base, verifications } = input({ receipt: { botId: "123456", chatId: "", alias: "default" } })
+    expect(await authorizePageExchange(base)).toEqual({ ok: false, reason: "receipt_changed", status: PAGE_REFUSAL.status })
+    expect(verifications).toEqual([])
   })
 })

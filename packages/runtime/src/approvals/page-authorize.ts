@@ -111,6 +111,11 @@ export async function authorizePageExchange(input: PageAuthInput): Promise<PageA
   const alias = cleaned(receipt?.alias)
   // Half a receipt, or none: nobody is named, and the exchange cannot prove who opened it.
   if (receipt === undefined || botId === undefined || alias === undefined) return { ok: false, reason: "receipt_changed", status: PAGE_REFUSAL.status }
+  // Which human the card reached is the conversation it went to, and only a private conversation names one: a card posted in a
+  // group or a channel was sent to that group, not to a person. That is a receipt that cannot name anybody, so it is refused
+  // here — before any identity is compared, and said as a receipt problem rather than as a wrong human.
+  const holder = privateChatHolder(receipt.chatId)
+  if (holder === undefined) return { ok: false, reason: "receipt_changed", status: PAGE_REFUSAL.status }
   // The alias must still be the bot that sent the card: another bot there is another sender, not this one.
   if (cleaned(input.resolvedBotId) !== botId) return { ok: false, reason: "another_bot_now", status: PAGE_REFUSAL.status }
 
@@ -123,9 +128,6 @@ export async function authorizePageExchange(input: PageAuthInput): Promise<PageA
   const perIdentity = input.attempts.afterProof(telegramUserId)
   if (perIdentity === "too_many_for_you") return { ok: false, reason: "too_many_for_you", status: PAGE_TOO_MANY.status }
 
-  // Which human the card reached is the conversation it went to, and only a private conversation names one: a card posted in a
-  // group or a channel was sent to that group, not to a person, so no one may act on it from this page.
-  const holder = privateChatHolder(receipt.chatId)
   if (pageIdentityRefusal({ verifiedTelegramUserId: telegramUserId, receipt: { ...(holder ? { telegramUserId: holder } : {}) }, ownerIds: input.ownerIds }) !== undefined) {
     return { ok: false, reason: "identity_refused", status: PAGE_REFUSAL.status }
   }

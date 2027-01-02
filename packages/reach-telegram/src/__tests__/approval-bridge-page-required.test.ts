@@ -205,6 +205,30 @@ describe("a page-required request with no page address", () => {
     expect(htmlToPlain(sent.map(m => m.text).join("\n"))).toContain("shown here in full")
   })
 
+  it("cut on the way, answered elsewhere: no page to configure, and it says so", async () => {
+    const long = "y".repeat(1_500)
+    const rec = record({
+      presentation: "webview",
+      summary: "Starting a program",
+      sections: [
+        { title: "One", text: long },
+        { title: "Two", text: `${long} BOOM` },
+        { title: "Three", text: long },
+      ],
+    })
+    // A middle body message the chat refuses: the request did not reach the reader whole.
+    const { bridge, sent } = setup(rec, { failWhenTextHas: "BOOM" })
+    const result = await bridge.announce(rec.id)
+    const all = htmlToPlain(sent.map(m => m.text).join("\n"))
+    // The instruction to configure a page is exactly what this path must not carry: the request is answered where it was opened.
+    expect(all).not.toContain("approvals.uiBaseUrl")
+    expect(all).toContain("cut or could not be sent")
+    expect(all).toContain("the window that asked for it")
+    expect(decisionButtons(sent)).toEqual([])
+    expect(sent.flatMap(m => labels(m.keyboard))).toEqual([])
+    expect(result).toEqual({ posted: true, fallback: "approval-page-required" })
+  })
+
   it("with a page address: only Voir (unchanged)", async () => {
     const rec = record({ presentation: "webview", summary: "Short" })
     const { bridge, sent } = setup(rec, { pageUrl: "https://example.test/p/1" })
