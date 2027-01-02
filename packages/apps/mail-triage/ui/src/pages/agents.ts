@@ -47,11 +47,11 @@ function accessWords(access: string | null): string {
 }
 
 function rulesTable(tools: ManifestTool[], modes: ModesState): string {
-  const head = `<thead><tr><th scope="col">${escapeHtml(t("agents.rules.tool"))}</th><th scope="col">${escapeHtml(t("agents.rules.access"))}</th><th scope="col">${escapeHtml(t("agents.rules.inForce"))}</th></tr></thead>`
+  const head = `<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">${escapeHtml(t("agents.rules.tool"))}</th><th role="columnheader" scope="col">${escapeHtml(t("agents.rules.access"))}</th><th role="columnheader" scope="col">${escapeHtml(t("agents.rules.inForce"))}</th></tr></thead>`
   const body = tools
-    .map(tool => `<tr data-tool="${escapeHtml(tool.id)}"><th scope="row"><code>${escapeHtml(tool.name)}</code></th><td data-label="${escapeHtml(t("agents.rules.access"))}">${escapeHtml(accessWords(tool.access))}</td><td data-slot="rule" data-label="${escapeHtml(t("agents.rules.inForce"))}">${ruleCell(tool, modes)}</td></tr>`)
+    .map(tool => `<tr role="row" data-tool="${escapeHtml(tool.id)}"><th role="rowheader" scope="row"><code>${escapeHtml(tool.name)}</code></th><td role="cell" data-label="${escapeHtml(t("agents.rules.access"))}">${escapeHtml(accessWords(tool.access))}</td><td role="cell" data-slot="rule" data-label="${escapeHtml(t("agents.rules.inForce"))}">${ruleCell(tool, modes)}</td></tr>`)
     .join("")
-  return `<table class="as-table" data-slot="agreement-rules">${head}<tbody>${body}</tbody></table>`
+  return `<table class="as-table" data-slot="agreement-rules" role="table">${head}<tbody role="rowgroup">${body}</tbody></table>`
 }
 
 export function renderAgents(manifest: AppManifest, modes: ModesState): string {
