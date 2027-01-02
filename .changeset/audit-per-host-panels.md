@@ -12,5 +12,12 @@ raises: is what we shipped still what the router charges?
 - Ages every panel from the `fetched-at` ledgers — the same `endpointsAsOf`
   dates the catalog surfaces print — and reports those past `--max-age-days`.
   A panel with no date is reported as unknown, never as fresh.
-- Exits 1 on a breach so a scheduled job can open an issue; an unreachable
-  route is reported as unchecked, not as a price move. `--json` for machines.
+- Never mistakes a check it could not make for a clean one: a 200 with no
+  readable host, a route with no published priced host, a half-read panel and a
+  missing age ledger are each named in the report (and in `--json`), with the
+  row counts that make the blind spot visible.
+- Exits 1 when a price moved or a panel went stale, 2 when the run was
+  incomplete, 0 when everything it could check is clean — a scheduled job can
+  tell "we are fine" from "we could not tell". `--json` for machines.
+- Ships the `ledger` directory with the package: the age half reads it at
+  runtime, so a published copy can age panels instead of finding nothing.

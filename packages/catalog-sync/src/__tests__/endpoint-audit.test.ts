@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -11,7 +12,7 @@ import {
   endpointPanelAge,
   type EndpointRate,
 } from "../endpoint-audit.js"
-import { endpointAuditBreached, runEndpointAudit } from "../endpoint-audit-run.js"
+import { endpointAuditBreached, endpointAuditExitCode, runEndpointAudit } from "../endpoint-audit-run.js"
 
 /** packages/catalog-sync/src/__tests__/ → packages/catalog-sync/ */
 function catalogSyncDir(): string {
@@ -170,5 +171,125 @@ describe("runEndpointAudit — the committed panel against a live one", () => {
     expect(report.stale.length).toBeGreaterThan(0)
     expect(report.stale[0]?.verdict.state).toBe("stale")
     expect(report.thresholds).toEqual({ ratioFactor: 2, percentChange: 20, maxAgeDays: 30 })
+  })
+})
+
+/** A throwaway catalog root, so ledger/snapshot cases never depend on what is committed. */
+function tempCatalog(endpoints: Record<string, unknown> | null): string {
+  const dir = mkdtempSync(join(tmpdir(), "catalog-audit-"))
+  mkdirSync(join(dir, "ledger"), { recursive: true })
+  mkdirSync(join(dir, "snapshots"), { recursive: true })
+  if (endpoints) {
+    writeFileSync(
+      join(dir, "snapshots", "llm-openrouter-endpoints.json"),
+      JSON.stringify({ endpoints }),
+    )
+  }
+  return dir
+}
+
+/** The committed rows of one real route, unmodified. */
+function committedRows(): { route: string; rows: Array<Record<string, unknown>> } {
+  const snapshot = JSON.parse(
+    readFileSync(join(catalogSyncDir(), "snapshots", "llm-openrouter-endpoints.json"), "utf8"),
+  ) as { endpoints: Record<string, Array<Record<string, unknown>>> }
+  const route = Object.keys(snapshot.endpoints).sort()[0]!
+  return { route, rows: snapshot.endpoints[route]! }
+}
+
+describe("runEndpointAudit — a check it could not make is never a clean one", () => {
+  it("puts a 200 with an unexpected shape in uncheckable, not in compared", async () => {
+    const report = await runEndpointAudit({
+      limit: 1,
+      today: "2027-01-01",
+      fetchJson: async () => ({ data: { endpoints: undefined } }),
+    })
+    expect(report.compared).toBe(0)
+    expect(report.uncheckable).toHaveLength(1)
+    expect(report.uncheckable[0]).toMatchObject({ reason: "no-readable-hosts", rows: 0 })
+    expect(report.drifted).toEqual([])
+    // Nothing drifted, yet the run proved nothing about that route: distinct code.
+    expect(endpointAuditBreached(report)).toBe(false)
+    expect(endpointAuditExitCode(report)).toBe(2)
+  })
+
+  it("puts an empty host list in uncheckable too", async () => {
+    const report = await runEndpointAudit({
+      limit: 1,
+      today: "2027-01-01",
+      fetchJson: async () => ({ data: { endpoints: [] } }),
+    })
+    expect(report.compared).toBe(0)
+    expect(report.uncheckable[0]).toMatchObject({ reason: "no-readable-hosts" })
+    expect(endpointAuditExitCode(report)).toBe(2)
+  })
+
+  it("counts the rows the response carried even when none of them is priced", async () => {
+    const { rows } = committedRows()
+    const report = await runEndpointAudit({
+      limit: 1,
+      today: "2027-01-01",
+      fetchJson: async () => ({ data: { endpoints: rows.map(row => ({ tag: row.tag })) } }),
+    })
+    expect(report.compared).toBe(0)
+    expect(report.uncheckable[0]).toMatchObject({ reason: "no-readable-hosts", rows: rows.length })
+  })
+
+  it("compares what it can read and says how many rows it could not", async () => {
+    const { route, rows } = committedRows()
+    const report = await runEndpointAudit({
+      limit: 1,
+      today: "2027-01-01",
+      fetchJson: async () => ({
+        data: { endpoints: [...rows, { tag: "unpriced-host", pricing: {} }] },
+      }),
+    })
+    expect(report.compared).toBe(1)
+    expect(report.partial).toEqual([{ route, readable: rows.length, unreadable: 1 }])
+    expect(report.drifted).toEqual([])
+    expect(endpointAuditExitCode(report)).toBe(2)
+  })
+
+  it("reports a route whose published panel has no priced host instead of skipping it", async () => {
+    let fetched = 0
+    const report = await runEndpointAudit({
+      today: "2027-01-01",
+      catalogDir: tempCatalog({ "some/route": [{ tag: "unpriced" }] }),
+      fetchJson: async () => {
+        fetched += 1
+        return { data: { endpoints: [] } }
+      },
+    })
+    expect(fetched).toBe(0)
+    expect(report.uncheckable).toEqual([
+      { route: "some/route", reason: "no-published-hosts", rows: 1 },
+    ])
+    expect(report.compared).toBe(0)
+  })
+})
+
+describe("runEndpointAudit — a panel age it cannot read is reported, not silent", () => {
+  it("names every ledger the age check could not open", async () => {
+    const report = await runEndpointAudit({
+      today: "2027-01-01",
+      catalogDir: tempCatalog({
+        "some/route": [{ tag: "x", pricing: { prompt: "0.0000001", completion: "0.0000002" } }],
+      }),
+      fetchJson: async () => ({ data: { endpoints: [] } }),
+    })
+    expect(report.ageGaps.map(gap => gap.source).sort()).toEqual(["huggingface", "openrouter"])
+    expect(report.ageGaps.every(gap => gap.reason === "ledger-missing")).toBe(true)
+    expect(endpointAuditExitCode(report)).toBe(2)
+  })
+
+  it("does not invent a gap for a ledger it can read", async () => {
+    const report = await runEndpointAudit({
+      today: "2027-01-01",
+      limit: 1,
+      fetchJson: async () => {
+        throw new Error("offline")
+      },
+    })
+    expect(report.ageGaps.map(gap => gap.source)).not.toContain("openrouter")
   })
 })

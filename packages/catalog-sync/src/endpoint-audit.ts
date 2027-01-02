@@ -100,10 +100,13 @@ function priceDrift(
 
 /**
  * Compare two panels of the SAME route, keyed by host tag, and return every
- * move past the thresholds. Hosts present on only one side are reported as
- * `appeared` (a host that started billing) or, when they only left, not at
- * all: a host that stopped serving is not a price move, and the router's own
- * availability flag already carries that.
+ * move past the thresholds.
+ *
+ * Only hosts present on BOTH sides, under the same tag, are compared: a tag the
+ * committed panel does not carry has no previous price to have moved from, and
+ * a tag that left is not a price move (the router's own availability flag
+ * already carries that). `appeared` therefore means exactly one thing: a host we
+ * published at zero and that bills now.
  */
 export function endpointDrifts(
   before: readonly EndpointRate[],

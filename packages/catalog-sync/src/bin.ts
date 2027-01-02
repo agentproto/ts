@@ -16,9 +16,11 @@
  * panel we PUBLISHED still what the router charges? It fetches the live panels
  * the generators read, compares them against the committed snapshot with the
  * thresholds in `endpoint-audit.ts`, checks how long ago each panel last
- * changed (the `endpointsAsOf` dates), and exits 1 when either rule fires. It
- * must run BEFORE `generate --refresh`, which overwrites the snapshot it
- * compares against.
+ * changed (the `endpointsAsOf` dates), and exits 1 when a price moved or a panel
+ * went stale, 2 when the check itself was incomplete (a route or an age ledger
+ * it could not read), 0 when everything was checked and clean. It must run
+ * BEFORE `generate --refresh`, which overwrites the snapshot it compares
+ * against.
  */
 
 import { llmOpenRouterGenerator } from "./generators/llm-openrouter.js"
@@ -38,54 +40,26 @@ import {
   mediaOpenRouterVideo,
 } from "./generators/media-openrouter.js"
 import { runGenerators } from "./runner.js"
+import { parseAuditArgs } from "./audit-args.js"
 import {
-  endpointAuditBreached,
+  endpointAuditExitCode,
   formatEndpointAudit,
   runEndpointAudit,
 } from "./endpoint-audit-run.js"
 
-const auditFlags = new Map<string, string>()
-const positional: string[] = []
-{
-  const rest = process.argv.slice(3)
-  for (let i = 0; i < rest.length; i++) {
-    const arg = rest[i]!
-    if (arg.startsWith("--") && rest[i + 1] !== undefined && !rest[i + 1]!.startsWith("--")) {
-      auditFlags.set(arg, rest[i + 1]!)
-      i++
-    } else {
-      positional.push(arg)
-    }
-  }
-}
-
 if (process.argv[2] === "audit-endpoints") {
-  const numeric = (flag: string): number | undefined => {
-    const raw = auditFlags.get(flag)
-    if (raw === undefined) return undefined
-    const value = Number(raw)
-    if (!Number.isFinite(value) || value <= 0) {
-      process.stderr.write(`catalog-sync: ${flag} expects a positive number, got "${raw}"\n`)
-      process.exit(2)
-    }
-    return value
+  const parsed = parseAuditArgs(process.argv.slice(3))
+  if (!parsed.ok) {
+    process.stderr.write(`catalog-sync: audit-endpoints ${parsed.error}\n`)
+    process.exit(2)
   }
-  const limit = numeric("--limit")
-  const ratioFactor = numeric("--ratio")
-  const percentChange = numeric("--percent")
-  const maxAgeDays = numeric("--max-age-days")
-  const report = await runEndpointAudit({
-    ...(limit === undefined ? {} : { limit }),
-    ...(ratioFactor === undefined ? {} : { ratioFactor }),
-    ...(percentChange === undefined ? {} : { percentChange }),
-    ...(maxAgeDays === undefined ? {} : { maxAgeDays }),
-  })
-  if (positional.includes("--json")) {
+  const report = await runEndpointAudit(parsed.args.options)
+  if (parsed.args.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
   } else {
     process.stdout.write(formatEndpointAudit(report))
   }
-  process.exit(endpointAuditBreached(report) ? 1 : 0)
+  process.exit(endpointAuditExitCode(report))
 }
 
 const args = process.argv.slice(2)
