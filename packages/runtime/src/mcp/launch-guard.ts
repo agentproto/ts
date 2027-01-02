@@ -424,6 +424,8 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
     if (accepted.length === 0) return undefined
     const entries = new Map((await loadImportedMcps()).imports.map(entry => [entry.id, entry]))
     for (const record of accepted) {
+      // The identity does not say which environment was announced: a yes for the basic one stays basic.
+      if (record.digest.endsWith(":declared") && programEnvOf(config) === "inherited") continue
       const entry = entries.get(record.importId!)
       if (entry === undefined || entry.snapshot.type !== "stdio") continue
       if ((await importIdentity(entry)) !== record.identity) continue

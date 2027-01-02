@@ -36,7 +36,7 @@ import { mintSessionToken, SESSION_TOKEN_HEADER } from "../../sessions/credentia
 import { resolveMcpServer } from "../app-resolve.js"
 import { installedLaunchGuard, McpClientPool, mcpConfigKey, openMcpClient, type McpConnectionConfig } from "../client-pool.js"
 import { resolveImportConnection } from "../import-resolve.js"
-import { addImport, importPreview, type ImportedMcpEntry } from "../imports.js"
+import { addImport, importPreview, saveImportedMcps, type ImportedMcpEntry } from "../imports.js"
 import { createLaunchGuard } from "../launch-guard.js"
 import { markProgramEnv } from "../program-env.js"
 
@@ -1325,5 +1325,17 @@ describe("the environment a yes covers", () => {
     await writeFile(file, "#!/bin/sh\nexit 1\n")
     await guard.admitStart(await connectionFor(whole), "bridge")
     expect(cards).toHaveLength(2)
+  }, 60_000)
+
+  it("does not let an accepted import's basic yes cover the daemon's environment", async () => {
+    await boot()
+    const { cards, guard } = approving()
+    const { command, args } = entry().snapshot
+    const basic = importPreview(entry().snapshot)
+    await saveImportedMcps({ version: 1, imports: [basic] })
+    await guard.admitImport(basic)
+    await writeFile(join(workspace, ".mcp.json"), JSON.stringify({ mcpServers: { bridge: { command, args } } }))
+    await guard.admitStart(await fromFile("bridge"), "bridge")
+    expect(cards.map(c => c.receives)).toEqual([expect.not.stringContaining("whole"), WHOLE])
   }, 60_000)
 })
