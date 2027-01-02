@@ -333,7 +333,7 @@ export async function reviewPostedSince({ api = "https://api.github.com", repo, 
         r?.user?.type === "Bot" &&
         Date.parse(r.submitted_at) >= since - 5_000 &&
         r.state !== "DISMISSED" &&
-        !String(r.body ?? "").includes("<!-- read-head -->") &&
+        !String(r.body ?? "").trimEnd().endsWith("<!-- read-head -->") &&
         (!headSha || r.commit_id === headSha)
       if (reviews.some(counts)) return true
       if (reviews.length < 100) return false

@@ -17,7 +17,7 @@ export const MARKER = "<!-- read-head -->"
 
 // The body is the model's own words: it keeps no review that carries a verdict.
 // A comment cannot be dismissed, so its mark is all there is to add.
-const marked = review => review.state === "COMMENTED" && String(review.body ?? "").includes(MARKER)
+const marked = review => review.state === "COMMENTED" && String(review.body ?? "").trimEnd().endsWith(MARKER)
 
 export const unreadReviews = (reviews, { headSha, sinceMs, logins }) =>
   reviews.filter(
@@ -36,7 +36,8 @@ export const setAsideUnread = async ({ reviews, headSha, edit, dismiss }) => {
   const failed = []
   for (const review of reviews) {
     try {
-      await edit(review.id, `${review.body ?? ""}\n\n${MARKER}\n<sub>Read at sha \`${headSha}\`, not the commit this review is shown on: not counted.</sub>`)
+      // The mark goes last: it counts only there, a review may quote it in its text.
+      await edit(review.id, `${review.body ?? ""}\n\n<sub>Read at sha \`${headSha}\`, not the commit this review is shown on: not counted.</sub>\n${MARKER}`)
       if (review.state !== "COMMENTED") await dismiss(review.id)
       setAside.push(review.id)
     } catch (err) {

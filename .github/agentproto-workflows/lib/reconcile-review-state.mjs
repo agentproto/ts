@@ -80,7 +80,7 @@ export const decideReviewReconciliation = ({ verdict, reviews = [], headSha }) =
   // APPROVE / REQUEST_CHANGES. Idempotency matches the state.
   const state = event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED"
   const onHead = (Array.isArray(reviews) ? reviews : []).filter(
-    (review) => review?.commit_id === headSha && isBotReview(review) && !String(review.body ?? "").includes("<!-- read-head -->"),
+    (review) => review?.commit_id === headSha && isBotReview(review) && !String(review.body ?? "").trimEnd().endsWith("<!-- read-head -->"),
   )
 
   if (onHead.some((review) => stateOf(review) === state)) {

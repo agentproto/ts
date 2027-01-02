@@ -64,7 +64,7 @@ const findReview = async (repo, pr, sha) => {
     if (json.length < 100) break
   }
   return reviews
-    .filter((r) => r?.commit_id === sha && r?.user?.type === "Bot" && !String(r.body ?? "").includes("<!-- read-head -->"))
+    .filter((r) => r?.commit_id === sha && r?.user?.type === "Bot" && !String(r.body ?? "").trimEnd().endsWith("<!-- read-head -->"))
     .sort((a, b) => Date.parse(b.submitted_at ?? 0) - Date.parse(a.submitted_at ?? 0))[0]
 }
 

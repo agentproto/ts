@@ -80,12 +80,12 @@ test("ci gives the reviewer the commit to read, and checks the reviews afterward
 
 test("the fallback check does not count a marked review either", () => {
   const postcheck = ci.slice(ci.indexOf("id: postcheck"), ci.indexOf("id: reviewer\n"))
-  assert.ok(postcheck.includes(`contains("${MARKER}")`))
+  assert.ok(postcheck.includes(`endswith("${MARKER}")`))
 })
 
 test("the gate neither counts a marked review nor passes when one stayed in place", () => {
   const verify = ci.slice(ci.indexOf("id: verify"), ci.indexOf("id: reconcile"))
-  assert.ok(verify.includes(`contains(\\"${MARKER}\\")`))
+  assert.ok(verify.includes(`endswith(\\"${MARKER}\\")`))
   assert.match(verify, /READ_HEAD_FAILED: \$\{\{ needs\.pr-review\.outputs\.readhead__failed \}\}/)
   assert.match(verify, /\[ "\$READ_HEAD_FAILED" = "true" \]/)
 })
@@ -95,7 +95,7 @@ test("every review listing of ci.yml leaves marked reviews out", () => {
   const lines = ci.split("\n")
   const listings = lines.flatMap((line, i) => (/gh api .*\/reviews"/.test(line) ? [lines.slice(i, i + 4).join("\n")] : []))
   assert.equal(listings.length, 5)
-  for (const listing of listings) assert.match(listing, /contains\(\\?"<!-- read-head -->\\?"\) \| not/)
+  for (const listing of listings) assert.match(listing, /endswith\(\\?"<!-- read-head -->\\?"\) \| not/)
 })
 
 test("a review that was set aside does not let the ledger claim a posted review", () => {
@@ -131,4 +131,25 @@ test("a marked comment is not upgraded to a verdict", () => {
     reviews: [{ commit_id: READ, state: "COMMENTED", body: MARKER, submitted_at: "2027-01-02T10:05:00Z", user: { type: "Bot", login: "r[bot]" } }],
   })
   assert.equal(decision.action, "none")
+})
+
+// A review of this very code quotes the mark: only the block the job appends, last, counts.
+test("a review that quotes the mark in its text is still a posted review", async () => {
+  const quoting = `## Findings\n- only the \`${MARKER}\` mark is left.\n\n## Verdict\nApprove.`
+  assert.equal(decideReviewReconciliation({
+    verdict: "approve",
+    headSha: READ,
+    reviews: [{ commit_id: READ, state: "COMMENTED", body: quoting, submitted_at: "2027-01-02T10:05:00Z", user: { type: "Bot", login: "r[bot]" } }],
+  }).action, "submit")
+  assert.deepEqual(pick([review({ state: "COMMENTED", body: quoting })]), [1])
+  const since = Date.parse("2027-01-02T10:00:00Z")
+  const posted = await reviewPostedSince({
+    repo: "o/r", pr: 1, token: "t", since, headSha: READ,
+    fetchImpl: async () => ({ ok: true, json: async () => [{ user: { type: "Bot" }, submitted_at: "2027-01-02T10:05:00Z", state: "APPROVED", commit_id: READ, body: quoting }] }),
+  })
+  assert.equal(posted, true)
+  assert.doesNotMatch(ci, /contains\(\\?"<!-- read-head -->/)
+  const written = []
+  await setAsideUnread({ reviews: [review()], headSha: READ, edit: async (id, body) => written.push(body), dismiss: async () => {} })
+  assert.ok(written[0].endsWith(MARKER))
 })
