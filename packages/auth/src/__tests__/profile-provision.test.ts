@@ -1072,7 +1072,7 @@ describe("credential slots an unreadable profile entry still points at", () => {
   const setup = async () => {
     const made = makeDeps(seed)
     made.deps.unreadableSlotUsers = async () => [{ id: "broken", credentialRef: "shared" }]
-    await made.store.write({ path: "shared" }, { value: "sk-old", kind: "api-key" })
+    await made.store.write({ path: "shared" }, { value: "sk-old", kind: "pat" })
     return made
   }
 
