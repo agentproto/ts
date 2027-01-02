@@ -55,6 +55,7 @@ import {
   parseSubaccountPin,
   refreshAuthProfileModels,
   removeAuthProfile,
+  unreadableSlotUsers,
   rotateAuthProfileCredential,
   setAuthProfileEnabled,
   setAuthProfileModels,
@@ -911,6 +912,7 @@ function localProfileProvisionDeps(): ProfileProvisionDeps {
     listProfiles: () => listAuthProfiles(),
     addProfile: addAuthProfile,
     removeProfile: removeAuthProfile,
+    unreadableSlotUsers,
   }
 }
 

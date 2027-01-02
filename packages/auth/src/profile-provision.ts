@@ -28,7 +28,10 @@ import type {
   ModelCuration,
   SubaccountPin,
 } from "./profile-types.js"
+import { AuthProfileValidationError } from "./profile-errors.js"
 import { costBudgetSchema } from "./profile-store.js"
+
+export { AuthProfileValidationError }
 import {
   findSubaccountProvider,
   migrateLegacySubaccountProfile,
@@ -132,15 +135,19 @@ export interface ProfileProvisionDeps {
   listProfiles: () => Promise<AuthProfile[]>
   addProfile: (profile: AuthProfile) => Promise<void>
   removeProfile: (id: string) => Promise<boolean>
+  /** Slots that entries `listProfiles` cannot read still point at. Their
+   *  secrets are neither removed nor re-keyed. */
+  unreadableSlotUsers?: () => Promise<SlotUser[]>
 }
 
-/** Raised when create/delete input fails validation. Distinct type so a host
- *  (HTTP route, MCP tool) can map it to a 400 rather than a 500. */
-export class AuthProfileValidationError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = "AuthProfileValidationError"
-  }
+/** A profile, readable or not, and a credential slot it points at. */
+export interface SlotUser {
+  id: string
+  credentialRef?: string
+}
+
+async function slotUsers(deps: ProfileProvisionDeps): Promise<SlotUser[]> {
+  return [...(await deps.listProfiles()), ...((await deps.unreadableSlotUsers?.()) ?? [])]
 }
 
 const AUTH_METHODS: readonly AuthMethod[] = ["oauth-bearer", "api-key"]
@@ -601,7 +608,7 @@ export async function rotateAuthProfileCredential(
     )
   }
   // Slot-wide write: never re-key another profile behind its owner's back.
-  const sharing = (await deps.listProfiles())
+  const sharing = (await slotUsers(deps))
     .filter(p => p.id !== id && p.credentialRef === ref)
     .map(p => p.id)
   if (sharing.length > 0) {
@@ -635,7 +642,7 @@ export async function deleteAuthProfile(
 
   // The secret goes first: if that fails, the profile is still there to retry
   // with. Source-backed and linked profiles store none.
-  const others = (await deps.listProfiles()).filter(p => p.id !== trimmed)
+  const others = (await slotUsers(deps)).filter(p => p.id !== trimmed)
   const sharedSlotsKept: string[] = []
   for (const ref of [profile.credentialRef, profile.replacedCopyRef]) {
     if (ref === undefined || isLinkedCredentialRef(ref) || others.some(p => p.credentialRef === ref)) continue
@@ -708,7 +715,7 @@ export type LinkedAuthProfile = AuthProfile & { sharedSlotsKept?: string[] }
 async function removeReplacedCopy(profile: AuthProfile, deps: ProfileProvisionDeps): Promise<LinkedAuthProfile> {
   const { replacedCopyRef: copyRef, ...linked } = profile
   if (copyRef === undefined) return profile
-  if (!(await deps.listProfiles()).some(p => p.credentialRef === copyRef)) {
+  if (!(await slotUsers(deps)).some(p => p.credentialRef === copyRef)) {
     try {
       await deps.store.delete?.({ path: copyRef })
       if (await deps.store.read({ path: copyRef })) throw new Error("it is still there")

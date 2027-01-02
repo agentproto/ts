@@ -90,6 +90,7 @@ export const authProfileToolDoc = defineToolFamilyDoc({
         "A duplicate `id` is rejected, and `subaccount` needs a credential or source as its parent account.",
         "`credential` is input-only: do not repeat it in logs or messages.",
         "A slot that already holds a credential is never replaced silently: the call fails. Pick another `credentialRef`, or pass `overwriteExisting: true` only to replace that credential on purpose.",
+        "An entry of `auth-profiles.json` that cannot be read is left out of the list but kept: its `id` stays taken until the file is fixed. A file that cannot be read at all is never rewritten.",
       ],
     },
     auth_profile_import: {
