@@ -297,7 +297,7 @@ describe("drive upload companion", () => {
       if (seen.method === "PUT") await appendFile(source, "!")
       return false
     })
-    expectFailure(await run(source, drive.base), /changed during the transfer.*file-1/)
+    expectFailure(await run(source, drive.base), /approved version was uploaded \(id file-1\).*no longer matches/)
   })
 
   it("sends the verified bytes when the source is swapped and restored", async () => {
@@ -310,6 +310,20 @@ describe("drive upload companion", () => {
 
     expect(result.code).toBe(0)
     expect(drive.stored()).toBe(sha("hello drive"))
+  })
+
+  it("fails before any request when the temporary directory cannot be used", async () => {
+    const drive = await fakeDrive()
+    const source = await smallFile()
+    const previous = process.env.TMPDIR
+    process.env.TMPDIR = join(dir, "missing")
+    try {
+      expectFailure(await run(source, drive.base), /temporary copy.*nothing was sent/)
+    } finally {
+      if (previous === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previous
+    }
+    expect(drive.requests).toHaveLength(0)
   })
 
   it("stops at the deadline against a stalled server", async () => {

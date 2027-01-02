@@ -186,6 +186,10 @@ async function* readRange(handle: FileHandle, start: number, end: number, signal
   }
 }
 
+function stagingFailed(): never {
+  throw new UploadError("The temporary copy of the file could not be written; nothing was sent.")
+}
+
 /** Size and SHA-256 of the file at `path`; each buffer read is also appended to `copy`. */
 async function fingerprint(path: string, signal: AbortSignal | undefined, copy?: FileHandle): Promise<Fingerprint> {
   const handle = await openRegularFile(path)
@@ -195,7 +199,7 @@ async function fingerprint(path: string, signal: AbortSignal | undefined, copy?:
     for await (const buffer of readRange(handle, 0, MAX_FILE_BYTES + 1, signal)) {
       size += buffer.length
       hash.update(buffer)
-      await copy?.writeFile(buffer)
+      await copy?.writeFile(buffer).catch(stagingFailed)
     }
     return { size, sha256: hash.digest("hex") }
   } finally {
@@ -317,7 +321,7 @@ async function uploadChunks(
         onBodyBuffer?.(buffer.length)
         yield buffer
       }
-      if (sent !== length) throw new UploadError("The file changed during the transfer; the upload was stopped.")
+      if (sent !== length) throw new UploadError("The temporary copy could not be read in full; the upload was stopped.")
     }
     const reply = await send(
       session,
@@ -373,10 +377,10 @@ function createdFile(reply: Reply, settings: Settings, size: number, mimeType: s
  * are the bytes fingerprinted here, whatever later happens to the source path.
  */
 async function stage(path: string, signal: AbortSignal | undefined) {
-  const dir = await mkdtemp(join(tmpdir(), "drive-upload-"))
+  const dir = await mkdtemp(join(tmpdir(), "drive-upload-")).catch(stagingFailed)
   let handle: FileHandle | undefined
   try {
-    handle = await open(join(dir, "staged"), "wx+", 0o600)
+    handle = await open(join(dir, "staged"), "wx+", 0o600).catch(stagingFailed)
     await rm(dir, { recursive: true, force: true })
     return { handle, ...(await fingerprint(path, signal, handle)) }
   } catch (err) {
@@ -405,10 +409,12 @@ async function upload(settings: Settings, signal: AbortSignal | undefined, deps:
   }
   const file = createdFile(reply, settings, before.size, mimeType)
 
+  // By now the file exists in Drive with the approved bytes. This program never
+  // deletes, so a failure here reports that the source moved and undoes nothing.
   const after = await fingerprint(settings.sourcePath, signal).catch(() => undefined)
   if (!after || after.size !== before.size || after.sha256 !== before.sha256) {
     throw new UploadError(
-      `The file changed during the transfer; the uploaded copy (id ${file.id}) may be inconsistent.`,
+      `The approved version was uploaded (id ${file.id}), but the source file no longer matches what was approved.`,
     )
   }
   return file
