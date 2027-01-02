@@ -17,12 +17,13 @@
 import { execFile, spawn } from "node:child_process"
 import type { Readable } from "node:stream"
 
-import { agentIdentityOf } from "../../agent-identity.js"
-
 import { createSessionMessage, type SessionMessage } from "../../messaging/session-message.js"
 import type { SessionDescriptor } from "../../sessions/types.js"
+import { createOwnerCard, type OwnerCardDeps, type OwnerAsk } from "./card.js"
+import { denialMemory } from "./memory.js"
 import { denialMessageText } from "./message.js"
 import { createTccAssembler, readLogLine, type OsDenial } from "./parse.js"
+import { openSettingsPane } from "./settings-pane.js"
 import { createDenialWatcher, type DenialCandidate } from "./watcher.js"
 
 const LOG_BIN = "/usr/bin/log"
@@ -72,8 +73,13 @@ export interface StartOptions {
   platform?: NodeJS.Platform
   env?: NodeJS.ProcessEnv
   log?: (line: string) => void
-  /** What else to do with a candidate (a later step adds the owner's card here). The session is always told. */
   memory?: import("./memory.js").DenialMemory
+  /** Where the owner's card is opened and answered. Absent: nobody but the agent is told. */
+  approvals?: OwnerCardDeps["approvals"]
+  sessionEvents?: OwnerCardDeps["sessionEvents"]
+  /** Default: `/usr/bin/open` on the pane's URL. */
+  openSettings?: OwnerCardDeps["openSettings"]
+  /** What else to do with a candidate. The session is always told. */
   onCandidate?: (c: DenialCandidate) => boolean | void | Promise<boolean | void>
 }
 
@@ -92,6 +98,11 @@ export function startOsDenials(opts: StartOptions): () => void {
   let restarts = 0
   let lastLineAt = Date.now()
   const seen = new Set<string>()
+  const memory = opts.memory ?? denialMemory()
+  const card =
+    opts.approvals && opts.sessionEvents
+      ? createOwnerCard({ approvals: opts.approvals, sessionEvents: opts.sessionEvents, registry, memory, openSettings: opts.openSettings ?? openSettingsPane, log })
+      : undefined
 
   const watcher = createDenialWatcher({
     livePids: () => new Map(registry.list().filter(s => (s.status === "running" || s.status === "starting") && typeof s.pid === "number").map(s => [s.pid as number, s.id])),
@@ -99,17 +110,17 @@ export function startOsDenials(opts: StartOptions): () => void {
     readTail: (id, n) => registry.readOutputTail(id, n),
     liveSessionIds: () => registry.list().filter(s => s.status === "running" || s.status === "starting").map(s => s.id),
     agentName: id => registry.get(id)?.label,
-    agentIdentity: id => agentIdentityOf(registry.get(id)),
-    ...(opts.memory ? { memory: opts.memory } : {}),
+    memory,
     onCandidate: c => {
       void (async () => {
-        let ownerAsked = false
+        let owner: OwnerAsk = "none"
         try {
-          ownerAsked = (await opts.onCandidate?.(c)) === true
+          if ((await opts.onCandidate?.(c)) === true) owner = "asked"
+          if (card) owner = await card.request(c)
         } catch (err) {
           log(`[os-denials] owner notice failed: ${err instanceof Error ? err.message : String(err)}`)
         }
-        const msg = createSessionMessage({ to: c.sessionId, from: { relation: "system" }, text: denialMessageText(c, ownerAsked), kind: "notice", urgency: "next-turn" })
+        const msg = createSessionMessage({ to: c.sessionId, from: { relation: "system" }, text: denialMessageText(c, owner), kind: "notice", urgency: "next-turn" })
         await registry.sendMessage(msg, { source: "os-denials", origin: "os-denials" }).catch(() => {})
       })()
     },
@@ -171,5 +182,6 @@ export function startOsDenials(opts: StartOptions): () => void {
     if (restartTimer) clearTimeout(restartTimer)
     child?.kill()
     watcher.dispose()
+    card?.dispose()
   }
 }

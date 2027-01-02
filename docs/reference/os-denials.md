@@ -5,8 +5,8 @@ refuses most protected accesses without asking anyone. The agent only sees
 `EPERM` / "Operation not permitted".
 
 The daemon watches for the refusals that really block an agent's work and
-tells that agent. It never grants anything: only the owner can change a macOS
-privacy setting, on the Mac itself.
+tells that agent and asks the owner. It never grants anything: only the owner
+can change a macOS privacy setting, on the Mac itself.
 
 ## How it works
 
@@ -26,12 +26,12 @@ privacy setting, on the Mac itself.
   the session is identified, and a failure counts when it appears more times
   than before (so an identical repeat counts too). A tool result that landed
   before the log line reached the daemon cannot be matched.
-- One notice per (agent, service, program) per 24 hours. The agent is its
-  attested identity (the operator label of a launched session); a session
-  without one is keyed by its own id. The same key is used for the owner's
-  refusals: refused twice, no notice for 30 days. Both survive a daemon
-  restart, in one private file (`os-denials.json` under the daemon home) that
-  holds hashed keys only.
+- One notice per (session, service, program) per 24 hours, the program being
+  told apart by the full paths of the accessing and responsible programs, so two
+  programs of the same name never hide each other. A program whose path the log
+  does not give is never held back. This survives a daemon restart, in one
+  private file (`os-denials.json` under the daemon home) that holds hashed keys
+  only.
 - A job started with `launchctl submit` hangs off launchd and carries no
   session marker: it is traced by its label (`sh.agentproto.<session>.` in
   front of it, or the one live session whose own output shows that label in a
@@ -40,6 +40,37 @@ privacy setting, on the Mac itself.
   only. An old denial can no longer be matched with a tool result.
 - The notice shows a fixed label for the service and a file name only (no
   directory), reduced to a safe alphabet and bounded.
+
+## The owner's card
+
+A refusal that reaches an agent also opens an approval request of the kind
+`os-permission`, delivered by whatever channels the host enabled for approvals.
+
+- The daemon writes it. It shows who is blocked (the session id and a listed
+  adapter name, never a label), the service and the program. A program or
+  adapter name is printed only when it is on a closed list in the code; any
+  other program reads "an unrecognised program". Unrecognised programs are told
+  apart by a fingerprint of their path, which is never printed.
+  The kind is reserved: the approval tools and `POST /approvals` cannot open it.
+- It is `personal`: only the owner, on a channel that verifies who answers, can
+  decide it. Without such a channel (see `approvals.humanTelegramIds` and
+  [approvals](./approvals-aip7.md)) no card is opened, and the daemon log says
+  why once. No session can answer, consume or cancel it as its own.
+- One card per (program, service), the program being the one macOS holds
+  responsible. Every agent blocked by the same couple waits on that card and
+  hears the answer.
+- **Approve** opens the matching System Settings pane on the Mac and tells the
+  waiting agents. Nothing is ticked: the switch is turned on by hand.
+- **Refuse** tells them to find another way. So does a card that expires or is
+  cancelled with no answer.
+- Once answered, the same couple is not asked again for 24 hours; an agent
+  blocked meanwhile is told the answer. Refused
+  twice, not for 30 days. Both survive a restart.
+- New cards are bounded: at most 3 pending per session that raised them, and
+  10 in 24 hours for the whole host. Past that no card is sent and the agent is
+  told to take another way.
+- The pane anchors are Apple's and undocumented; an unknown one opens Privacy &
+  Security at its top.
 
 ## Settings
 

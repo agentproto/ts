@@ -5,6 +5,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { createApprovalsEngine } from "../../../approvals/engine.js"
+import { ownerProofFromHumans } from "../../../approvals/owner-proof.js"
+import { createSessionEventBus } from "../../../sessions/event-bus.js"
+import type { SessionDescriptor } from "../../../sessions/types.js"
 import { createDenialMemory } from "../memory.js"
 import { createLineSplitter, osDenialsEnabled, startOsDenials, type LogChild } from "../start.js"
 
@@ -101,4 +105,51 @@ describe("startOsDenials", () => {
     expect(reg.sendMessage).not.toHaveBeenCalled()
     stop()
   })
+})
+
+describe("from a log line to the owner's card", () => {
+  const dirs: string[] = []
+  afterEach(() => { vi.useRealTimers(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+
+  it("opens one card for a replayed denial, tells the agent, and opens the pane on the owner's yes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "os-denials-"))
+    dirs.push(dir)
+    const events = createSessionEventBus()
+    const engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: events, channels: ["chat"], owner: ownerProofFromHumans(["42"], "chat")! })
+    const sent: string[] = []
+    const opened: string[] = []
+    let tail: string[] = []
+    const session = { id: "sess_a", status: "running", pid: process.pid } as SessionDescriptor
+    const child = new FakeChild()
+    const stop = startOsDenials({
+      registry: { list: () => [session], get: () => session, readOutputTail: () => tail, sendMessage: async msg => void sent.push(msg.text) },
+      platform: "darwin",
+      spawnStream: () => child,
+      readRecent: done => done(""),
+      log: () => {},
+      memory: createDenialMemory({ file: join(dir, "m.json") }),
+      approvals: engine,
+      sessionEvents: events,
+      openSettings: async url => void opened.push(url),
+    })
+    const line = (m: string) => JSON.stringify({ eventMessage: m, timestamp: "2026-12-30 14:32:58.745524+0100" }) + "\n"
+    const proc = (role: string, id: string, pid: number, path: string) => `${role}={TCCDProcess: identifier=${id}, pid=${pid}, auid=501, euid=501, binary_path=${path}}`
+    child.stdout.write(
+      [
+        "AUTHREQ_CTX: msgID=7.1, function=x, service=kTCCServiceSystemPolicyAllFiles, preflight=no, query=1, client_dict=(null), daemon_dict=<private>",
+        `AUTHREQ_ATTRIBUTION: msgID=7.1, attribution={${proc("responsible", "node", process.pid, "/opt/example/bin/node")}, ${proc("accessing", "find", process.pid, "/usr/bin/find")}, },`,
+        "AUTHREQ_RESULT: msgID=7.1, authValue=0, authReason=0, authVersion=1, desired_auth=0, error=(null),",
+      ].map(line).join(""),
+    )
+    tail = ["find: /example: Operation not permitted"]
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 8_000 })
+    expect(sent[0]).toContain("The owner has been asked.")
+    const cards = engine.list({ status: "pending" })
+    expect(cards).toHaveLength(1)
+    await engine.decideByChannel(cards[0]!.id, "approve", "chat", { ipAddress: "x", userAgent: "x", actorId: "42" })
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(opened).toEqual(["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"])
+    stop()
+    engine.dispose()
+  }, 15_000)
 })
