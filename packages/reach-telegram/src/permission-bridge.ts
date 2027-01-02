@@ -54,6 +54,10 @@ export const DEAD_CARD_ANSWER = "No longer pending."
 export const GONE_LINE = "No longer pending."
 /** A close that keeps failing is retried by the sweep this many times. */
 const MAX_CLOSE_TRIES = 120
+/** How many cards of another scope (or of none) are carried across a write unchanged. They are never edited here, but
+ *  dropping them would erase what the daemon that owns them needs to close them, so they are kept — bounded, so a file left
+ *  alone for a long time cannot grow without end. */
+const MAX_KEPT_CARDS = 50
 /** How often the open cards are checked against the inbox, unless overridden. */
 const DEFAULT_RECONCILE_MS = 30_000
 
@@ -204,6 +208,8 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     return JSON.stringify([opts.alias, chatId, creds.token.split(":")[0]])
   }
 
+  /** Cards of another scope, or of none: read from the store, never touched here, carried across each write. */
+  let kept: StoredPermissionCard[] = []
   const byToken = new Map<string, Tracked>()
   const tokenByPermission = new Map<string, string>()
   /** Cards whose request is over but whose message is not closed yet: no longer
@@ -230,10 +236,11 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     return json.result ?? {}
   }
 
-  /** The open cards, as the store keeps them. */
+  /** The open cards, as the store keeps them: this bridge's own, then the ones it may not touch, so writing does not erase
+   *  another daemon's cards. */
   function remembered(): StoredPermissionCard[] {
     const over = [...closing.entries()].map(([token, c]) => ({ token, ...c.t }))
-    return [...over, ...[...byToken.entries()].map(([token, t]) => ({ token, ...t }))]
+    return [...over, ...[...byToken.entries()].map(([token, t]) => ({ token, ...t })), ...kept]
   }
 
   /** Persist the open cards. Best-effort: a store that fails to write costs the
@@ -289,7 +296,14 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       closing.delete(token)
     } catch (err) {
       reportError(err)
-      if (c.tries >= MAX_CLOSE_TRIES) closing.delete(token)
+      if (c.tries >= MAX_CLOSE_TRIES) {
+        closing.delete(token)
+        // It stays on screen with its buttons; nothing else here can be done about it, and the card's content has no place in
+        // a log line.
+        console.warn(
+          `[permission-telegram-bridge] gave up closing a card after ${MAX_CLOSE_TRIES} attempts; its request is over and this bridge no longer tracks it`,
+        )
+      }
     } finally {
       c.busy = false
     }
@@ -367,10 +381,14 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     let stored: readonly StoredPermissionCard[]
     try {
       scope = await currentScope()
-      stored = (await store.load()).flatMap(entry => {
+      const all = (await store.load()).flatMap(entry => {
         const card = cardOf(entry)
-        return card && card.scope === scope ? [card] : []
+        return card ? [card] : []
       })
+      stored = all.filter(card => card.scope === scope)
+      // Cards of another scope, or of none: never edited from here, but carried across every write, or this daemon would
+      // erase what the daemon that owns them still needs to close them. Bounded, so the file cannot grow without end.
+      kept = all.filter(card => card.scope !== scope).slice(-MAX_KEPT_CARDS)
     } catch (err) {
       reportError(err)
       return
