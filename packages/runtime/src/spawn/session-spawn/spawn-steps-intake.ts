@@ -682,8 +682,12 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   // parent's boundary (an explicit `input.appBoundary` can never widen it).
   // Every identity signal is consulted — inheriting is only ever restrictive.
   // The app recorded for a start with no caller (a cron job of an app's session) comes first: such a start may name any parent.
+  const ignoredUnknownParentSessionId =
+    !callerScope && ctx.input.autoParentSessionId && ctx.input.parentSessionId && isUnknownParentSessionHint(ctx.input.parentSessionId, registry)
+      ? ctx.input.parentSessionId
+      : undefined
   let appBoundary: AppBoundary | undefined = inheritedBoundary()
-  for (const candidate of appBoundary ? [] : [callerScope?.ownerSessionId, ctx.input.autoParentSessionId, ctx.input.parentSessionId]) {
+  for (const candidate of appBoundary ? [] : [callerScope?.ownerSessionId, ctx.input.autoParentSessionId, ignoredUnknownParentSessionId ? undefined : ctx.input.parentSessionId]) {
     if (!candidate) continue
     // A caller that is itself still starting has no row yet.
     const inherited = boundaryFromMeta(registry.get(candidate)?.meta) ?? appSessionOf(candidate)?.boundary
@@ -1022,20 +1026,29 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   // parentSessionId hint that names no session in the registry (e.g. a
   // harness-internal `ses_...` id): ignore the unknown hint and keep the
   // attested caller. A known session or a `cc:` reference keeps today's rules.
-  // Without an attested caller, keep today's behaviour.
-  const rawParentHint = ctx.input.parentSessionId
+  // Without an attested caller, keep today's behaviour. Same rule for an
+  // explicit `attach.parent` pin.
   const autoParent = ctx.input.autoParentSessionId
-  let ignoredUnknownParentSessionId: string | undefined
-  let hint = rawParentHint
-  if (!callerScope && hint && autoParent && isUnknownParentSessionHint(hint, registry)) {
-    ignoredUnknownParentSessionId = hint
+  let hint = ctx.input.parentSessionId
+  if (ignoredUnknownParentSessionId) {
     hint = autoParent
+  }
+  let attachField = ctx.input.attach
+  let ignoredUnknownAttachParent: string | undefined
+  if (!callerScope && autoParent && attachField && typeof attachField === "object" && "parent" in attachField) {
+    const pinned = (attachField as { parent?: unknown }).parent
+    if (typeof pinned === "string" && isUnknownParentSessionHint(pinned, registry)) {
+      ignoredUnknownAttachParent = pinned
+      // Drop the unknown pin; keep the rest of the attach request (opt-in)
+      // so the attested caller still attaches.
+      attachField = true
+    }
   }
   const attachDecision = callerScope
     ? { parent: undefined as string | undefined, detached: false }
     : decideSpawnAttach({
         mode: resolveSpawnAttach ? await resolveSpawnAttach() : await loadSpawnAttach(),
-        field: ctx.input.attach,
+        field: attachField,
         ...(autoParent ? { autoParent } : {}),
         ...(hint ? { hint } : {}),
       })
@@ -1044,6 +1057,7 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   const parentSessionId = callerScope?.ownerSessionId ?? parentHint
   ctx.parentSessionId = parentSessionId
   ;(ctx as any).ignoredUnknownParentSessionId = ignoredUnknownParentSessionId
+  ;(ctx as any).ignoredUnknownAttachParent = ignoredUnknownAttachParent
   ctx.launchedBySessionId = spawnGateCallerId(callerScope, ctx.input)
   ctx.launchIdentity = launchIdentityOf({ operator: ctx.recordedOperator, operatorProved: ctx.recordedOperatorProved, parentSessionId, launchedBySessionId: ctx.launchedBySessionId })
   // Recorded lineage depth. For a scope-attributed spawn this is the gating
@@ -1144,6 +1158,12 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
   if (ignoredUnknownParentSessionId) {
     spawnWarnings.push(
       `ignored unknown parentSessionId "${ignoredUnknownParentSessionId}" (not a known session); used the attested caller as parent`,
+    )
+  }
+  const ignoredUnknownAttachParent = (ctx as any).ignoredUnknownAttachParent as string | undefined
+  if (ignoredUnknownAttachParent) {
+    spawnWarnings.push(
+      `ignored unknown attach.parent "${ignoredUnknownAttachParent}" (not a known session); used the attested caller as parent`,
     )
   }
   // The caller's OWN AIP-42 manifest identity, captured when the spawn names
