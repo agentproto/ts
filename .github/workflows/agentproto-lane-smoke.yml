@@ -22,7 +22,17 @@ on:
   #   paths:
   #     - .github/actions/agentproto-run/**
   #     - .github/agentproto-workflows/**
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: Agent and credential to exercise.
+        type: choice
+        default: claude-code
+        options:
+          - claude-code
+          # The keyless rungs of the review ladder, on a read-only task: no
+          # secret is passed, and nothing is posted.
+          - opencode-no-key
 
 permissions:
   contents: read
@@ -32,7 +42,7 @@ jobs:
     name: Boot daemon, drive smoke WORKFLOW.md over MCP
     runs-on: ubuntu-latest
     if: >
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && inputs.lane != 'opencode-no-key') ||
       github.event.pull_request.head.repo.full_name == github.repository
     # Must independently cover the action's own `timeout-minutes` input —
     # a composite action cannot self-impose a job timeout (see action.yml).
@@ -55,3 +65,48 @@ jobs:
         run: |
           echo "run-id: ${{ steps.agentproto.outputs.run-id }}"
           echo "status: ${{ steps.agentproto.outputs.status }}"
+
+  no-key:
+    name: Run a read-only review on the keyless free lanes
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.lane == 'opencode-no-key'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # Same list as the reviewer, keyless entries only.
+      - name: Resolve the keyless lanes
+        id: lanes
+        run: |
+          AGENT_REVIEW_LANES=$(jq -r '.reviewLanes.list[] | select(endswith("@no-key"))' .github/agentic-review.json)
+          BASE_CONFIG=$(cat .github/agentic-review.json)
+          export AGENT_REVIEW_LANES BASE_CONFIG
+          node scripts/review-lanes.mjs
+
+      - name: Run agentproto-run without a credential
+        id: agentproto
+        uses: ./.github/actions/agentproto-run
+        env:
+          CREDENTIAL_LADDER_PINNED: "true"
+        with:
+          adapter: opencode
+          auth-mode: api-key
+          credential-ladder: ${{ steps.lanes.outputs.ladder }}
+          model: ${{ steps.lanes.outputs.model }}
+          cli-version: '1.44.2'
+          workflow-path: .github/agentproto-workflows/smoke/WORKFLOW.md
+          workflow-input: '{"adapter":"opencode","readOnlyReview":true}'
+          timeout-minutes: '25'
+          idle-timeout-minutes: '3'
+
+      - name: Report result
+        if: always()
+        env:
+          LANES: ${{ steps.agentproto.outputs.lanes }}
+          STATUS: ${{ steps.agentproto.outputs.status }}
+        run: |
+          echo "status: $STATUS"
+          echo "lanes: $LANES"

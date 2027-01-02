@@ -4,7 +4,8 @@
  *
  * The list is the repository variable AGENT_REVIEW_LANES, else `reviewLanes.list` of
  * `.github/agentic-review.json` on the base branch. Entries `<provider>/<model>@<SECRET_NAME>`,
- * separated by spaces, commas or new lines. A billed model is refused: these lanes never pay.
+ * or `opencode/<model>@no-key` for a lane that runs without a credential, separated by spaces,
+ * commas or new lines. A secret name is never read as keyless, even when the secret is empty. A billed model is refused: these lanes never pay.
  * A pull request cannot change the list for itself: it cannot set a variable, and the file is
  * read from the base branch.
  *
@@ -15,6 +16,8 @@
 import { appendFileSync, readFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 
+import { NO_KEY } from "../.github/actions/agentproto-run/credential-rotation.mjs"
+
 export const LANES_VARIABLE = "AGENT_REVIEW_LANES"
 
 export const PROVIDERS = {
@@ -22,6 +25,13 @@ export const PROVIDERS = {
   opencode: /^OPENCODE_API_KEY(_HODL|_WS001|_WS03)?$/,
   "opencode-go": /^OPENCODE_GO_API_KEY(_HODL|_WS01)?$/,
 }
+
+/** OpenCode serves its free Zen models without a key; a Go model always needs one. */
+const KEYLESS_PROVIDER = "opencode"
+
+/** A Go provider that is rate limited answers nothing (OpenCode retries silently): cut it early.
+ *  Reviews that worked had made 7 tool calls or more after 30 s. */
+const GO_FIRST_REPLY_SECONDS = 60
 
 /** The presets the CI review lane runs (ci.yml, `AGENT_REVIEW_PRESETS`): checked whatever
  *  the config lists. */
@@ -34,14 +44,16 @@ export function parseLanes(spec, source = LANES_VARIABLE) {
   if (items.length === 0) throw new Error(`${source}: the list is empty`)
   return items.map(item => {
     const fail = why => {
-      throw new Error(`${source}: entry "${item}" ${why}. Format: <provider>/<model>@<SECRET_NAME>`)
+      throw new Error(`${source}: entry "${item}" ${why}. Format: <provider>/<model>@<SECRET_NAME | ${NO_KEY}>`)
     }
-    const m = /^([a-z0-9-]+)\/([A-Za-z0-9._-]+)@([A-Z][A-Z0-9_]*)$/.exec(String(item))
+    const m = /^([a-z0-9-]+)\/([A-Za-z0-9._-]+)@(no-key|[A-Z][A-Z0-9_]*)$/.exec(String(item))
     if (!m) fail("is not well formed")
     const [, provider, id, keyName] = m
     const model = `${provider}/${id}`
     if (!PROVIDERS[provider]) fail(`names an unknown provider (known: ${Object.keys(PROVIDERS).join(", ")})`)
-    if (!PROVIDERS[provider].test(keyName)) fail(`names a secret that cannot fund ${provider} models`)
+    if (keyName === NO_KEY) {
+      if (provider !== KEYLESS_PROVIDER) fail(`needs a secret: ${provider} models do not run without a key`)
+    } else if (!PROVIDERS[provider].test(keyName)) fail(`names a secret that cannot fund ${provider} models`)
     if (!isFreeModel(model)) fail("is not a free model (an id ending in -free, or big-pickle)")
     return { model, keyName }
   })
@@ -53,9 +65,12 @@ export function resolveLanes({ variable = "", config = {} } = {}) {
   return { source: ".github/agentic-review.json", lanes: parseLanes(config?.reviewLanes?.list, "reviewLanes.list") }
 }
 
-/** A Go rung also exports its key as OPENCODE_GO_API_KEY, the Go provider's variable. */
+/** A Go rung also exports its key as OPENCODE_GO_API_KEY, the Go provider's variable, and is cut
+ *  early when the provider answers nothing. */
 export const ladderOf = lanes =>
-  lanes.map(l => `${l.keyName} ${l.model}${l.model.startsWith("opencode-go/") ? " OPENCODE_GO_API_KEY" : ""}`).join("\n")
+  lanes
+    .map(l => `${l.keyName} ${l.model}${l.model.startsWith("opencode-go/") ? ` first-reply=${GO_FIRST_REPLY_SECONDS}s OPENCODE_GO_API_KEY` : ""}`)
+    .join("\n")
 
 /** Everything in the config file that would make a review lane pay. Each review preset (and
  *  every other OpenCode preset) is checked as it RESOLVES: `{...config, ...preset}`, then each

@@ -18,7 +18,10 @@
 // Each attempt boots its own daemon (the key lives in the daemon env and in
 // `~/.agentproto/config.json`), on its own port, with the time left of the
 // action's `timeout-minutes`. Only env names and models are logged, never a
-// key.
+// key. A failed attempt also logs the provider's own error when it gave one.
+//
+// A `no-key` rung runs with no credential at all. A rung whose secret is unset or
+// empty is an error annotation and is skipped: it never runs as a keyless one.
 //
 // Each attempt is also journalled (model, key name, outcome, duration) in the
 // job's step summary and in the `lanes` output, which the review footer quotes.
@@ -31,10 +34,12 @@ import { fileURLToPath } from "node:url"
 import {
   agentConfigForRung,
   exhaustedRecord,
+  failureCause,
   parseCredentialLadder,
   resolveCredentialRungs,
   reviewPostedSince,
   rotationDecision,
+  withoutCredentials,
   workflowInputForRung,
 } from "./credential-rotation.mjs"
 
@@ -134,8 +139,16 @@ async function main() {
   }
 
   const pinned = process.env.CREDENTIAL_LADDER_PINNED === "true"
-  const { rungs, skipped } = resolveCredentialRungs({ ladder, env: process.env, laneModel, allowedMetered, exhausted, pinned })
+  const { rungs, skipped, missing } = resolveCredentialRungs({ ladder, env: process.env, laneModel, allowedMetered, exhausted, pinned })
   for (const line of skipped) log(`skipping ${line}`)
+  const journal = []
+  // A pinned list names each secret on purpose, so an empty one is a mistake to see.
+  for (const { keyEnv, model } of pinned ? missing : []) {
+    console.log(`::error title=Review lane without its secret::${keyEnv} is not set or is empty: ${model} was not tried with it`)
+    journal.push(`${model}@${keyEnv}: secret not set`)
+    appendSummary(`- review lane ${journal.at(-1)}`)
+  }
+  if (journal.length > 0) writeOutput("lanes", journal.join("; "))
   if (rungs.length === 0) {
     const detail = skipped.length > 0 ? skipped.map(s => `- ${s}`).join("\n") : "- (no ladder rung was parsed)"
     log(`no usable rung; refusing a blind run:\n${detail}`)
@@ -146,28 +159,29 @@ async function main() {
   const adapter = process.env.ADAPTER ?? ""
   const cwd = resolve(process.env.RUN_CWD || process.cwd())
   const configPath = join(homedir(), ".agentproto", "config.json")
+  // Each rung starts from this one: a keyless rung drops the auth the next one needs.
+  const config = readJson(configPath)
   const basePort = Number(process.env.PORT ?? "18790")
   const budgetMs = Number(process.env.TIMEOUT_MINUTES ?? "360") * 60_000
   const deadline = Date.now() + budgetMs
   const ladderEnvNames = new Set(ladder.map(e => e.keyEnv))
 
   let code = 1
-  const journal = []
   for (let i = 0; i < rungs.length; i++) {
     const rung = rungs[i]
     const key = process.env[rung.keyEnv]
-    const env = { ...process.env }
+    const env = rung.keyless ? withoutCredentials(process.env) : { ...process.env }
     for (const name of ladderEnvNames) delete env[name]
-    env.PROVIDER_KEY = key
+    if (!rung.keyless) env.PROVIDER_KEY = key
+    if (rung.firstReplySeconds) env.FIRST_REPLY_TIMEOUT_SECONDS = String(rung.firstReplySeconds)
     for (const name of rung.exportAs) env[name] = key
-    env.WORKFLOW_INPUT = workflowInputForRung(workflowInput, rung.model, { pinned })
+    env.WORKFLOW_INPUT = workflowInputForRung(workflowInput, rung.model, { pinned, keyless: rung.keyless })
     env.PORT = String(basePort + i)
     const remainingMin = Math.max(1, Math.floor((deadline - Date.now()) / 60_000))
     env.TIMEOUT_MINUTES = String(remainingMin)
     const resultFile = join(scratch, `agentproto-run-result-${process.pid}-${i}.json`)
     env.DRIVER_RESULT_FILE = resultFile
 
-    const config = readJson(configPath)
     if (config) writeFileSync(configPath, JSON.stringify(agentConfigForRung(config, adapter, rung, key), null, 2))
     // A previous attempt's daemon left its runtime.json (port + bearer); the
     // next driver must not read it before its own daemon rewrites it.
@@ -196,6 +210,9 @@ async function main() {
       )
       return code
     }
+    const cause = failureCause(result)
+    log(`${rung.keyEnv}: ${cause ? `provider error: ${cause}` : "the provider gave no error"}`)
+    if (cause) appendSummary(`  - provider error: ${cause.replace(/[<>`|[\]]/g, " ")}`)
     const decision = rotationDecision(result)
     if (!decision.rotate) {
       log(

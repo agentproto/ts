@@ -4,7 +4,15 @@ id: agentproto-lane-smoke
 description: One-step smoke test proving the agentproto-run composite action can boot a daemon, drive a WORKFLOW.md over MCP, and get a real agent reply back.
 version: 0.1.0
 entry: ./entry.mjs
-inputs: {}
+inputs:
+  adapter:
+    type: string
+    description: Harness to spawn.
+    default: claude-code
+  readOnlyReview:
+    type: boolean
+    description: Read the last commit and report on it, instead of a one-word reply.
+    default: false
 outputs: {}
 steps:
   - id: reply-ok

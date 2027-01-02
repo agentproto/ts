@@ -42,6 +42,38 @@ test("a billed harness on a verb or a review preset is refused, whatever the mod
   assert.match(billedReviewModels(cloud).join(), /agentPresets\.claude-cloud\.reviewerAdapter/)
 })
 
+test("the shipped order: our keys, then no key, then Go", () => {
+  const { lanes } = resolveLanes({ config: config() })
+  assert.deepEqual(lanes.map(l => `${l.model}@${l.keyName}`), [
+    "opencode/deepseek-v4.1-flash-free@OPENCODE_API_KEY_WS001",
+    "opencode/deepseek-v4.1-flash-free@OPENCODE_API_KEY_WS03",
+    "opencode/deepseek-v4.1-flash-free@no-key",
+    "opencode/flint-v1.1-free@no-key",
+    "opencode/big-pickle@no-key",
+    "opencode-go/iceman-contributor-free@OPENCODE_GO_API_KEY",
+    "opencode-go/iceman-contributor-free@OPENCODE_GO_API_KEY_WS01",
+  ])
+})
+
+test("only the word no-key declares a keyless lane, for a free Zen model", () => {
+  const lanes = variable => resolveLanes({ variable }).lanes
+  assert.deepEqual(lanes("opencode/big-pickle@no-key"), [{ model: "opencode/big-pickle", keyName: "no-key" }])
+  assert.throws(() => lanes("opencode/deepseek-v4.1-flash@no-key"), /not a free model/)
+  assert.throws(() => lanes("opencode-go/iceman-contributor-free@no-key"), /needs a secret/)
+  // A misspelt or missing secret name is refused, never run without a key.
+  assert.throws(() => lanes("opencode/big-pickle@OPENCODE_API_KEY_WS1"), /cannot fund/)
+  for (const bad of ["opencode/big-pickle", "opencode/big-pickle@", "opencode/big-pickle@NO-KEY", "opencode/big-pickle@nokey"]) {
+    assert.throws(() => lanes(bad), /is not well formed/, bad)
+  }
+  assert.throws(() => lanes("opencode/big-pickle@NO_KEY"), /cannot fund/)
+})
+
+test("a Go lane is cut early when the provider answers nothing, a Zen lane is not", () => {
+  const entries = parseCredentialLadder(ladderOf(resolveLanes({ config: config() }).lanes))
+  for (const e of entries) assert.equal(e.firstReplySeconds, e.route === "opencode-go" ? 60 : undefined, e.model)
+  assert.deepEqual(entries.at(-1).exportAs, ["OPENCODE_GO_API_KEY"])
+})
+
 test("every secret name an entry may use is passed to each review step", () => {
   const names = Object.values(PROVIDERS).flatMap(re => {
     const [, base, suffixes] = /^\^([A-Z_]+)\(([A-Z0-9_|]+)\)\?\$$/.exec(re.source)
@@ -57,7 +89,7 @@ test("review and auto-fix steps name no billed model and no Claude credential", 
     const text = read(path)
     assert.doesNotMatch(text, /opencode-go\/(?!iceman-contributor-free)[a-z]/, path)
     assert.doesNotMatch(text, /CLAUDE_CODE_OAUTH_TOKEN_FALLBACK/, path)
-    for (const { keyName } of resolveLanes({ config: config() }).lanes) {
+    for (const { keyName } of resolveLanes({ config: config() }).lanes.filter(l => l.keyName !== "no-key")) {
       assert.ok(text.includes(`${keyName}: \${{ secrets.${keyName} }}`), `${path}: ${keyName}`)
     }
   }
