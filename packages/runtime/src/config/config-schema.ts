@@ -579,7 +579,7 @@ const approvalsConfigSchema: z.ZodType<ApprovalsConfig> = z
     telegramApprovalCards: z.boolean().optional(),
     telegramAttachments: z.boolean().optional(),
     humanTelegramIds: z.array(telegramUserIdString).optional(),
-    uiBaseUrl: z.url({ protocol: /^https?$/ }).optional(),
+    uiBaseUrl: z.url({ protocol: /^https?$/ }).optional(), mcpImportProposals: z.boolean().optional(),
     defaultTtlMs: z.number().int().min(0).optional(),
   })
   .passthrough()

@@ -354,7 +354,7 @@ export interface ApprovalsEngine {
   readonly homeDir: string
   /** Whether a decision on `channel` by `actorId` is the declared owner's (the same proof a personal request uses). */
   isOwnerDecision(channel: ApprovalChannel, actorId: string | undefined): boolean
-  /** The proof that the owner in person approved this MCP import, while it is approved and unused. No other kind gives one. In memory only: gone after a restart. */
+  /** The proof that the owner in person approved this MCP import, while the record is approved; no other kind gives one. Nothing consumes it yet (the commit step is to come). In memory only: gone after a restart. */
   ownerPresence(id: string): OwnerPresence | undefined
   /** Arm the wake of a PENDING record that was opened without one (a site that held the call and
    *  stopped waiting while the request stays open). Only the requesting session itself can be armed:

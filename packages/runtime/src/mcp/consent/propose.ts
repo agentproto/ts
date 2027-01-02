@@ -129,7 +129,7 @@ async function readFromVerifiedCaller(req: IncomingMessage): Promise<{ body: unk
 export async function handleImportPropose(req: IncomingMessage, res: ServerResponse, engine: ApprovalsEngine | undefined): Promise<void> {
   try {
     const config = await loadConfig()
-    if ((config.approvals as { mcpImportProposals?: unknown } | undefined)?.mcpImportProposals !== true) {
+    if (config.approvals?.mcpImportProposals !== true) {
       throw new ProposalRefused("mcp_import_proposals_disabled", "MCP import proposals are off (approvals.mcpImportProposals)", 403)
     }
     const { body, asker } = await readFromVerifiedCaller(req)
