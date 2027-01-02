@@ -116,6 +116,8 @@ export interface RegisterDaemonHealthToolsOptions {
   pausedCronJobs?: () => readonly { id: string; label?: string; pausedReason: string }[]
   /** Apps served on an origin of their own, and whether `apps.isolated` could be read. Surfaced as `appIsolation`. */
   appIsolation?: () => { setting: "ok" | "invalid"; reason?: string; ids: readonly string[] }
+  /** The mode each app listed in `apps.framed` gets. Surfaced as `appFramed`. */
+  appFramed?: () => import("./apps/framed/serve.js").FramedReport
   appRegistryRepairs?: () => readonly { kind: string; appId: string; from: string; to: string; at: string }[]
   /** Push-feed delivery supervision (state per feed, failure rates, recent
    *  ingress alerts). Surfaced as `ingress`. */
@@ -179,6 +181,7 @@ export function registerDaemonHealthTools(
         appRegistryIssues: opts.appRegistryIssues?.() ?? [],
         appRegistryRepairs: opts.appRegistryRepairs?.() ?? [],
         ...(opts.appIsolation ? { appIsolation: opts.appIsolation() } : {}),
+        ...(opts.appFramed ? { appFramed: opts.appFramed() } : {}),
         modelCooldowns: opts.modelCooldowns?.() ?? [],
         ...(opts.ingressHealth ? { ingress: opts.ingressHealth() } : {}),
         ...(opts.appBackup ? { appBackup: opts.appBackup() } : {}),

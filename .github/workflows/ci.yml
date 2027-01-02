@@ -598,7 +598,7 @@ jobs:
         run: |
           test -x "$AGENTPROTO_TEST_BROWSER"
           pnpm exec turbo run build --filter=@agentproto/runtime...
-          pnpm --filter @agentproto/runtime exec vitest run src/__tests__/session-artifact-browser.test.ts --reporter=verbose
+          pnpm --filter @agentproto/runtime exec vitest run src/__tests__/session-artifact-browser.test.ts src/__tests__/app-framed-browser.test.ts --reporter=verbose
         env:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts

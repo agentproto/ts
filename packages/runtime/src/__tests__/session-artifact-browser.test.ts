@@ -131,9 +131,9 @@ describe.skipIf(!BROWSER)("an artifact opened with a credential in its address, 
     await suiteHome?.restore()
     socket?.close()
     // The profile is removed below: wait until the browser has stopped writing in it.
-    if (browser?.exitCode === null) {
+    if (browser && browser.exitCode === null && browser.signalCode === null) {
       const exited = new Promise((resolve) => browser.once("exit", resolve))
-      browser.kill()
+      browser.kill("SIGKILL")
       await exited
     }
     await stop?.()
@@ -141,7 +141,7 @@ describe.skipIf(!BROWSER)("an artifact opened with a credential in its address, 
     // A browser that has just exited can still be closing files under its profile: removing the tree right away fails with a
     // directory it could not empty, which fails a suite whose cases all passed. The removals retry, briefly.
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
-  })
+  }, 30_000)
 
   it.each(FILES.map(([mimeType], index) => [mimeType, index] as const))("shows a %s file on an opaque origin, without the credential", async (_, index) => {
     await cdp("Page.navigate", { url: "about:blank" })

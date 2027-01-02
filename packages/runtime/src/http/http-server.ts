@@ -5177,7 +5177,7 @@ export async function startHttpServer(
           if (assetMatch && req.method === "GET") {
             const assetAppId = servedAppId(decodeURIComponent(assetMatch[1]!))
             if (appUiShellBlocked(assetAppId)) return
-            await handleAppUiAsset(req, res, assetAppId, assetMatch[2]!, opts.appRegistry)
+            await handleAppUiAsset(req, res, assetAppId, assetMatch[2]!, opts.appRegistry, opts.appFramed)
             return
           }
           // Installable UI (AIP-53): the derived web app manifest and its
@@ -5213,7 +5213,7 @@ export async function startHttpServer(
               uiAppId,
               opts.appRegistry,
               frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]),
-              { detailed: isLoopback(req) || ((auth) => auth.mode === "none" || bearerTokenMatches(auth, bearerFromHeader(req.headers.authorization)))(readAuth()) })
+              { framed: opts.appFramed, detailed: isLoopback(req) || ((auth) => auth.mode === "none" || bearerTokenMatches(auth, bearerFromHeader(req.headers.authorization)))(readAuth()) })
             return
           }
           const sessionRunning = (id: string) => opts.sessions?.get(id)?.status === "running"
@@ -5310,7 +5310,7 @@ export async function startHttpServer(
           if (blobMatch && req.method === "GET") {
             if (guardBrowserOrigin(req, res)) return
             if (!authorize(req, res)) return
-            await handleAppExternalBlob(req, res, decodeURIComponent(blobMatch[1]!), opts.appRegistry)
+            await handleAppExternalBlob(req, res, decodeURIComponent(blobMatch[1]!), opts.appRegistry, opts.appFramed)
             return
           }
         }
