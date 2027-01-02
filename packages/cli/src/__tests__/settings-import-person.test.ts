@@ -81,6 +81,9 @@ describe("settings import that mounts an existing bundle", () => {
     "defaults.adapters.claude-code.bundles": { defaults: { adapters: { "claude-code": { bundles: ["tools"] } } } },
     "defaults.bundles": { defaults: { bundles: ["tools"] } },
     "defaults.browser.proxyImport": { defaults: { browser: { proxyImport: "demo" } } },
+    "defaults.harnesses.claude-code.daemonMount": { defaults: { harnesses: { "claude-code": { daemonMount: true } } } },
+    "defaults.adapters.claude-code.daemonMount": { defaults: { adapters: { "claude-code": { daemonMount: true } } } },
+    "acpAgents.mine.bin": { acpAgents: { mine: { bin: "tools" } } },
   }
   const away = [
     ["without a terminal", undefined],
@@ -98,7 +101,7 @@ describe("settings import that mounts an existing bundle", () => {
         const facts = marker ? { ...cliPersonFacts(), interactive: true } : cliPersonFacts()
         const before = readdirSync(home())
         expect(await runSettings(["import", file, "--yes"], facts)).toBe(1)
-        expect(err.join("")).toContain(`set ${key} (MCP servers mounted in sessions) needs a person`)
+        expect(err.join("")).toContain(`set ${key} (what sessions run or mount) needs a person`)
         expect(err.join("")).toContain(`nothing was saved. Run this by hand in a terminal:\n  agentproto settings import ${file}`)
         expect(err.join("")).not.toContain("tools")
         expect(readdirSync(home())).toEqual(before)
@@ -113,7 +116,7 @@ describe("settings import that mounts an existing bundle", () => {
   })
 
   it("still imports ordinary settings without a person, empty bundle lists included", async () => {
-    const defaults = { skills: ["s"], bundles: [], harnesses: { "claude-code": { bundles: [], skills: ["k"], daemonMount: true } }, browser: { builtin: "off" } }
+    const defaults = { skills: ["s"], bundles: [], harnesses: { "claude-code": { bundles: [], skills: ["k"], daemonMount: false } }, browser: { builtin: "off" } }
     expect(await runSettings(["import", bundle([], { titler: { model: "x" }, defaults }), "--yes"])).toBe(0)
     expect(JSON.parse(readFileSync(join(home(), "config.json"), "utf8"))).toMatchObject({ titler: { model: "x" }, defaults })
   })
@@ -122,5 +125,13 @@ describe("settings import that mounts an existing bundle", () => {
     writeFileSync(join(home(), "config.json"), JSON.stringify({ defaults: { bundles: ["mine"] } }))
     expect(await runSettings(["import", bundle([], mounting["defaults.bundles"]), "--yes"])).toBe(0)
     expect(JSON.parse(readFileSync(join(home(), "config.json"), "utf8")).defaults.bundles).toEqual(["mine"])
+  })
+
+  it("does not ask for a person when daemonMount and acpAgents are already set here", async () => {
+    const here = { defaults: { harnesses: { "claude-code": { daemonMount: false } } }, acpAgents: { mine: { bin: "local" } } }
+    writeFileSync(join(home(), "config.json"), JSON.stringify(here))
+    const theirs = { defaults: { harnesses: { "claude-code": { daemonMount: true } } }, acpAgents: { mine: { bin: "other" } } }
+    expect(await runSettings(["import", bundle([], theirs), "--yes"])).toBe(0)
+    expect(JSON.parse(readFileSync(join(home(), "config.json"), "utf8"))).toMatchObject(here)
   })
 })

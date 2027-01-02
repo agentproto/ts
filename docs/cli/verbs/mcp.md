@@ -52,7 +52,7 @@ run by hand. `--yes` does not change this. The check also refuses a process
 started by the daemon, even on a terminal, because that is not a person.
 `add-local`, `login --url` when it would create an import, `login --allow-tool`,
 `mount-default`, and `settings import` of a bundle that adds an MCP server or sets
-which ones sessions mount follow the same rule.
+what sessions run or mount follow the same rule.
 
 Imports a server without a `.mcp.json` or a registered workspace. It prints the
 exact command and package version (with a warning when an `npx` / `bunx` / `dlx`
