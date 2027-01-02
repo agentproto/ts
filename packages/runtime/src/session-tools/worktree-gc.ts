@@ -188,7 +188,10 @@ export function registerWorktreeGcTools(ctx: SessionToolsContext): void {
             "data directory cannot be deleted with a worktree git reads as " +
             "clean. Default: the engine's built-in list; an explicit list " +
             "REPLACES it (pass the defaults plus yours to extend); `[]` " +
-            "treats EVERY ignored entry as dirt."
+            "treats EVERY ignored entry as dirt. An ignored directory that is " +
+            "a nested git repository is still inspected for unpushed commits, " +
+            "uncommitted changes, stashes and precious ignored data; only " +
+            "generated turbo.json cache-off edits count as provisioning noise."
         ),
       activeMinutes: mcpNumber
         .optional()

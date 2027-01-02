@@ -16,7 +16,7 @@
 // (and, since `compileAgentStep` never type-checks `model`, its `model` too)
 // straight through.
 
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, statfsSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -1711,6 +1711,65 @@ function partFailureLines(failures) {
   return lines
 }
 
+/** Default free-space alert threshold, in GiB (overridden by the
+ *  `lowDiskFreeGb` input or the daemon config `maintain.lowDiskFreeGb`). */
+export const DEFAULT_LOW_DISK_FREE_GB = 20
+
+/** Free space on the volumes holding the repo and its plan worktrees, against
+ *  the configurable low-disk threshold. Best-effort: an unreadable path is
+ *  skipped and no signal never alerts. */
+export function diskSpaceStatus(b) {
+  const rawThreshold = b.input?.lowDiskFreeGb
+  const thresholdGb =
+    typeof rawThreshold === "number" && Number.isFinite(rawThreshold) && rawThreshold >= 0
+      ? rawThreshold
+      : DEFAULT_LOW_DISK_FREE_GB
+  const paths = []
+  if (typeof b.input?.repoRoot === "string" && b.input.repoRoot) paths.push(b.input.repoRoot)
+  const plan = Array.isArray(b.steps?.worktreeGcPlan?.plan) ? b.steps.worktreeGcPlan.plan : []
+  for (const entry of plan) if (typeof entry?.path === "string" && entry.path) paths.push(entry.path)
+  let freeBytes = null
+  let path = null
+  let totalBytes = null
+  const devices = new Set()
+  for (const candidate of paths) {
+    let st
+    try {
+      st = statSync(candidate)
+    } catch {
+      continue
+    }
+    if (devices.has(st.dev)) continue
+    devices.add(st.dev)
+    let fs
+    try {
+      fs = statfsSync(candidate)
+    } catch {
+      continue
+    }
+    const free = fs.bavail * fs.bsize
+    if (freeBytes === null || free < freeBytes) {
+      freeBytes = free
+      path = candidate
+      totalBytes = fs.blocks * fs.bsize
+    }
+  }
+  if (freeBytes === null) return { thresholdGb, low: false, available: false }
+  const freeGb = freeBytes / 1024 ** 3
+  return { thresholdGb, freeGb, freeBytes, totalBytes, path, low: freeGb < thresholdGb, available: true }
+}
+
+/** Report lines for a low-disk warning; empty when space is fine or unknown. */
+export function diskSpaceLines(disk) {
+  if (!disk?.low) return []
+  const free = typeof disk.freeGb === "number" ? disk.freeGb.toFixed(1) : "?"
+  const where = disk.path ? ` on the volume holding ${disk.path}` : ""
+  return [
+    `**Low disk space**: ${free} GiB free${where}, below the ${disk.thresholdGb} GiB threshold — clean up worktrees or free space before the disk fills up.`,
+    "",
+  ]
+}
+
 export function buildReport(b) {
   const wtPlan = b.steps.worktreeGcPlan
   const bgPlan = b.steps.branchGcPlan
@@ -1748,6 +1807,7 @@ export function buildReport(b) {
   lines.push("")
   lines.push(...runHealthLines(b.steps.runHealth))
   lines.push(...partFailureLines(partFailures(b)))
+  lines.push(...diskSpaceLines(b.steps.diskSpace))
   lines.push(...presetShadowedLines(b.steps.modelRoles))
   if (plan) {
     lines.push(`Base \`${plan.base ?? "?"}\` @ \`${(plan.baseSha ?? "").slice(0, 10)}\`${plan.anchor ? ` (anchor \`${plan.anchor.slice(0, 10)}\`)` : ""}`)
@@ -2121,6 +2181,7 @@ export default {
         "`source` is agentpush's channel (required for agentpush) and is ignored by telegram. " +
         "The legacy `channel` field: `channel: telegram|agentpush` names the provider, any other value is the agentpush channel.",
     },
+    lowDiskFreeGb: { type: "number", description: `Alert through \`notify\` when free space on the repo/worktree volume drops below this many GiB. Unset: the daemon config \`maintain.lowDiskFreeGb\`, default ${DEFAULT_LOW_DISK_FREE_GB}.` },
   },
   outputs: {},
   steps: [
@@ -2580,6 +2641,11 @@ export default {
       compute: b => partFailures(b),
     },
     {
+      id: "diskSpace",
+      kind: "transform",
+      compute: b => diskSpaceStatus(b),
+    },
+    {
       id: "report",
       kind: "transform",
       compute: b => buildReport(b),
@@ -2643,8 +2709,15 @@ export default {
         const hasReclaimable = Object.values(byClass).some(c => (c?.reclaim ?? 0) > 0)
         const hasReviewCandidates = (b.steps.reviewCandidates ?? []).length > 0
         // A failed run is always worth an alert (its report says FAILED), and
-        // so is a part that failed or was skipped (the report lists it).
-        return hasReclaimable || hasReviewCandidates || b.steps.runHealth?.failed === true || partFailures(b).length > 0
+        // so is a part that failed or was skipped (the report lists it). Low
+        // disk space alerts too, even when this sweep removed nothing.
+        return (
+          hasReclaimable ||
+          hasReviewCandidates ||
+          b.steps.diskSpace?.low === true ||
+          b.steps.runHealth?.failed === true ||
+          partFailures(b).length > 0
+        )
       },
     },
     {
@@ -2749,6 +2822,7 @@ export default {
   ],
   result: {
     report: "$steps.reportFinal",
+    diskSpace: "$steps.diskSpace",
     gaps: "$steps.gaps",
     runHealth: "$steps.runHealth",
     salvage: "$steps.salvageFollowUp",
