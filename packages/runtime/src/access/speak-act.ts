@@ -89,10 +89,14 @@ const decidedLine = (registry: AccessRegistry, decision: { bindingId?: string } 
   return id === undefined ? undefined : registry.bindings.find(b => b.id === id)
 }
 
-/** The person as they would be with every account active: what the right would be on reactivation. */
+/**
+ * The person with every account active, and every deny that ends left out: what
+ * may come back with nobody giving it, once nothing temporary holds it back.
+ */
 const asIfActive = (registry: AccessRegistry, person: Person): { registry: AccessRegistry; person: Person } => {
   const active: Person = { ...person, state: "active", identities: person.identities.map(i => ({ ...i, state: "active" as const })) }
-  return { registry: { ...registry, persons: registry.persons.map(p => (p.id === person.id ? active : p)) }, person: active }
+  const bindings = registry.bindings.filter(b => b.effect !== "deny" || !b.until)
+  return { registry: { ...registry, bindings, persons: registry.persons.map(p => (p.id === person.id ? active : p)) }, person: active }
 }
 
 /**
@@ -122,6 +126,39 @@ const stillReaching = (
     if (decision.allow) return { ...(decision.bindingId === undefined ? {} : { bindingId: decision.bindingId }) }
   }
   return undefined
+}
+
+/**
+ * Whether one allow, on its own, lets this person reach the agent: the same
+ * decision, with that line and the denies that stay — a deny is never something
+ * a revoke takes away.
+ */
+const alone = (then: { registry: AccessRegistry; person: Person }, line: Binding, path: string, now: Date): boolean => {
+  const denies = then.registry.bindings.filter(b => b.effect === "deny")
+  return stillReaching({ ...then.registry, bindings: [...denies, line] }, then.person, path, now, []) !== undefined
+}
+
+/**
+ * Every line that would give the agent back with nobody giving it — held back
+ * today only by an account or a person that is not active, or by a deny that
+ * ends — said in full, or `undefined` when nothing would come back.
+ */
+const heldBack = (registry: AccessRegistry, person: Person, path: string, now: Date, removed: readonly string[]): string | undefined => {
+  const then = asIfActive(registry, person)
+  // Only a line whose scope holds the agent can grant it: the same scopes `decide()` builds from a binding.
+  const lines = then.registry.bindings.filter(
+    b =>
+      (b.effect ?? "allow") === "allow" &&
+      !removed.includes(b.id) &&
+      (b.on === path || path.startsWith(`${b.on}/`)) &&
+      alone(then, b, path, now),
+  )
+  if (lines.length === 0) return undefined
+  const one = lines.length === 1
+  return (
+    `${lines.map(lineWords).join("; ")} ${one ? "is" : "are"} only held back for now, by an account or a person that is not active or by a deny that ends: ` +
+    `${one ? "it" : "they"} would then give person "${person.id}" this agent, and this command does not change ${one ? "that line" : "those lines"}`
+  )
 }
 
 /** The line a grant adds. */
@@ -198,10 +235,11 @@ export function speakCard(registry: AccessRegistry, request: SpeakPlanRequest): 
   }
   if (lines.length === 0) {
     const above = decidedLine(registry, stillReaching(registry, person, path, now, []))
+    const held = heldBack(registry, person, path, now, [])
     return {
       refused:
         above === undefined
-          ? `nothing to take away: no line of person "${person.id}" gives it this agent`
+          ? `nothing to take away: no line of person "${person.id}" gives it this agent${held === undefined ? "" : ` today. ${held}`}`
           : `nothing to take away: person "${person.id}" reaches this agent through ${lineWords(above)}, which this command does not change`,
     }
   }
@@ -226,19 +264,9 @@ export function speakCard(registry: AccessRegistry, request: SpeakPlanRequest): 
         `Remove that one first (agentproto access remove ${left.id}), then run this revoke again`,
     }
   }
-  // A suspended account, or a disabled person, says nothing either way: what would come back on reactivation is said, not hidden.
-  const onReactivation = asIfActive(registry, person)
-  const back = decidedLine(registry, stillReaching(onReactivation.registry, onReactivation.person, path, now, card.bindingIds))
-  return {
-    card,
-    ...(back === undefined
-      ? {}
-      : {
-          note:
-            `${lineWords(back)} would give person "${person.id}" this agent again once they are active: ` +
-            "this removal closes their way in only while they hold no active account",
-        }),
-  }
+  // A suspended account, a disabled person or a deny that ends says nothing of later: what would come back is said, not hidden.
+  const note = heldBack(registry, person, path, now, card.bindingIds)
+  return { card, ...(note === undefined ? {} : { note }) }
 }
 
 /** Names one card: every field a yes is given for, the name shown and the giver included. */

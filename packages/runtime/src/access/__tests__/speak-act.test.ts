@@ -163,7 +163,7 @@ describe("the act, exactly", () => {
     const planned = speakCard(await registry(), { act: "revoke", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
     expect(planned).toMatchObject({ card: { act: "revoke", bindingIds: granted.bindingIds } })
     expect("note" in planned && planned.note).toMatch(/binding role-host/)
-    expect("note" in planned && planned.note).toMatch(/once they are active/)
+    expect("note" in planned && planned.note).toMatch(/only held back/)
   })
 
   it("removes the line while the person is disabled, and says what would bring it back", async () => {
@@ -179,6 +179,32 @@ describe("the act, exactly", () => {
     const planned = speakCard(await registry(), { act: "revoke", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
     expect(planned).toMatchObject({ card: { act: "revoke" } })
     expect("note" in planned && planned.note).toMatch(/binding role-host/)
+  })
+
+  it("says what a deny that ends holds back, and nothing for a deny that stays", async () => {
+    const granted = await plan("grant")
+    await withAccessLock(a => writeSpeak(a, granted, consentFor(granted), { now: NOW }))
+    const now = await registry()
+    const withDeny = (until: string | null) => ({
+      ...now,
+      bindings: [...now.bindings, binding("role-host", { who: "user://bob" }), binding("deny-host", { who: "user://bob", effect: "deny", until })],
+    })
+    const revoke = (r: AccessRegistry) => speakCard(r, { act: "revoke", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
+    expect(revoke(withDeny("2026-06-16T12:00:00Z"))).toMatchObject({ card: { act: "revoke" }, note: expect.stringMatching(/binding role-host/) })
+    expect(revoke(withDeny(null))).not.toHaveProperty("note")
+  })
+
+  it("names every line held back when there is no direct line to remove", async () => {
+    const now = await registry()
+    const held = {
+      ...now,
+      bindings: [...now.bindings, binding("role-host", { who: "user://bob" }), binding("speak-nurse", { who: "user://bob", permissions: [SPEAK_PERMISSION], on: encodeResource({ kind: "agent", agent: "nurse" }) }), binding("deny-host", { who: "user://bob", effect: "deny", until: "2026-06-16T12:00:00Z" })],
+      persons: now.persons.map(p => (p.id === "bob" ? { ...p, state: "disabled" as const } : p)),
+    }
+    const refused = speakCard(held, { act: "revoke", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
+    expect(refused).toMatchObject({ refused: expect.stringMatching(/today\. binding role-host/) })
+    // The line on another agent says nothing of this one.
+    expect("refused" in refused && refused.refused).not.toMatch(/speak-nurse/)
   })
 
   it("names the line that gives the agent when that line is above it", async () => {
