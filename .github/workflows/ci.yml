@@ -889,12 +889,22 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v5 # bootstrap: load the local composite action
+        with:
+          ref: ${{ github.event.repository.default_branch }} # the actions this job starts from
       - uses: ./.github/actions/agent-setup
         id: setup
         with:
           app-id: ${{ vars.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Take the review harness from the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config core.hooksPath /dev/null
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          git restore --source=FETCH_HEAD --worktree -- .github scripts
 
       - name: Fill PR description (if empty + enabled)
         env:
@@ -974,6 +984,8 @@ jobs:
       statuses: write
     steps:
       - uses: actions/checkout@v5 # bootstrap: load the local composite action
+        with:
+          ref: ${{ github.event.repository.default_branch }} # the actions this job starts from
 
       # The re-triggered run (from the reviewer's changeset commit) can race
       # GitHub auto-merge, which merges the PR and deletes its branch. Every
@@ -1001,9 +1013,25 @@ jobs:
           fallback-token: ${{ secrets.GITHUB_TOKEN }}
           pnpm: 'true'
 
-      - name: Build git-cas
+      # Nothing of the PR head is installed, built or run by this job's harness:
+      # packages are built on the default branch (their output is untracked, so it
+      # stays), then the head is checked out again with the default branch's
+      # scripts, actions, workflows and config. Those two paths are never committed
+      # or handed over below.
+      - name: Build and take the review harness from the default branch
         if: steps.prstate.outputs.skip != 'true'
-        run: pnpm install --frozen-lockfile --filter @agentproto/git-cas... && pnpm --filter @agentproto/git-cas build
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          AT=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
+          git checkout --quiet --detach FETCH_HEAD
+          pnpm install --frozen-lockfile --filter @agentproto/git-cas...
+          pnpm --filter @agentproto/git-cas build
+          git config core.hooksPath /dev/null
+          git checkout --quiet -- .
+          git checkout --quiet --no-overwrite-ignore "$AT"
+          git restore --source=FETCH_HEAD --worktree -- .github scripts
 
       # Capture the PR head SHA the reviewer will actually SEE, before
       # anything can move HEAD (the sandboxed reviewer pushes its changeset to
@@ -1019,18 +1047,6 @@ jobs:
           # submitted at or after this instant (a head sha can move under them,
           # a timestamp cannot).
           echo "job-start=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-
-      # The checkout is the PR head. The review's own scripts, actions, workflows
-      # and config come from the default branch instead: a PR cannot change its
-      # own review, and a branch older than them is still reviewed. Worktree only,
-      # and nothing under these two paths is committed or handed over below.
-      - name: Take the review harness from the default branch
-        if: steps.prstate.outputs.skip != 'true'
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          git fetch --quiet origin "$DEFAULT_BRANCH"
-          git restore --source=FETCH_HEAD --worktree -- .github scripts
 
       # Feed the reviewer its last-reviewed commit + prior review body so it can
       # review only the increment (last reviewed SHA → HEAD) instead of the full
@@ -1276,9 +1292,19 @@ jobs:
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
           TURBO_SCM_BASE: origin/main
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          git checkout --quiet -- .github scripts
+          git clean -fdq -- .github scripts
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          AT=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
+          git checkout --quiet --detach FETCH_HEAD
           pnpm install --frozen-lockfile
           pnpm build --filter @agentproto/cli... --filter "@agentproto/adapter-${ADAPTER}..."
+          git config core.hooksPath /dev/null
+          git checkout --quiet -- .
+          git checkout --quiet --no-overwrite-ignore "$AT"
+          git restore --source=FETCH_HEAD --worktree -- .github scripts
 
       # One run walks the whole list: an empty or capped key moves to the next
       # entry in seconds. There is no billed rung and no other reviewer tier: when
@@ -1677,6 +1703,8 @@ jobs:
 
       - uses: actions/checkout@v5 # bootstrap: load the local composite action
         if: needs.pr-review.outputs.prstate__skip != 'true'
+        with:
+          ref: ${{ github.event.repository.default_branch }} # the actions this job starts from
       - uses: ./.github/actions/agent-setup
         id: setup
         if: needs.pr-review.outputs.prstate__skip != 'true'
@@ -1686,9 +1714,19 @@ jobs:
           fallback-token: ${{ secrets.GITHUB_TOKEN }}
           pnpm: 'true'
 
-      - name: Build git-cas
+      - name: Build from the default branch
         if: needs.pr-review.outputs.prstate__skip != 'true'
-        run: pnpm install --frozen-lockfile --filter @agentproto/git-cas... --filter @agentproto/pr-provenance-core... && pnpm --filter @agentproto/git-cas --filter @agentproto/pr-provenance-core build
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          AT=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
+          git checkout --quiet --detach FETCH_HEAD
+          pnpm install --frozen-lockfile --filter @agentproto/git-cas... --filter @agentproto/pr-provenance-core...
+          pnpm --filter @agentproto/git-cas --filter @agentproto/pr-provenance-core build
+          git config core.hooksPath /dev/null
+          git checkout --quiet -- .
+          git checkout --quiet --no-overwrite-ignore "$AT"
 
       # Stand on the commit the reviewer reviewed (the branch may have moved
       # since: the CAS pushes below then park, as before) and restore the
@@ -1723,6 +1761,15 @@ jobs:
         run: |
           git apply --binary "$RUNNER_TEMP/reviewer-tree/reviewer-tree.patch"
           git status --short | tail -20
+
+      - name: Take the review harness from the default branch
+        if: needs.pr-review.outputs.prstate__skip != 'true'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config core.hooksPath /dev/null
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          git restore --source=FETCH_HEAD --worktree -- .github scripts
 
       # Same outputs as the old in-job "Wait for Build + test" step, read from
       # `needs` instead of polling: GitHub only starts this job once
@@ -1802,7 +1849,7 @@ jobs:
           # Only a run that reached `done` can reach this step (see the `if:`):
           # a timed-out or crashed fixer can leave PARTIAL edits in the tree, and
           # those must never be committed and pushed as a fix.
-          git add -A -- . ':(exclude).changeset/**'
+          git add -A -- . ':(exclude).changeset/**' ':(exclude).github' ':(exclude)scripts'
           if git diff --cached --quiet; then
             echo "committed=false" >> "$GITHUB_OUTPUT"
             echo "cas_outcome=noop" >> "$GITHUB_OUTPUT"
@@ -2526,6 +2573,8 @@ jobs:
 
       - uses: actions/checkout@v5 # bootstrap: load the local composite action
         if: steps.decision.outputs.value == 'CHANGES_REQUESTED'
+        with:
+          ref: ${{ github.event.repository.default_branch }} # the actions this job starts from
       - uses: ./.github/actions/agent-setup
         id: setup
         if: steps.decision.outputs.value == 'CHANGES_REQUESTED'
@@ -2534,10 +2583,6 @@ jobs:
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.GITHUB_TOKEN }}
           pnpm: 'true'
-
-      - name: Build git-cas
-        if: steps.decision.outputs.value == 'CHANGES_REQUESTED'
-        run: pnpm install --frozen-lockfile --filter @agentproto/git-cas... && pnpm --filter @agentproto/git-cas build
 
       - name: Pre-check reviewed head
         id: precheck
@@ -2562,18 +2607,25 @@ jobs:
           git fetch origin "$EXPECTED"
           git checkout --detach "$EXPECTED"
 
-      # The checkout is the PR head. The review's own scripts, actions, workflows
-      # and config come from the default branch instead: a PR cannot change its
-      # own review, and a branch older than them is still reviewed. Worktree only,
-      # and nothing under these two paths is committed or handed over below.
-      - name: Take the review harness from the default branch
+      - name: Build and take the review harness from the default branch
         if: |
           steps.decision.outputs.value == 'CHANGES_REQUESTED' &&
           steps.precheck.outputs.moved != 'true'
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_SCM_BASE: origin/main
         run: |
           git fetch --quiet origin "$DEFAULT_BRANCH"
+          AT=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
+          git checkout --quiet --detach FETCH_HEAD
+          pnpm install --frozen-lockfile
+          pnpm build --filter @agentproto/git-cas... --filter @agentproto/cli... --filter @agentproto/adapter-opencode...
+          git config core.hooksPath /dev/null
+          git checkout --quiet -- .
+          git checkout --quiet --no-overwrite-ignore "$AT"
           git restore --source=FETCH_HEAD --worktree -- .github scripts
 
       # Bound the loop exactly as scripts/apply-review.mjs used to: count the
@@ -2614,20 +2666,6 @@ jobs:
           BASE_CONFIG=$(gh api "repos/${{ github.repository }}/contents/.github/agentic-review.json?ref=$BASE_REF" -H "Accept: application/vnd.github.raw")
           export BASE_CONFIG
           node scripts/review-lanes.mjs
-
-      - name: Build the agentproto CLI + OpenCode adapter for the fixer
-        if: |
-          steps.decision.outputs.value == 'CHANGES_REQUESTED' &&
-          steps.budget.outputs.exhausted != 'true' &&
-          steps.precheck.outputs.moved != 'true'
-        env:
-          TURBO_API: https://turbo-cache.agentik.net
-          TURBO_TEAM: agentproto-ts
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-          TURBO_SCM_BASE: origin/main
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build --filter @agentproto/cli... --filter @agentproto/adapter-opencode...
 
       - name: Apply review fixes (OpenCode free)
         id: fixer-lane
@@ -2769,6 +2807,8 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v5 # bootstrap: load the local composite action
+        with:
+          ref: ${{ github.event.repository.default_branch }} # the actions this job starts from
 
       # The re-triggered run (from the reviewer's changeset commit) can race
       # GitHub auto-merge, which merges the PR and deletes its branch. Every
@@ -2831,6 +2871,15 @@ jobs:
           app-id: ${{ vars.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Take the review harness from the default branch
+        if: steps.prstate.outputs.skip != 'true'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config core.hooksPath /dev/null
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          git restore --source=FETCH_HEAD --worktree -- .github scripts
 
       # Deterministic half of the decision (draft / var-enables / file-vetoes /
       # self-modification / approval / ack) — scripts/agentflow/merge-gate.mjs,

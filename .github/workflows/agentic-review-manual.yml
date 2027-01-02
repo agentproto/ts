@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: refs/pull/${{ inputs.pr_number }}/head
+          ref: ${{ github.event.repository.default_branch }} # what is built below
           fetch-depth: 0
 
       - uses: pnpm/action-setup@v6
@@ -56,12 +56,17 @@ jobs:
       - name: Build git-cas
         run: pnpm install --frozen-lockfile --filter @agentproto/git-cas... && pnpm --filter @agentproto/git-cas build
 
-      # Same rule as ci.yml: the review's scripts and config come from the default
-      # branch, not from the head checked out here.
-      - name: Take the review harness from the default branch
+      # Same rule as ci.yml: the head is checked out only after the build, with the
+      # default branch's scripts, actions, workflows and config.
+      - name: Check out the PR head, keep the review harness
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_NUMBER: ${{ inputs.pr_number }}
         run: |
+          git config core.hooksPath /dev/null
+          git checkout --quiet -- .
+          git fetch --quiet origin "refs/pull/$PR_NUMBER/head"
+          git checkout --quiet --no-overwrite-ignore --detach FETCH_HEAD
           git fetch --quiet origin "$DEFAULT_BRANCH"
           git restore --source=FETCH_HEAD --worktree -- .github scripts
 
@@ -147,7 +152,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: refs/pull/${{ inputs.pr_number }}/head
+          ref: ${{ github.event.repository.default_branch }} # what is built below
           fetch-depth: 0
 
       - uses: pnpm/action-setup@v6
@@ -169,6 +174,19 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build --filter @agentproto/cli... --filter @agentproto/adapter-claude-code-cloud...
           npm install --global @anthropic-ai/claude-code@2.1.300
+
+      # Same order as the free review: build first, then the PR head.
+      - name: Check out the PR head, keep the review harness
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          git config core.hooksPath /dev/null
+          git checkout --quiet -- .
+          git fetch --quiet origin "refs/pull/$PR_NUMBER/head"
+          git checkout --quiet --no-overwrite-ignore --detach FETCH_HEAD
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          git restore --source=FETCH_HEAD --worktree -- .github scripts
 
       - name: Verify cloud credentials are configured
         run: |
