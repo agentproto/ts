@@ -194,7 +194,7 @@ const DETAIL_ID_RE = /^(?!\.+$)[A-Za-z0-9_.-]{1,128}$/
 const REFUSED_HOST_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa", ".trycloudflare.com", ".e2b.app", ".e2b.dev"]
 
 /** `url` parsed, when it is https on a public host name, with no userinfo, query or fragment. Ports require explicit authorization. */
-function publicHttpsUrl(url: unknown, allowPort = false): URL | undefined {
+export function publicHttpsUrl(url: unknown, allowPort = false): URL | undefined {
   if (typeof url !== "string" || /[?#@\\\s]/.test(url)) return undefined
   let parsed: URL
   try {

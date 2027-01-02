@@ -10,3 +10,7 @@ is refused instead of linked: the edge keeps it on this machine, so a card built
 to nothing.
 
 Nothing calls it yet: the page it names does not decide yet, so no card gains a button from this change.
+
+The address is judged by the product's own link rule (`publicHttpsUrl`, `links/rule.ts`), which is now exported for it: https, a
+public host name, no port, no query, no fragment. A local name (`localhost`, `127.0.0.1`, `192.168.x`, `*.local`), a quick tunnel
+(`*.trycloudflare.com`) or a sandbox's raw port address is refused, because none of them is an address a phone can open.
