@@ -28,6 +28,7 @@ import { discoverMcps, mcpSourcePaths, type DiscoveredMcp } from "./discovery/in
 import { mcpPlatform } from "./discovery/paths.js"
 import {
   SECRET_REF_MARKER,
+  sameProgram,
   type ImportedMcpEntry,
   type ImportedMcpOrigin,
 } from "./imports.js"
@@ -321,7 +322,9 @@ export async function resolveImportConnection(
     }
   }
 
-  markProgramEnv(config, entry.programEnv ?? "inherited")
+  // The daemon's environment goes to the program that was accepted with it: a live source that
+  // now names another one gets what a new import gets.
+  markProgramEnv(config, entry.programEnv ?? (sameProgram(base, entry.snapshot) ? "inherited" : "declared"))
   return {
     config,
     ...(stale ? { stale } : {}),

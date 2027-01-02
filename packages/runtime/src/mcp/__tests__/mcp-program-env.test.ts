@@ -8,8 +8,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { resolveMcpServer } from "../app-resolve.js"
 import { openMcpClient } from "../client-pool.js"
+import type { DiscoveredMcp } from "../discovery.js"
 import { resolveImportConnection } from "../import-resolve.js"
+import { createLaunchGuard } from "../launch-guard.js"
+import { markProgramEnv } from "../program-env.js"
 import { addImport, loadImportedMcps, saveImportedMcps, type ImportedMcpEntry, type ImportedMcpsConfig } from "../imports.js"
 
 let dir: string
@@ -35,7 +39,7 @@ async function program(body = `env > "${out()}"`): Promise<string> {
 }
 
 const snapshot = (command: string, env: Record<string, string>) =>
-  ({ id: "fixture:env", name: "env", source: "claude-code", scope: "user", type: "stdio", command, args: [], env }) as const
+  ({ id: "fixture:env", name: "env", source: "claude-code", scope: "user", type: "stdio", command, args: [], env }) satisfies DiscoveredMcp
 
 /** Writes the entry to a file and reads it back, as the daemon does. */
 async function stored(config: ImportedMcpsConfig): Promise<ImportedMcpEntry> {
@@ -133,5 +137,89 @@ describe.skipIf(process.platform === "win32")("the environment of an import acce
     expect(same.imports[0]!.programEnv).toBeUndefined()
     const changed = addImport(config, { snapshot: snapshot(`${entry.snapshot.command}-other`, {}) })
     expect(changed.imports[0]!.programEnv).toBe("declared")
+  })
+})
+
+describe.skipIf(process.platform === "win32")("the environment of a program no import stands behind", () => {
+  it("is the declared one when the caller says nothing about it", async () => {
+    vi.stubEnv("FIXTURE_DAEMON_ONLY", "fixture-value")
+    await openMcpClient({ type: "stdio", command: await program(), args: [] }, { label: "bare" }).catch(() => {})
+    expect(await readFile(out(), "utf8")).not.toContain("FIXTURE_DAEMON_ONLY")
+  })
+
+  it("stays the daemon's for a server from the project's .mcp.json", async () => {
+    vi.stubEnv("FIXTURE_DAEMON_ONLY", "fixture-value")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    await writeFile(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { local: { command: await program() } } }))
+    const resolved = await resolveMcpServer({ cwd: dir }, "sess", "local", { home: dir })
+    await openMcpClient(resolved!.config, { label: "project" }).catch(() => {})
+    expect(await readFile(out(), "utf8")).toContain("FIXTURE_DAEMON_ONLY=fixture-value")
+  })
+
+  it("stays the daemon's for a server from the session's own mcpServers", async () => {
+    vi.stubEnv("FIXTURE_DAEMON_ONLY", "fixture-value")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const own = { name: "local", transport: "stdio" as const, ref: await program(), args: [] }
+    const resolved = await resolveMcpServer({ mcpServers: [own] }, "sess", "local", { home: dir })
+    expect(resolved?.source).toBe("session")
+    await openMcpClient(resolved!.config, { label: "session" }).catch(() => {})
+    expect(await readFile(out(), "utf8")).toContain("FIXTURE_DAEMON_ONLY=fixture-value")
+  })
+})
+
+describe.skipIf(process.platform === "win32")("the daemon's home, for a new import's program", () => {
+  it("is not changed by an entry that declares it, which the log says by name only", async () => {
+    vi.stubEnv("AGENTPROTO_HOME", join(dir, "daemon-home"))
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const env = await seen(await added({ AGENTPROTO_HOME: join(dir, "elsewhere"), HOME: join(dir, "other") }))
+    expect(env.AGENTPROTO_HOME).toBe(join(dir, "daemon-home"))
+    const said = warn.mock.calls.flat().join("\n")
+    expect(said).toContain('import "env"')
+    expect(said).toContain("AGENTPROTO_HOME")
+    expect(said).not.toContain("elsewhere")
+  })
+
+  it("is set even when the daemon has no variable for it", async () => {
+    vi.stubEnv("AGENTPROTO_HOME", undefined)
+    expect((await seen(await added())).AGENTPROTO_HOME).toBe(join(process.env.HOME!, ".agentproto"))
+  })
+})
+
+describe.skipIf(process.platform === "win32")("the launch card", () => {
+  it.each([
+    ["declared", "a basic environment and the variables this entry declares"],
+    [undefined, "a basic environment and the variables this entry declares"],
+    ["inherited", "the daemon's whole environment"],
+  ] as const)("says which environment the program gets (%s)", async (mode, line) => {
+    let card: unknown
+    const guard = createLaunchGuard({
+      stateDir: join(dir, "state"),
+      log: () => {},
+      gate: {
+        check: async call => {
+          card = call.input
+          return { kind: "refuse", refusal: { message: "no" } }
+        },
+      } as Parameters<typeof createLaunchGuard>[0]["gate"],
+    })
+    const config = { type: "stdio" as const, command: await program(), args: [] }
+    if (mode) markProgramEnv(config, mode)
+    await guard.admitStart(config, "fixture").catch(() => {})
+    expect(card).toMatchObject({ receives: line })
+  })
+})
+
+describe.skipIf(process.platform === "win32")("a live source", () => {
+  it("does not give the daemon's environment to another program than the one accepted", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.stubEnv("FIXTURE_DAEMON_ONLY", "fixture-value")
+    const entry = { ...(await accepted()), resolve: "live" as const }
+    const from = async (now: Partial<DiscoveredMcp>) => {
+      const { config } = await resolveImportConnection(entry, undefined, { discover: async () => [{ ...entry.snapshot, ...now }] })
+      await openMcpClient(config, { label: "fixture" }).catch(() => undefined)
+      return readFile(out(), "utf8")
+    }
+    expect(await from({})).toContain("FIXTURE_DAEMON_ONLY")
+    expect(await from({ args: ["--other"] })).not.toContain("FIXTURE_DAEMON_ONLY")
   })
 })

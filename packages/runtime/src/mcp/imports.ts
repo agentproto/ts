@@ -367,7 +367,8 @@ export async function saveImportedMcps(
   }
 }
 
-const sameProgram = (a: DiscoveredMcp, b: DiscoveredMcp): boolean =>
+/** Do these two start the same program? Their variables are not compared. */
+export const sameProgram = (a: DiscoveredMcp, b: DiscoveredMcp): boolean =>
   JSON.stringify([a.type, a.command, a.args ?? [], a.cwd]) === JSON.stringify([b.type, b.command, b.args ?? [], b.cwd])
 
 /**

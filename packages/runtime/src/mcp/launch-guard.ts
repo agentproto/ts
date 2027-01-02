@@ -58,6 +58,7 @@ import { nativeTarget } from "../permissions/target-id.js"
 import { isSensitiveKey } from "../approvals/masked-preview.js"
 import { maskSecrets } from "../approvals/mask-secrets.js"
 import { expandEnvPlaceholders, mcpConfigKey, type LaunchGuard, type McpConnectionConfig } from "./client-pool.js"
+import { programEnvOf } from "./program-env.js"
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { discoverMcps } from "./discovery.js"
 import { resolveImportConnection } from "./import-resolve.js"
@@ -179,6 +180,8 @@ function cardOf(config: McpConnectionConfig, label: string, files: readonly Laun
     ...(config.cwd !== undefined ? { folder: word(config.cwd) } : {}),
     ...(env.length ? { environment: env.map(([name, value]) => `${word(name)}=${isHidden(name, value) ? "(hidden)" : word(value)}`).join(" ") } : {}),
     ...(hiddenValues ? { hiddenValues } : {}),
+    // The same decision `openMcpClient` takes: an unmarked config gets the declared environment.
+    receives: programEnvOf(config) === "inherited" ? "the daemon's whole environment" : "a basic environment and the variables this entry declares",
   }
   const lines = Object.values(card)
   if (lines.some(t => t.length > CARD_LINE_CHARS) || lines.join("").length > CARD_TOTAL_CHARS) {

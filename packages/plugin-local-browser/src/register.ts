@@ -65,6 +65,8 @@ interface ImportEntry {
    *  untouched on every other entry (incl. `secretRefs`). */
   origin?: { kind: string; scope: string; name: string }
   resolve?: "live" | "snapshot"
+  /** The program gets a basic environment, not the daemon's (`ImportedMcpEntry.programEnv`). */
+  programEnv?: "declared"
   snapshot: {
     id: string
     source: string
@@ -120,6 +122,13 @@ export async function registerLocalBrowser(
   const others = current.imports.filter(
     e => e.id !== id && !e.id.startsWith(`${IMPORT_ID_PREFIX}:`)
   )
+  // The same program registered again keeps what it had; a new or changed one gets the basic environment.
+  const prior = current.imports.find(e => e.id === id)
+  const same =
+    prior !== undefined &&
+    prior.snapshot.command === entry.snapshot.command &&
+    JSON.stringify(prior.snapshot.args) === JSON.stringify(entry.snapshot.args)
+  if (!same || prior.programEnv === "declared") entry.programEnv = "declared"
   const replaced =
     current.imports.length !== others.length ||
     current.imports.some(e => e.id === id)

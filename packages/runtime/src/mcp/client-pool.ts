@@ -42,6 +42,7 @@ import { createContentKeyedSchemaValidator } from "./schema-validator-cache.js"
 import { DAEMON_PID_ENV } from "../operator-proof/client.js"
 import { SESSION_ID_ENV } from "../sessions/env.js"
 import { programEnvOf, type ProgramEnv } from "./program-env.js"
+import { agentprotoHome } from "../agentproto-home.js"
 
 /** The connection-relevant slice of a server config — what a transport
  *  needs, nothing about where it was found. `DiscoveredMcp` (and so an
@@ -121,8 +122,8 @@ function warnInherited(label: string, env: Record<string, string>): void {
   warnedInherited.add(label)
   const unset = unsetReferences(env)
   console.warn(
-    `[mcp] ${label} was accepted with the daemon's whole environment and still gets it. ` +
-      `Its entry declares: ${Object.keys(env).sort().join(", ") || "no variable"}.` +
+    `[mcp] ${label} gets the daemon's whole environment. ` +
+      `Its configuration declares: ${Object.keys(env).sort().join(", ") || "no variable"}.` +
       (unset.length > 0 ? ` Referenced and not set for the daemon: ${unset.join(", ")}.` : ""),
   )
 }
@@ -141,7 +142,7 @@ export interface OpenMcpClientOptions {
    *  for why the fallback is bundling-topology-dependent and should not be
    *  relied on by a caller in a different tsup entry than the daemon). */
   oauthSecrets?: McpOAuthSecretIO
-  /** stdio: which environment the program gets. Default: what the import behind `config` says, else `inherited`. */
+  /** stdio: which environment the program gets. Default: what `config` is marked with, else `declared`. */
   programEnv?: ProgramEnv
   /** http/sse only: send the in-flight call's caller headers (see `withCallHeaders`). Default false. */
   forwardCallHeaders?: boolean
@@ -193,8 +194,8 @@ export async function safeClose(client: Client | null): Promise<void> {
   }
 }
 
-/** Beside the SDK's default set (`PATH`, `HOME`, …): temporary files, the locale, and where the daemon's own home is. */
-const EXTRA_PROGRAM_ENV = ["TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "AGENTPROTO_HOME"] as const
+/** Beside the SDK's default set (`PATH`, `HOME`, …): temporary files and the locale. */
+const EXTRA_PROGRAM_ENV = ["TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE"] as const
 
 function basicProgramEnv(): Record<string, string> {
   const extra = EXTRA_PROGRAM_ENV.flatMap(key => {
@@ -372,20 +373,25 @@ export async function openMcpClient(
     // literal string `${REPLICATE_API_TOKEN}`.
     await installedLaunchGuard()?.admitStart(config, opts.label)
     const expandedEnv = expandEnvPlaceholders(config.env ?? {})
-    const mode = opts.programEnv ?? programEnvOf(config)
+    const mode = opts.programEnv ?? programEnvOf(config) ?? "declared"
     const declaredOnly = mode === "declared"
     if (declaredOnly) {
       const unset = unsetReferences(config.env ?? {})
       if (unset.length > 0) {
         throw new Error(`${opts.label} is not started: its env refers to variables not set for the daemon: ${unset.join(", ")}`)
       }
-    } else if (mode === "inherited") {
+    } else {
       warnInherited(opts.label, config.env ?? {})
+    }
+    if (declaredOnly && config.env?.AGENTPROTO_HOME !== undefined) {
+      console.warn(`[mcp] ${opts.label} declares AGENTPROTO_HOME: ignored, the program gets the daemon's home.`)
     }
     const programEnv = {
       ...(declaredOnly ? basicProgramEnv() : (process.env as Record<string, string>)),
       ...expandedEnv,
       ...ownIdentityEnv(),
+      // Set last and always: the daemon's home is not something an entry chooses.
+      ...(declaredOnly ? { AGENTPROTO_HOME: agentprotoHome() } : {}),
     }
     const transport = new StdioClientTransport({
       command: config.command,
@@ -845,7 +851,7 @@ export class McpClientPool {
    *  names the server in config errors. */
   get(config: McpConnectionConfig, label: string): PooledMcpClient {
     // A connection opened for a session's own mount is never shared with another server of the same shape.
-    const key = `${mcpConfigKey(config)}${programEnvOf(config) === "declared" ? ":declared" : ""}${ownMounts.has(config) ? ":own" : ""}${headerMounts.has(config) ? ":headers" : ""}`
+    const key = `${mcpConfigKey(config)}${programEnvOf(config) === "inherited" ? ":inherited" : ""}${ownMounts.has(config) ? ":own" : ""}${headerMounts.has(config) ? ":headers" : ""}`
     let pooled = this.clients.get(key)
     if (!pooled) {
       pooled = new PooledMcpClient(key, config, label, this.opener, this.options)

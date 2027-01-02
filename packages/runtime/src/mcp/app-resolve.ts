@@ -27,6 +27,7 @@ import { markForwardsCallHeaders, markOwnMount, type McpConnectionConfig } from 
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { parseMcpServerEntry, type DiscoveredMcp } from "./discovery.js"
 import { connectionOf, resolveImportConnection } from "./import-resolve.js"
+import { markProgramEnv } from "./program-env.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./imports.js"
 import { forwardsCallHeaders, importShape } from "./proxy.js"
 import { identityOf } from "./server-identity.js"
@@ -76,6 +77,7 @@ export async function resolveMcpServer(
   if (own) {
     const config = await fromAcpMcpServer(own, opts)
     markOwnMount(config)
+    markProgramEnv(config, "inherited")
     return { alias, source: "session", origin: `session:${sessionId}`, config }
   }
 
@@ -156,7 +158,9 @@ function found(
   // irrelevant here — only the connection fields are kept.
   const m = parseMcpServerEntry({ source: "workspace", scope: origin, name: alias, raw })
   if (!m) return null
-  return { alias, source, origin, config: connectionOf(m) }
+  const config = connectionOf(m)
+  markProgramEnv(config, "inherited")
+  return { alias, source, origin, config }
 }
 
 /** A session's `AcpMcpServer` — `ref` is the command (stdio) or the url

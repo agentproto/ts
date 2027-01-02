@@ -2,7 +2,11 @@
 
 import type { McpConnectionConfig } from "./client-pool.js"
 
-/** `declared`: a basic set plus what the entry declares. `inherited`: the daemon's whole environment. */
+/**
+ * `declared`: a basic set plus what the entry declares, and what an unmarked config gets.
+ * `inherited`: the daemon's whole environment, with a warning. For an import accepted before, and for a
+ * server a session or a harness configured.
+ */
 export type ProgramEnv = "declared" | "inherited"
 
 // `Symbol.for`: the same mark in every bundle that holds this module.
