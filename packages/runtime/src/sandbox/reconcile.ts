@@ -15,6 +15,7 @@
  * completely untouched; this module has no `stop()`/`pause()`/`connect()`
  * call anywhere in it.
  */
+import type { SandboxProbeResult } from "@agentproto/sandbox"
 import {
   readSandboxLedger,
   recordSandboxLiveness,
@@ -27,7 +28,7 @@ import {
  *  a handle without a `probe` at all. */
 export interface SandboxReconcileProviderHandle {
   provider: {
-    probe?(sandboxId: string): Promise<{ alive: boolean; state?: string; autoResume?: boolean }>
+    probe?(sandboxId: string): Promise<SandboxProbeResult>
   }
 }
 

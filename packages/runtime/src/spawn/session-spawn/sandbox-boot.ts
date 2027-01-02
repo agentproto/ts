@@ -140,6 +140,8 @@ export type SandboxBootResult =
  * box's own agent_start rejected the adapter".
  */
 export async function bootSandboxAgentSession(opts: {
+  /** The session's `keepAlive`: recorded on the box's ledger row. */
+  keepAlive?: boolean
   beforeAgentStart?: () => Promise<void>
   sandbox: string | SandboxSpecInput
   resolveSandboxProvider?: SandboxProviderResolver
@@ -765,6 +767,7 @@ export async function bootSandboxAgentSession(opts: {
     sandboxId: host.sandboxId,
     provider: actualProvider,
     state: reuseSandboxId !== undefined ? "connected" : "booted",
+    ...(opts.keepAlive !== undefined ? { keepAlive: opts.keepAlive } : {}),
     // AIP-36 shared-box refcount: the attaching session joins
     // `attachedSessions` in the same write (the boot stamp lands before the
     // session id exists — `recordSandboxOrigin` covers that case).

@@ -10918,7 +10918,8 @@
               "pr:settled",
               "mcp:degraded",
               "session:turn-retry",
-              "session:fallback"
+              "session:fallback",
+              "sandbox:unexpected-pause"
             ]
           }
         },
@@ -10929,7 +10930,7 @@
           "maximum": 200
         },
         "full": {
-          "description": "Accepted for compatibility; the compact event shape is always returned.",
+          "description": "Ignored; events are always compact.",
           "type": "boolean"
         }
       },
@@ -16104,7 +16105,7 @@
           "additionalProperties": {}
         },
         "keepAlive": {
-          "description": "Keep the sandbox awake indefinitely for an always-on rendezvous, instead of leaving it subject to the provider's default idle/TTL auto-stop (e.g. pins Box's ttlSeconds to null).",
+          "description": "Keep the sandbox awake indefinitely for an always-on rendezvous, instead of leaving it subject to the provider's default idle/TTL auto-stop (e.g. pins Box's ttlSeconds to null). The daemon then renews its lease and resumes it if the provider paused it; false turns that off.",
           "type": "boolean"
         }
       },

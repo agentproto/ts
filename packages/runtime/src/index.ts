@@ -188,7 +188,7 @@ import {
   parseSandboxGcInterval,
   startSandboxGcTimer,
   type SandboxGcSessionLineage,
-} from "./sandbox/gc.js"
+} from "./sandbox/gc.js"; import { startSandboxKeepAliveTimer } from "./sandbox/keepalive.js"
 import { runCrashDetectPass } from "./automation/crash-reaper.js"
 import { runStallWatchdogPass } from "./automation/stall-watchdog.js"
 import { createRestartScheduler, runRestartSweepPass } from "./automation/restart-scheduler.js"
@@ -6426,7 +6426,7 @@ export async function createGateway(
     DEFAULT_SESSION_RETENTION_INTERVAL_MS,
   )
   let retentionBootTimer: ReturnType<typeof setTimeout> | null = null
-  let retentionTimer: ReturnType<typeof setInterval> | null = null
+  let retentionTimer: ReturnType<typeof setInterval> | null = null; const sandboxKeepAlive = startSandboxKeepAliveTimer({ resolveSandboxProvider: resolveSandboxProviderResolved, sessions, events: sessionEvents })
   if (retentionIntervalMs > 0) {
     let retentionRunning = false
     const runRetention = (): void => {
@@ -6799,7 +6799,7 @@ export async function createGateway(
       // Stop the idle-reaper sweep before sessions shut down (PR-6).
       if (idleReapTimer) clearInterval(idleReapTimer)
       // Stop the automatic dead-session-box gc sweep (no-lost-work plan).
-      sandboxGcTimer?.stop()
+      sandboxGcTimer?.stop(); sandboxKeepAlive.stop()
       usageBackfill?.stop()
       if (retentionBootTimer) clearTimeout(retentionBootTimer)
       if (retentionTimer) clearInterval(retentionTimer)
