@@ -106,6 +106,19 @@ describe("agentproto sessions prompt", () => {
     expect(stdoutChunks.join("")).toContain("sess_abc turn complete")
   })
 
+  it("--wait reports a provider-refused/errored turn and exits non-zero", async () => {
+    httpPostJson.mockResolvedValue({
+      ok: true,
+      id: "sess_abc",
+      turnError: { message: "quota exceeded for model gpt-5" },
+    })
+    const code = await runSessions(["prompt", "sess_abc", "--prompt", "hi", "--wait"])
+    expect(code).toBe(1)
+    expect(stderrChunks.join("")).toContain("turn failed")
+    expect(stderrChunks.join("")).toContain("quota exceeded for model gpt-5")
+    expect(stdoutChunks.join("")).not.toContain("turn complete")
+  })
+
   it("maps --interrupt to interrupt:true on both the queued and --wait arms", async () => {
     const code = await runSessions([
       "prompt",

@@ -1386,13 +1386,16 @@ export function createAgentCliRuntime(
           // where the failure is in hand, rather than preflighting every
           // start: the cwd probe only runs on the already-failed path.
           const cwdMissing = isEnoent && !existsSync(cwd)
+          if (cwdMissing) {
+            throw new Error(
+              `agent-cli '${definition.id}': cwd '${cwd}' does not exist. Pass a valid working directory, or omit \`cwd\` to use the default.`,
+            )
+          }
           const enoentHint = !isEnoent
             ? ""
-            : cwdMissing
-              ? `\ncwd '${cwd}' does not exist — Node reports a missing working directory with this same ENOENT. Recreate the directory, or pass a valid cwd/workspace (is the workspace path stale, or its worktree removed?).`
-              : opencodeBin
-                ? "\nThe OpenCode executable set by AGENTPROTO_OPENCODE_BIN was not found."
-                : `\n'${execBin}' was not found on the daemon's PATH. If it works in your own terminal, the daemon's environment may be stale — restart the daemon from a shell where \`which ${definition.bin}\` resolves (\`agentproto daemon restart\`).`
+            : opencodeBin
+              ? "\nThe OpenCode executable set by AGENTPROTO_OPENCODE_BIN was not found."
+              : `\n'${execBin}' was not found on the daemon's PATH. If it works in your own terminal, the daemon's environment may be stale — restart the daemon from a shell where \`which ${definition.bin}\` resolves (\`agentproto daemon restart\`).`
           throw new Error(
             `agent-cli '${definition.id}': failed to spawn '${execBin} ${execArgs.join(" ")}': ${spawnFailure.message}${enoentHint}`,
           )

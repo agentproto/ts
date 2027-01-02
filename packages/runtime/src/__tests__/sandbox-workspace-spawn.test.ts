@@ -76,6 +76,7 @@ function makeFakeCliResolver(receivedStarts: Array<Record<string, unknown>>): Ag
       commandPreview: "fake-cli (test double)",
       async startSession(args): Promise<AgentSessionLike> {
         receivedStarts.push(args as Record<string, unknown>)
+        if (args.cwd.endsWith("/missing")) throw new Error(`agent-cli 'fake-cli': cwd '${args.cwd}' does not exist.`)
         return {
           sessionId: "remote_sess_1",
           async *send(): AsyncIterable<AgentStreamEvent> {
@@ -765,6 +766,19 @@ describe("agent_start sandbox — workspace remote checkout + delivery", () => {
       expectFullWorkspaceSetup(result)
       expect(receivedStarts[0]?.cwd).toBe(`${CHECKOUT}/packages/runtime`)
       expect(result.warnings ?? []).toEqual([])
+    })
+
+    it("a cwd missing from the checkout is refused as sandbox_cwd_invalid, naming the checkout as the default", async () => {
+      const result = await spawnAgentSession(makeDeps(), {
+        adapter: "fake-cli",
+        sandbox: "fake",
+        workspaceSlug: "agentproto",
+        cwd: "packages/missing",
+      })
+      expect(result).toMatchObject({ ok: false, code: "sandbox_cwd_invalid" })
+      if (result.ok) return
+      expect(result.message).toContain(`${CHECKOUT}/packages/missing`)
+      expect(result.message).toContain(`(${CHECKOUT})`)
     })
 
     it("an absolute in-box cwd under the box home is honoured, with the full workspace setup", async () => {

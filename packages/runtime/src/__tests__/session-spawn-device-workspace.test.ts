@@ -18,7 +18,7 @@
  *     harness + model/route usage; unknown slugs keep the generic message.
  *   - local spawns untouched: root active-workspace fallback still works,
  *     a caller-supplied `deviceBridge` is inert on a local arrow, and the
- *     e2b (non-device) provider forwards neither marker field.
+ *     e2b (non-device) provider forwards neither marker field nor host path.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
@@ -254,7 +254,7 @@ describe("device spawn repo identity (issue #1647)", () => {
     expect("cwd" in args).toBe(false)
   })
 
-  it("e2b (non-device) sandbox: neither marker field is forwarded — same-machine semantics untouched", async () => {
+  it("e2b (non-device) sandbox: neither marker field nor the host's folder is forwarded, an explicit cwd is", async () => {
     const deps: SpawnAgentSessionDeps = {
       registry,
       resolveAgentAdapter: (async () => null) as unknown as AgentAdapterResolver,
@@ -288,7 +288,12 @@ describe("device spawn repo identity (issue #1647)", () => {
     const args = startMock.mock.calls[0]?.[0] as Record<string, unknown>
     expect(args.deviceBridge).toBeUndefined()
     expect(args.workspaceSlug).toBeUndefined()
-    expect(args.cwd).toBe("/Users/op/controller-repo")
+    // The workspace folder is a path on this machine, not in the box.
+    expect("cwd" in args).toBe(false)
+
+    const explicit = await spawnAgentSession(deps, { adapter: "opencode", sandbox: "e2b", cwd: "/home/user/repo" })
+    expect(explicit.ok).toBe(true)
+    expect(startMock.mock.calls[1]?.[0]).toMatchObject({ cwd: "/home/user/repo" })
   })
 })
 

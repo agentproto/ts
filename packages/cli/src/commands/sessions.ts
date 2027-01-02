@@ -1664,6 +1664,17 @@ async function runPrompt(args: readonly string[]): Promise<number> {
     if (values.json) {
       process.stdout.write(JSON.stringify(result, null, 2) + "\n")
     } else if (values.wait) {
+      const turnError = (result as { turnError?: unknown }).turnError
+      const turnErrorMessage =
+        typeof (turnError as { message?: unknown } | undefined)?.message === "string"
+          ? String((turnError as { message: string }).message)
+          : typeof turnError === "string"
+            ? turnError
+            : undefined
+      if (turnErrorMessage) {
+        process.stderr.write(`agentproto sessions prompt: ${id} turn failed: ${turnErrorMessage}\n`)
+        return 1
+      }
       process.stdout.write(`agentproto sessions prompt: ${id} turn complete\n`)
     } else {
       const pending = result.pending === true
@@ -1673,6 +1684,10 @@ async function runPrompt(args: readonly string[]): Promise<number> {
               ` (position ${String(result.queuePosition)})\n`
           : `agentproto sessions prompt: sent to ${id}\n`,
       )
+    }
+    if (values.json) {
+      const turnError = (result as { turnError?: unknown }).turnError
+      if (turnError) return 1
     }
     return 0
   } catch (err) {

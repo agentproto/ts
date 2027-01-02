@@ -870,6 +870,11 @@ export function createAutoSandboxProviderHandle(
     requiresSetup: false,
     capabilities: AUTO_CAPABILITIES,
     setupFields: [],
+    // Both concrete legs (computer, e2b) use /home/user as their workspace
+    // home. Declaring it makes `auto` behave like its remote legs when no
+    // explicit cwd is given: the host's cwd fallback is never forwarded into
+    // the box's disjoint filesystem.
+    defaultCwd: "/home/user",
     async check(): Promise<boolean> {
       // `auto` always boots `computer` first, so it is only usable when that
       // leg resolves; e2b is an optional overflow target.

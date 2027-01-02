@@ -1102,7 +1102,17 @@ export async function bootSandboxAgentSession(opts: {
   // filesystem is a whole other machine's — omit `cwd` entirely and let
   // the box's own `agent_start` apply its normal default-cwd resolution,
   // same as an ordinary non-sandboxed local spawn.
-  const omitCwd = handle.omitCwdWhenImplicit === true && !opts.explicitCwd
+  //
+  // A remote provider with no `defaultCwd` and no `omitCwdWhenImplicit`
+  // declaration is also not the host filesystem (only the built-in `local`
+  // passthrough is). Forwarding the host's fallback cwd into such a box would
+  // reuse a host path inside the VM and fail with a missing-cwd error, so omit
+  // it and let the box resolve its own default workspace directory.
+  const remoteFilesystemWithoutDefault = !handle.defaultCwd && providerSlug !== "local"
+  const omitCwd =
+    !opts.explicitCwd &&
+    opts.boxCwdRequest === undefined &&
+    (handle.omitCwdWhenImplicit === true || remoteFilesystemWithoutDefault)
   // A `device:<fp>` spawn crosses the E2E host channel — the one spawn path
   // where a flapping transport is common enough to warrant ONE automatic
   // retry (see `startDeviceSessionWithRetry`). Every other provider (local,
@@ -1256,12 +1266,32 @@ export async function bootSandboxAgentSession(opts: {
         details: { target: err.target, attempts: err.attempts },
       }
     }
+    const errMsg = err instanceof Error ? err.message : String(err)
+    const missingCwd =
+      (opts.explicitCwd || opts.boxCwdRequest !== undefined) && providerSlug !== "local"
+        ? errMsg.match(/cwd '([^']+)' does not exist/)
+        : null
+    if (missingCwd) {
+      const dir = missingCwd[1] ?? boxCwd
+      const defaultDir = workspacePlan?.checkoutDir ?? tarTarget?.dir ?? handle.defaultCwd
+      const defaultNote = defaultDir
+        ? ` Omit \`cwd\` to use the sandbox's default workspace directory (${defaultDir}).`
+        : handle.omitCwdWhenImplicit
+          ? " Omit `cwd` to use the provider's default workspace directory."
+          : " Omit `cwd` to use the sandbox's default workspace directory."
+      return {
+        ok: false,
+        code: "sandbox_cwd_invalid",
+        message:
+          `agent_start: cwd '${dir}' does not exist inside the "${providerSlug}" sandbox.${defaultNote}`,
+      }
+    }
     return {
       ok: false,
       code: "sandbox_proxy_failed",
       message:
         `agent_start: the sandbox's own agent_start failed for adapter "${opts.adapter}" — ` +
-        `${err instanceof Error ? err.message : String(err)}`,
+        `${errMsg}`,
       ...(err instanceof AgentStartTimeoutError
         ? { details: { errorClass: "sandbox_agent_start_timeout", timeoutMs: err.timeoutMs } }
         : {}),
