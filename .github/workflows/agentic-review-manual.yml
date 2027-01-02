@@ -56,6 +56,15 @@ jobs:
       - name: Build git-cas
         run: pnpm install --frozen-lockfile --filter @agentproto/git-cas... && pnpm --filter @agentproto/git-cas build
 
+      # Same rule as ci.yml: the review's scripts and config come from the default
+      # branch, not from the head checked out here.
+      - name: Take the review harness from the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          git restore --source=FETCH_HEAD --worktree -- .github scripts
+
       - name: Resolve review inputs
         id: review
         env:

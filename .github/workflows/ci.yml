@@ -1020,6 +1020,18 @@ jobs:
           # a timestamp cannot).
           echo "job-start=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
+      # The checkout is the PR head. The review's own scripts, actions, workflows
+      # and config come from the default branch instead: a PR cannot change its
+      # own review, and a branch older than them is still reviewed. Worktree only,
+      # and nothing under these two paths is committed or handed over below.
+      - name: Take the review harness from the default branch
+        if: steps.prstate.outputs.skip != 'true'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          git restore --source=FETCH_HEAD --worktree -- .github scripts
+
       # Feed the reviewer its last-reviewed commit + prior review body so it can
       # review only the increment (last reviewed SHA → HEAD) instead of the full
       # PR diff every push. gh is available host-side (the e2b box has none), so
@@ -1559,7 +1571,7 @@ jobs:
         env:
           HEAD_SHA: ${{ steps.headsha.outputs.sha }}
         run: |
-          git add -A
+          git add -A -- . ':(exclude).github' ':(exclude)scripts'
           git diff --cached --binary "$HEAD_SHA" > "$RUNNER_TEMP/reviewer-tree.patch"
           BYTES=$(wc -c < "$RUNNER_TEMP/reviewer-tree.patch" | tr -d ' ')
           echo "Reviewer working tree vs $HEAD_SHA: $BYTES bytes"
@@ -2550,6 +2562,20 @@ jobs:
           git fetch origin "$EXPECTED"
           git checkout --detach "$EXPECTED"
 
+      # The checkout is the PR head. The review's own scripts, actions, workflows
+      # and config come from the default branch instead: a PR cannot change its
+      # own review, and a branch older than them is still reviewed. Worktree only,
+      # and nothing under these two paths is committed or handed over below.
+      - name: Take the review harness from the default branch
+        if: |
+          steps.decision.outputs.value == 'CHANGES_REQUESTED' &&
+          steps.precheck.outputs.moved != 'true'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          git restore --source=FETCH_HEAD --worktree -- .github scripts
+
       # Bound the loop exactly as scripts/apply-review.mjs used to: count the
       # auto-fix commits already on the branch and, at the budget, escalate to
       # a human instead of spending another model turn.
@@ -2657,7 +2683,7 @@ jobs:
           EXPECTED: ${{ needs.review-gate.outputs.final_head }}
         run: |
           bash scripts/configure-bot-git.sh
-          git add -A
+          git add -A -- . ':(exclude).github' ':(exclude)scripts'
           if git diff --cached --quiet; then
             echo "No file changes to commit (loop exhausted — escalation was posted)."
           else
