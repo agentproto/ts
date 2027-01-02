@@ -24,6 +24,10 @@ inputs:
     description: '"true" → put pnpm on PATH (for jobs whose scripts shell out to it).'
     required: false
     default: 'false'
+  review-only:
+    description: '"true" → App token limited to reading the code and writing to pull requests, and no token left in .git/config (for jobs whose agent reads PR content).'
+    required: false
+    default: 'false'
 
 outputs:
   token:
@@ -39,10 +43,13 @@ runs:
     - name: Mint bot token (GitHub App — optional)
       id: bot
       if: ${{ inputs.app-id != '' }}
-      uses: actions/create-github-app-token@v1
+      uses: actions/create-github-app-token@v2 # v1 ignores permission-* without a word
       with:
         app-id: ${{ inputs.app-id }}
         private-key: ${{ inputs.private-key }}
+        # Empty = every permission of the App.
+        permission-contents: ${{ inputs.review-only == 'true' && 'read' || '' }}
+        permission-pull-requests: ${{ inputs.review-only == 'true' && 'write' || '' }}
 
     - name: Checkout (full history + write token)
       uses: actions/checkout@v5
@@ -50,6 +57,7 @@ runs:
         fetch-depth: 0
         ref: ${{ github.head_ref }}
         token: ${{ steps.bot.outputs.token || inputs.fallback-token }}
+        persist-credentials: ${{ inputs.review-only != 'true' }}
 
     - name: Ensure origin/main is available
       shell: bash
