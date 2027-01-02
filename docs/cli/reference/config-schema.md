@@ -305,7 +305,9 @@ registered with one that removes itself, but it cannot reach a copy that a
 browser or the pairing page already holds: on a paired device, the first opening
 can still show the previous page.
 
-An app also listed in `apps.isolated` keeps that mode. `daemon_health` returns
+An app also listed in `apps.isolated` keeps that mode. Its screen on its own
+host is served as `apps.isolated` says, whatever `apps.framed` holds, a wrong
+value included. `daemon_health` returns
 `appFramed`, and the daemon log names each listed id that is not an installed
 app. The screens of installed apps answer 503 naming the setting when its value
 is not a list of app ids, when the configuration file cannot be read, or when a

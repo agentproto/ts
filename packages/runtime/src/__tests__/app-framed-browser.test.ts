@@ -1,6 +1,6 @@
 /**
  * `apps.framed` in a real Chromium, against the real HTTP server. Skipped unless `AGENTPROTO_TEST_BROWSER` names a Chromium binary
- * (`chrome-headless-shell` is enough):
+ * (`chrome-headless-shell` is enough; CI runs it with the runner's Chrome):
  *   AGENTPROTO_TEST_BROWSER=/path/to/chrome-headless-shell pnpm --filter @agentproto/runtime test app-framed-browser
  */
 
@@ -141,8 +141,12 @@ describe.skipIf(!BROWSER)("apps.framed in a real browser", () => {
 
   afterAll(async () => {
     socket?.close()
-    browser?.kill()
-    await sleep(500)
+    // The profile is removed below: wait until the browser has stopped writing in it.
+    if (browser?.exitCode === null) {
+      const exited = new Promise((resolve) => browser.once("exit", resolve))
+      browser.kill()
+      await exited
+    }
     await rm(dir, { recursive: true, force: true })
   })
 

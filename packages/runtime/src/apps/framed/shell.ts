@@ -16,7 +16,8 @@ import { injectMcpAppBridge } from "../ui-apps.js"
 /** The same tokens a restricted MCP App view gets (`MCP_APP_SANDBOX` in `@agentproto/mcp-app-host`): never `allow-same-origin`. */
 export const FRAMED_SANDBOX = "allow-scripts allow-forms"
 
-/** The directive the shell adds to its own response: the frame cannot be navigated to another address. */
+/** The directive the shell adds to its own response: the frame cannot be navigated to another address. It does not stop the `srcdoc`
+ *  frame itself, which has no address to check: `app-framed-browser.test.ts` runs the app under it in a real Chromium, in CI too. */
 export const FRAMED_SHELL_CSP = "frame-src 'none'"
 
 /** Served for a worker script or update request of a framed app (`Service-Worker: script`): a worker the app registered before it was

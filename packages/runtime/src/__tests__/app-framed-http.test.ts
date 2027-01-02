@@ -6,7 +6,7 @@
 import { runInNewContext } from "node:vm"
 import { webcrypto } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { createServer } from "node:http"
+import { createServer, request as httpRequest } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -17,7 +17,9 @@ import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import { announceFramed, loadFramedSetting, readFramedSetting, type FramedSetting } from "../apps/framed/settings.js"
 import { framedReport } from "../apps/framed/serve.js"
 import { buildFramedDocument, framedShellScript, isRemoteSource } from "../apps/framed/shell.js"
+import { labelOfApp, readIsolationSetting } from "../apps/isolated/settings.js"
 import { createRuntimeEvents } from "../events.js"
+import { isolationInputOf, type IsolationInput } from "../http/edge.js"
 import { startHttpServer } from "../http/http-server.js"
 
 const HTML = `<!doctype html><html><head><title>T</title></head><body><p data-x="a&amp;b">framed marker</p></body></html>`
@@ -242,8 +244,8 @@ describe("apps.framed — REST routes", () => {
     await rm(dir, { recursive: true, force: true })
   })
 
-  async function withServer(appFramed: FramedSetting | undefined, fn: (base: string) => Promise<void>): Promise<void> {
-    const port = await new Promise<number>((resolve, reject) => {
+  const freePort = (): Promise<number> =>
+    new Promise((resolve, reject) => {
       const srv = createServer()
       srv.once("error", reject)
       srv.listen(0, "127.0.0.1", () => {
@@ -251,6 +253,13 @@ describe("apps.framed — REST routes", () => {
         srv.close(() => resolve(p))
       })
     })
+
+  async function withServer(
+    appFramed: FramedSetting | undefined,
+    fn: (base: string) => Promise<void>,
+    { at, appIsolation }: { at?: number; appIsolation?: IsolationInput } = {},
+  ): Promise<void> {
+    const port = at ?? (await freePort())
     const http = await startHttpServer({
       port,
       auth: { mode: "none" },
@@ -271,6 +280,7 @@ describe("apps.framed — REST routes", () => {
       meta: { workspace: process.cwd(), registered: [] },
       appRegistry: registry,
       ...(appFramed ? { appFramed } : {}),
+      ...(appIsolation ? { appIsolation } : {}),
     })
     try {
       await fn(`http://127.0.0.1:${port}`)
@@ -282,6 +292,8 @@ describe("apps.framed — REST routes", () => {
   const framed: FramedSetting = { state: "ok", ids: [APP] }
 
   it("changes nothing with an empty list: same bytes and headers as with no setting", async () => {
+    // One port for both reads: the page names its address, so another port compresses to another length and etag.
+    const at = await freePort()
     const read = async (setting: FramedSetting | undefined) => {
       const out: unknown[] = []
       await withServer(setting, async (base) => {
@@ -290,10 +302,33 @@ describe("apps.framed — REST routes", () => {
           const headers = [...res.headers].filter(([name]) => !["date", "connection", "keep-alive"].includes(name))
           out.push(res.status, headers, (await res.text()).replaceAll(base, "BASE"))
         }
-      })
+      }, { at })
       return out
     }
     expect(await read({ state: "ok", ids: [] })).toEqual(await read(undefined))
+  })
+
+  it("leaves an app's own host to `apps.isolated`, whatever `apps.framed` holds", async () => {
+    const at = await freePort()
+    const appIsolation = isolationInputOf(registry, { setting: readIsolationSetting({ isolated: [APP] }) })
+    const status = (host: string, appId: string): Promise<number> =>
+      new Promise((resolve, reject) => {
+        const path = `/apps/${encodeURIComponent(appId)}/ui`
+        httpRequest({ host: "127.0.0.1", port: at, path, headers: { host, accept: "text/html" } }, (res) => {
+          res.resume()
+          res.on("end", () => resolve(res.statusCode!))
+        })
+          .on("error", reject)
+          .end()
+      })
+    await withServer(
+      { state: "invalid", reason: "`apps.framed` must be a list of app ids" },
+      async () => {
+        expect(await status(`${labelOfApp(APP)}.localhost:${at}`, APP)).toBe(200)
+        expect(await status(`127.0.0.1:${at}`, "@acme/other")).toBe(503)
+      },
+      { at, appIsolation },
+    )
   })
 
   it("is off by default: the page is the app's own, as before", async () => {
