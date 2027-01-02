@@ -1,5 +1,41 @@
 # @agentproto/adapter-claude-code
 
+## 2.13.0
+
+### Minor Changes
+
+- acecea5: A claude-code session on your own Claude login now runs the `claude` program you installed, not the copy bundled with the Agent SDK (`CLAUDE_CODE_EXECUTABLE`). If it is missing or older than 2.1.327, the start fails and says what to run. API keys, stored tokens, gateways, confined sessions, remote boxes and sessions without built-in tools keep the bundled copy. The session descriptor's new `program` field says which one runs, and why.
+
+  Adapter manifests can declare this with `userProgram`.
+
+- c96b589: Agent cards can declare `metadata.agentproto.nativeTools: web-search`, keeping web search as the session's only built-in tool. Claude Code starts with `tools: ["WebSearch"]` (not `WebFetch`, files, shell or sub-agents), allows `WebSearch` in its settings so no permission prompt stops an unattended session, and keeps `strictMcpConfig: true`; every other harness refuses the mode with `native_tools_unenforceable`. The restriction stays with the session across restart, resume, continuation and handoff, and a child of a `none` session stays `none`. Older daemons refuse the new value as `agent_native_tools_invalid`.
+
+### Patch Changes
+
+- e037439: Bump the claude-code adapter pin to 0.120.1, and record that running without built-in tools was proven on that version (new session and resumed one).
+- bd01e13: Adapter `version_check` probes now fall back to the system npm prefix (`/usr`) when the package is not found in the user's default global prefix, so a globally installed harness is still found when the sandbox image gives the unprivileged user a different writable npm prefix.
+- Updated dependencies [9dfc93a]
+- Updated dependencies [81e4ee5]
+- Updated dependencies [8370638]
+- Updated dependencies [efe3afa]
+- Updated dependencies [f4bac7b]
+- Updated dependencies [acecea5]
+- Updated dependencies [76a6214]
+- Updated dependencies [9e39c3f]
+- Updated dependencies [0af3623]
+- Updated dependencies [bc5b2d8]
+- Updated dependencies [4119b17]
+- Updated dependencies [ad8f80d]
+- Updated dependencies [4f277bd]
+- Updated dependencies [415e1d1]
+- Updated dependencies [820f261]
+- Updated dependencies [c96b589]
+- Updated dependencies [95c5305]
+- Updated dependencies [4e6578a]
+- Updated dependencies [e22e165]
+  - @agentproto/harness@4.10.0
+  - @agentproto/model-catalog@0.23.0
+
 ## 2.12.0
 
 ### Minor Changes

@@ -1,5 +1,25 @@
 # @agentproto/adapter-antigravity
 
+## 1.0.17
+
+### Patch Changes
+
+- Updated dependencies [9dfc93a]
+- Updated dependencies [81e4ee5]
+- Updated dependencies [8370638]
+- Updated dependencies [efe3afa]
+- Updated dependencies [f4bac7b]
+- Updated dependencies [acecea5]
+- Updated dependencies [b65741a]
+- Updated dependencies [bc5b2d8]
+- Updated dependencies [4f277bd]
+- Updated dependencies [820f261]
+- Updated dependencies [c96b589]
+- Updated dependencies [4e6578a]
+- Updated dependencies [e22e165]
+  - @agentproto/harness@4.10.0
+  - @agentproto/provider-kit@0.9.1
+
 ## 1.0.16
 
 ### Patch Changes

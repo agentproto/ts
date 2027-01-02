@@ -1,5 +1,11 @@
 # @agentproto/secrets-broker-local
 
+## 0.3.4
+
+### Patch Changes
+
+- @agentproto/secrets@2.7.1
+
 ## 0.3.3
 
 ### Patch Changes

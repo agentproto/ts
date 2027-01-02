@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/sandbox-daytona",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "@agentproto/sandbox-daytona — Daytona `SandboxProvider` for @agentproto/sandbox. Boots a persistent Daytona sandbox, starts the agentproto daemon inside it, and exposes its MCP endpoint as a preview URL so any AgentSessionHost consumer (worktreeAgentWorkflow, worktree-agent CLI) can run a coding-agent step inside the sandbox.",
   "keywords": [
     "agentproto",

@@ -1,5 +1,14 @@
 # @agentproto/run
 
+## 0.6.3
+
+### Patch Changes
+
+- Updated dependencies [32ef6af]
+- Updated dependencies [c96b589]
+- Updated dependencies [8a36b4a]
+  - @agentproto/workflow-runtime@0.27.0
+
 ## 0.6.2
 
 ### Patch Changes

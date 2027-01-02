@@ -1,5 +1,18 @@
 # @agentproto/voice-qwen
 
+## 0.1.3
+
+### Patch Changes
+
+- 9ef9da3: Require an auth token when starting the daemon on a non-loopback bind address, and raise the minimum `ws` dependency to `^8.23.4`. Box and Daytona sandboxes created by an earlier version have no daemon token, so reconnecting to them is now refused: recreate them (nothing is deleted automatically).
+- Updated dependencies [8f1f1ec]
+- Updated dependencies [15c3bd6]
+- Updated dependencies [7d5eddd]
+- Updated dependencies [4ad456e]
+- Updated dependencies [37c791d]
+- Updated dependencies [79a81b3]
+  - @agentproto/voice@1.0.0
+
 ## 0.1.2
 
 ### Patch Changes

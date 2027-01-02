@@ -1,5 +1,20 @@
 # @agentproto/acp
 
+## 0.19.0
+
+### Minor Changes
+
+- 4e6578a: A claude-code session in `auto` mode no longer gets an automatic "yes". Claude Code hands a call over as a permission request once its classifier has refused three in a row, or when it cannot check it, and the daemon approved it, undoing the refusal. Such a request is now refused at once, with no card and no wait, and so is a request raised by an `ask` setting of your own. The mode is read when the request comes, and an unknown or absent mode counts as `auto`.
+
+  Unchanged: requests a permission rule speaks about, sessions that hold their requests, other modes, other adapters, and the requests outside a rule on a tool for which the daemon had to write an `ask` line on the whole tool (only those Claude Code raises with no reason of its own). `createAcpClient` takes a new `refusePermission` option.
+
+### Patch Changes
+
+- 7e04f12: The ACP client now advertises `clientCapabilities.session.notices`, so an agent's own messages (a hook's `systemMessage`, a model fallback) arrive as a `notice` stream event instead of being written into the reply text. The daemon keeps them as `[notice]` lines and transcript records, the chat route sends them as a `data-notice` part and the VS Code conversation shows them on their own line. An agent that follows the notice contract may not send its `info`-level messages at all.
+- 329aa6a: Keep early frames until a pair is joined: the rendezvous broker buffers a parked socket's first frames (bounded) and flushes them in order on splice, the WebSocket frame adapter holds frames until the first subscriber and remembers an early close, and the pairing dial adapts inside the open handler so a flushed handshake hello is not dropped.
+- af618fc: treat a malformed handshake frame as a failed handshake and refuse a malformed request instead of failing
+- 820f261: A permission request the daemon refuses without asking (claude-code in `auto` mode) no longer reads to the agent as "User refused permission to run tool". The answer is a JSON-RPC error whose message says that nobody was asked, whether the auto mode classifier or another permission check raised the request, and what to do next; the call still does not run. Each refusal writes one line to the daemon's log with its cause, tool and session, never the call's input. `refusePermission` of `createAcpClient` now returns that text, or `undefined` to let the request through, instead of a boolean.
+
 ## 0.18.2
 
 ### Patch Changes

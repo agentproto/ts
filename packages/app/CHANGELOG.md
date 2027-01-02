@@ -1,5 +1,14 @@
 # @agentproto/app-kit
 
+## 2.16.0
+
+### Minor Changes
+
+- 34cf8c6: Tighten app install by showing a clear trust notice and source details before an app is installed. The CLI, the app install approval card, and the store panel all show the same notice and the install source (publisher marked as declared, not verified, plus the package, file, or git address) before the install goes ahead. Updates that add new UI tools or access to other apps also report what is new.
+- 9f5ae99: Add an optional app manifest link route and host link policy. The policy defaults to disabled. When enabled, Telegram owner access and existing signed-link exchanges follow the app's current route and host overrides. Requests to mint new signed app links, bearer phone links, and external approval console links direct the owner to the paired browser.
+
+  Existing signed-link sessions also follow the current policy. An invalid policy temporarily withholds access and is preserved by daemon and extension config writes until the owner corrects it.
+
 ## 2.15.0
 
 ### Minor Changes

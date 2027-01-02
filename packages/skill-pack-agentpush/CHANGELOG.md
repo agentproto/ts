@@ -1,5 +1,11 @@
 # @agentproto/skill-pack-agentpush
 
+## 0.2.7
+
+### Patch Changes
+
+- e67edc0: The Telegram recipes tell agents to wire a bot of their own under another alias, and to leave the bot that answers approvals to the owner.
+
 ## 0.2.6
 
 ### Patch Changes

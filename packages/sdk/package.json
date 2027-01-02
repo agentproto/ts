@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/sdk",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "@agentproto/sdk: one package to build on agentproto. Tools, drivers, apps, agents, workflows, harnesses, plugins and app UIs, one subpath each.",
   "keywords": [
     "agentproto",

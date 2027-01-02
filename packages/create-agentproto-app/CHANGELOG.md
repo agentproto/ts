@@ -1,5 +1,12 @@
 # create-agentproto-app
 
+## 0.6.1
+
+### Patch Changes
+
+- e2701b4: `agentproto install codex` no longer prints a misleading version-check warning when the OpenAI Codex CLI is missing and about to be installed. `agentproto app install` now prints a short summary with the installed app version, data directory and open address; pass `--json` for the full install record. The React app template now renders agent start errors as readable alerts instead of raw JSON.
+- 9595725: Give the default starter a responsive, light and dark question page with example prompts and a dedicated agent reply card.
+
 ## 0.6.0
 
 ### Minor Changes

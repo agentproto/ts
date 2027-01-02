@@ -1,5 +1,40 @@
 # @agentproto/sandbox-computer
 
+## 0.10.0
+
+### Minor Changes
+
+- bbfd90c: Pass the daemon token through a file: before starting `agentproto serve`, the
+  shared bootstrap and the `computer` provider write it to `daemon.authToken` in
+  the box's `config.json` (mode 0600). `@agentproto/sandbox` exports
+  `daemonAuthConfigCommand` for providers that start the daemon themselves.
+
+  `buildServeCommand` from `@agentproto/sandbox-computer` no longer takes a `token`:
+  the box makes it and the provider reads it from its file.
+
+### Patch Changes
+
+- 70536fd: `SandboxProvider.probe()` now reports a provider-neutral `SandboxStatus`
+  (`running`, `paused`, `stopped`, `failed`, `gone`) next to the verbatim
+  `state`, plus optional `endsAt` / `onTimeout` (filled by e2b). The box
+  provider gains a `probe()`, so the runtime can now tell whether a box sandbox
+  still exists. The conformance suite checks the new status.
+- 989b37b: The sandbox work archive leaves the box daemon's own files, at the root of the
+  box's home, out, and any `app-serve.token`. The box daemon's `config.json` is replaced atomically. A failed
+  `computer` boot writes its diagnostics to the boot log, no longer into the error.
+- Updated dependencies [df431a7]
+- Updated dependencies [1c55e02]
+- Updated dependencies [fb66f34]
+- Updated dependencies [bbfd90c]
+- Updated dependencies [5151bc0]
+- Updated dependencies [10c391f]
+- Updated dependencies [c8c0304]
+- Updated dependencies [70536fd]
+- Updated dependencies [ca76392]
+- Updated dependencies [989b37b]
+- Updated dependencies [9ef9da3]
+  - @agentproto/sandbox@1.2.0
+
 ## 0.9.12
 
 ### Patch Changes

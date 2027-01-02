@@ -1,5 +1,48 @@
 # @agentproto/auth
 
+## 2.5.0
+
+### Minor Changes
+
+- df40741: `agentproto auth profile rotate <id> [--endpoint <e>] [--credential-file <f> |
+--credential-env <VAR>]` replaces a profile's stored secret **in place**.
+
+  `auth profile create` refuses an id that already exists, so the only way to
+  re-key a profile used to be delete-then-create. That loses everything the
+  profile carries (label, curated `models`, `routes`, `disabled`, a `subaccount`
+  pin), and a failing re-create leaves the machine with no profile at all.
+  Rotation writes the credential slot the profile already points at and touches
+  no metadata, so the profile keeps its identity and can never be left
+  half-created.
+
+  Refusals, before anything is written: an unknown id (never silently created), a
+  profile with no stored slot of its own (`source`-backed, or linked to a key
+  another tool owns), and an `--endpoint` that is not the profile's (the key
+  would be spent on a billing endpoint it was not issued for). The secret stays
+  INPUT-only: it is read from stdin, `--credential-file` or `--credential-env`,
+  never from an argument, and only its one-way fingerprint and `last4` come back.
+
+- 7be7c77: A home other than the default one now keeps its credentials in slots of its own, and creating a profile no longer replaces a credential already stored at its slot.
+
+  - With `AGENTPROTO_HOME` set to another directory, the macOS Keychain and the Linux Secret Service entries it writes, tests and deletes carry a stable suffix derived from that directory's real path. The default home keeps the names it has always used. A slot a profile already records in another home still resolves for reading.
+  - `createAuthProfile` fails with a clear error when the slot is occupied, for a derived slot and for an explicit `credentialRef`. Pass `overwriteExisting` (`--overwrite-credential` on `agentproto auth profile create`) to replace it on purpose. Updating a stored key and signing in again are unchanged.
+
+  A profile's recorded slot is still read from the shared store when the home's own slot is empty; plain reads, checks and deletes only see the home's own slot.
+
+  Upgrade note for a home other than the default one that already holds secrets: app secrets, imported MCP secrets and connections, and workspace git tokens saved before this change sit in the shared slot, which that home no longer reads. When one is missing and an entry of that name exists in the shared slot, the error says so (existence only, never the value): store the secret again, or sign in again for an MCP connection. Nothing is copied automatically, so a single-use refresh token is never shared between two homes. Deleting a profile whose key only exists in the shared slot leaves that entry alone and says it is still there. A read that fails on the home's own slot (timeout, locked keychain) is an error and never falls through to the shared one.
+
+  A workspace remote's git token is likewise read only from the home's own slot, so a token stored in the default home must be stored again from another home (the error says so). The daemon HTTP `POST /auth/profiles` route and the `auth_profile_create` tool accept `overwriteExisting`.
+
+### Patch Changes
+
+- ae4e156: One invalid entry in `auth-profiles.json` no longer empties the profile list, and the next write no longer drops every other profile.
+
+  - An entry that cannot be read is skipped with a warning naming the profile and the fields, and is written back unchanged. `auth_profile_create` does not replace it, and the credential slot it points at is neither deleted nor re-keyed.
+  - A file that cannot be read at all is never rewritten: writes fail with the reason, and the file is copied aside.
+  - Writes replace the file by rename, with mode 0600.
+
+- 61731b2: Isolate test runs from the developer's own `~/.agentproto` (temp HOME per test file, fs guard, run-scoped temp root).
+
 ## 2.4.0
 
 ### Minor Changes

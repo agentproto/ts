@@ -1,7 +1,0 @@
----
-"@agentproto/runtime": minor
----
-
-Add the `access.doors.telegram` setting, off by default. Set to `"registry"`, an owner opening from Telegram (opening, key, every call, launcher and session link) also needs the access registry to allow the account `app.screen.open` on the app, on top of the `apps.ownerOpening` checks; a missing or invalid registry, a registry or `config.json` that takes more than 5 seconds to read, a duplicate key, or any other value of the setting refuses the entry. While it is set, a refused account gets the same answer whether the app is installed, closed or unknown. `config_set` refuses everything under `access`. In a file with an `access` section, a key written twice makes every writer of `config.json` stop, and `accounts.phoneConnect` read as invalid. A failed or slow read refuses a session link without dropping its key. No button value is made for an account the registry refuses. The tools a call may run are the same either way.
-
-With or without the setting: removing a bot from `apps.ownerOpening.telegramBotIds` now also closes, at the next check, the keys, unswapped codes and session links opened through it (only launcher grants did before). A session link opened with an owner key runs tools on the installed app that was checked, not on another installed id of the same app. Each check reads `config.json` once. The entry page shows the sentence an answer carries, when it carries one.

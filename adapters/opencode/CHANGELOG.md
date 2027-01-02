@@ -1,5 +1,39 @@
 # @agentproto/adapter-opencode
 
+## 1.15.2
+
+### Patch Changes
+
+- 9dfc93a: Bump the opencode adapter pin to `@opencode/cli` 2.7.0, and record that running without built-in tools was proven on that version. Re-measure the built-in agents permission table on 2.7.0 (`explore` also allows `execute`; `plan` also denies `opencode_api`) so `OPENCODE_BUILTIN_VERSION` follows the pin.
+- Updated dependencies [9dfc93a]
+- Updated dependencies [81e4ee5]
+- Updated dependencies [8370638]
+- Updated dependencies [df40741]
+- Updated dependencies [ae4e156]
+- Updated dependencies [efe3afa]
+- Updated dependencies [f4bac7b]
+- Updated dependencies [acecea5]
+- Updated dependencies [b65741a]
+- Updated dependencies [76a6214]
+- Updated dependencies [9e39c3f]
+- Updated dependencies [0af3623]
+- Updated dependencies [bc5b2d8]
+- Updated dependencies [4119b17]
+- Updated dependencies [ad8f80d]
+- Updated dependencies [4f277bd]
+- Updated dependencies [7be7c77]
+- Updated dependencies [415e1d1]
+- Updated dependencies [820f261]
+- Updated dependencies [c96b589]
+- Updated dependencies [95c5305]
+- Updated dependencies [61731b2]
+- Updated dependencies [4e6578a]
+- Updated dependencies [e22e165]
+  - @agentproto/harness@4.10.0
+  - @agentproto/auth@2.5.0
+  - @agentproto/provider-kit@0.9.1
+  - @agentproto/model-catalog@0.23.0
+
 ## 1.15.1
 
 ### Patch Changes

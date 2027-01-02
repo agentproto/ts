@@ -1,5 +1,34 @@
 # @agentproto/adapter-codex
 
+## 2.3.3
+
+### Patch Changes
+
+- 4f277bd: Handoff drops MCP servers the target harness cannot carry.
+
+  - Declare supported MCP transports in harness capabilities (`mcpTransports`); `codex` declares `stdio` and `http` (no `sse`).
+  - Before handoff, filter mounted and carried native MCP servers whose transport the target harness does not support, list them as warnings, and refuse only when `strictMcp` is requested.
+  - Expose `--strict-mcp` on `agentproto sessions handoff`.
+
+- bd01e13: Adapter `version_check` probes now fall back to the system npm prefix (`/usr`) when the package is not found in the user's default global prefix, so a globally installed harness is still found when the sandbox image gives the unprivileged user a different writable npm prefix.
+- e22e165: Keep sandboxed sessions off the macOS Chrome app. The daemon's Seatbelt profile now refuses to exec the Chrome app bundles (Google Chrome and its channels, Chrome for Testing, Chromium) with "Operation not permitted" instead of letting them abort in `_RegisterApplication` and pop a crash dialog. Adapters that confine their own commands (`ownSandbox`, set for codex) now also get the headless-shell env vars and a short instruction naming the binary to use (run outside the sandbox, since codex's own profile kills even the headless shell), and a warning is logged when no `chrome-headless-shell` is installed.
+
+  A confined headless-browser session on macOS now mounts `chrome-headless-shell` instead of system Chrome, which the profile refuses.
+
+- Updated dependencies [9dfc93a]
+- Updated dependencies [81e4ee5]
+- Updated dependencies [8370638]
+- Updated dependencies [efe3afa]
+- Updated dependencies [f4bac7b]
+- Updated dependencies [acecea5]
+- Updated dependencies [bc5b2d8]
+- Updated dependencies [4f277bd]
+- Updated dependencies [820f261]
+- Updated dependencies [c96b589]
+- Updated dependencies [4e6578a]
+- Updated dependencies [e22e165]
+  - @agentproto/harness@4.10.0
+
 ## 2.3.2
 
 ### Patch Changes

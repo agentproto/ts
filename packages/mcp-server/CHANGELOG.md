@@ -1,5 +1,12 @@
 # @agentproto/mcp-server
 
+## 0.12.0
+
+### Minor Changes
+
+- 30efabb: In an agentproto home, the daemon's tools now read, copy and write only what is named open. They write below `app-data/`, `app-state/`, `runs/`, `worktrees/` and the data folders of installed apps, never a run's journal or, in place, an app's ledger. They read a short list of records and folders. A symbolic link is judged by where it leads, and what a home links one of its entries to is judged as the folder of that name. An app data dir is never in `runs/` or `app-state/`, and ledgers are closed at any depth below `app-state/`, and as `state/events.jsonl` below `app-data/`. `createMcpServer` takes an `assertReadable` option for the `load_*`, `list_*` and `resolve_*` verbs. The audit of app data locations at boot does not look at protected places yet. `docs/reference/protected-files.md` says what is open and what stops working.
+- abf2e9e: The daemon's tools that write at a path their caller chose (file tools, app data, data dir placement, `review_export`, `workflow_publish`, the doctype verbs) refuse the host's access records, their journal, and `config.json` with its lock, and any removal or move of a folder that contains them. `worktree_gc` keeps a worktree that holds them. `createMcpServer` takes an `assertWritable` option for the doctype verbs.
+
 ## 0.11.0
 
 ### Minor Changes

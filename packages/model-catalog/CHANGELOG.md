@@ -1,5 +1,98 @@
 # @agentproto/model-catalog
 
+## 0.23.0
+
+### Minor Changes
+
+- 76a6214: Evaluate a data requirement per host: normalized regions, the router's zero-retention list, and an admitted/refused verdict with the reason for every refusal.
+
+  An entry describes an access; the hosting provider behind a router is a different axis, chosen per call and published only as a machine-readable list. This adds the pieces needed to judge it:
+
+  - `inferenceRegions` / `storageRegions` on a hop, normalized to a closed `RegionCode` set, with the free-text geography kept beside them. A region requirement is an INCLUSION: every published code, processing and storage, must be inside the permitted list, so a host published `["eu", "us"]` is refused by `["eu"]` and `global` never satisfies a specific region. An unpublished geography stays `unknown`.
+  - `zdr.generated.ts`, written by the new `scripts/catalog-sync/sync-zdr.mjs` from OpenRouter's public key-less zero-retention list, keyed on the endpoint tag that `LLMPricingEndpoint.tag` also carries. `safety_retention` is kept per (model, tag) because the source states it per row, and the layer is trusted 7 days: past that, retention is `unknown` again.
+  - `satisfiesRequirement` and `evaluateHosts`: per host, the admitted/refused verdict, the unmet reasons (`retention_unknown`, `retention_above_cap`, `training_unknown`, `training_not_denied`, `region_unknown`, `region_not_permitted`, `zdr_not_listed`, `zdr_safety_retention`), and the source with its read date behind every fact. An unknown never satisfies a requirement it touches, and a router's own training setting is reported apart from the host's.
+
+- 9e39c3f: Add `@agentproto/model-catalog/data-policy`: a versioned registry of where an inference request and its context go, resolved per access rather than per model.
+
+  `route-identity` already separates who built a model from how we reach it, but two accesses to the same model can carry different data terms. The new subpath adds one entry per access (`route` + `accessKind` + `tier` + optional model, endpoint, inference provider and region), each stating the hops the request traverses, what is retained, whether it is used for training, and the public source and read date of every fact. `resolveDataPolicy()` picks the entry from the effective access a launch resolved; `launchDataPolicyPreview()` returns the facts a surface can render, with the registry version and the entry's expiry. `dataPolicyQuery()` builds that lookup from a resolved access, and looks a loopback endpoint up as a relay of unknown provenance unless on-device inference is attested. `validateDataPolicyRegistry()` makes a stated fact without a cited source, two entries claiming the same access, or an entry published beyond its 30-day stable / 7-day volatile window a build failure, and `dueForReview()` lists the entries a daily pass must re-read. A fact no public source establishes stays `unknown`.
+
+- 0af3623: `mergeDataRequirement(finer, coarser)` merges two levels of a data requirement
+  into the one both name: the shorter retention, `training: deny` if either level
+  asks, the intersection of the permitted geography, a zero-retention endpoint if
+  either asks. A field the two levels share nothing on is a contradiction and
+  refuses, instead of being dropped as if no level had demanded it — two disjoint
+  region lists merge to an empty list, which no host satisfies.
+
+  A level is checked and normalized before it is merged. Region codes are read
+  whatever their case (`EU` and `eu` are one region) and leave in the registry's
+  spelling; a retention that is not a non-negative integer, a code outside the
+  vocabulary, a `training` value other than `deny` and an unknown field are
+  refused with an error naming the field, never merged into a requirement that
+  would admit a host nobody allowed. `validateDataRequirement` gained the same
+  checks, plus `canonicalRegionCodes` and `normalizeRegionCode` for a caller that
+  compares region codes itself.
+
+  The rule holds where a requirement is judged, not only where it is merged:
+  `satisfiesRequirement` reads a mixed-case region list the same way, so a
+  requirement spelled `EU` admits a host published as `eu`. A malformed shape
+  (`regions: null`, a bare string, a list of numbers, a level that is not an
+  object) is reported as a validation problem instead of being thrown out of the
+  validator as a `TypeError`.
+
+  `evaluateHosts` now judges a merged requirement as it stands, so a region
+  contradiction reaches the hosts as `region_not_permitted` rather than throwing.
+
+- 4119b17: LLM pricing is now exact by default, including route variants and published text capabilities.
+
+  - `createModelCatalogPriceBook()` resolves LLM ids only by exact catalog key/alias or canonical route-table reference by default. Substring matches such as `my-gpt-4o` no longer silently price as another model, route refs such as `opencode/gpt-5.4` or `vendor/product@requesty` price from their own route tables, and route resolution that only falls back to `DEFAULT_PRICING` for an unpriced product (e.g. a custom route with no pricing row or override) stays unpriced unless `unpricedLlm: "default-rate"` is set; pass `{ allowFuzzyLlm: true }` to restore the legacy substring lookup.
+  - OpenRouter route resolution now includes a routing variant (`:free`, `:batch`, `:nitro`, `:tee`, …) in its lookup key. A variant with its own row prices from that row and a variant without one has no price instead of falling back to the base model. An inference-provider pin (e.g. `:azure`) continues to resolve the base model row.
+  - `llmProviderCost` and its `LLMProviderCost` type are exported from the package root and the `llm` subpath; the helper computes provider cost for one usage line from a pricing row, applying prompt-length tiers and cache rates.
+  - LLM pricing rows now publish source-reported `supportsTools`, `supportsImageInput` and `reasoning` fields. `llmTextCapabilities(row)` and `resolveLlmTextCapabilities(modelId)` expose them through the public API, and the OpenRouter, Requesty and HuggingFace generators emit the fields from their pinned snapshots without inferring values from model ids.
+
+- ad8f80d: Per-hosting-provider prices reach the surfaces a caller reads. The catalog has
+  carried `LLMPricing.endpoints[]` (provider, routing tag, input/output price,
+  cache multipliers, quantization, availability) since #3584, but nothing exposed
+  them, and nothing said how old they were.
+
+  - `LLMPricing.endpointsAsOf` is the ISO date those rows were last observed to
+    CHANGE, stamped per route through the existing `fetched-at` ledger
+    (`catalog-sync` gains `ledger/llm-openrouter-endpoints.json`). A refresh that
+    reads the same rates keeps the committed date, so the value reports the age of
+    the panel instead of the date of the last sync run.
+  - `GET /catalog/models?providers=true`, the `catalog_models` MCP tool's
+    `providers: true`, and `agentproto models --providers` now return those rows
+    per route: `endpoints[]` (`provider`, `tag`?, `inPer1M`, `outPer1M`,
+    `quantization`?, `available`) plus `endpointsAsOf`. Off by default, so every
+    existing payload is unchanged.
+  - Generic: whatever source fills `endpoints[]` for a route shows up in all three
+    surfaces, and a route with no per-host panel omits the fields.
+  - `catalog_models` keeps working for ids an adapter spells as
+    `<router>/<vendor>/<product>`: `resolveRoutePricingRow` resolves that form (and
+    the canonical `vendor/product@route` one) to the pricing row, so the CLI can
+    print the hosts of an id exactly as the adapter declares it.
+
+- 415e1d1: Hugging Face Inference Providers' per-host rates reach the catalog as
+  `LLMPricing.endpoints[]`, so a Hugging Face route answers the same per-host view
+  as an OpenRouter one (tool, HTTP and CLI) with no provider special case.
+
+  - `llm:huggingface` now keeps the fields its public keyless `/v1/models` panel
+    publishes per host: `providerName` (the human name, alongside the slug already
+    used as the `:slug@huggingface` pin), `cacheReadMultiplier` (the host's
+    cache-read rate as a ratio of its own input) and `quantization`. It also
+    stamps `fetchedAt` per wire id through the `fetched-at` ledger
+    (`ledger/llm-huggingface.json`), hashed over the rows themselves — the date
+    those prices last CHANGED, not the date of the sync run.
+  - `route-identity` projects every priced live host onto `LLMPricing.endpoints[]`
+    (`providerName`, `tag` = the pin slug, prices, cache ratio, quantization,
+    `available`) plus `endpointsAsOf` from that stamp.
+  - Requesty is documented as publishing no per-host breakdown: its public
+    `/v1/models` has one price per route and no provider, and its per-model routes 404. No rows are invented for it; its route-level retention/training/geo
+    fields are per route, not per host.
+
+### Patch Changes
+
+- 95c5305: Record the charges an OpenRouter route bills besides its token rates: the sync now emits `surcharges` (per search, per request, per image / audio / internal-reasoning token) and keeps a price key it does not model as `kind: "unknown"` instead of dropping it, so a cost bounded from the catalog is not under-estimated.
+
 ## 0.22.2
 
 ### Patch Changes

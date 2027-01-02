@@ -1,5 +1,12 @@
 # @agentproto/adapter-knowledge-corpus
 
+## 0.4.22
+
+### Patch Changes
+
+- Updated dependencies [b65741a]
+  - @agentproto/provider-kit@0.9.1
+
 ## 0.4.21
 
 ### Patch Changes
