@@ -578,7 +578,7 @@ export const bootstrapBlock = ({ repo, baseRef = "main", prNumber, defaultTools 
             `   ${fetch} \\`,
             `     && { ok=1; for p in ${pinnedBoxPaths().join(" ")}; do`,
             `          [ -z "$(git ls-tree --name-only origin/HEAD -- "$p"; git ls-files -- "$p")" ] || git restore --source=origin/HEAD --worktree -- "$p" || ok=0`,
-            `        done; [ "$ok" = 1 ] && bash scripts/default-instructions.sh origin/HEAD || { rm -rf ${pinnedBoxPaths().join(" ")}; git ls-files -z -- ':(glob)**/AGENTS.md' ':(glob)**/CLAUDE.md' ':(glob)**/CLAUDE.local.md' ':(glob)**/.claude/**' | xargs -0 rm -f --; echo "BOOTSTRAP FAILED"; false; }; }`,
+            `        done; [ "$ok" = 1 ] && bash scripts/default-instructions.sh origin/HEAD || { rm -rf ${pinnedBoxPaths().join(" ")}; git ls-files -z -- ':(glob)**/AGENTS.md' ':(glob)**/CLAUDE.md' ':(glob)**/CLAUDE.local.md' ':(glob)**/.claude' ':(glob)**/.claude/**' | xargs -0 rm -f --; echo "BOOTSTRAP FAILED"; false; }; }`,
           ]
         : [`   ${fetch}`]),
     `   \`\`\``,
