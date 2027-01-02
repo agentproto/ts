@@ -2,6 +2,8 @@
  * Messages for the owner that must arrive: written to disk first, sent, and
  * removed once the send worked or was refused for good. Any other failure is
  * tried again later, and what is left over is sent when the daemon starts again.
+ * An entry can also be held: on disk but not sent, until it is released. One
+ * still held when the daemon starts again was never released, and is sent.
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
@@ -16,6 +18,10 @@ export class NoticeRefusedError extends Error {}
 export interface OwnerNoticeOutbox {
   /** Keeps the entry and tries to send it. Never rejects. */
   post(entry: object): Promise<void>
+  /** Writes the entry without sending it and returns its removal. Throws when it cannot be written. */
+  hold(entry: object): () => void
+  /** What an earlier run left held. */
+  readonly recovered: readonly unknown[]
   /** Stops the retries; what is not sent stays on disk. */
   stop(): void
 }
@@ -45,11 +51,16 @@ export function createOwnerNoticeOutbox(opts: {
     writeFileSync(`${opts.file}.tmp`, JSON.stringify(entries), { mode: 0o600 })
     renameSync(`${opts.file}.tmp`, opts.file)
   }
+  const stored = read()
+  const isHeld = (e: unknown): e is { held: unknown } => typeof e === "object" && e !== null && "held" in e
+  const recovered = stored.filter(isHeld).map(e => e.held)
   /** Kept here too, so a disk that refuses the write does not lose the message while the daemon runs. */
-  const pending = read()
+  const pending = stored.map(e => (isHeld(e) ? e.held : e))
+  const held = new Set<{ held: object }>()
+  const contents = (): unknown[] => [...pending, ...held]
   const save = (): void => {
     try {
-      write(pending)
+      write(contents())
     } catch {
       console.warn("[owner-notice] a message for the owner could not be saved to disk")
     }
@@ -78,9 +89,24 @@ export function createOwnerNoticeOutbox(opts: {
   }
   const run = (): Promise<void> => (chain = chain.then(flush))
 
+  if (recovered.length > 0) save()
   if (pending.length > 0) void run()
 
   return {
+    recovered,
+    hold(entry) {
+      const record = { held: entry }
+      held.add(record)
+      try {
+        write(contents())
+      } catch (err) {
+        held.delete(record)
+        throw err
+      }
+      return () => {
+        if (held.delete(record)) save()
+      }
+    },
     post(entry) {
       pending.push(entry)
       save()

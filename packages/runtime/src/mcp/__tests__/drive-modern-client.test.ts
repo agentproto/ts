@@ -455,7 +455,7 @@ describe("drive modern client", () => {
           { fileId: "f1", emailAddress: "a@example.com", role: "reader" },
           { signal: new AbortController().signal, deadline: Date.now() + 5000, beforePost: () => {} },
         )
-        expect(out.kind).toBe("unknown")
+        expect(out).toEqual({ kind: "refused", status: 401 })
         const calls = requests.filter(r => isJsonRpcMethod(r, "tools/call"))
         expect(calls).toHaveLength(1)
       } finally {

@@ -29,6 +29,8 @@ export type DriveCallOutcome =
   | { readonly kind: "unknown"; readonly code: string }
   /** The service answered with a `requestState` that is not a string. */
   | { readonly kind: "unusable-state" }
+  /** An HTTP status that proves the service refused the call: nothing was done. */
+  | { readonly kind: "refused"; readonly status: number }
 
 export interface DriveRoundOptions {
   readonly signal: AbortSignal
@@ -69,6 +71,8 @@ export interface DriveModernClientOptions {
 }
 
 const PINNED_PROTOCOL = "2026-07-28"
+/** Answers given before a call is carried out. Anything else after the POST leaves the outcome open. */
+const REFUSAL_STATUSES: ReadonlySet<number> = new Set([400, 401, 403, 404, 429])
 const MAX_DEFAULT_BYTES = 2 * 1024 * 1024
 
 /** Per-round state: the guard this round's single POST goes through, plus its auth headers. */
@@ -191,7 +195,7 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
     deadline: number,
     beforePost: () => void,
     fn: () => Promise<T>,
-  ): Promise<{ ok: true; value: T } | { ok: false; outcome: Extract<DriveCallOutcome, { kind: "not-sent" | "unknown" | "unusable-state" }> }> {
+  ): Promise<{ ok: true; value: T } | { ok: false; outcome: Extract<DriveCallOutcome, { kind: "not-sent" | "unknown" | "unusable-state" | "refused" }> }> {
     const guard = createOnePostFetch({
       baseFetch,
       beforePost,
@@ -200,6 +204,10 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
       maxBytes: opts.maxBytes ?? MAX_DEFAULT_BYTES,
     })
     const attempt: DriveAttempt = { guard, headers: {} }
+    const refusal = () =>
+      guard.status !== undefined && REFUSAL_STATUSES.has(guard.status)
+        ? { ok: false as const, outcome: { kind: "refused" as const, status: guard.status } }
+        : undefined
     try {
       // Prepare auth before engagement.
       if (signal.aborted) {
@@ -216,9 +224,13 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
         return { ok: false, outcome: { kind: "not-sent", code: "deadline_before_post" } }
       }
       const value = await attemptStorage.run(attempt, fn)
+      const refused = refusal()
+      if (refused) return refused
       if (attempt.unusableState) return { ok: false, outcome: { kind: "unusable-state" } }
       return { ok: true, value }
     } catch (err) {
+      const refused = refusal()
+      if (refused) return refused
       if (attempt.unusableState) return { ok: false, outcome: { kind: "unusable-state" } }
       if (err instanceof OnePostError) {
         // Route the outcome through the guard's own engagement rule: a failure
@@ -331,7 +343,7 @@ export function createDriveModernClient(opts: DriveModernClientOptions): DriveMo
         return res.tools as unknown[]
       })
       if (!r.ok) {
-        const outcome = r.outcome.kind === "unusable-state" ? { kind: "unknown" as const, code: "unusable_state" } : r.outcome
+        const outcome = r.outcome.kind === "unusable-state" || r.outcome.kind === "refused" ? { kind: "unknown" as const, code: r.outcome.kind } : r.outcome
         throw new OnePostError(outcome, outcome.code)
       }
       return r.value

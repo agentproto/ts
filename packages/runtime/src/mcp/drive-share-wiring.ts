@@ -102,6 +102,8 @@ export function installDriveShareRelay(opts: {
     },
     tellOwner: notice => notices.post(notice),
     stopTelling: () => notices.stop(),
+    holdSend: notice => notices.hold(notice),
+    unreadSendLeft: notices.recovered.length > 0,
     getAccessToken: entry => {
       const io = fromCredentialDeps()
       return getFreshMcpOAuthAccessToken({

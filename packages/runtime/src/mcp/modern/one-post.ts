@@ -31,6 +31,8 @@ export interface OnePostGuard {
   fetch: typeof fetch
   /** True once the underlying fetch was invoked. */
   readonly engaged: boolean
+  /** The HTTP status of the answer to the POST, once one arrived. */
+  readonly status: number | undefined
   /** The terminal classification when the guard itself stopped the attempt. */
   failure(): OnePostOutcome | undefined
   /**
@@ -100,6 +102,7 @@ function abortReason(signal: AbortSignal): string {
 
 export function createOnePostFetch(opts: OnePostOptions): OnePostGuard {
   let engaged = false
+  let status: number | undefined
   let terminal: OnePostOutcome | undefined
   const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES
 
@@ -191,6 +194,7 @@ export function createOnePostFetch(opts: OnePostOptions): OnePostGuard {
           redirect: "error",
           signal: timeout.signal,
         })
+        status = res.status
         return boundResponse(res, maxBytes, timeout.signal, release)
       } catch (err) {
         release()
@@ -219,6 +223,9 @@ export function createOnePostFetch(opts: OnePostOptions): OnePostGuard {
     fetch: guarded,
     get engaged() {
       return engaged
+    },
+    get status() {
+      return status
     },
     failure() {
       return terminal

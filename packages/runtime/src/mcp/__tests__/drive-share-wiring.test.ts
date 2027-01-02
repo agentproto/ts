@@ -220,6 +220,28 @@ describe("Drive share relay, as the daemon wires it", () => {
     expect(told[0]).not.toHaveProperty("parse_mode")
   })
 
+  it("closes_and_tells_the_owner_after_a_restart_when_a_send_was_left_unread", async () => {
+    let answer!: () => void
+    const held = new Promise<void>(resolve => { answer = resolve })
+    const { drive, share, told, restart } = await daemon({ first: async () => { await held; return done } })
+    const file = join(homedir(), ".agentproto", "drive-share-notices.json")
+    const first = share()
+    await vi.waitFor(() => expect(drive.calls()).toHaveLength(1))
+    // What a daemon stopped at this instant leaves on disk.
+    const left = readFileSync(file, "utf8")
+    expect(JSON.parse(left)).toEqual([{ held: { ...ARGS, proven: false } }])
+    answer()
+    await first
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([]))
+    told.length = 0
+    writeFileSync(file, left)
+    restart()
+    expect(await share()).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("outcome of an earlier share is unknown") })
+    expect(drive.calls()).toHaveLength(1)
+    await vi.waitFor(() => expect(told).toHaveLength(1))
+    expect(told[0]!.text).toContain("is unknown")
+  })
+
   const keepNotices = (...entries: unknown[]) => {
     const file = join(homedir(), ".agentproto", "drive-share-notices.json")
     mkdirSync(dirname(file), { recursive: true })
@@ -248,7 +270,7 @@ describe("Drive share relay, as the daemon wires it", () => {
   it("refuses_an_address_that_reads_as_a_link", async () => {
     const { drive, share } = await daemon()
     for (const emailAddress of ["https://elsewhere.example/x?a@b.com", "a:1@b.com", "a(b)@b.com", "a/b@b.com"]) {
-      expect(await share({ ...ARGS, emailAddress })).toMatchObject({ ok: false, error: expect.stringContaining("without / : ( or )") })
+      expect(await share({ ...ARGS, emailAddress })).toMatchObject({ ok: false, error: expect.stringContaining("plain ASCII") })
     }
     expect(drive.posts).toHaveLength(0)
   })

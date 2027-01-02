@@ -76,6 +76,10 @@ export interface DriveShareRelayDeps {
   getLogin: (entry: ImportedMcpEntry) => Promise<string | undefined>
   /** Tells the owner on Telegram; kept and sent later when it cannot leave now. */
   tellOwner: (notice: ShareNotice) => Promise<void>
+  /** Written before a first send, removed once its outcome is recorded; throws when it cannot be written. */
+  holdSend: (notice: ShareNotice) => () => void
+  /** An earlier run stopped with a first send unread: the relay starts closed. */
+  unreadSendLeft?: boolean
   /** The relay closes: no further delivery attempt. */
   stopTelling?: () => void
   /** A fresh bearer access token for the import. */
@@ -198,6 +202,7 @@ export class DriveShareRelay {
 
   constructor(private readonly deps: DriveShareRelayDeps) {
     this.now = deps.now ?? Date.now
+    if (deps.unreadSendLeft) this.unasked = { proven: false }
   }
 
   /** In-memory signal emitted at the end of every successful login of that import. Synchronous. */
@@ -369,6 +374,7 @@ export class DriveShareRelay {
     }
     const first = await this.oneFirstSend(signal, async () => {
       await call.recheck?.()
+      let release: (() => void) | undefined
       const reply = await client.start(args, {
         signal,
         deadline,
@@ -376,6 +382,9 @@ export class DriveShareRelay {
           if (this.unasked) throw new Error("closed_before_post")
           if (signal.aborted) throw new Error("aborted_before_post")
           if (this.now() >= deadline) throw new Error("deadline_before_post")
+          // Last, and in the same synchronous step as the POST: a daemon that stops now leaves this behind.
+          const { fileId, emailAddress, role } = args
+          release = this.deps.holdSend({ fileId, emailAddress, role, proven: false })
         },
       })
       // Recorded before the next call may send.
@@ -383,12 +392,14 @@ export class DriveShareRelay {
       // Sent, and the answer never read: the requester gave up, the service stayed silent or the
       // connection was cut. The share may be done without a question.
       if (reply.kind === "unknown") this.closeAfterUnasked(false, args)
+      release?.()
       return reply
     })
     if (first.kind === "not-sent") {
       if (this.unasked) return closed(closedAfterUnasked(this.unasked.proven))
       return signal.aborted ? interrupted(signal, "nothing was sent.") : closed("share_file was not sent; nothing was sent.")
     }
+    if (first.kind === "refused") return closed(`the service refused share_file (HTTP ${first.status}); nothing was shared.`)
     if (first.kind === "unusable-state") {
       return closed("the service question carries a state that is not text; no confirmation response was sent.")
     }
@@ -489,6 +500,7 @@ export class DriveShareRelay {
         ? interrupted(signal, "no confirmation response was sent.")
         : closed("the confirmation response was refused locally; no confirmation response was sent.")
     }
+    if (second.kind === "refused") return closed(`the service refused the confirmation (HTTP ${second.status}); nothing was shared.`)
     if (second.kind === "input-required") return unknown("the service asked another question after the confirmation, and the attempt is closed")
     if (second.kind !== "complete" || isErrorResult(second.result)) {
       return unknown("the confirmation response may or may not have been applied")

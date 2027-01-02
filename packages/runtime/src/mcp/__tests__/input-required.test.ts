@@ -68,6 +68,7 @@ function mkRelay(engine: ApprovalsEngine, url: string, over: Partial<DriveShareR
     getOAuthOrigin: async () => ORIGIN,
     getLogin: async () => "login-1",
     tellOwner: async () => {},
+    holdSend: () => () => {},
     getAccessToken: async () => "tok",
     endpoint: url,
     ...over,
@@ -393,6 +394,56 @@ describe("Drive share relay", () => {
         expect(out).toMatchObject({ ok: false, effect: "unknown" })
       }
     }
+  })
+
+  const answering = (status: number) => (res: import("node:http").ServerResponse) => {
+    res.writeHead(status, { "content-type": "application/json" })
+    res.end("{}")
+    return undefined
+  }
+
+  it("stays_open_when_the_service_refuses_the_call", async () => {
+    const { engine } = mkEngine()
+    for (const status of [400, 401, 403, 404, 429]) {
+      for (const round of ["first", "second"] as const) {
+        const drive = await driveServer({ [round]: answering(status) })
+        const told: unknown[] = []
+        const relay = mkRelay(engine, drive.url, { tellOwner: async n => void told.push(n) })
+        const call = async () => (round === "first" ? await share(relay) : await answered(engine, share(relay)))
+        const refused = { ok: false, effect: "closed", error: expect.stringContaining(`refused ${round === "first" ? "share_file" : "the confirmation"} (HTTP ${status})`) }
+        expect(await call()).toMatchObject(refused)
+        // The next call reaches the service again.
+        expect(await call()).toMatchObject(refused)
+        expect(drive.calls()).toHaveLength(round === "first" ? 2 : 4)
+        expect(told).toHaveLength(0)
+      }
+    }
+  })
+
+  it("closes_when_a_server_error_or_a_cut_connection_leaves_the_outcome_unknown", async () => {
+    const { engine } = mkEngine()
+    const cut = (res: import("node:http").ServerResponse) => { res.destroy(); return undefined }
+    for (const first of [answering(500), answering(502), answering(503), cut]) {
+      const drive = await driveServer({ first })
+      const told: unknown[] = []
+      const relay = mkRelay(engine, drive.url, { tellOwner: async n => void told.push(n) })
+      expect(await share(relay)).toMatchObject({ ok: false, effect: "unknown" })
+      expect(await share(relay)).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("is unknown") })
+      expect(drive.calls()).toHaveLength(1)
+      expect(told).toHaveLength(1)
+    }
+  })
+
+  it("accepts_only_the_plain_form_of_an_address", async () => {
+    const drive = await driveServer()
+    const { engine } = mkEngine()
+    const relay = mkRelay(engine, drive.url, { defaultDeadlineMs: 500 })
+    for (const char of ["?", "=", "#", "%"]) {
+      expect(await share(relay, { args: { ...ARGS, emailAddress: `a${char}x@b.com` } })).toMatchObject({ ok: false, error: expect.stringContaining("plain ASCII") })
+    }
+    expect(drive.posts).toHaveLength(0)
+    await answered(engine, share(mkRelay(engine, drive.url), { args: { ...ARGS, emailAddress: "First.Last_1+tag@sub-1.example.com" } }))
+    expect(drive.calls()[0]!.params!.arguments).toMatchObject({ emailAddress: "First.Last_1+tag@sub-1.example.com" })
   })
 
   it("consumes_one_personal_decision_for_one_post", async () => {

@@ -28,7 +28,7 @@ export const done = { resultType: "complete", content: [], structuredContent: { 
 
 export interface Script {
   discover?: (res: ServerResponse) => boolean
-  first?: () => unknown
+  first?: (res: ServerResponse) => unknown
   second?: (res: ServerResponse) => unknown
   /** Answer `tools/call` as an event stream. */
   sse?: boolean
@@ -55,7 +55,7 @@ export async function driveServer(cleanups: Array<() => unknown>, script: Script
     }
     if (body.method !== "tools/call") return send({ resultType: "complete" })
     if (body.params?.inputResponses === undefined) {
-      const first = await (script.first ?? (() => question({ state: "STATE_1" })))()
+      const first = await (script.first ?? (() => question({ state: "STATE_1" })))(res)
       if (first !== undefined) send(first)
       return
     }
