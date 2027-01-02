@@ -229,7 +229,7 @@ const reviewPrompt = (bindings) => {
       ? `Your job: review the current branch diff (\`git diff origin/${baseRef}...HEAD\`) and return a structured verdict — this is a LOCAL pre-push check, there is no PR and nothing to post.`
       : `Your job: review PR #${prNumber} and post a structured GitHub review.`,
     ``,
-    sandboxed ? bootstrapBlock({ repo, baseRef, prNumber }) : "",
+    sandboxed ? bootstrapBlock({ repo, baseRef, prNumber, defaultTools: true }) : "",
     `## Config (from .github/agentic-review.json)`,
     `- blocking: ${cfg.blocking} — the gate job will fail if you request changes.`,
     `- maxReviewTurns: ${cfg.maxReviewTurns} — this session should finish well within that.`,
