@@ -1341,25 +1341,18 @@ async function collectBootDiagnostics(client: ComputerControllerClient, id: stri
   return truncateBootDiagnostics(redactBootDiagnostics(parts.join("\n\n")))
 }
 
-/** Attach the snapshot to the error AND the boot log. Mutates the error in
- *  place (a plain Error or a ComputerSandboxError) so the phase message the
- *  caller already has still carries the in-box evidence. */
+/** Write the snapshot to the boot log, and only there: it holds the box's logs
+ *  and processes, and the error is read by callers. The error's message, changed
+ *  in place, says where to look. */
 function attachBootDiagnostics(err: unknown, diagnostics: string, bootLog: (line: string) => void): void {
   const text = diagnostics.trim()
   if (text === "") return
   bootLog(`boot diagnostics:\n${text}`)
-  if (typeof err !== "object" || err === null) return
-  try {
-    ;(err as { bootDiagnostics?: string }).bootDiagnostics = text
-  } catch {
-    // A frozen error cannot carry the extra property; the message append
-    // below is still the useful surface.
-  }
   if (err instanceof Error) {
     try {
-      err.message = `${err.message}\n\n--- boot diagnostics ---\n${text}`
+      err.message = `${err.message} (boot diagnostics: see the boot log)`
     } catch {
-      // Immutable message: bootDiagnostics is the fallback.
+      // Immutable message: the log line above is enough.
     }
   }
 }

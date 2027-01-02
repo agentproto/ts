@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -49,6 +49,15 @@ describe.skipIf(process.platform === "win32")("daemonAuthConfigCommand", () => {
     writeFileSync(join(home, "config.json"), "{not json")
     run({ DAEMON_TOKEN: TOKEN })
     expect(read()).toEqual({ daemon: { authToken: TOKEN } })
+  })
+
+  it("swaps in a new 0600 file, never writing the token into the old one", () => {
+    writeFileSync(join(home, "config.json"), "{}", { mode: 0o644 })
+    linkSync(join(home, "config.json"), join(home, "previous.json"))
+    run({ DAEMON_TOKEN: TOKEN })
+    expect(readFileSync(join(home, "previous.json"), "utf8")).toBe("{}")
+    expect(statSync(join(home, "config.json")).mode & 0o777).toBe(0o600)
+    expect(readdirSync(home).sort()).toEqual(["config.json", "previous.json"])
   })
 
   it("fails without a token, so the daemon is not started", () => {
