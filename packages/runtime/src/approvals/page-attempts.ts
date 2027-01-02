@@ -1,24 +1,29 @@
 /**
- * The page route's own brake.
+ * The page route's own brake, sized by what a stranger can spend without ever being able to close the owner's door.
  *
- * Everything here is counted on this route alone: a stranger spending the page's allowance can never cost the owner the thing
- * that still works without it — the native buttons on the card, which are decided by the chat channel and never look here.
+ * Two facts decide the shape. Behind a tunnel the connection's address means nothing and a forwarded-for header never does, so
+ * nothing here is counted by address. And while a channel identity can be PROVEN, being provable is not the same as being the
+ * person this card went to: anyone the channel vouches for who speaks to the bot can produce a valid proof. Spending the allowances a
+ * legitimate opener needs on that would let a stranger lock the card's human out of the only place they can answer it.
  *
- * Two rules follow from what can be trusted behind a tunnel: the connection's address is not reliable and a forwarded-for
- * header never is, so nothing is counted by address. Instead a request's allowance and the route's own allowance are spent
- * BEFORE any proof is checked (they are all a stranger can consume), and an identity's allowance is spent only once the
- * exchange has PROVEN that identity — never for one that was merely declared.
+ * So the brake has two families, and only one of them can ever refuse the owner:
+ * - the allowances of a PROVEN identity, spent per request and per identity, once the exchange accepted that identity — these
+ *   belong to whoever the card's human is, and nobody else can spend them;
+ * - an allowance for attempts that got nowhere (a proof that did not verify, or an identity that was not the card's), capped by
+ *   request and for the whole route, on counters of their own — a stranger's patience is spent here and here only.
  *
- * The request key is a stranger's own string: the table is bounded, and the oldest key makes room for a new one.
+ * The request key is a stranger's own string, so the tables are bounded: the oldest key makes room for a new one.
  */
 
 export interface PageAttemptLimits {
-  /** Attempts one request may see inside the window, whoever asks. */
+  /** Exchanges one request may see from its proven human inside the window. */
   perRequest: number
-  /** Attempts the whole route may see inside the window. */
-  global: number
-  /** Attempts one PROVEN identity may make inside the window. */
+  /** Exchanges one PROVEN identity may make inside the window, on any request. */
   perIdentity: number
+  /** Attempts that get nowhere on one request, inside the window. */
+  unprovenPerRequest: number
+  /** Attempts that get nowhere on the whole route, inside the window. */
+  unprovenWhole: number
   windowMs: number
   /** How many distinct request keys are remembered at once. */
   maxRequests: number
@@ -26,20 +31,27 @@ export interface PageAttemptLimits {
 
 export const PAGE_ATTEMPT_LIMITS: PageAttemptLimits = {
   perRequest: 10,
-  global: 200,
   perIdentity: 20,
+  unprovenPerRequest: 30,
+  unprovenWhole: 300,
   windowMs: 60_000,
   maxRequests: 500,
 }
 
-/** Why an attempt is refused. Outward this is one refusal; locally each one is a line of its own. */
-export type PageAttemptRefusal = "too_many_for_this_request" | "too_many_here" | "too_many_for_you"
+/** Why an attempt is refused. Outward this is one answer; locally each one is a line of its own. */
+export type PageAttemptRefusal = "too_many_for_this_request" | "too_many_for_you" | "too_many_unproven"
 
 export interface PageAttempts {
-  /** Spent before anything is verified: the route's own allowance, then this request's. */
-  beforeProof(claimedApprovalId: string | undefined): PageAttemptRefusal | undefined
-  /** Spent once an identity is proven. A declared one never reaches this. */
-  afterProof(identityId: string): PageAttemptRefusal | undefined
+  /**
+   * Spent once an exchange has accepted the identity it proved: this request's allowance, then this identity's own. Nothing else
+   * can spend these, which is why an exhausted request never costs its human the answer.
+   */
+  afterProof(identityId: string, claimedApprovalId: string | undefined): PageAttemptRefusal | undefined
+  /**
+   * Spent when an attempt got nowhere: a proof that did not verify, or an identity that was not the card's. Its own counters, so
+   * this is a limit on strangers and never on the owner.
+   */
+  afterFailedProof(claimedApprovalId: string | undefined): PageAttemptRefusal | undefined
 }
 
 /** A sliding window: timestamps per key, pruned as they age out. It reads the clock on every touch, so a window can pass. */
@@ -55,39 +67,49 @@ function windowOf(clock: () => number, windowMs: number): { spend(): number } {
   }
 }
 
-export function createPageAttempts(limits: PageAttemptLimits = PAGE_ATTEMPT_LIMITS, clock: () => number = Date.now): PageAttempts {
-  const now = (): number => clock()
-  const requests = new Map<string, ReturnType<typeof windowOf>>()
-  const identities = new Map<string, ReturnType<typeof windowOf>>()
-  const whole = windowOf(now, limits.windowMs)
+type Window = ReturnType<typeof windowOf>
 
-  const spend = (table: Map<string, ReturnType<typeof windowOf>>, key: string, cap: number, maxKeys: number): number => {
+export function createPageAttempts(limits: PageAttemptLimits = PAGE_ATTEMPT_LIMITS, clock: () => number = Date.now): PageAttempts {
+  const requests = new Map<string, Window>()
+  const identities = new Map<string, Window>()
+  const failed = new Map<string, Window>()
+  const window = (): Window => windowOf(clock, limits.windowMs)
+  const failedWhole = window()
+
+  /** Spends one hit on a keyed window, making room in a bounded table. Answers whether the key's own cap is now exceeded. */
+  const spend = (table: Map<string, Window>, key: string, cap: number): boolean => {
     let entry = table.get(key)
     if (entry === undefined) {
       // The oldest key makes room: a table keyed by a stranger's string must not grow with their patience.
-      if (table.size >= maxKeys) {
+      if (table.size >= limits.maxRequests) {
         const oldest = table.keys().next()
         if (!oldest.done) table.delete(oldest.value)
       }
-      entry = windowOf(now, limits.windowMs)
+      entry = window()
       table.set(key, entry)
     }
-    const spent = entry.spend()
-    return spent > cap ? spent : 0
+    return entry.spend() > cap
+  }
+
+  const keyed = (claimedApprovalId: string | undefined): string | undefined => {
+    const key = claimedApprovalId?.trim()
+    return key === undefined || key === "" ? undefined : key
   }
 
   return {
-    beforeProof(claimedApprovalId) {
-      // The route first: an exhausted route refuses everyone, and says only that.
-      if (whole.spend() > limits.global) return "too_many_here"
-      const key = claimedApprovalId?.trim()
-      if (key === undefined || key === "") return undefined
-      return spend(requests, key, limits.perRequest, limits.maxRequests) === 0 ? undefined : "too_many_for_this_request"
+    afterProof(identityId, claimedApprovalId) {
+      const request = keyed(claimedApprovalId)
+      if (request !== undefined && spend(requests, request, limits.perRequest)) return "too_many_for_this_request"
+      // A proof that names nobody is not counted against anyone: there is no identity to spend on.
+      const identity = identityId.trim()
+      if (identity === "" || !spend(identities, identity, limits.perIdentity)) return undefined
+      return "too_many_for_you"
     },
-    afterProof(identityId) {
-      const key = identityId.trim()
-      if (key === "") return undefined
-      return spend(identities, key, limits.perIdentity, limits.maxRequests) === 0 ? undefined : "too_many_for_you"
+    afterFailedProof(claimedApprovalId) {
+      const whole = failedWhole.spend()
+      const request = keyed(claimedApprovalId)
+      const here = request !== undefined && spend(failed, request, limits.unprovenPerRequest)
+      return whole > limits.unprovenWhole || here ? "too_many_unproven" : undefined
     },
   }
 }

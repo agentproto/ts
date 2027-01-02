@@ -4985,7 +4985,7 @@ export async function startHttpServer(
               ? { link: approvalLink, ...(opts.approvalsLinkChannel ? { linkChannel: opts.approvalsLinkChannel } : {}) }
               : {}),
             linkActorIds: opts.approvalsHumanTelegramIds ?? [], linkBots: opts.appToolCallDeps?.linkOwner?.botAliases, ...inboxAuthOf(opts.sessions),
-            ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}), ...(opts.approvalsPageDecides ? { requireActShown: true } : {}),
+            ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}), ...(opts.approvalsPageDecides ? { requireActShown: true } : {}), pageDecidesNow: opts.approvalsPageDecidesNow ?? (async () => (await loadConfig().catch(() => undefined))?.approvals?.pageDecides === true),
             ...(opts.sessions
               ? { sessionExists: (id: string) => opts.sessions?.get(id) !== undefined }
               : {}),
@@ -5298,7 +5298,7 @@ export async function startHttpServer(
           const linkAuthMatch = path.match(/^\/apps\/(.+)\/link-auth$/)
           if (linkAuthMatch && req.method === "POST") {
             if (!isSameOriginRequest(req) && guardBrowserOrigin(req, res)) return
-            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry, { actorIds: opts.approvalsHumanTelegramIds ?? [], botAliases: opts.appToolCallDeps?.linkOwner?.botAliases ?? ["default"], channelWired: opts.approvals !== undefined && opts.approvalsLinkChannel !== undefined }, opts.approvalsPageDecides && opts.approvals ? { read: (id: string) => opts.approvals?.get(id), pageAuth: { read: (id: string) => opts.approvals?.get(id), receiptOf: (id: string) => cardReceiptOf(opts.approvals?.getAdapterState(id, "telegram")), ...(opts.appLinkKeyPath ? { keyPath: opts.appLinkKeyPath } : {}), ...(linkProofUseFor(opts) ? { useProof: linkProofUseFor(opts)! } : {}), botTokenOf: async (alias: string) => (await opts.telegramCreds?.read(alias))?.token, ownerIds: opts.approvalsHumanTelegramIds ?? [] } } : undefined)
+            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry, { actorIds: opts.approvalsHumanTelegramIds ?? [], botAliases: opts.appToolCallDeps?.linkOwner?.botAliases ?? ["default"], channelWired: opts.approvals !== undefined && opts.approvalsLinkChannel !== undefined }, opts.approvalsPageDecides && opts.approvals ? { read: (id: string) => opts.approvals?.get(id), pageAuth: { decidesNow: opts.approvalsPageDecidesNow ?? (async () => (await loadConfig().catch(() => undefined))?.approvals?.pageDecides === true), read: (id: string) => opts.approvals?.get(id), receiptOf: (id: string) => cardReceiptOf(opts.approvals?.getAdapterState(id, "telegram")), ...(opts.appLinkKeyPath ? { keyPath: opts.appLinkKeyPath } : {}), ...(linkProofUseFor(opts) ? { useProof: linkProofUseFor(opts)! } : {}), botTokenOf: async (alias: string) => (await opts.telegramCreds?.read(alias))?.token, ownerIds: opts.approvalsHumanTelegramIds ?? [] } } : undefined)
             return
           }
           // Binary sibling of the app_external_read MCP tool — streams a

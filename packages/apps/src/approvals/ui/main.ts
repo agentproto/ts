@@ -2,7 +2,7 @@ import "./style.css"
 import { poll } from "@agentproto/app-client/poll"
 import { approvalIdFromSearch, inboxUnavailable, readInbox, singleRequestView, type SingleRequestView } from "@agentproto/approval-ui/read"
 import { emptyText, HISTORY_NOTE, MORE_NOTE, problemText, renderEntry, renderSingle, unreadableText, type DecisionPanel, type Tab } from "./render.js"
-import { answersTheShownAct, appIdOfPath, createDecider, initDataOf } from "./decide.js"
+import { answersTheShownAct, appIdOfPath, cardKeyOfSearch, createDecider, proofOf } from "./decide.js"
 import { createStore, sourceOf, type Outcome, type Source } from "./state.js"
 import { createRulesClient, takeCode, type Problem } from "./rules-client.js"
 import { GRANT_NOTE, problemTextFor, renderPreview, renderRules } from "./rules-render.js"
@@ -19,6 +19,9 @@ const TABS: readonly Shown[] = ["pending", "questions", "history", "rules"]
 
 /** The one request a card's link names (`?approval=<id>`), if any: that page shows it instead of the list. */
 const SINGLE = approvalIdFromSearch(window.location.search)
+
+/** The signed proof Telegram put in the fragment: read before the next line erases it, and kept in this page's memory only. */
+const LAUNCH_HASH = window.location.hash
 
 // The one-time code of the address is taken, and the fragment erased, before anything else runs: it never stays in the address bar or the history.
 const CODE = takeCode(window.location, window.history)
@@ -228,9 +231,10 @@ function boot(): void {
 }
 
 /**
- * The page of one request: what a card's "Voir" opens. It reads the request the link names from the daemon and says what
- * became of it; a refusal, a missing request and an unreadable answer each get their own sentence, never an empty list.
- * It never decides: the answer belongs where the request was sent, and nothing here builds a decision route.
+ * The page of one request: what a card's "Voir" opens, and what the card's own button opens inside Telegram. Opened from a card,
+ * it exchanges the signed proof once, shows the request the daemon handed back with the act, and offers the two answers — a
+ * refusal, a missing request and an unreadable answer each get their own sentence, never an empty list. Opened without a proof
+ * (on this machine, from the link), it only reads and says where the request is answered.
  */
 /** Where the answer belongs when this page cannot take it: the chat the card was sent to, or the window that asked. */
 const ANSWER_ELSEWHERE = "Answer it from the card in your chat, or in the window that asked for it: nothing runs before you answer."
@@ -253,17 +257,21 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
   // The proof lives in the Mini App's own window; the app this page belongs to is the one in its address. Either one missing
   // and the page reads only, which is what it did before.
   const appId = appIdOfPath(window.location.pathname)
-  const proof = initDataOf(window as unknown)
+  const proof = proofOf(window as unknown, LAUNCH_HASH)
+  const cardKey = cardKeyOfSearch(window.location.search)
   const decider =
-    appId !== undefined && proof !== undefined
+    appId !== undefined && proof !== undefined && cardKey !== undefined
       ? createDecider({
           approvalId: id,
           initData: proof,
+          pageKey: cardKey,
           exchange: body => postJson(`/apps/${encodeURIComponent(appId)}/link-auth`, body),
           decide: (body, token) => postJson(`/approvals/${encodeURIComponent(id)}/decision/telegram`, body, token),
         })
       : undefined
   let panel: DecisionPanel = { kind: "none" }
+  // What the exchange handed back: a phone cannot read the request again, so this stays on screen after the answer.
+  let heldView: SingleRequestView | undefined
   // The view, and the hash of the act it was built from: the page may only answer the act it is showing, so both travel together.
   const read = async (): Promise<{ view: SingleRequestView; payloadHash: string | undefined }> => {
     try {
@@ -279,28 +287,21 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
   // While the answer is on its way, the page says it is loading: never "could not be read, try again".
   listEl.innerHTML = `<div class="empty">Loading…</div>`
   void (async () => {
+    // A page opened inside Telegram shows what the exchange handed back and asks the daemon for nothing else: the direct read
+    // here is the one the tunnel refuses, and it is kept for the reader who has no proof — on this machine.
     const shown = await read()
     if (decider === undefined) {
       show(shown.view)
       return
     }
-    if (shown.view.kind === "shown" && shown.view.entry.state === "pending") {
-      const out = await decider.exchange()
-      // The buttons answer the act this page displayed, and only that one: the session is bound to the hash the daemon returned,
-      // so a page whose request moved while it was opening would otherwise decide something its reader never saw. Say where to
-      // answer only when the daemon actually refused: with the setting off, the page reads exactly what it always read.
-      if (answersTheShownAct(out, shown.payloadHash)) {
-        panel = { kind: "ask" }
-        show(shown.view)
-        return
-      }
-      panel = { kind: "none", ...(out.kind === "refused" ? { note: out.message } : {}) }
-      // The act moved: the page shows the one in force now, with no button.
-      show((await read()).view)
-      return
-    }
-    panel = { kind: "none" }
-    show(shown.view)
+    const out = await decider.exchange()
+    const held = out.kind === "ready" ? out.record : undefined
+    // No request handed back, no button: a page that cannot show the act cannot answer it. Where the page also read the request
+    // itself, the two acts must agree — a page whose request moved while it was opening shows the act in force, and offers nothing.
+    const agreed = shown.payloadHash === undefined || answersTheShownAct(out, shown.payloadHash)
+    panel = held !== undefined && agreed ? { kind: "ask" } : { kind: "none", ...(out.kind === "refused" ? { note: out.message } : {}) }
+    heldView = held === undefined ? undefined : singleRequestView(200, held)
+    show(heldView ?? shown.view)
   })()
   listEl.addEventListener("click", ev => {
     const button = (ev.target as Element | null)?.closest?.("[data-decide-answer]") as HTMLElement | null
@@ -310,8 +311,10 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
     void (async () => {
       const out = await decider.decide(answer)
       panel = out.kind === "decided" || out.kind === "refused" ? { kind: "state", text: out.kind === "decided" ? out.text : out.message } : { kind: "none", note: ANSWER_ELSEWHERE }
-      // The request's own state is read again: after an answer, after a refusal, the page shows what the daemon holds now.
-      show((await read()).view)
+      // What the daemon holds now: its own answer to the decision, else a fresh read, else (through the tunnel) the act on screen.
+      const after = out.kind === "decided" ? singleRequestView(200, out.record) : undefined
+      const fresh = after?.kind === "shown" ? after : (await read()).view
+      show(fresh.kind === "shown" ? fresh : heldView ?? fresh)
     })()
   })
 }

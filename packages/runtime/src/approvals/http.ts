@@ -138,6 +138,9 @@ export interface ApprovalsHttpAuth {
   /** The decision comes from the approval PAGE: the body must then carry the hash of the act the page displayed, equal to
    *  the request's own. Absent (every host today) ⇒ a link decide without that hash is judged as before. */
   requireActShown?: boolean
+  /** Whether the setting says the approval page decides, read at the moment of the decision: a page session given while it was
+   *  on stops deciding as soon as it is turned off, without waiting for a restart. Absent ⇒ judged as before. */
+  pageDecidesNow?: () => Promise<boolean>
   /** The folder an approval's files are relative to (the one resolver every
    *  renderer uses too). Absent ⇒ every name is a `no-folder` problem. */
   attachmentDir?: (record: ApprovalRecord) => string | undefined | Promise<string | undefined>
@@ -373,6 +376,8 @@ async function handleApprovalLink(
   // A card's page session answers the one act it was bound to: it changes no past answer, whatever the setting says now.
   const pageOnly = isPageOnlyClaim(link.auth.claims)
   if (pageOnly && decision === "reopen") return deny("page_only")
+  // The setting is read now, not at boot: turned off, a page session already handed out answers nothing more.
+  if (pageOnly && auth.pageDecidesNow !== undefined && (await auth.pageDecidesNow()) !== true) return deny("page_decides_off")
   if (decision === "reopen") {
     // The owner changes a refusal from the page: the link's verified actor is the only proof, and the engine checks it is the owner.
     if (!auth.linkChannel) return deny("channel_disabled")

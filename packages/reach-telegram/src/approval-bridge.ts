@@ -118,6 +118,17 @@ const answerWhereOpened = (whole: boolean): string =>
 /** How often the open cards are checked against the engine, unless overridden. */
 const DEFAULT_RECONCILE_MS = 30_000
 
+/** The page's address with this card's value on it. A base this cannot read is returned as it came: the caller refuses it. */
+function withCardKey(url: string, key: string): string {
+  try {
+    const out = new URL(url)
+    out.searchParams.set("k", key)
+    return out.toString()
+  } catch {
+    return url
+  }
+}
+
 function withPreface(text: string, preface?: string): string {
   return preface ? `${escapeHtml(visiblePreviewText(preface, false, true))}\n\n${text}` : text
 }
@@ -244,6 +255,9 @@ interface CardActions {
 interface CardReceipt {
   botId: string
   chatId: string
+  /** A value drawn for this one card, carried by its button and required back at the exchange. A proof of identity says who is
+   *  looking, never which request they are looking at; this says which. */
+  pageKey: string
   /** The bot credential alias this bridge sends with, so a later reader can resolve today's token for it — for the same bot
    *  only: the alias resolving to another bot is a refusal, not a new bot. */
   alias: string
@@ -534,7 +548,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     return { messageId: Number(result.message_id), text: plain, ...receipt }
   }
 
-  async function sendCardMessage(text: string, keyboard: Array<Array<Record<string, unknown>>>) {
+  async function sendCardMessage(text: string, keyboard: Array<Array<Record<string, unknown>>>, pageKey?: string) {
     const parts = htmlToPlain(text).length <= MAX_BODY_CHARS ? [text] : splitCardMessages(text)
     for (const part of parts.slice(0, -1)) await sendCardPart(part, [])
     return sendCardPart(parts.at(-1)!, keyboard)
@@ -567,9 +581,12 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     keyboard: Array<Array<Record<string, unknown>>>,
     actions: CardActions,
     ordinal = 1,
+    key?: string,
   ): Promise<void> {
-    const sent = await sendCardMessage(text, [...keyboard, ...waitRows(approvalId)])
-    const receipt = sent.botId === undefined ? undefined : { botId: sent.botId, chatId, alias: opts.alias }
+    // The value of THIS card: the button carries it, the receipt keeps it, and the exchange will demand it back.
+    const pageKey = key ?? randomBytes(8).toString("hex")
+    const sent = await sendCardMessage(text, [...keyboard, ...waitRows(approvalId)], pageKey)
+    const receipt = sent.botId === undefined ? undefined : { botId: sent.botId, chatId, alias: opts.alias, pageKey }
     const card = {
       messageId: sent.messageId,
       text: sent.text,
@@ -704,6 +721,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       : undefined
     const pageOnly = wantsFullPage(record.preview) || (listed?.claimed === true && !isMailPreview(record.preview))
     const token = randomBytes(6).toString("hex")
+    // One value for this card: it travels in the button and is required back, so a proof of identity for one request cannot open
+    // another — `initData` says who is looking, not which request they are looking at.
+    const cardKey = randomBytes(8).toString("hex")
     const attachments = opts.sendAttachments === true ? await sendAttachments(record) : []
     let truncated = false
     const body = describeApproval(record, attachments, files, () => { truncated = true })
@@ -730,7 +750,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     // link there would open a page that cannot present anybody's identity.
     const pageButton =
       opts.pageDecides === true && /^\d{1,20}$/.test(chatId) && pageUrl !== undefined
-        ? { text: "Voir", web_app: { url: pageUrl } }
+        ? { text: "Voir", web_app: { url: withCardKey(pageUrl, cardKey) } }
         : { text: "Voir", url: pageUrl }
     const cardKeyboard = pageOnly || truncated ? [[pageButton]] : nativeKeyboard(token)
     await postCard(
@@ -740,6 +760,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       cardKeyboard,
       pageOnly || truncated ? { approve: false, refuse: false } : { approve: true, refuse: true },
       present.ordinal ?? 1,
+      cardKey,
     )
     return { posted: true }
   }
@@ -761,8 +782,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     const receipt =
       typeof rawReceipt?.botId === "string" && /^\d{1,20}$/.test(rawReceipt.botId) &&
       typeof rawReceipt.chatId === "string" && rawReceipt.chatId.trim() !== "" &&
-      typeof rawReceipt.alias === "string" && rawReceipt.alias.trim() !== ""
-        ? { botId: rawReceipt.botId, chatId: rawReceipt.chatId, alias: rawReceipt.alias }
+      typeof rawReceipt.alias === "string" && rawReceipt.alias.trim() !== "" &&
+      typeof rawReceipt.pageKey === "string" && /^[a-f0-9]{8,64}$/.test(rawReceipt.pageKey)
+        ? { botId: rawReceipt.botId, chatId: rawReceipt.chatId, alias: rawReceipt.alias, pageKey: rawReceipt.pageKey }
         : undefined
     const rawActions = isRecord(s.actions) ? (s.actions as Record<string, unknown>) : undefined
     // Legacy cards (before action tracking) default to the native approve/refuse

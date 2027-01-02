@@ -11,7 +11,7 @@
  */
 
 import { createHmac } from "node:crypto"
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { mintAppLinkToken } from "../apps/link-token.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createServer, type IncomingMessage } from "node:http"
@@ -33,6 +33,9 @@ import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import { installApprovalPageApp } from "../apps/link-gate.js"
+
+/** The page as it ships: the very file the approvals panel is built from, served here as the app's ui. */
+const PAGE_HTML = readFileSync(new URL("../../../../packages/apps/src/approvals/ui/index.html", import.meta.url), "utf8")
 import { openAnswering } from "./helpers/open-answering.js"
 
 function freePort(): Promise<number> {
@@ -109,6 +112,7 @@ async function withServer(
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(dir, "sessions") })
   const port = await freePort()
   const appRegistry = createAppRegistry()
+  writeFileSync(join(dir, "ui.html"), PAGE_HTML)
   for (const appId of [PAGE_APP, APP_ID]) appRegistry.upsertApp({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: ["app_data_read"] } } as never)
   const opts: RuntimeHttpServerOptions = {
     port,
@@ -200,16 +204,18 @@ const post = async (base: string, path: string, body: unknown, headers: Record<s
 }
 const AUTH = `/apps/${encodeURIComponent(PAGE_APP)}/link-auth`
 
-const ON = { approvalsPageDecides: true }
+const ON = { approvalsPageDecides: true, approvalsPageDecidesNow: async () => true }
+/** La valeur que le bouton de la carte transporte, et que l'echange doit rendre. */
+const CARD_KEY = "0123456789abcdef"
 /** L'etat EXACT que le pont Telegram ecrit (postCard). */
 const card = (id: string, r: Record<string, unknown> = {}) => {
-  const receipt = { botId: "123456", chatId: OWNER_TG, alias: "default", ...r }
+  const receipt = { botId: "123456", chatId: OWNER_TG, alias: "default", pageKey: CARD_KEY, ...r }
   // SONDE_PLAT=1 : recu pose a la racine, la ou la route le cherche, pour essayer la suite malgre le defaut 1.
   engine.putAdapterState(id, "telegram", { token: "t", ordinal: 1, messageId: 7, text: "x", receipt, ...(process.env.SONDE_PLAT ? receipt : {}), actions: { approve: false, refuse: false }, previousTokens: [] })
 }
 const bearer = (t: unknown) => ({ authorization: `Bearer ${String(t)}` })
 const on = (fn: (b: string) => Promise<void>) => withServer([OWNER_TG], fn, true, ON)
-const open = async (base: string, id: string, p = proof()) => post(base, AUTH, { approvalId: id, initData: p })
+const open = async (base: string, id: string, p = proof()) => post(base, AUTH, { approvalId: id, initData: p, pageKey: CARD_KEY })
 const ok = async (base: string, id: string) => { const r = await open(base, id); expect(r.status).toBe(200); return r.json.token as string }
 
 describe("page qui decide", () => {
@@ -299,9 +305,51 @@ describe("page qui decide", () => {
       const own = mintAppLinkSessionToken({ appId: PAGE_APP, claims: { approvalId: a.id, telegramUserId: OWNER_TG, authBot: "default", pageOnly: "approval", viewedPayloadHash: a.payloadHash }, ttlMs: 60_000, keyPath }).token
       expect((await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve" }, bearer(own))).status).toBe(403) }, true)
   })
-  it("10. les essais d'un etranger sur une demande bloquent le proprietaire une minute (frein actuel, corrige dans la suite)", () => on(async base => {
+  it("13. la page servie ne charge rien d'exterieur : sa preuve vient de l'adresse Telegram", () => on(async base => {
+    const res = await fetch(`${base}/apps/${encodeURIComponent(PAGE_APP)}/ui/`, { headers: { accept: "text/html" } })
+    expect(res.status).toBe(200)
+    const html = await res.text()
+    // Nothing of this page is fetched from a host other than the daemon: the signed proof rides in the address Telegram opens it
+    // with (`#tgWebAppData=`), which is the way the daemon's own opening page has always read it.
+    expect(html).toContain("./main.ts")
+    // Nothing is fetched from another host to make the page work: no Telegram script, no script from outside at all.
+    expect(html).not.toContain("telegram-web-app.js")
+    expect(/<script[^>]+src="https?:/i.test(html)).toBe(false)
+  }))
+  it("12. le drapeau eteint a chaud : la session deja donnee ne decide plus", async () => {
+    let decides = true
+    await withServer([OWNER_TG], async base => {
+      const a = requestApproval(); card(a.id)
+      const t = await ok(base, a.id)
+      // The setting is read at the decision, not at boot: off, the session this page was given answers nothing more.
+      decides = false
+      const out = await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve", viewedPayloadHash: a.payloadHash }, bearer(t))
+      expect(out.status).toBe(403)
+      expect(engine.get(a.id)?.status).toBe("pending")
+    }, true, { ...ON, approvalsPageDecidesNow: async () => decides })
+  })
+  it("11. par le tunnel : la lecture directe est refusee, l'echange rend la demande et la page decide", () => on(async base => {
     const a = requestApproval(); card(a.id)
-    for (let i = 0; i < 12; i++) await open(base, a.id, "faux")
-    expect((await open(base, a.id)).status).toBe(429)
+    // What a phone cannot do: the page's own read of the request, with no token, through the tunnel — refused before it reads.
+    const direct = await fetch(`${base}/approvals/${a.id}`, { headers: { ...FORWARDED, accept: "application/json" } })
+    expect(direct.status).toBe(401)
+    expect(await direct.text()).not.toContain(a.id)
+    const opened = await open(base, a.id)
+    expect(opened.status).toBe(200)
+    // What the daemon handed back IS the request, whole: nothing else is asked for.
+    const act = opened.json.act as Record<string, unknown>
+    expect(act.record).toMatchObject({ id: a.id, status: "pending", title: a.title, preview: a.preview, payloadHash: a.payloadHash })
+    // and the session this exchange minted answers it, naming the hash of the act it displayed.
+    const decided = await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve", viewedPayloadHash: act.payloadHash }, bearer(opened.json.token))
+    expect(decided.status).toBe(200)
+  }))
+  it("10. les essais d'un etranger n'empechent pas le proprietaire d'ouvrir la sienne", () => on(async base => {
+    const a = requestApproval(); card(a.id)
+    // A stranger's attempts run out on an allowance of their own, and not one of them is charged to the answer of the human this
+    // card reached: the page still opens for them, however many strangers tried.
+    let refusedToStranger = false
+    for (let i = 0; i < 40 && !refusedToStranger; i++) refusedToStranger = (await open(base, a.id, "faux")).status === 429
+    expect(refusedToStranger).toBe(true)
+    expect((await open(base, a.id)).status).toBe(200)
   }))
 })

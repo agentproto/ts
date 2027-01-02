@@ -67,7 +67,13 @@ describe("the button to the approval page", () => {
     const { bridge, keyboards } = setup(rec, { pageUrl: PAGE, pageDecides: true, chatId: "42" })
     await bridge.announce(rec.id)
 
-    expect(keyboards[0]).toEqual([{ text: "Voir", web_app: { url: PAGE } }])
+    const button = keyboards[0]![0] as { text: string; web_app: { url: string } }
+    expect(button.text).toBe("Voir")
+    // The address carries the value of this card, and nothing else changes in it.
+    const url = new URL(button.web_app.url)
+    expect(`${url.origin}${url.pathname}`).toBe(new URL(PAGE).origin + new URL(PAGE).pathname)
+    expect(url.searchParams.get("approval")).toBe("apr_button")
+    expect(url.searchParams.get("k")).toMatch(/^[a-f0-9]{16}$/)
   })
 
   it("stays a plain link when the page only reads", async () => {

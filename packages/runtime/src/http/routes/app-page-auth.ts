@@ -27,20 +27,25 @@ import { validateTelegramInitData } from "../../messaging/telegram-init-data.js"
 export const PAGE_SESSION_TTL_MS = 5 * 60_000
 
 /** The fields this body may carry, and no others. */
-const PAGE_FORM_FIELDS: readonly string[] = ["approvalId", "initData", "viewedPayloadHash"]
+const PAGE_FORM_FIELDS: readonly string[] = ["approvalId", "initData", "viewedPayloadHash", "pageKey"]
 
 export interface AppPageAuthDeps {
   /** The app the daemon itself serves the approval page from. Absent: resolved now, from the daemon's own configuration —
    *  never from anything the opener says. Injected by tests. */
   pageAppId?: string
-  /** The request as the daemon holds it. */
-  read(approvalId: string): { id: string; status: string; payloadHash: string } | undefined
+  /**
+   * The request as the daemon holds it — the stored record itself, which is also what the page shows. Passed through untouched on
+   * success, so a page opened through the tunnel never needs the second, unauthenticated read the tunnel refuses.
+   */
+  read(approvalId: string): unknown
   /** The receipt the daemon wrote when it posted this card, as it was written. */
-  receiptOf(approvalId: string): { botId: string; chatId: string; alias: string } | undefined
+  receiptOf(approvalId: string): { botId: string; chatId: string; alias: string; pageKey: string } | undefined
   /** The token of one credential alias today, or undefined when that alias holds none. */
   botTokenOf(alias: string): Promise<string | undefined>
   /** `approvals.humanTelegramIds`. */
   ownerIds: readonly string[]
+  /** The setting, read at each exchange: turned off, this door hands out no act and no session. Absent: judged as on. */
+  decidesNow?: () => Promise<boolean>
   /** One proof, one request: records the proof as spent on this request, or says it already served. Asked on top of this door's own record. */
   useProof?(initData: string, botId: string, signedPayload: string): Promise<"ok" | "used" | "unavailable">
   /** Injected by tests; a route-wide brake otherwise. Never shared with the link exchange's own limits. */
@@ -54,6 +59,8 @@ export interface AppPageAuthDeps {
 interface PageForm {
   approvalId: string
   initData: string
+  /** The value the card's own button carried: which request this page is looking at. */
+  pageKey: string
   viewedPayloadHash?: string
 }
 
@@ -64,22 +71,37 @@ export function pageFormOf(body: unknown): PageForm | undefined {
   // One form, and only one: a link token beside an approval id would make the same request two doors.
   if ("linkToken" in fields) return undefined
   if (Object.keys(fields).some(key => !PAGE_FORM_FIELDS.includes(key))) return undefined
-  const { approvalId, initData, viewedPayloadHash } = fields
+  const { approvalId, initData, pageKey, viewedPayloadHash } = fields
   if (typeof approvalId !== "string" || approvalId.trim() === "") return undefined
   if (typeof initData !== "string" || initData === "") return undefined
+  // A proof of identity says who is looking, never which request: without the card's own value, this form is refused.
+  if (typeof pageKey !== "string" || !/^[a-f0-9]{8,64}$/.test(pageKey)) return undefined
   if (viewedPayloadHash !== undefined && typeof viewedPayloadHash !== "string") return undefined
-  return { approvalId, initData, ...(typeof viewedPayloadHash === "string" ? { viewedPayloadHash } : {}) }
+  return { approvalId, initData, pageKey, ...(typeof viewedPayloadHash === "string" ? { viewedPayloadHash } : {}) }
 }
 
 const text = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined)
 
+/** What the exchange needs of a held request, and the record the page will show: one read of the daemon's own store. */
+interface HeldRequest {
+  approval: { id: string; status: string; payloadHash: string }
+  record: Record<string, unknown>
+}
+
+function heldOf(raw: unknown): HeldRequest | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  const [id, status, payloadHash] = [text(record.id), text(record.status), text(record.payloadHash)]
+  return id && status && payloadHash ? { approval: { id, status, payloadHash }, record } : undefined
+}
+
 /** The receipt inside the card's own state (the bridge stores it under `receipt`), or undefined when it is not whole. */
-export function cardReceiptOf(state: unknown): { botId: string; chatId: string; alias: string } | undefined {
+export function cardReceiptOf(state: unknown): { botId: string; chatId: string; alias: string; pageKey: string } | undefined {
   const receipt = state !== null && typeof state === "object" ? (state as Record<string, unknown>).receipt : undefined
   if (receipt === null || typeof receipt !== "object") return undefined
-  const { botId, chatId, alias } = receipt as Record<string, unknown>
-  const [bot, chat, name] = [text(botId), text(chatId), text(alias)]
-  return bot && chat && name ? { botId: bot, chatId: chat, alias: name } : undefined
+  const { botId, chatId, alias, pageKey } = receipt as Record<string, unknown>
+  const [bot, chat, name, key] = [text(botId), text(chatId), text(alias), text(pageKey)]
+  return bot && chat && name && key ? { botId: bot, chatId: chat, alias: name, pageKey: key } : undefined
 }
 
 /** The proofs already exchanged here, by the signature's own bytes, for as long as Telegram's proof stays acceptable. */
@@ -93,6 +115,9 @@ function spendProof(initData: string): boolean {
   spentProofs.set(key, now + (DEFAULT_INIT_DATA_MAX_AGE_SECONDS + 60) * 1000)
   return true
 }
+
+/** Whether this proof already served here. Asked before any allowance: a proof seen twice must not spend its owner's tries. */
+const alreadySpent = (initData: string): boolean => (spentProofs.get(Buffer.from(new URLSearchParams(initData).get("hash") ?? "", "hex").toString("hex")) ?? 0) > Date.now()
 
 const oncePerRoute = (): PageAttempts => createPageAttempts()
 
@@ -127,13 +152,27 @@ export async function handleAppPageAuth(
     unavailable("another_app")
     return
   }
+  if (deps.decidesNow !== undefined && (await deps.decidesNow()) !== true) {
+    unavailable("page_decides_off")
+    return
+  }
   const form = pageFormOf(body)
   if (form === undefined) {
     unavailable("not_the_page_form")
     return
   }
-  const approval = deps.read(form.approvalId)
+  const held = heldOf(deps.read(form.approvalId))
+  const approval = held?.approval
   const receipt = approval === undefined ? undefined : deps.receiptOf(approval.id)
+  // The form must name this card's own value: a proof of identity for one request cannot open another.
+  if (receipt !== undefined && receipt.pageKey !== form.pageKey) {
+    unavailable("another_card")
+    return
+  }
+  if (alreadySpent(form.initData)) {
+    unavailable("proof_used")
+    return
+  }
   // The token of the bot that carried this card, resolved now: an alias whose credential is gone, or names nobody, proves nothing.
   const token = receipt === undefined ? undefined : await deps.botTokenOf(receipt.alias)
   const resolvedBotId = token === undefined ? undefined : botIdOf(token)
@@ -183,6 +222,7 @@ export async function handleAppPageAuth(
     ? deps.mint({ claims, ttlMs: PAGE_SESSION_TTL_MS })
     : mintAppLinkSessionToken({ appId, claims, ttlMs: PAGE_SESSION_TTL_MS, ...(deps.keyPath ? { keyPath: deps.keyPath } : {}) })
   deps.log?.({ reason: "ok", approvalId: result.claims.approvalId, telegramUserId: result.claims.identityId })
-  // The act, and the hash it belongs to — on success only, never beside a refusal.
-  json(200, { ok: true, token: minted.token, exp: minted.exp, appId, claims, act: result.act })
+  // The act, the hash it belongs to, and the request itself — on success only, never beside a refusal. A page opened through the
+  // tunnel shows what came back here: the direct read it used to make is the one the tunnel refuses.
+  json(200, { ok: true, token: minted.token, exp: minted.exp, appId, claims, act: { ...result.act, ...(held === undefined ? {} : { record: held.record }) } })
 }

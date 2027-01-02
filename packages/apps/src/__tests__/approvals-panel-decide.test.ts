@@ -8,9 +8,12 @@
 
 import { describe, expect, it } from "vitest"
 
-import { answersTheShownAct, createDecider, type DecideReply } from "../approvals/ui/decide.js"
+import { answersTheShownAct, createDecider, launchProofOf, proofOf, type DecideReply } from "../approvals/ui/decide.js"
 
-const OK_EXCHANGE: DecideReply = { status: 200, body: { ok: true, token: "session", exp: 1, act: { approvalId: "apr_1", payloadHash: "act-now" } } }
+const OK_EXCHANGE: DecideReply = {
+  status: 200,
+  body: { ok: true, token: "session", exp: 1, act: { approvalId: "apr_1", payloadHash: "act-now", record: { id: "apr_1", status: "pending", title: "Send", payloadHash: "act-now" } } },
+}
 
 function decider(opts: { initData?: string | undefined; exchange?: DecideReply | undefined; decide?: DecideReply[] } = {}) {
   const exchanges: Array<{ approvalId: string; initData: string }> = []
@@ -19,6 +22,7 @@ function decider(opts: { initData?: string | undefined; exchange?: DecideReply |
   const d = createDecider({
     approvalId: "apr_1",
     initData: "initData" in opts ? opts.initData : "proof",
+    pageKey: "card-key",
     exchange: async body => {
       exchanges.push(body)
       return opts.exchange ?? OK_EXCHANGE
@@ -39,13 +43,14 @@ describe("the page's decision", () => {
     expect(exchanges).toEqual([])
   })
 
-  it("keeps the session to itself and returns only the act's hash", async () => {
+  it("keeps the session to itself, and hands back the request the daemon showed", async () => {
     const { d, exchanges } = decider()
     const out = await d.exchange()
 
-    expect(out).toEqual({ kind: "ready", viewedPayloadHash: "act-now" })
+    // The request comes WITH the act: a page opened through the tunnel reads nothing on its own.
+    expect(out).toEqual({ kind: "ready", viewedPayloadHash: "act-now", record: { id: "apr_1", status: "pending", title: "Send", payloadHash: "act-now" } })
     expect(JSON.stringify(out)).not.toContain("session")
-    expect(exchanges).toEqual([{ approvalId: "apr_1", initData: "proof" }])
+    expect(exchanges).toEqual([{ approvalId: "apr_1", initData: "proof", pageKey: "card-key" }])
   })
 
   it("reads, and answers nothing, when the daemon does not open the page's door at all", async () => {
@@ -59,11 +64,25 @@ describe("the page's decision", () => {
     })
   })
 
+  it("takes the proof from the address Telegram opens it with, without loading anything from outside", () => {
+    // The fragment Telegram really hands an inline button's Mini App: the signed initData, encoded once, beside the launch params.
+    const initData = "auth_date=1767225600&query_id=q1&user=%7B%22id%22%3A42%7D&hash=abc123"
+    const hash = `#tgWebAppData=${encodeURIComponent(initData)}&tgWebAppPlatform=ios&tgWebAppVersion=7.0`
+    expect(launchProofOf(hash)).toBe(initData)
+    expect(proofOf(undefined, hash)).toBe(initData)
+    // Opened in a browser, or with the parameters cleaned away: no proof, and the page only reads.
+    expect(launchProofOf("")).toBeUndefined()
+    expect(launchProofOf("#tgWebAppPlatform=ios")).toBeUndefined()
+    expect(proofOf(undefined, "")).toBeUndefined()
+    // A client that already filled the Mini App object is still read, as a fallback.
+    expect(proofOf({ Telegram: { WebApp: { initData: "from-the-object" } } }, "")).toBe("from-the-object")
+  })
+
   it("answers only the act the page is showing", () => {
     // The session names one act; the page displays another. Offering the buttons there would decide what was never shown.
-    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-now" }, "act-now")).toBe(true)
-    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-later" }, "act-now")).toBe(false)
-    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-now" }, undefined)).toBe(false)
+    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-now", record: undefined }, "act-now")).toBe(true)
+    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-later", record: undefined }, "act-now")).toBe(false)
+    expect(answersTheShownAct({ kind: "ready", viewedPayloadHash: "act-now", record: undefined }, undefined)).toBe(false)
     expect(answersTheShownAct({ kind: "refused", message: "no" }, "act-now")).toBe(false)
     expect(answersTheShownAct({ kind: "no-proof" }, "act-now")).toBe(false)
   })
@@ -87,7 +106,7 @@ describe("the page's decision", () => {
   it("decides with the hash it was given, and with that session only", async () => {
     const { d, decisions } = decider()
     await d.exchange()
-    expect(await d.decide("approve")).toEqual({ kind: "decided", text: "Approved." })
+    expect(await d.decide("approve")).toMatchObject({ kind: "decided", text: "Approved." })
     expect(decisions).toEqual([{ body: { decision: "approve", viewedPayloadHash: "act-now" }, token: "session" }])
   })
 
@@ -99,7 +118,7 @@ describe("the page's decision", () => {
       ],
     })
     await d.exchange()
-    expect(await d.decide("deny")).toEqual({ kind: "decided", text: "Refused." })
+    expect(await d.decide("deny")).toMatchObject({ kind: "decided", text: "Refused." })
     expect(await d.decide("deny")).toMatchObject({ kind: "refused" })
     expect(decisions).toHaveLength(1)
   })
@@ -118,6 +137,7 @@ describe("the page's decision", () => {
     const d = createDecider({
       approvalId: "apr_1",
       initData: "proof",
+      pageKey: "0123456789abcdef",
       exchange: async () => OK_EXCHANGE,
       decide: async () => {
         throw new Error("offline")
