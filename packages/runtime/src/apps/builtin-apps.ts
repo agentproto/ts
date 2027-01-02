@@ -87,6 +87,9 @@ export const OWN_ORIGIN_PANEL_APPS: readonly string[] = [APPROVALS_PANEL_APP_ID]
  */
 export const RESERVED_BUILTIN_APP_IDS: readonly string[] = [...OWN_ORIGIN_PANEL_APPS, APPROVAL_PAGE_APP_ID]
 
+/** The approval page app's id, re-exported so the routes that serve or gate its page name it without importing the apps package. */
+export { APPROVAL_PAGE_APP_ID }
+
 /**
  * The reads a panel of `OWN_ORIGIN_PANEL_APPS` may make on its own host outside `/apps/<id>/…`: its app id, then the EXACT paths (GET, no query
  * in the path) the edge lets through for it (`http/edge.ts`). Nothing else is served there, and no write. The list of an id that is not in

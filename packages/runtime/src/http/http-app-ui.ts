@@ -45,7 +45,7 @@ import {
 import { originIsSignedPublicBase } from "../public-origins.js"
 import { appUiBridgeTarget, parseAppUiPagePath } from "../apps/ui-page-path.js"
 import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "../apps/ui-placeholder.js"
-import { INSTALLED_STORE_APP_ID, STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { APPROVAL_PAGE_APP_ID, INSTALLED_STORE_APP_ID, STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 import { isValidAppEmbedToken } from "../embed-tokens.js"
 import { isSameOriginRequest } from "../apps/link-gate.js"
 import { mimeTypeFor } from "../messaging/outbound-adapters.js"
@@ -327,6 +327,16 @@ export async function handleAppUiPage(
           }),
       )
     }
+  }
+  // The approval page is handed to whoever holds a chat's address, so it carries its own posture — and only it: every other app page
+  // keeps the shared headers above untouched. Nothing of it is kept (a shared or proxied cache would serve one chat's page to the
+  // next), it names no referrer (an address with `?approval=` and a card's value stays out of any outbound request), and no site
+  // may frame it: it is opened as its own window by the chat, never embedded under someone else's click.
+  if (appId === APPROVAL_PAGE_APP_ID) {
+    headers["cache-control"] = "no-store"
+    headers["referrer-policy"] = "no-referrer"
+    headers["content-security-policy"] = "frame-ancestors 'none'"
+    delete headers["x-frame-options"]
   }
   if (framedMode === "framed") {
     const ancestors = headers["content-security-policy"]

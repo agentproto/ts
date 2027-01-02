@@ -14,7 +14,7 @@ import { APPROVAL_PAGE_APP_ID } from "@agentproto/apps"
 import { describe, expect, it } from "vitest"
 
 import { pageAppUrl } from "../apps/approval-page-url.js"
-import { resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { makeBuiltinPanelApps, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 import { approvalPageAppOf, currentApprovalPageApp, installApprovalPageApp, installApprovalPageDecides } from "../apps/link-gate.js"
 import { createAppRegistry } from "../apps/registry.js"
 
@@ -55,6 +55,18 @@ describe("the approval page by role", () => {
       // What the door resolves for the exchange is what the button's address leads to: one role, one page.
       expect(approvalPageAppOf(url)).toBe(role)
     })
+  })
+
+  it("is never mounted as an MCP app, so the apps list is the same with the setting off and on", () => {
+    const ops = {
+      listSessions: () => [],
+      httpBaseUrl: "http://127.0.0.1:18790",
+      isSessionChatInstalled: () => false,
+      listTasks: (boardId?: string) => ({ boardId: boardId ?? "ws:default", tasks: [] }),
+    }
+    const ids = makeBuiltinPanelApps(ops).map(app => app.id)
+    // The page is served, never mounted: no tool, no catalog entry, nothing for an agent to call.
+    expect(ids).not.toContain(APPROVAL_PAGE_APP_ID)
   })
 
   it("an installed app can never take the page app's id", async () => {
