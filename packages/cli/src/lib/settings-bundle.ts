@@ -43,7 +43,6 @@ import {
   type AuthMethod,
   type CredentialStore, profileSlot } from "@agentproto/auth"
 import {
-  DEVICE_SPAWN_ALLOW_KEY,
   loadHarnessPresets,
   getHarnessPreset,
   addHarnessPreset,
@@ -243,10 +242,6 @@ function sanitizeConfigValue(value: unknown, path: string, skipped: ConfigSkip[]
     const out: Record<string, unknown> = {}
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
       const childPath = path ? `${path}.${key}` : key
-      if (normalizeProfileOverridePath(childPath) === DEVICE_SPAWN_ALLOW_KEY) {
-        skipped.push({ path: childPath, reason: "machine-specific" })
-        continue
-      }
       if (isDeclaredSecretPath(childPath) || (typeof child === "string" && SECRET_KEY_NAME_RE.test(key))) {
         skipped.push({ path: childPath, reason: "secret" })
         continue
@@ -736,10 +731,6 @@ export async function applySettingsBundle(
     const outcome = emptyOutcome()
     let next = base
     for (const { path, value } of flattenConfig(bundle.config)) {
-      if (normalizeProfileOverridePath(path) === DEVICE_SPAWN_ALLOW_KEY) {
-        outcome.skipped.push({ item: path, reason: "requires local operator proof" })
-        continue
-      }
       if (getConfigKey(base, path) !== undefined) {
         outcome.skipped.push({ item: path, reason: "already set locally" })
         continue

@@ -34,7 +34,7 @@ import {
   httpPatchRaw,
   httpDelete,
 } from "./_daemon-helpers.js"
-import { ConfigUnreadableError, updateConfig, setConfigKey } from "@agentproto/runtime/config"
+import { loadConfigStrict, ConfigUnreadableError, updateConfig, setConfigKey } from "@agentproto/runtime/config"
 
 const USAGE = `agentproto devices — manage devices known to this daemon
 
@@ -64,7 +64,8 @@ Usage:
            \`agentproto pair offer --host\` on the other machine. Refused if
            the offer isn't host-scoped (a plain \`pair offer\` only grants
            remote-control, not host registration).
-  status   Show a registered host's session permissions over its E2E channel.
+  status   Probe a registered host's /health over its E2E channel — proof the
+           host is reachable and driveable.
   share-inference
            Opt THIS daemon in (or out) of exposing its own local inference
            endpoint(s) — the llm-endpoint sidecar's /v1/models and
@@ -80,8 +81,8 @@ Usage:
            sessions here from a paired controller, over the same HOST-scoped
            pairing requirement as share-inference (a plain remote-control
            pairing never gets it). Default off. Writes
-           features.deviceSpawnAllow using operator proof. The change takes
-           effect on the next request.
+           features.deviceSpawnAllow to config.json — restart \`agentproto
+           serve\` (or the daemon) for a change to take effect.
    sessions Read-only: a registered host's own session list, or (with
             --session) a tail of one session's output — forwarded live over
             the host's E2E channel.

@@ -3,6 +3,15 @@ import { recordSpawnRequest } from "../../handoff/spawn-request.js"
 import type { PlacementInput } from "../../placement-ladder.js"
 import type { SpawnAgentSessionDeps, SpawnAgentSessionInput, SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
+import type { SessionsRegistry } from "../../sessions/contract.js"
+
+const managedRegistries = new WeakSet<SessionsRegistry>()
+
+/** Refuse child starts from sessions owned by a pairing grant. A registry that
+ * is not managed is never read for a grant owner. */
+export function manageHostGrantSessions(registry: SessionsRegistry): void {
+  managedRegistries.add(registry)
+}
 
 export interface HostGrantSpawnOptions {
   /** Host-owned launch context supplied by the pairing policy only. */
@@ -15,16 +24,18 @@ export async function spawnWithHostGrantAdmission(
   spawnOnce: (deps: SpawnAgentSessionDeps, input: SpawnAgentSessionInput) => Promise<SpawnAgentSessionResult>,
   spawnWithPlacement: (deps: SpawnAgentSessionDeps, input: SpawnAgentSessionInput, placement: PlacementInput) => Promise<SpawnAgentSessionResult>,
 ): Promise<SpawnAgentSessionResult> {
-  const callers = [
-    deps.callerCredentialSessionId,
-    deps.callerScope?.ownerSessionId,
-    input.callerSessionId,
-    input.autoParentSessionId,
-    input.parentSessionId,
-    input.replaces,
-  ]
-  if (callers.some(id => id && deps.registry.get(id)?.hostGrantFingerprint)) {
-    return { ok: false, code: "delegation_denied", message: "This linked-host session cannot start child sessions." }
+  if (managedRegistries.has(deps.registry)) {
+    const callers = [
+      deps.callerCredentialSessionId,
+      deps.callerScope?.ownerSessionId,
+      input.callerSessionId,
+      input.autoParentSessionId,
+      input.parentSessionId,
+      input.replaces,
+    ]
+    if (callers.some(id => id && deps.registry.get(id)?.hostGrantFingerprint)) {
+      return { ok: false, code: "delegation_denied", message: "This linked-host session cannot start child sessions." }
+    }
   }
   const spawned = input.placement === undefined
     ? await spawnOnce(deps, input)

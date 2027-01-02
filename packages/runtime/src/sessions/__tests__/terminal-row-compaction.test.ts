@@ -15,6 +15,7 @@ import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
 import { spawnAgentSession } from "../../spawn/session-spawn.js"
+import { manageHostGrantSessions } from "../../spawn/session-spawn/host-grant.js"
 
 const HOUR = 60 * 60_000
 
@@ -75,6 +76,7 @@ describe("terminal row compaction", () => {
 
   it("keeps the host pairing owner after restart and refuses delegated child starts", async () => {
     const registry = makeRegistry({ persist: true })
+    manageHostGrantSessions(registry)
     const session = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: tmp,

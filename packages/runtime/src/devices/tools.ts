@@ -72,8 +72,7 @@ export function registerDeviceTools(
       "createdAt, lastSeen, scope (host, when granted via `pair offer " +
       "--host`), online (a channel/forward is active right now or a " +
       "recent contact succeeded), and for hosts lastProbeAt/lastError " +
-      "(last contact attempt and why it failed). Host session permissions include startAllowed, actions, " +
-      "and confinement when available. Joined CI hosts that are " +
+      "(last contact attempt and why it failed). Joined CI hosts that are " +
       "gone (said goodbye, or unreachable past the TTL) are hidden unless " +
       "includeEnded is set; a manually added host unreachable past the TTL " +
       "shows stale: true. Read-only.",

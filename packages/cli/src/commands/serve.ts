@@ -124,7 +124,6 @@ import {
   type AdapterAuthDescriptor,
   type GatewayHandle,
   createHostGrantPolicy,
-  readDeviceSpawnAllow,
   type PairingChannelContext,
   type PairingChannelHandle,
   type HostRegistry,
@@ -924,10 +923,11 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // Identity is loaded lazily — a daemon that never pairs writes no identity file.
   const cfgPairing = cfg.pairing ?? {}
   let gateway: GatewayHandle
-  // Read once at boot (same precedence as main: global/profile feature flag).
-  const deviceSpawnAllow = await readDeviceSpawnAllow(profileName)
-  // Single gate: host-grant policy is off until live channel revocation is wired.
-  const hostGrantsEnabled = false
+  const deviceSpawnAllow = cfgFeatures.deviceSpawnAllow === true
+  // The one switch for per-pairing permissions: channel policy, grant storage
+  // and session ownership. It stays off, with no setting to turn it on, until
+  // a change of permissions also ends the streams that are already open.
+  const hostGrantsEnabled: boolean = false
   const hostGrantPolicy = hostGrantsEnabled
     ? createHostGrantPolicy({
         enabled: true,
@@ -982,6 +982,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
   const pairingRegistry = createPairingRegistry({
     loadIdentity: () => loadOrCreateIdentity(joinPath(agentprotoHome(), "identity.json")),
     pairingsPath: joinPath(agentprotoHome(), "pairings.json"),
+    manageHostGrants: hostGrantsEnabled,
     // Pass `pairing.rendezvous` through verbatim, including "" — the registry
     // treats an explicit "" as an opt-out from the hosted default (an absent
     // key falls back to it). Coercing "" away here would silently re-enable it.
@@ -1165,6 +1166,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         // operator decision that lets a paired HOST-scoped controller spawn
         // agent sessions on THIS daemon.
         deviceSpawnAllow,
+        hostGrantsEnabled,
         ...(hostGrantPolicy ? { readLocalHostGrantStatus: hostGrantPolicy.status } : {}),
         resolveAgentAdapter,
         // Injected port behind `agent_start.worktree` + the `worktrees.isolation`

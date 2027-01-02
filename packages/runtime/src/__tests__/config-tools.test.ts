@@ -20,9 +20,6 @@ import { findConfigKey, validateConfigKeyType } from "../config/config-schema.js
 import { createRuntimeEvents, type RuntimeEvents } from "../events.js"
 import { WORKTREE_ISOLATION_ENV } from "../git/isolation.js"
 import { PROVENANCE_WRAP_GH_ENV } from "../git/provenance-shim.js"
-import { runWithProof } from "../operator-proof/context.js"
-import type { CallerProof } from "../operator-proof/caller.js"
-import { readDeviceSpawnAllow } from "../config/config-strict.js"
 
 function parse(result: Awaited<ReturnType<Client["callTool"]>>): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content
@@ -52,40 +49,6 @@ afterEach(async () => {
 async function writeCfg(cfg: AgentprotoConfig): Promise<void> {
   await saveConfig(cfg, configPath)
 }
-
-it("requires local operator proof for changes to device spawn permissions", async () => {
-  await writeCfg({ features: { deviceSpawnAllow: false } })
-  const input = { key: "features.deviceSpawnAllow", value: true }
-  const proofs: CallerProof[] = [
-    { kind: "anonymous" },
-    { kind: "paired", origin: "paired:01234567" },
-    { kind: "session", sessionId: "sess_child" },
-  ]
-  for (const proof of proofs) {
-    const result = await runWithProof({ current: () => proof }, () => configSet(input, makeDeps({})))
-    expect(result).toMatchObject({ ok: false, error: "operator_only" })
-  }
-  expect((await loadConfig(configPath)).features?.deviceSpawnAllow).toBe(false)
-  const allowed = await runWithProof({ current: () => ({ kind: "operator" }) }, () => configSet(input, makeDeps({})))
-  expect(allowed).toMatchObject({ ok: true, applied: "hot" })
-  expect((await loadConfig(configPath)).features?.deviceSpawnAllow).toBe(true)
-})
-
-it("reads the current device-spawn switch and treats invalid configuration as off", async () => {
-  await writeFile(configPath, '{"profiles":{"lab":{"features":{"deviceSpawnAllow":true}}}}')
-  expect(await readDeviceSpawnAllow("lab", configPath)).toBe(true)
-  await writeFile(configPath, '{"features":{"deviceSpawnAllow":false},"profiles":{"lab":{"features":{"deviceSpawnAllow":true}}}}')
-  expect(await readDeviceSpawnAllow("lab", configPath)).toBe(false)
-  await writeFile(configPath, '{"features":{"deviceSpawnAllow":true},"profiles":{"lab":{"features":{"deviceSpawnAllow":false}}}}')
-  expect(await readDeviceSpawnAllow("lab", configPath)).toBe(false)
-  expect(await readDeviceSpawnAllow(undefined, configPath)).toBe(true)
-  await writeFile(configPath, '{"features":{"deviceSpawnAllow":null},"profiles":{"lab":{"features":{"deviceSpawnAllow":true}}}}')
-  expect(await readDeviceSpawnAllow("lab", configPath)).toBe(false)
-  await writeFile(configPath, '{"features":{"deviceSpawnAllow":false,"deviceSpawnAllow":true}}')
-  expect(await readDeviceSpawnAllow("lab", configPath)).toBe(false)
-  await writeFile(configPath, "{")
-  expect(await readDeviceSpawnAllow("lab", configPath)).toBe(false)
-})
 
 it("registers the owner-only link policy and its fields", () => {
   for (const suffix of ["", ".enabled", ".overrides"]) {

@@ -1,21 +1,31 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { readDeviceSpawnAllow } from "../host-grant-gateway.js"
+import { describe, expect, it, vi } from "vitest"
+import { spawnAgentSession } from "../../spawn/session-spawn.js"
+import { createHostGrantLauncher } from "../host-grant-gateway.js"
 import { createDeviceRegistry } from "../registry.js"
 
-const dirs: string[] = []
-afterEach(async () => { await Promise.all(dirs.splice(0).map(d => rm(d, { recursive: true, force: true }))) })
+const parentRead = new Error("parent read")
+const launchFrom = (registry: object) => spawnAgentSession(
+  { registry, callerCredentialSessionId: "sess_parent" } as never,
+  { adapter: "fake", cwd: "/", replaces: "sess_replaced" } as never,
+).catch((err: unknown) => err)
 
 describe("host grant feature off", () => {
-  it("reads deviceSpawnAllow once with selected profile precedence", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "cfg-")); dirs.push(dir)
-    const path = join(dir, "config.json")
-    await writeFile(path, JSON.stringify({ features: { deviceSpawnAllow: true }, profiles: { p: { features: { deviceSpawnAllow: false } } } }))
-    expect(await readDeviceSpawnAllow("p", path)).toBe(false)
-    await writeFile(path, JSON.stringify({ features: { deviceSpawnAllow: false }, profiles: { p: { features: { deviceSpawnAllow: true } } } }))
-    expect(await readDeviceSpawnAllow("p", path)).toBe(true)
+  it("looks up a grant owner at launch only when grants are enabled", async () => {
+    const readers = async (options?: { hostGrantsEnabled: boolean }) => {
+      const stacks: string[] = []
+      const registry = { get: () => { stacks.push(new Error().stack ?? ""); throw parentRead } }
+      if (options) createHostGrantLauncher(registry as never, options)
+      await launchFrom(registry)
+      return stacks.filter(stack => stack.includes("spawnWithHostGrantAdmission") && !stack.includes("spawnAgentSessionOnce"))
+    }
+    expect(await readers()).toEqual([])
+    expect(await readers({ hostGrantsEnabled: false })).toEqual([])
+    expect(await readers({ hostGrantsEnabled: true })).toHaveLength(1)
+  })
+
+  it("does not launch for a pairing when grants are off", async () => {
+    const launch = createHostGrantLauncher({} as never, {})
+    expect(await launch({} as never, {} as never)).toMatchObject({ ok: false, code: "delegation_denied" })
   })
 
   it("device list makes no host-grant status calls when feature is off", async () => {

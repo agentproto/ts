@@ -480,7 +480,6 @@ export interface RuntimeHttpServerOptions {
    *  --connect`. Toggle via `agentproto devices allow-spawn on|off`. Without
    *  this flag the routes 403. */
   deviceSpawnAllow?: boolean
-  readDeviceSpawnAllow?: () => Promise<boolean>
   /** Optional — when wired, exposes POST /remote/enable, POST /remote/disable,
    *  GET /remote/status — the REST twin of the MCP `remote_enable` /
    *  `remote_disable` / `remote_status` tools (remote-tools.ts), for

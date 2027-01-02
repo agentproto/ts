@@ -59,6 +59,39 @@ it("applies channel policy before dispatch and inspects a complete streamed requ
   }
 })
 
+it("refuses an unsafe path before the headers are prepared", async () => {
+  const { sink, sent, receive } = recordingSink()
+  const httpInjectHeaders = vi.fn(() => ({}))
+  const routeHttp = vi.fn(async () => undefined)
+  for (const options of [{}, { routeHttp }]) {
+    sent.length = 0
+    const server = createTunnelServer({ sink, authorize: () => null, httpUpstream: "http://host.invalid", httpInjectHeaders, ...options })
+    receive({ t: "http_request", reqId: "http", method: "GET", path: "health" })
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
+      t: "http_response", reqId: "http", status: 400, error: expect.objectContaining({ code: "invalid_path" }),
+    })))
+    await server.close()
+  }
+  expect(httpInjectHeaders).not.toHaveBeenCalled()
+  expect(routeHttp).not.toHaveBeenCalled()
+})
+
+it("forwards in the same turn when the channel has no policy", async () => {
+  const { sink, receive } = recordingSink()
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("ok"))
+  const server = createTunnelServer({ sink, authorize: () => null, httpUpstream: "http://host.invalid" })
+  try {
+    receive({ t: "http_request", reqId: "http", method: "GET", path: "/health", headers: { "x-kept": "1" } })
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith("http://host.invalid/health", expect.objectContaining({
+      method: "GET", headers: { "x-kept": "1" },
+    }))
+    expect(fetchMock.mock.calls[0]?.[1]).not.toHaveProperty("redirect")
+  } finally {
+    fetchMock.mockRestore()
+    await server.close()
+  }
+})
+
 const helloOf = (sent: TunnelFrame[]) =>
   sent.find(f => f.t === "hello") as
     | Extract<TunnelFrame, { t: "hello" }>

@@ -623,6 +623,12 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
 
   /** fingerprint → record. Source of truth in memory; disk is the mirror. */
   const pairings = new Map<string, PairingRecord>()
+  /** With host grants managed: the records as last read from or written to
+   *  disk. Tells a record removed or changed by another process from one this
+   *  registry has not written yet. */
+  let onDisk = new Map<string, PairingRecord>()
+  /** With host grants managed: fingerprints that have had a grant. */
+  const managedHosts = new Set<string>()
   /** fingerprint → count of channels currently served (offer or reconnect).
    *  Never persisted — a fresh boot starts with nothing online until a
    *  reconnect loop pairs. */
@@ -823,24 +829,68 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     return matches[0]
   }
   async function readHostGrant(fingerprint: string): Promise<unknown> {
-    const record = await storedHostPairing(fingerprint)
-    if (Object.hasOwn(record, "hostGrantManaged")) return record.hostGrant ?? null
-    if (!Object.hasOwn(record, "hostGrant")) {
-      return pairings.get(fingerprint)?.hostGrantManaged ? null : undefined
-    }
+    if (!manageHostGrants) throw new Error("Host grants are not managed by this registry")
     await ensureLoaded()
-    const held = pairings.get(fingerprint)
-    if (held?.scope !== "host") throw new Error("Invalid host pairing")
-    held.hostGrantManaged = true
-    await persist()
-    const saved = await storedHostPairing(fingerprint)
-    if (saved.hostGrantManaged !== true) throw new Error("Invalid host pairing")
-    return saved.hostGrant ?? null
+    let record = await storedHostPairing(fingerprint)
+    if (!Object.hasOwn(record, "hostGrantManaged")) {
+      if (!Object.hasOwn(record, "hostGrant") && !managedHosts.has(fingerprint)) return undefined
+      // Record the boundary before the grant is used, so that clearing the
+      // grant later leaves the pairing closed.
+      await persist()
+      record = await storedHostPairing(fingerprint)
+      if (record.hostGrantManaged !== true) throw new Error("Invalid host pairing")
+    }
+    return record.hostGrant ?? null
   }
   async function readStoredPairings(): Promise<PairingsFile> {
     const stored: unknown = JSON.parse(await readFile(pairingsPath, "utf8"))
     if (!isPairingsFile(stored)) throw new Error("Invalid pairing store")
     return stored
+  }
+  /** Bring the host grants held in memory in line with the file before it is
+   *  rewritten: the file decides, memory never restores a grant. Returns the
+   *  identity of the file that was read. Throws when the file cannot be read,
+   *  so that the write is given up. */
+  async function mergeStoredHostGrants(): Promise<string | null> {
+    const sig = await sigOfFile()
+    if (sig === null) {
+      if ([...onDisk.values()].some(record => record.scope === "host")) throw new Error("Pairing store is missing")
+      return null
+    }
+    const stored = await readStoredPairings()
+    const seen = new Set<string>()
+    for (const record of stored.pairings) {
+      if (seen.has(record.fingerprint)) throw new Error("Invalid pairing store")
+      seen.add(record.fingerprint)
+    }
+    for (const record of stored.pairings) {
+      const { fingerprint } = record
+      const granted = Object.hasOwn(record, "hostGrant")
+      if (granted || Object.hasOwn(record, "hostGrantManaged")) managedHosts.add(fingerprint)
+      let held = pairings.get(fingerprint)
+      if (!held) {
+        // Gone from memory because it was removed here, or never loaded.
+        if (onDisk.has(fingerprint) || revoked.has(fingerprint)) continue
+        held = stored.v === LEGACY_PAIRINGS_VERSION ? { ...record, legacy: true } : record
+        pairings.set(fingerprint, held)
+        onDisk.set(fingerprint, held)
+      }
+      // A scope changed by another process leaves a closed host pairing. A
+      // record paired again since the last write keeps the scope of its offer.
+      const rescoped = onDisk.get(fingerprint) === held && held.scope !== record.scope
+      if (rescoped) {
+        held.scope = "host"
+        managedHosts.add(fingerprint)
+      }
+      if (granted) held.hostGrant = record.hostGrant
+      else delete held.hostGrant
+      if (managedHosts.has(fingerprint)) held.hostGrantManaged = true
+    }
+    for (const [fingerprint, record] of onDisk) {
+      // Another process removed this host: do not write it back.
+      if (record.scope === "host" && !seen.has(fingerprint) && pairings.get(fingerprint) === record) pairings.delete(fingerprint)
+    }
+    return sig
   }
   async function doLoad(): Promise<void> {
     try {
@@ -851,18 +901,18 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         if (sig !== null) fileSig = sig
         replaceLocalDevices(parsed.localDevices)
         const fromV1 = parsed.v === LEGACY_PAIRINGS_VERSION
-        let managedGrantAdded = false
         for (const rec of parsed.pairings) {
-          if (manageHostGrants && rec.scope === "host" && !Object.hasOwn(rec, "hostGrantManaged") && Object.hasOwn(rec, "hostGrant")) {
-            rec.hostGrantManaged = true
-            managedGrantAdded = true
-          }
           pairings.set(rec.fingerprint, fromV1 ? { ...rec, legacy: true } : rec)
         }
         for (const rec of parsed.revoked ?? []) {
           if (isRevokedRecord(rec) && tombstoneLive(rec)) revoked.set(rec.fingerprint, rec)
         }
-        if (managedGrantAdded) await persist()
+        if (manageHostGrants) {
+          for (const [fp, rec] of pairings) onDisk.set(fp, rec)
+          if (parsed.pairings.some(rec => Object.hasOwn(rec, "hostGrant") && !Object.hasOwn(rec, "hostGrantManaged"))) {
+            await persist().catch(err => log(`[pairing] host grant persist failed: ${errMsg(err)}`))
+          }
+        }
         const legacy = Array.from(pairings.values()).filter(r => r.legacy)
         if (legacy.length > 0) {
           log(
@@ -908,27 +958,9 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     persistChain = run.catch(() => {})
     return run
   }
-  async function doPersist(refresh = true): Promise<void> {
+  async function doPersist(refresh = true, attempt = 1): Promise<void> {
     if (refresh) await refreshLocalDevices()
-    // The disk record remains authoritative for host grants when a reconnect
-    // or a cosmetic change writes the surrounding record.
-    if (manageHostGrants) {
-      try {
-        const stored = await readStoredPairings()
-        for (const record of stored.pairings) {
-          const held = pairings.get(record.fingerprint)
-          if (held?.scope !== "host" || record.scope !== "host") continue
-          if (Object.hasOwn(record, "hostGrantManaged") || Object.hasOwn(record, "hostGrant")) held.hostGrantManaged = true
-          if (Object.hasOwn(record, "hostGrant")) {
-            Object.assign(held, { hostGrant: record.hostGrant })
-          } else {
-            delete held.hostGrant
-          }
-        }
-      } catch {
-        // Keep in-memory records when the stored record cannot be read.
-      }
-    }
+    const storeSig = manageHostGrants ? await mergeStoredHostGrants() : null
     for (const [fp, rec] of revoked) if (!tombstoneLive(rec)) revoked.delete(fp)
     const file: PairingsFile = {
       v: PAIRINGS_VERSION,
@@ -936,12 +968,22 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       ...(revoked.size > 0 ? { revoked: Array.from(revoked.values()) } : {}),
       ...(localDevices.size > 0 ? { localDevices: Array.from(localDevices.values()) } : {}),
     }
+    const written = manageHostGrants ? new Map(pairings) : undefined
     const dir = dirname(pairingsPath)
     await mkdir(dir, { recursive: true })
     const tmp = join(dir, `.${basename(pairingsPath)}.tmp-${process.pid}`)
     await writeFile(tmp, JSON.stringify(file, null, 2) + "\n", { encoding: "utf8", mode: 0o600 })
     await chmod(tmp, 0o600).catch(() => {})
+    if (written && (await sigOfFile()) !== storeSig) {
+      // The file changed since it was merged: merge the new one instead.
+      if (attempt >= 5) throw new Error("Pairing store keeps changing")
+      return doPersist(refresh, attempt + 1)
+    }
     await rename(tmp, pairingsPath)
+    if (written) {
+      onDisk = written
+      for (const fp of managedHosts) if (!written.has(fp)) managedHosts.delete(fp)
+    }
     fileSig = (await sigOfFile()) ?? ""
   }
 
@@ -1718,13 +1760,21 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       if (target.recovery) tombstone.recovery = { route: target.recovery.route, verifier: target.recovery.verifier }
       revoked.set(target.fingerprint, tombstone)
     }
-    await persist()
+    let unsaved: unknown
+    try {
+      await persist()
+    } catch (err) {
+      // An unreadable store is never rewritten, but the channel still closes.
+      if (!manageHostGrants) throw err
+      unsaved = err
+    }
     // Stop serving/parking on this pairing's tokens. A live channel is told
     // `pairing_revoked` before it closes (see waitClosed).
     await stopLoop(`pair:${target.fingerprint}:cur`, REVOKED)
     await stopLoop(`pair:${target.fingerprint}:prev`, REVOKED)
     await stopLoop(`recover:${target.fingerprint}`, REVOKED)
     if (tombstone) startTombstoneLoops(tombstone)
+    if (unsaved) throw unsaved
     log(`[pairing] revoked ${target.fingerprint} (${target.name})${force ? " (forced, no tombstone)" : ""}`)
     return true
   }

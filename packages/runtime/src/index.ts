@@ -19,8 +19,8 @@ import { ensureGithubDeliveryRulesRegistered } from "./git/github-delivery-wirin
 import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { loadFramedSetting, announceFramed } from "./apps/framed/settings.js"; import { framedReport } from "./apps/framed/serve.js"; import { installApprovalPageSettings } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
-import { createHostGrantLauncher, deviceSpawnHttpOptions, type HostGrantGatewayHandle, type HostGrantGatewayOptions } from "./devices/host-grant-gateway.js"
-export { createHostGrantPolicy, parseHostGrantStatus, readDeviceSpawnAllow, DEVICE_SPAWN_ALLOW_KEY, touchesDeviceSpawnAllow } from "./devices/host-grant-gateway.js"
+import { createHostGrantLauncher, type HostGrantGatewayHandle, type HostGrantGatewayOptions } from "./devices/host-grant-gateway.js"
+export { createHostGrantPolicy, parseHostGrantStatus } from "./devices/host-grant-gateway.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
@@ -6149,7 +6149,7 @@ export async function createGateway(
     },
     ...(llmEndpoint ? { llmEndpoint } : {}),
     ...(opts.deviceInferenceShare ? { deviceInferenceShare: true } : {}),
-    ...deviceSpawnHttpOptions(opts),
+    ...(opts.deviceSpawnAllow ? { deviceSpawnAllow: true } : {}),
     remote,
     ...(opts.pairingRegistry ? { pairings: opts.pairingRegistry } : {}),
     ...(opts.hostRegistry ? { hostRegistry: opts.hostRegistry } : {}),

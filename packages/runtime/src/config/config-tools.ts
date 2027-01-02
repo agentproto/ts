@@ -260,7 +260,7 @@ export type ConfigSetResult =
  *  re-exports them for its importers. */
 import { isSessionPrincipal, type ConfigWriteCaller } from "./principal.js"
 import { currentCallerProof } from "../operator-proof/context.js"
-import { touchesAnonymousOperator, touchesDeviceSpawnAllow, touchesPublicAddress } from "../operator-proof/config-key.js"
+import { touchesAnonymousOperator, touchesPublicAddress } from "../operator-proof/config-key.js"
 import { noteAnonymousOperatorChange } from "../operator-proof/policy.js"
 export { isSessionPrincipal } from "./principal.js"
 export type { ConfigWriteCaller } from "./principal.js"
@@ -778,11 +778,7 @@ async function configSetUnlocked(
 
   // The setting that removes anonymous operator rights is changed by a call that proves the operator,
   // whatever the value: the key, an ancestor that would rewrite it, and its removal.
-  if (
-    ((touchesAnonymousOperator(input.key) || touchesPublicAddress(input.key) || touchesDeviceSpawnAllow(input.key)) &&
-      currentCallerProof()?.kind !== "operator") ||
-    (touchesDeviceSpawnAllow(input.key) && isSessionPrincipal(caller))
-  ) {
+  if ((touchesAnonymousOperator(input.key) || touchesPublicAddress(input.key)) && currentCallerProof()?.kind !== "operator") {
     return {
       ok: false,
       error: "operator_only",
@@ -986,7 +982,8 @@ export function registerConfigTools(server: McpServer, deps: ConfigToolsDeps, ca
       "this. A session caller cannot write `defaults.messaging.*`, " +
       "`defaults.identity.*` or `defaults.tasks.operatorDelegates` " +
       "(`operator_only`): only the operator may. " +
-      "`defaults.identity.anonymousOperator`, `originAsToken`, `ingress.publicUrl` and `features.deviceSpawnAllow` require operator proof.",
+      "`defaults.identity.anonymousOperator`, `originAsToken` and `ingress.publicUrl` also need the operator " +
+      "proof, so an anonymous local call cannot change it either.",
     {
       key: z.string().describe("Dotted registry path, e.g. \"daemon.label\"."),
       value: z.any().optional().describe("The new value. Mutually exclusive with `unset`."),

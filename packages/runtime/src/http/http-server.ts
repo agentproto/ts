@@ -4814,7 +4814,7 @@ export async function startHttpServer(
             res,
             path,
             opts.port,
-            opts.readDeviceSpawnAllow ? await opts.readDeviceSpawnAllow() : opts.deviceSpawnAllow === true,
+            opts.deviceSpawnAllow === true,
           )
           if (handled) return
         }
@@ -4831,7 +4831,7 @@ export async function startHttpServer(
             res,
             path,
             opts.port,
-            opts.readDeviceSpawnAllow ? await opts.readDeviceSpawnAllow() : opts.deviceSpawnAllow === true,
+            opts.deviceSpawnAllow === true,
           )
           if (handled) return
         }

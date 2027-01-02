@@ -349,6 +349,38 @@ interface HttpInflight {
   reader?: ReadableStreamDefaultReader<Uint8Array>
 }
 
+/** Forward one request under a channel policy: the policy answers it, names
+ *  the upstream path to use, or leaves it as it came. */
+async function fetchRouted(
+  routeHttp: NonNullable<TunnelServerOptions["routeHttp"]>,
+  upstream: string,
+  req: HttpRequestFrame,
+  headers: Record<string, string>,
+  body: Uint8Array | undefined,
+  signal: AbortSignal,
+): Promise<Response> {
+  const route = await routeHttp({ method: req.method, path: req.path, body, signal })
+  signal.throwIfAborted()
+  if (route instanceof Response) return route
+  const path = route?.path ?? req.path
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("..")) {
+    return Response.json({ error: "invalid_path" }, { status: 400 })
+  }
+  const url = `${upstream.replace(/\/$/, "")}${path}`
+  if (!route) return fetch(url, { method: req.method, headers, body, signal })
+  return fetch(url, {
+    method: req.method,
+    headers: {
+      accept: "application/json, text/event-stream",
+      ...(body ? { "content-type": "application/json" } : {}),
+      ...(headers.authorization ? { authorization: headers.authorization } : {}),
+    },
+    body,
+    signal,
+    redirect: "manual",
+  })
+}
+
 export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
   let opts = options
   const children = new Map<string, ChildProcess>()
@@ -1042,6 +1074,24 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
       return
     }
 
+    // Path-only is required to keep the daemon from being a generic
+    // SSRF amplifier. Absolute URLs (including protocol-relative `//`)
+    // and parent-traversal are rejected. Querystrings are fine.
+    if (
+      !req.path.startsWith("/") ||
+      req.path.startsWith("//") ||
+      req.path.includes("..")
+    ) {
+      respond({
+        status: 400,
+        error: {
+          code: "invalid_path",
+          message: `Daemon http forward requires a safe relative path; got '${req.path}'.`,
+        },
+      })
+      return
+    }
+
     // Strip hop-by-hop headers defensively before forwarding —
     // they're meaningful only to the previous transport hop.
     const HOP_BY_HOP = new Set([
@@ -1068,9 +1118,9 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
     for (const existing of Object.keys(headers)) {
       if (TUNNEL_NEVER_FORWARDED_HEADERS.includes(existing.toLowerCase())) delete headers[existing]
     }
+    const url = `${opts.httpUpstream.replace(/\/$/, "")}${req.path}`
     const bodyBytes =
       chunkedBody !== undefined ? chunkedBody : req.body === undefined ? undefined : decodeData(req.body)
-    const url = `${opts.httpUpstream.replace(/\/$/, "")}${req.path}`
     const injected =
       typeof opts.httpInjectHeaders === "function"
         ? opts.httpInjectHeaders({ method: req.method, url, body: bodyBytes })
@@ -1110,32 +1160,15 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
       }
     }
     try {
-      const route = await opts.routeHttp?.({ method: req.method, path: req.path, body: bodyBytes, signal: controller.signal })
-      controller.signal.throwIfAborted()
-      const requestPath = route && !(route instanceof Response) ? route.path : req.path
-      // Only a path on the configured upstream can be forwarded.
-      if (!(route instanceof Response) &&
-          (!requestPath.startsWith("/") || requestPath.startsWith("//") || requestPath.includes(".."))) {
-        respond({
-          status: 400,
-          error: {
-            code: "invalid_path",
-            message: `Daemon http forward requires a safe relative path; got '${requestPath}'.`,
-          },
-        })
-        return
-      }
-      const upstreamRes = route instanceof Response ? route : await fetch(
-        `${opts.httpUpstream.replace(/\/$/, "")}${requestPath}`, {
+      const upstreamRes = opts.routeHttp
+        ? await fetchRouted(opts.routeHttp, opts.httpUpstream, req, headers, bodyBytes, controller.signal)
+        : await fetch(url, {
         method: req.method,
-        headers: route ? {
-          accept: "application/json, text/event-stream",
-          ...(bodyBytes ? { "content-type": "application/json" } : {}),
-          ...(headers.authorization ? { authorization: headers.authorization } : {}),
-        } : headers,
+        headers,
         body: bodyBytes,
         signal: controller.signal,
-        ...(route ? { redirect: "manual" as const } : {}),
+        // node fetch follows redirects by default — fine for MCP, the
+        // upstream gateway doesn't redirect anyway.
       })
       const outHeaders: Record<string, string> = {}
       upstreamRes.headers.forEach((value, key) => {

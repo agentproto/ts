@@ -17,14 +17,6 @@ export function touchesAnonymousOperator(key: string): boolean {
 /** The daemon's public address: what `approvals secure-webhook` accepts a webhook on, so it takes the operator proof to change. */
 export const touchesPublicAddress = (key: string): boolean => touches(key, "ingress.publicUrl")
 
-export const DEVICE_SPAWN_ALLOW_KEY = "features.deviceSpawnAllow"
-
-export function touchesDeviceSpawnAllow(key: string): boolean {
-  if (touches(key, DEVICE_SPAWN_ALLOW_KEY) || key === "profiles") return true
-  const profileField = /^profiles\.[^.]+(?:\.(.+))?$/.exec(key)
-  return profileField !== null && (profileField[1] === undefined || touches(profileField[1], DEVICE_SPAWN_ALLOW_KEY))
-}
-
 const touches = (key: string, setting: string): boolean => key === setting || setting.startsWith(`${key}.`) || key.startsWith(`${setting}.`)
 
 /** The shape of the value, shared by the whole-config schema and the registry entry. */

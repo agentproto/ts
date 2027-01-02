@@ -197,12 +197,14 @@ describe("every writer waits for the configuration lock", () => {
     expect(JSON.parse(after).tools.modes["app:crm/send_mail"]).toMatchObject({ mode: "approve" })
   })
 
-  it("devices share-inference", async () => {
-    const seed = { keep: 1 }
-    const { result, during, after } = await whileLocked(seed, () => runDevices(["share-inference", "on"]))
-    expect(result).toBe(0)
-    expect(during).toBe(seedText(seed))
-    expect(JSON.parse(after).features.deviceInferenceShare).toBe(true)
+  it("devices share-inference and allow-spawn", async () => {
+    for (const [sub, key] of [["share-inference", "deviceInferenceShare"], ["allow-spawn", "deviceSpawnAllow"]] as const) {
+      const seed = { keep: 1 }
+      const { result, during, after } = await whileLocked(seed, () => runDevices([sub, "on"]))
+      expect(result).toBe(0)
+      expect(during).toBe(seedText(seed))
+      expect(JSON.parse(after).features[key]).toBe(true)
+    }
   })
 
   it("the adapter helpers", async () => {
