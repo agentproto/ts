@@ -580,6 +580,9 @@ export interface RuntimeHttpServerOptions {
   /** The approval page decides (approvals.pageDecides): a link decision must then carry the hash of the act it showed.
    *  Off unless a host sets it, so today's console pages keep deciding as they do. */
   approvalsPageDecides?: boolean
+  /** Whether the page decides, read at each decision instead of at boot: a page session already handed out stops deciding the
+   *  moment the setting is turned off. Absent ⇒ read from the daemon's own configuration at the decision. */
+  approvalsPageDecidesNow?: () => Promise<boolean>
   /** The channel an approval link decides as (`approvals/approval-link`
    *  wiring): the adapter channel id whose link tokens this daemon mints.
    *  Absent ⇒ a link still reads (and reads files) but its decides always

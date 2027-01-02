@@ -4985,7 +4985,7 @@ export async function startHttpServer(
               ? { link: approvalLink, ...(opts.approvalsLinkChannel ? { linkChannel: opts.approvalsLinkChannel } : {}) }
               : {}),
             linkActorIds: opts.approvalsHumanTelegramIds ?? [], linkBots: opts.appToolCallDeps?.linkOwner?.botAliases, ...inboxAuthOf(opts.sessions),
-            ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}), ...(opts.approvalsPageDecides ? { requireActShown: true } : {}),
+            ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}), ...(opts.approvalsPageDecides ? { requireActShown: true } : {}), pageDecidesNow: opts.approvalsPageDecidesNow ?? (async () => (await loadConfig().catch(() => undefined))?.approvals?.pageDecides === true),
             ...(opts.sessions
               ? { sessionExists: (id: string) => opts.sessions?.get(id) !== undefined }
               : {}),
