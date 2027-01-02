@@ -704,7 +704,7 @@ export class FakeController {
         this.serveCount++
         const origin = /--allow-origin '([^']*)'/.exec(script)
         this.daemonOrigin = origin?.[1]
-        this.daemonToken = /--auth-token '([^']*)'/.exec(script)?.[1]
+        this.daemonToken = /printf %s '([^']*)' > "\$HOME\/\.agentproto-daemon\.token"/.exec(script)?.[1]
       }
       return { exitCode: 0, stdout: "started", stderr: "" }
     }
@@ -738,7 +738,7 @@ export class FakeController {
   daemonDown = false
   /** The --allow-origin recorded by the last serve command (the marker file). */
   daemonOrigin: string | undefined = undefined
-  /** The --auth-token recorded by the last serve command (the token file). */
+  /** The auth token recorded by the last serve command (the token file). */
   daemonToken: string | undefined = undefined
   serveCount = 0
   killCount = 0

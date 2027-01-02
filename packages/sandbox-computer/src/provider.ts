@@ -56,7 +56,12 @@ import type {
   SandboxBox,
   SandboxUsageWindow,
 } from "@agentproto/sandbox"
-import { SandboxBoxGoneError, SandboxBootCancelledError, SandboxEgressAllCoolingError } from "@agentproto/sandbox"
+import {
+  SandboxBoxGoneError,
+  SandboxBootCancelledError,
+  SandboxEgressAllCoolingError,
+  daemonAuthConfigCommand,
+} from "@agentproto/sandbox"
 import {
   ComputerApiError,
   ComputerControllerClient,
@@ -671,7 +676,7 @@ export const DAEMON_LOG_PATH = "$HOME/.agentproto-daemon.log"
 /** Records the `--allow-origin` the provider started the daemon with, so a
  *  reconnect can tell a stale origin (host port changed) from a current one. */
 export const DAEMON_ORIGIN_PATH = "$HOME/.agentproto-daemon.origin"
-/** The daemon's `--auth-token`, kept (0600) inside the box so a reconnect from
+/** The daemon's auth token, kept (0600) inside the box so a reconnect from
  *  a fresh host process can present it. It never leaves the box except in the
  *  returned `BootedSandbox.token`. */
 export const DAEMON_TOKEN_PATH = "$HOME/.agentproto-daemon.token"
@@ -701,14 +706,18 @@ function serveCommand(
   const origin = opts.allowOrigin ? ` --allow-origin ${shQuote(opts.allowOrigin)}` : ""
   const marker = opts.allowOrigin ? `printf %s ${shQuote(opts.allowOrigin)} > "${DAEMON_ORIGIN_PATH}"; ` : ""
   const tokenFile = `umask 077; printf %s ${shQuote(opts.token)} > "${DAEMON_TOKEN_PATH}"; `
+  const authConfig =
+    `AGENTPROTO_AUTH_TOKEN="$(cat "${DAEMON_TOKEN_PATH}")" ` +
+    `${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")} || exit 1; `
   const envPrefix = inlineEnv(safeEnv)
   return (
     USER_BIN_PATH_EXPORT +
     (envPrefix ? `${envPrefix} ` : "") +
     marker +
     tokenFile +
+    authConfig +
     `nohup agentproto serve --port ${opts.port} --bind 0.0.0.0` +
-    ` --workspace ${shQuote(opts.workspace)} --auth-token ${shQuote(opts.token)}${origin}` +
+    ` --workspace ${shQuote(opts.workspace)}${origin}` +
     ` </dev/null > "${DAEMON_LOG_PATH}" 2>&1 & echo started`
   )
 }
@@ -1249,7 +1258,7 @@ const BOOT_DIAGNOSTIC_COMMANDS: ReadonlyArray<{ label: string; script: string }>
 
 /** Strip anything that looks like a credential before the snapshot reaches
  *  the host daemon log / the agent_start error. The in-box daemon log can
- *  echo its own start line, which carries `--auth-token`. */
+ *  echo a start line carrying `--auth-token`. */
 function redactBootDiagnostics(text: string): string {
   return text
     .replace(/(--auth-token[=\s]+)(?:"[^"]*"|'[^']*'|\S+)/gi, "$1<redacted>")
@@ -2129,7 +2138,7 @@ async function wrapBox(
     mcpUrl,
     sandboxId: id,
     ...(egressIp !== undefined ? { egressIp } : {}),
-    // The daemon is gated by its per-box `--auth-token` regardless of
+    // The daemon is gated by its per-box auth token regardless of
     // `opts.expose` (the controller's port publish, or the daemon-proxy
     // route, is never a loopback hop inside the guest, so an open daemon
     // would answer `tunnel_unauthorized`). The host presents it via

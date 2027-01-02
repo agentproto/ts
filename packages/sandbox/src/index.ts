@@ -77,6 +77,7 @@ export {
 
 export {
   bootstrapDaemon,
+  daemonAuthConfigCommand,
   DaemonBootstrapError,
   DaemonBootstrapExecError,
   DaemonBootstrapWriteError,

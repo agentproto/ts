@@ -102,7 +102,8 @@ describe("computerSandboxProvider.boot", () => {
     expect(serve).toContain(`export PATH="$HOME/.local/bin:$PATH"; `)
     expect(serve).toContain("--bind 0.0.0.0")
     expect(serve).toContain("--workspace '/home/user'")
-    expect(serve).toMatch(/--auth-token '[0-9a-f-]{36}'/)
+    expect(serve).toContain(`AGENTPROTO_AUTH_TOKEN="$(cat "$HOME/.agentproto-daemon.token")" node -e `)
+    expect(serve).not.toContain("--auth-token")
     expect(serve).toContain("& echo started")
     // uid 1000 cannot write /var/log: the daemon log must live under $HOME
     expect(serve).toContain(`> "$HOME/.agentproto-daemon.log" 2>&1`)
@@ -120,7 +121,7 @@ describe("computerSandboxProvider.boot", () => {
   it("returns the per-box daemon token and auth headers, and persists the token in the box", async () => {
     const booted = await computerSandboxProvider.boot(spec(controller.url), bootOpts)
     const serve = controller.execs.map((e) => e.argv[2] ?? "").find((s) => s.includes("agentproto serve")) ?? ""
-    const inBox = /--auth-token '([^']*)'/.exec(serve)?.[1]
+    const inBox = /printf %s '([0-9a-f-]{36})'/.exec(serve)?.[1]
     expect(inBox).toMatch(/^[0-9a-f-]{36}$/)
     expect(booted.token).toBe(inBox)
     expect(booted.authHeaders).toEqual({ Authorization: `Bearer ${inBox}` })

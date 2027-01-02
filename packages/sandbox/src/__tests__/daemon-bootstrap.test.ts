@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 import {
   bootstrapDaemon,
+  daemonAuthConfigCommand,
   DaemonBootstrapError,
   DaemonBootstrapExecError,
   DaemonBootstrapHealthTimeoutError,
@@ -162,7 +163,8 @@ describe("bootstrapDaemon — systemd", () => {
     expect(unitWrite?.content).toContain("Restart=always")
     expect(unitWrite?.content).toContain("EnvironmentFile=-/etc/agentproto/agentproto.env")
     expect(unitWrite?.content).toContain('--bind "0.0.0.0"')
-    expect(unitWrite?.content).toContain("--auth-token ${AGENTPROTO_AUTH_TOKEN}")
+    expect(unitWrite?.content).toContain(`ExecStartPre=${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")}\n`)
+    expect(unitWrite?.content).not.toContain("--auth-token")
     expect(unitWrite?.content).not.toContain(SECRET)
 
     const install = fake.commands.find(c => c.includes("npm i -g"))
@@ -196,7 +198,7 @@ describe("bootstrapDaemon — systemd", () => {
     expect(envWrite?.content).toContain(`TRICKY=${systemdDoubleQuote(tricky)}`)
 
     const unitWrite = fake.writes.find(w => w.path === "/etc/systemd/system/agentproto.service")
-    expect(unitWrite?.content).toContain("--auth-token ${CUSTOM_TOKEN}")
+    expect(unitWrite?.content).toContain(`ExecStartPre=${daemonAuthConfigCommand("CUSTOM_TOKEN")}\n`)
     expect(unitWrite?.content).not.toContain("User=")
   })
 })
@@ -326,7 +328,8 @@ describe("bootstrapDaemon — detached-loop", () => {
     expect(scriptWrite?.mode).toBe(0o700)
     expect(scriptWrite?.content).toContain("while true; do")
     expect(scriptWrite?.content).toContain(". '/etc/agentproto/agentproto.env'")
-    expect(scriptWrite?.content).toContain('--auth-token "$AGENTPROTO_AUTH_TOKEN"')
+    expect(scriptWrite?.content).toContain(`${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")} && agentproto serve `)
+    expect(scriptWrite?.content).not.toContain("--auth-token")
     expect(scriptWrite?.content).not.toContain(SECRET)
 
     const envWrite = fake.writes.find(w => w.path === "/etc/agentproto/agentproto.env")
@@ -383,7 +386,8 @@ describe("bootstrapDaemon — detached-process", () => {
     expect(started).toHaveLength(1)
     expect(started[0]).toEqual({
       command:
-        "agentproto serve --port 18790 --bind '0.0.0.0' --workspace '/work/home' --allow-origin 'https://box.example.test' --auth-token \"$AGENTPROTO_AUTH_TOKEN\"",
+        `${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")} && ` +
+        "agentproto serve --port 18790 --bind '0.0.0.0' --workspace '/work/home' --allow-origin 'https://box.example.test'",
       env: { FOO: "bar", AGENTPROTO_AUTH_TOKEN: SECRET },
       workspace: "/work/home",
       port: 18790,

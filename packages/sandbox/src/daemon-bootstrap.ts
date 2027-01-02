@@ -104,7 +104,7 @@ export interface DaemonBootstrapOptions {
   /** Whether the daemon is gated by a bearer token. Default true. Set false
    *  for providers whose daemon is intentionally unauthenticated: no token is
    *  generated or written to the env file, supervisor commands omit
-   *  `--auth-token`, and `result.token` is the empty string. */
+   *  token, and `result.token` is the empty string. */
   requireAuth?: boolean
   /** Env var name the supervisor reads the token from. Default `AGENTPROTO_AUTH_TOKEN`. */
   authTokenEnvVar?: string
@@ -509,6 +509,42 @@ function buildCliInstallCommand(opts: ResolvedOptions): string {
   return opts.sudo ? `sudo env "PATH=$PATH" npm i -g ${quoted}` : `npm i -g ${quoted}`
 }
 
+/** Merges `daemon.authToken` into the daemon's `config.json` (mode 0600), so
+ *  `agentproto serve` reads the token from a file. The script holds no double
+ *  quote, dollar, percent or backslash: a shell and a systemd unit quote it the
+ *  same way. */
+const DAEMON_AUTH_CONFIG_SCRIPT = [
+  "const fs=require('fs'),path=require('path'),os=require('os')",
+  "const token=process.env[process.argv[1]]",
+  "if(!token)process.exit(1)",
+  "const home=(process.env.AGENTPROTO_HOME||'').trim()||path.join(os.homedir(),'.agentproto')",
+  "const file=path.join(home,'config.json')",
+  "let cfg={}",
+  "try{cfg=JSON.parse(fs.readFileSync(file,'utf8'))}catch(e){if(e.code&&e.code!=='ENOENT')throw e}",
+  "if(!cfg||typeof cfg!=='object'||Array.isArray(cfg))cfg={}",
+  "const active=cfg.profiles&&cfg.profiles[cfg.activeProfile]",
+  "if(active&&active.daemon)delete active.daemon.authToken",
+  "cfg.daemon=Object.assign({},cfg.daemon,{authToken:token})",
+  "fs.mkdirSync(home,{recursive:true})",
+  "fs.writeFileSync(file,JSON.stringify(cfg,null,2),{mode:0o600})",
+  "fs.chmodSync(file,0o600)",
+].join(";")
+
+/**
+ * Command to run before `agentproto serve`, with the token in the
+ * environment variable `authTokenEnvVar` and with the daemon's own user, `HOME`
+ * and `AGENTPROTO_HOME`.
+ */
+export function daemonAuthConfigCommand(authTokenEnvVar: string): string {
+  return `node -e "${DAEMON_AUTH_CONFIG_SCRIPT}" ${authTokenEnvVar}`
+}
+
+/** The whole shell launch: the config first, then the daemon. */
+function serveShellCommand(opts: ResolvedOptions): string {
+  const serve = `agentproto serve ${serveArgs(opts, shQuote).join(" ")}`
+  return opts.requireAuth ? `${daemonAuthConfigCommand(opts.authTokenEnvVar)} && ${serve}` : serve
+}
+
 function serveArgs(opts: ResolvedOptions, quote: (value: string) => string): string[] {
   const args = [
     `--port ${opts.port}`,
@@ -518,7 +554,6 @@ function serveArgs(opts: ResolvedOptions, quote: (value: string) => string): str
   if (opts.allowOrigin !== undefined) {
     args.push(`--allow-origin ${quote(opts.allowOrigin)}`)
   }
-  if (opts.requireAuth) args.push(`--auth-token "$${opts.authTokenEnvVar}"`)
   return args
 }
 
@@ -531,7 +566,6 @@ function buildSystemdUnit(opts: ResolvedOptions): string {
   if (opts.allowOrigin !== undefined) {
     args.push(`--allow-origin "${doubleQuoteEscape(opts.allowOrigin)}"`)
   }
-  if (opts.requireAuth) args.push(`--auth-token \${${opts.authTokenEnvVar}}`)
   const lines = [
     "[Unit]",
     "Description=agentproto daemon",
@@ -539,6 +573,7 @@ function buildSystemdUnit(opts: ResolvedOptions): string {
     "",
     "[Service]",
     `EnvironmentFile=-${opts.envFilePath}`,
+    ...(opts.requireAuth ? [`ExecStartPre=${daemonAuthConfigCommand(opts.authTokenEnvVar)}`] : []),
     `ExecStart=agentproto serve ${args.join(" ")}`,
     "Restart=always",
   ]
@@ -550,7 +585,6 @@ function buildSystemdUnit(opts: ResolvedOptions): string {
 }
 
 function buildDetachedLoopScript(opts: ResolvedOptions): string {
-  const args = serveArgs(opts, shQuote)
   return [
     "#!/bin/sh",
     "# agentproto daemon supervisor: restart the daemon whenever it exits.",
@@ -558,7 +592,7 @@ function buildDetachedLoopScript(opts: ResolvedOptions): string {
     "  set -a",
     `  . ${shQuote(opts.envFilePath)}`,
     "  set +a",
-    `  agentproto serve ${args.join(" ")}`,
+    `  ${serveShellCommand(opts)}`,
     "  sleep 1",
     "done",
     "",
@@ -802,7 +836,7 @@ export async function bootstrapDaemon(
       "detached supervisor start",
     )
   } else {
-    const command = `agentproto serve ${serveArgs(opts, shQuote).join(" ")}`
+    const command = serveShellCommand(opts)
     const processEnv = { ...opts.env }
     if (opts.requireAuth) processEnv[opts.authTokenEnvVar] = resolvedToken
     try {

@@ -5,7 +5,7 @@ import { ComputerControllerClient } from "../client.js"
 import { FakeController } from "./fake-controller.js"
 
 const SERVICE_TOKEN = "svc-token-n0-leak-please-123456"
-const DAEMON_TOKEN_RE = /--auth-token '([0-9a-f-]{36})'/
+const DAEMON_TOKEN_RE = /printf %s '([0-9a-f-]{36})'/
 
 function spec(controllerUrl: string, extra: Record<string, unknown> = {}): SandboxSpec {
   return {
