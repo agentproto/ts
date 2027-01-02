@@ -348,6 +348,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         unclosed.set(t.approvalId, { t, status, tries: tries + 1 })
         return
       }
+      if (!gone) console.warn(`[approval-telegram-bridge] gave up closing a card after ${MAX_CLOSE_TRIES} attempts; its request is over and this bridge no longer tracks it`)
     }
     dropState(t.approvalId)
   }

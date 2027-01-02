@@ -54,9 +54,8 @@ export const DEAD_CARD_ANSWER = "No longer pending."
 export const GONE_LINE = "No longer pending."
 /** A close that keeps failing is retried by the sweep this many times. */
 const MAX_CLOSE_TRIES = 120
-/** How many cards of another scope (or of none) are carried across a write unchanged. They are never edited here, but
- *  dropping them would erase what the daemon that owns them needs to close them, so they are kept — bounded, so a file left
- *  alone for a long time cannot grow without end. */
+/** How many cards this bridge does not hold (another scope, none, or another daemon's) are carried across a write
+ *  unchanged. Bounded so the file cannot grow without end; the most recently written are the ones kept. */
 const MAX_KEPT_CARDS = 50
 /** How often the open cards are checked against the inbox, unless overridden. */
 const DEFAULT_RECONCILE_MS = 30_000
@@ -208,8 +207,9 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     return JSON.stringify([opts.alias, chatId, creds.token.split(":")[0]])
   }
 
-  /** Cards of another scope, or of none: read from the store, never touched here, carried across each write. */
-  let kept: StoredPermissionCard[] = []
+  /** Every token this bridge took in charge: what the file holds besides these is someone else's, and is left there. */
+  const seen = new Set<string>()
+  let restored = false
   const byToken = new Map<string, Tracked>()
   const tokenByPermission = new Map<string, string>()
   /** Cards whose request is over but whose message is not closed yet: no longer
@@ -236,11 +236,10 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     return json.result ?? {}
   }
 
-  /** The open cards, as the store keeps them: this bridge's own, then the ones it may not touch, so writing does not erase
-   *  another daemon's cards. */
+  /** The open cards this bridge holds, as the store keeps them. */
   function remembered(): StoredPermissionCard[] {
     const over = [...closing.entries()].map(([token, c]) => ({ token, ...c.t }))
-    return [...over, ...[...byToken.entries()].map(([token, t]) => ({ token, ...t })), ...kept]
+    return [...over, ...[...byToken.entries()].map(([token, t]) => ({ token, ...t }))]
   }
 
   /** Persist the open cards. Best-effort: a store that fails to write costs the
@@ -250,12 +249,23 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     // After stop() the maps are empty: saving them would erase the open cards.
     if (!store || stopped) return Promise.resolve()
     const snapshot = remembered()
-    const next = writing.then(() => store.save(snapshot)).then(() => {}, err => reportError(err))
+    const known = new Set(seen)
+    const write = async (): Promise<void> => {
+      // Read at each write, not once at start: another daemon may have opened or closed cards since, and a restore that
+      // failed has not read its own yet. They go first, so the bound drops the oldest.
+      const others = (await store.load()).flatMap(entry => {
+        const card = cardOf(entry)
+        return card && !known.has(card.token) ? [card] : []
+      })
+      await store.save([...others.slice(-MAX_KEPT_CARDS), ...snapshot])
+    }
+    const next = writing.then(write).then(() => {}, err => reportError(err))
     writing = next
     return next
   }
 
   function track(token: string, t: Tracked): void {
+    seen.add(token)
     byToken.set(token, t)
     tokenByPermission.set(t.permissionId, token)
   }
@@ -270,9 +280,13 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
 
   /** Strip the buttons and append the closing line. A message Telegram no
    *  longer has is not an error worth keeping: it is gone either way. */
-  async function closeMessage(t: Tracked, status: string): Promise<void> {
-    // Another bot answers to this alias now: that number is one of ITS messages.
-    if (t.scope !== (await currentScope())) return
+  async function closeMessage(token: string, t: Tracked, status: string): Promise<void> {
+    // Another bot answers to this alias now: that number is one of ITS messages. The card stays in the file, unheld, for
+    // the day its bot is back.
+    if (t.scope !== (await currentScope())) {
+      seen.delete(token)
+      return
+    }
     try {
       await call("editMessageText", {
         chat_id: chatId,
@@ -292,7 +306,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     c.busy = true
     c.tries += 1
     try {
-      await closeMessage(c.t, c.status)
+      await closeMessage(token, c.t, c.status)
       closing.delete(token)
     } catch (err) {
       reportError(err)
@@ -311,6 +325,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
   }
 
   function startClosing(token: string, t: Tracked, status: string): void {
+    seen.add(token)
     closing.set(token, { t, status, tries: 0, busy: false })
   }
 
@@ -353,6 +368,8 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
    *  dropped for any other reason closes its card here, whether or not the
    *  event that should have done it arrived. */
   async function reconcile(): Promise<void> {
+    // A restore that could not read the bot's token or the file is tried again.
+    if (!restored && unsubscribe) await restore()
     for (const token of [...closing.keys()]) await closeCard(token)
     if (byToken.size === 0) return
     let parked: Set<string>
@@ -381,19 +398,19 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     let stored: readonly StoredPermissionCard[]
     try {
       scope = await currentScope()
-      const all = (await store.load()).flatMap(entry => {
+      // Cards of another scope, or of none, are never edited from here; `persist` leaves them in the file.
+      stored = (await store.load()).flatMap(entry => {
         const card = cardOf(entry)
-        return card ? [card] : []
+        return card && card.scope === scope && !seen.has(card.token) ? [card] : []
       })
-      stored = all.filter(card => card.scope === scope)
-      // Cards of another scope, or of none: never edited from here, but carried across every write, or this daemon would
-      // erase what the daemon that owns them still needs to close them. Bounded, so the file cannot grow without end.
-      kept = all.filter(card => card.scope !== scope).slice(-MAX_KEPT_CARDS)
     } catch (err) {
       reportError(err)
       return
     }
-    if (stored.length === 0) return
+    if (stored.length === 0) {
+      restored = true
+      return
+    }
     let parked: Set<string>
     try {
       parked = new Set(opts.registry.listPendingPermissions().map(p => p.id))
@@ -403,6 +420,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       reportError(err)
       return
     }
+    restored = true
     const dead: string[] = []
     for (const card of stored) {
       const t = { permissionId: card.permissionId, messageId: card.messageId, text: card.text, scope }
@@ -456,6 +474,8 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       if (timer) clearInterval(timer)
       timer = undefined
       stopped = true
+      restored = false
+      seen.clear()
       closing.clear()
       byToken.clear()
       tokenByPermission.clear()
