@@ -52,6 +52,10 @@ const MAX_PENDING_OPERATOR = 5
 const MAX_PENDING_SESSIONS = 4
 const MAX_PENDING_PER_SESSION = 2
 const MAX_REMEMBERED = 256
+/**
+ * Cards sent per {@link MCP_IMPORT_CARD_WINDOW_MS}. The numbers are choices, not measurements. A card whose send
+ * failed still counts: what is counted is each proposal that set out to send one.
+ */
 export const MCP_IMPORT_CARD_WINDOW_MS = 60 * 60_000
 const CARDS_OPERATOR = 10
 const CARDS_SESSIONS = 8

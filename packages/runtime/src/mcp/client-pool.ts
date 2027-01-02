@@ -166,7 +166,6 @@ export async function safeClose(client: Client | null): Promise<void> {
   }
 }
 
-/** This process's marker and session id, when it has them: a server's own env never replaces them. */
 /** Beside the SDK's default set (`PATH`, `HOME`, …): temporary files, the locale, and where the daemon's own home is. */
 const EXTRA_PROGRAM_ENV = ["TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "AGENTPROTO_HOME"] as const
 
@@ -178,6 +177,7 @@ function basicProgramEnv(): Record<string, string> {
   return { ...getDefaultEnvironment(), ...Object.fromEntries(extra) }
 }
 
+/** This process's marker and session id, when it has them: a server's own env never replaces them. */
 function ownIdentityEnv(): Record<string, string> {
   return Object.fromEntries(
     [DAEMON_PID_ENV, SESSION_ID_ENV].flatMap(key => {
@@ -185,6 +185,23 @@ function ownIdentityEnv(): Record<string, string> {
       return value ? [[key, value]] : []
     }),
   )
+}
+
+const PROXY_ENV = /^(https?|all|no)_proxy$/i
+
+/**
+ * For a program that failed to start: the daemon variables it was not given and may need, by name only.
+ * Those its own output mentions, and the proxy settings, which a program can use without saying so.
+ */
+function withheldEnvHint(given: Record<string, string>, output: string): string {
+  const mentioned = new Set(output.match(/[A-Za-z_][A-Za-z0-9_]*/g))
+  const names = Object.keys(process.env)
+    .filter(name => !(name in given) && (PROXY_ENV.test(name) || (/^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(name) && mentioned.has(name))))
+    .sort()
+  const rule = "The program gets a basic environment and the variables its entry declares only"
+  return names.length === 0
+    ? `${rule}.`
+    : `${rule}. Set here and not passed to it: ${names.join(", ")}. Declare in its env the ones it needs.`
 }
 
 /** What the daemon checks before it starts or reaches a server (`launch-guard.ts`). A process without one (the CLI) checks nothing. */
@@ -328,12 +345,13 @@ export async function openMcpClient(
     // literal string `${REPLICATE_API_TOKEN}`.
     await installedLaunchGuard()?.admitStart(config, opts.label)
     const expandedEnv = expandEnvPlaceholders(config.env ?? {})
+    // Never the daemon's whole environment: a program gets what its entry declares, over a basic set.
+    const programEnv = { ...basicProgramEnv(), ...expandedEnv, ...ownIdentityEnv() }
     const transport = new StdioClientTransport({
       command: config.command,
       args: config.args ?? [],
       cwd: config.cwd,
-      // Never the daemon's whole environment: a program gets what its entry declares, over a basic set.
-      env: { ...basicProgramEnv(), ...expandedEnv, ...ownIdentityEnv() },
+      env: programEnv,
       // Pipe stderr so we can include it in the error message instead of
       // surfacing the opaque "Connection closed" MCP error code.
       stderr: "pipe",
@@ -348,7 +366,8 @@ export async function openMcpClient(
     } catch (err) {
       const stderrText = stderrBuf.join("").trim()
       const msg = err instanceof Error ? err.message : String(err)
-      throw new Error(stderrText ? `${msg}\nstderr: ${stderrText.slice(-600)}` : msg)
+      const hint = withheldEnvHint(programEnv, `${msg}\n${stderrText}`)
+      throw new Error(`${msg}${stderrText ? `\nstderr: ${stderrText.slice(-600)}` : ""}\n${hint}`)
     }
     // Track the spawned server process so a daemon crash takes it down too
     // (see `child-registry.ts`); drop it on close so a reused pid is never

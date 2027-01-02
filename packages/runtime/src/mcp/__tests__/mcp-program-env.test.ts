@@ -53,4 +53,21 @@ describe.skipIf(process.platform === "win32")("the environment of a launched MCP
     vi.stubEnv("AGENTPROTO_HOME", join(dir, "home"))
     expect(await environmentOf({})).toMatchObject({ AGENTPROTO_DAEMON_PID: "4242", AGENTPROTO_HOME: join(dir, "home") })
   })
+
+  it("names the daemon variables a failed program was not given, never their values", async () => {
+    vi.stubEnv("FIXTURE_NEEDED_TOKEN", "fixture-secret")
+    vi.stubEnv("FIXTURE_UNRELATED", "fixture-other")
+    vi.stubEnv("HTTPS_PROXY", "http://fixture.invalid:3128")
+    const program = join(dir, "needs")
+    await writeFile(program, `#!/bin/sh\necho "FIXTURE_NEEDED_TOKEN is required" >&2\nexit 1\n`)
+    await chmod(program, 0o755)
+    const failure = await openMcpClient({ type: "stdio", command: program, args: [] }, { label: "test" }).then(
+      () => "",
+      (err: Error) => err.message,
+    )
+    expect(failure).toContain("not passed to it: FIXTURE_NEEDED_TOKEN, HTTPS_PROXY")
+    expect(failure).not.toContain("FIXTURE_UNRELATED")
+    expect(failure).not.toContain("fixture-secret")
+    expect(failure).not.toContain("fixture.invalid")
+  })
 })
