@@ -34,7 +34,9 @@ async function withSettings<T>(pageDecides: boolean, uiBaseUrl: string | undefin
 describe("the approval page by role", () => {
   it("is served by the daemon itself, with no tool at all", () => {
     const served = resolveBuiltinPanelUi(APPROVAL_PAGE_APP_ID, "http://127.0.0.1:1")
-    expect(served?.html).toContain("<!doctype html")
+    // The bundle the build ships, not a stand-in: a document, and the page that names itself.
+    expect(served?.html).toMatch(/^<!doctype html>/i)
+    expect(served?.html).toContain("<title>agentproto approval</title>")
     expect(served?.tools).toEqual([])
   })
 
