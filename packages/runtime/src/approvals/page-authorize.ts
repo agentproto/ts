@@ -38,7 +38,7 @@ export type PageAuthReason =
   | "receipt_changed"
   /** The bot credential of the receipt no longer resolves to the bot that sent the card. */
   | "another_bot_now"
-  /** The Telegram proof did not verify against the card's bot. */
+  /** The opener's proof did not verify against the card's bot. */
   | "identity_unproven"
   /** The opener proved an identity, but not the one the card went to, or not one of the owner's humans. */
   | "identity_refused"
@@ -69,9 +69,9 @@ export interface PageAuthInput {
   receipt: PageReceipt | undefined
   /** The bot that the receipt's credential alias resolves to today. Absent: the alias resolves nothing. */
   resolvedBotId: string | undefined
-  /** Verifies the Telegram proof against the bot of that receipt. Called only once the brake and the receipt allow it. */
-  verify: (receipt: PageReceipt) => Promise<{ ok: true; telegramUserId: string } | { ok: false }>
-  /** `approvals.humanTelegramIds`. */
+  /** Verifies the opener's proof against the bot of that receipt. Called only once the brake and the receipt allow it. */
+  verify: (receipt: PageReceipt) => Promise<{ ok: true; identityId: string } | { ok: false }>
+  /** The owner's own identity list. */
   ownerIds: readonly string[]
   /** The hash of the act the page says it displayed. Absent on the exchange that opens the page. */
   viewedPayloadHash?: string | undefined
@@ -81,7 +81,7 @@ export type PageAuthResult =
   | {
       ok: true
       /** What the session may claim; the decision has to name the hash it displayed. */
-      claims: { approvalId: string; telegramUserId: string; viewedPayloadHash: string }
+      claims: { approvalId: string; identityId: string; viewedPayloadHash: string }
       /** The act to render, and the hash it belongs to. Returned on success only. */
       act: { approvalId: string; payloadHash: string }
     }
@@ -123,14 +123,14 @@ export async function authorizePageExchange(input: PageAuthInput): Promise<PageA
 
   const proven = await input.verify(receipt)
   if (!proven.ok) return { ok: false, reason: "identity_unproven", status: PAGE_REFUSAL.status }
-  const telegramUserId = cleaned(proven.telegramUserId)
-  if (telegramUserId === undefined) return { ok: false, reason: "identity_unproven", status: PAGE_REFUSAL.status }
+  const identityId = cleaned(proven.identityId)
+  if (identityId === undefined) return { ok: false, reason: "identity_unproven", status: PAGE_REFUSAL.status }
 
   // This identity's own allowance, only now that it is proven.
-  const perIdentity = input.attempts.afterProof(telegramUserId)
+  const perIdentity = input.attempts.afterProof(identityId)
   if (perIdentity === "too_many_for_you") return { ok: false, reason: "too_many_for_you", status: PAGE_TOO_MANY.status }
 
-  if (pageIdentityRefusal({ verifiedTelegramUserId: telegramUserId, receipt: { ...(holder ? { telegramUserId: holder } : {}) }, ownerIds: input.ownerIds }) !== undefined) {
+  if (pageIdentityRefusal({ verifiedIdentityId: identityId, receipt: { ...(holder ? { identityId: holder } : {}) }, ownerIds: input.ownerIds }) !== undefined) {
     return { ok: false, reason: "identity_refused", status: PAGE_REFUSAL.status }
   }
 
@@ -148,7 +148,7 @@ export async function authorizePageExchange(input: PageAuthInput): Promise<PageA
 
   return {
     ok: true,
-    claims: { approvalId: asked, telegramUserId, viewedPayloadHash: binding.claims.viewedPayloadHash },
+    claims: { approvalId: asked, identityId, viewedPayloadHash: binding.claims.viewedPayloadHash },
     act: { approvalId: asked, payloadHash: binding.claims.viewedPayloadHash },
   }
 }

@@ -28,7 +28,7 @@ function input(overrides: Partial<PageAuthInput> = {}) {
     resolvedBotId: "123456",
     verify: async () => {
       asked.push("verify")
-      return { ok: true as const, telegramUserId: "42" }
+      return { ok: true as const, identityId: "42" }
     },
     ownerIds: OWNER,
     ...overrides,
@@ -43,7 +43,7 @@ describe("the page's exchange", () => {
 
     expect(result).toEqual({
       ok: true,
-      claims: { approvalId: "apr_1", telegramUserId: "42", viewedPayloadHash: "act-now" },
+      claims: { approvalId: "apr_1", identityId: "42", viewedPayloadHash: "act-now" },
       act: { approvalId: "apr_1", payloadHash: "act-now" },
     })
   })
@@ -70,7 +70,7 @@ describe("the page's exchange", () => {
   })
 
   it("refuses the wrong human exactly like a request that does not exist, with no act", async () => {
-    const stranger = await authorizePageExchange(input({ verify: async () => ({ ok: true, telegramUserId: "99" }) }).base)
+    const stranger = await authorizePageExchange(input({ verify: async () => ({ ok: true, identityId: "99" }) }).base)
     const unknown = await authorizePageExchange(input({ approval: undefined }).base)
 
     // One answer outside, whatever the reason inside: the status and the shape are the same, so the reader cannot tell the two

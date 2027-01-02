@@ -39,7 +39,7 @@ export interface PageAttempts {
   /** Spent before anything is verified: the route's own allowance, then this request's. */
   beforeProof(claimedApprovalId: string | undefined): PageAttemptRefusal | undefined
   /** Spent once an identity is proven. A declared one never reaches this. */
-  afterProof(telegramUserId: string): PageAttemptRefusal | undefined
+  afterProof(identityId: string): PageAttemptRefusal | undefined
 }
 
 /** A sliding window: timestamps per key, pruned as they age out. It reads the clock on every touch, so a window can pass. */
@@ -84,8 +84,8 @@ export function createPageAttempts(limits: PageAttemptLimits = PAGE_ATTEMPT_LIMI
       if (key === undefined || key === "") return undefined
       return spend(requests, key, limits.perRequest, limits.maxRequests) === 0 ? undefined : "too_many_for_this_request"
     },
-    afterProof(telegramUserId) {
-      const key = telegramUserId.trim()
+    afterProof(identityId) {
+      const key = identityId.trim()
       if (key === "") return undefined
       return spend(identities, key, limits.perIdentity, limits.maxRequests) === 0 ? undefined : "too_many_for_you"
     },

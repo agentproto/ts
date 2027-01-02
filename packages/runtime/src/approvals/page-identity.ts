@@ -3,11 +3,11 @@
  *
  * Two facts are required, and neither is enough alone: the identity must be the one the card was SENT to — read from the
  * receipt the daemon wrote when it posted that card, never from what the opener claims — and it must still be one of the
- * owner's humans today (`approvals.humanTelegramIds`). A card whose send left no receipt is refused, not guessed at: an
+ * owner's humans today (the owner's own identity list). A card whose send left no receipt is refused, not guessed at: an
  * identity record that was never written is not an identity anybody proved.
  *
- * `approvals.permissionTelegramUserIds` deliberately plays no part: it says who may answer a parked tool permission in the
- * chat, which is a different question from who the owner let into the approval page.
+ * The list that decides who may answer a parked tool permission in a chat deliberately plays no part: it answers a
+ * different question from who the owner let into the approval page.
  *
  * Pure: the caller hands in the verified identity (it has already checked `initData` against the bot that sent this card), the
  * receipt, and today's list. Nothing here reads config, mints or writes.
@@ -15,7 +15,7 @@
 
 /** Why this identity may not open the page for this card. Each one is logged locally; outward, they are one refusal. */
 export type PageIdentityRefusal =
-  /** The opener proved no Telegram identity at all. */
+  /** The opener proved no identity at all. */
   | "no_verified_identity"
   /** The card's send left no receipt: which human it went to is unknown, so no one may act on it here. */
   | "no_receipt"
@@ -25,11 +25,11 @@ export type PageIdentityRefusal =
   | "not_owner"
 
 export interface PageIdentityInput {
-  /** The identity the exchange verified from `initData`, against the bot that sent this card. */
-  verifiedTelegramUserId: string | undefined
+  /** The identity the exchange verified from the opener's proof, against the bot that sent this card. */
+  verifiedIdentityId: string | undefined
   /** What the daemon recorded when it posted this card: the human it went to. */
-  receipt: { telegramUserId?: string } | undefined
-  /** `approvals.humanTelegramIds`, as it stands now. */
+  receipt: { identityId?: string } | undefined
+  /** The owner's own identity list, as it stands now. */
   ownerIds: readonly string[]
 }
 
@@ -40,9 +40,9 @@ const cleaned = (value: string | undefined): string | undefined => {
 
 /** `undefined` when this identity may open the page for this card, otherwise the one reason it may not. */
 export function pageIdentityRefusal(input: PageIdentityInput): PageIdentityRefusal | undefined {
-  const proven = cleaned(input.verifiedTelegramUserId)
+  const proven = cleaned(input.verifiedIdentityId)
   if (proven === undefined) return "no_verified_identity"
-  const receipt = cleaned(input.receipt?.telegramUserId)
+  const receipt = cleaned(input.receipt?.identityId)
   if (receipt === undefined) return "no_receipt"
   if (proven !== receipt) return "not_the_receipt_holder"
   // Compared as given: the list holds what the owner wrote, and a receipt that still matches it by value is not enough if the

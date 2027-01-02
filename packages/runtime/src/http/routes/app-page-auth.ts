@@ -153,7 +153,7 @@ export async function handleAppPageAuth(
         deps.log?.({ reason: `init_data: ${validated.error}`, approvalId: form.approvalId })
         return { ok: false }
       }
-      return { ok: true, telegramUserId: String(validated.user.id) }
+      return { ok: true, identityId: String(validated.user.id) }
     },
     ownerIds: deps.ownerIds,
     viewedPayloadHash: form.viewedPayloadHash,
@@ -174,7 +174,7 @@ export async function handleAppPageAuth(
 
   const claims: Record<string, string> = {
     approvalId: result.claims.approvalId,
-    telegramUserId: result.claims.telegramUserId,
+    telegramUserId: result.claims.identityId,
     viewedPayloadHash: result.claims.viewedPayloadHash,
     ...(receipt === undefined ? {} : { authBot: receipt.alias }),
     [PAGE_ONLY_CLAIM]: PAGE_ONLY_VALUE,
@@ -182,7 +182,7 @@ export async function handleAppPageAuth(
   const minted = deps.mint
     ? deps.mint({ claims, ttlMs: PAGE_SESSION_TTL_MS })
     : mintAppLinkSessionToken({ appId, claims, ttlMs: PAGE_SESSION_TTL_MS, ...(deps.keyPath ? { keyPath: deps.keyPath } : {}) })
-  deps.log?.({ reason: "ok", approvalId: result.claims.approvalId, telegramUserId: result.claims.telegramUserId })
+  deps.log?.({ reason: "ok", approvalId: result.claims.approvalId, telegramUserId: result.claims.identityId })
   // The act, and the hash it belongs to — on success only, never beside a refusal.
-  json(200, { ok: true, token: minted.token, exp: minted.exp, appId, claims: result.claims, act: result.act })
+  json(200, { ok: true, token: minted.token, exp: minted.exp, appId, claims, act: result.act })
 }

@@ -1,7 +1,7 @@
 /**
  * What a page session may claim: one request, and the act it displayed.
  *
- * The exchange that turns a Telegram `initData` into a link session already proves who opened it (`authorizeAppLink`) and the
+ * The exchange that turns an opener's signed proof into a link session already proves who opened it (`authorizeAppLink`) and the
  * link already names one request (`approvalId` claim). Neither says WHICH version of the request the page put in front of its
  * reader. This decides that, before a token is minted: the request the page asks for must be the one its link names, the daemon
  * must hold it, and the act the page displayed must be the act the request holds now. Anything else is a refusal with a name,
