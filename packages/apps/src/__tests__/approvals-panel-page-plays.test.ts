@@ -66,6 +66,26 @@ describe("the approval page, played", () => {
     expect(page.button()).toBeNull()
   })
 
+  it("offers the two answers only while the request it shows is waiting", async () => {
+    const page = await play(PHONE, { read: [{}, 401], exchange: [{ ok: true, token: "t", act: { payloadHash: "hash-A", record: record() } }, 200] })
+    expect([...page.list.querySelectorAll("[data-decide-answer]")].map(b => b.getAttribute("data-decide-answer"))).toEqual(["approve", "deny"])
+    expect(page.list.textContent).toContain("Waiting for your answer")
+  })
+
+  it.each([
+    ["approved", "Already answered: approved."],
+    ["denied", "Already answered: refused."],
+    ["expired", "Expired: nothing was launched."],
+    ["cancelled", "Withdrawn: nothing was launched."],
+  ])("offers no answer on a request that is already %s: it says what it became", async (state, sentence) => {
+    // Opened from Telegram, and the exchange hands back a request that is over: two buttons here would answer nothing, and the
+    // reader would learn from a refusal what the page already knew.
+    const page = await play(PHONE, { read: [{}, 401], exchange: [{ ok: true, token: "t", act: { payloadHash: "hash-A", record: record(state) } }, 200] })
+    expect(page.list.querySelectorAll("[data-decide-answer]")).toHaveLength(0)
+    expect(page.list.textContent).toContain(sentence)
+    expect(page.list.textContent).toContain("THE-ACT")
+  })
+
   it("repeats the daemon's refusal", async () => {
     const page = await play(PHONE, { read: [{}, 401], exchange: [{ message: "Too many attempts. Try again in a moment." }, 429] })
     expect(page.list.textContent).toContain("Too many attempts")

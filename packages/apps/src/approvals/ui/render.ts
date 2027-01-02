@@ -160,10 +160,14 @@ export function stateNote(state: string | undefined): string {
 export function renderSingle(view: SingleRequestView, panel: DecisionPanel = { kind: "none" }): string {
   // No answer under an act that is not all there: what is missing is exactly what the reader could not judge.
   if (panel.kind === "ask" && view.kind === "shown" && !actIsWhole(view.entry)) panel = { kind: "none", note: "Part of this request cannot be shown here, so it cannot be answered here." }
-  const asking = panel.kind === "ask" && view.kind === "shown" && view.entry.state === "pending"
+  // And no answer under a request that is already over, whatever the caller believes: two buttons here would answer nothing,
+  // and the reader would learn from a refusal what the page already knew. The guard sits in the renderer so that no caller can
+  // forget it; the note below then says what the request became.
+  if (panel.kind === "ask" && (view.kind !== "shown" || view.entry.state !== "pending")) panel = { kind: "none" }
+  const asking = panel.kind === "ask"
   const note = `<p class="note" data-single-note>${esc(asking ? "Waiting for your answer. Nothing runs before you answer." : singleNote(view))}</p>`
   // Nothing to show, but the daemon may have said why ("too many attempts"): that sentence is not lost.
-  if (view.kind !== "shown") return `${note}${panel.kind === "ask" ? "" : renderDecision(panel)}`
+  if (view.kind !== "shown") return `${note}${renderDecision(panel)}`
   return `${note}${renderEntry(view.entry, "pending", { prepare: false })}${renderAct(view.entry)}${renderDecision(panel)}`
 }
 
