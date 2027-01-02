@@ -7,10 +7,9 @@
  * copy changes: stored messages and transcripts keep the original.
  */
 
-/** The agent CLI reads a reference only where the at-sign opens the text or
- *  follows a space or an ideographic stop. Anywhere else (an e-mail address, a
- *  quoted package name) it is words, and is left byte for byte. */
-const REFERENCE_AT = /(?<![^\s\u3002\u3001\uFF1F\uFF01])@(?![\s\u200b]|$)/g
+/** An at-sign that follows a letter, a digit or an underscore, as in an e-mail
+ *  address, is left alone so the address stays exact. Any other one is marked. */
+const REFERENCE_AT = /(?<![A-Za-z0-9_])@(?!\u200b)/g
 
 export function plainText(text: string): string {
   return text.replace(REFERENCE_AT, "@\u200b")
@@ -23,8 +22,12 @@ export function plainPrompt(text: string): string {
   return safe.trimStart().startsWith("/") && !safe.startsWith("\u200b") ? `\u200b${safe}` : safe
 }
 
-/** JSON of a structured payload, read as text by the CLI: the same rule on the
- *  serialised form, so quoted names stay exact. */
+/** JSON of a structured payload, every key and string value made plain BEFORE
+ *  it is escaped, so a line break written as `\n` cannot hide what follows it. */
 export function plainJson(value: unknown): string {
-  return plainText(JSON.stringify(value))
+  return JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item === "string") return plainText(item)
+    if (typeof item !== "object" || item === null || Array.isArray(item)) return item
+    return Object.fromEntries(Object.entries(item).map(([key, entry]) => [plainText(key), entry]))
+  })
 }

@@ -76,13 +76,13 @@ describe("inbound watcher prompt template", () => {
   afterEach(() => vi.useRealTimers())
 
   it("makes what the contact wrote plain, and leaves the template as written", async () => {
-    const prompt = await promptFor("@rules.md {{contact_ref}} {{messages_json}}", "@who", "see @file")
+    const prompt = await promptFor("@rules.md {{contact_ref}} {{messages_json}}", "@who", "line\n@file")
     expect(prompt).toContain("@rules.md @\u200bwho")
-    expect(prompt).toContain("see @\u200bfile")
+    expect(prompt).toContain("line\\n@\u200bfile")
   })
 
   it("leaves the template as written when the prompt goes to a bound session", async () => {
-    const events = [{ contact_ref: "@who", timestamp: 500, direction: "inbound", body: "see @file" }]
+    const events = [{ contact_ref: "@who", timestamp: 500, direction: "inbound", body: "@file" }]
     const enqueuePrompt = vi.fn()
     const watcher = createInboundWatcher({
       mcpProxy: { callTool: vi.fn(async () => mcpOk({ events })) } as unknown as McpProxyRegistry,
@@ -112,7 +112,7 @@ describe("inbound watcher prompt template", () => {
     watcher.stop(d.watcherId)
     const sent = enqueuePrompt.mock.calls[0]![1] as string
     expect(sent).toContain("@rules.md @\u200bwho")
-    expect(sent).toContain("see @\u200bfile")
+    expect(sent).toContain("@\u200bfile")
   })
 
   it("never lets the contact put a command at the head of the prompt", async () => {
