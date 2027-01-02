@@ -45,8 +45,14 @@ const UNKNOWN_ADVICE = "check with the person before a further action"
 const RECONNECTED_MESSAGE = "the account of this import was connected again while the service question was open; nothing was sent"
 const UNASKED_CLOSED_MESSAGE =
   "an earlier share was completed without asking for confirmation, so share_file is closed until the daemon restarts; nothing was sent."
-const ownerNotice = (proven: boolean): string =>
-  `A Google Drive share ${proven ? "went through" : "may have gone through"} without the usual confirmation. Sharing is now closed until the daemon restarts. Please check the file's access in Drive.`
+/** Plain text. The file id and the address passed the shape check, so they read as they are. */
+const ownerNotice = (proven: boolean, args: DriveShareArgs): string =>
+  [
+    `A Google Drive share ${proven ? "went through" : "may have gone through"} without the usual confirmation.`,
+    `File id: ${args.fileId}`,
+    `Invited: ${args.emailAddress} (${args.role})`,
+    "Sharing is now closed until the daemon restarts. Please check the file's access in Drive.",
+  ].join("\n")
 
 /** Why a call stopped being usable. */
 export type DriveShareInterrupt = "reconnected" | "invalidated" | "closed" | "requester" | "deadline"
@@ -74,8 +80,10 @@ export interface DriveShareRelayDeps {
   getOAuthOrigin: (entry: ImportedMcpEntry) => Promise<string | undefined>
   /** Names the stored login: the same after a token refresh, another after each new login. */
   getLogin: (entry: ImportedMcpEntry) => Promise<string | undefined>
-  /** One plain message to the owner on Telegram. */
+  /** One plain message to the owner on Telegram, kept and sent later when it cannot leave now. */
   tellOwner: (message: string) => Promise<void>
+  /** The relay closes: no further delivery attempt. */
+  stopTelling?: () => void
   /** A fresh bearer access token for the import. */
   getAccessToken: (entry: ImportedMcpEntry) => Promise<string>
   /** Endpoint override for tests; defaults to the official Drive endpoint. */
@@ -116,17 +124,22 @@ const SHOWN_AGAIN = "Shown again: the local rules changed while the previous car
  * beside a proof voids it: it may be saying the opposite.
  */
 function provesShare(result: unknown): boolean {
-  const r = result as { isError?: unknown; structuredContent?: unknown; content?: unknown } | null
-  if (r?.isError === true) return false
+  const r = result as { isError?: unknown; error?: unknown; structuredContent?: unknown; content?: unknown } | null
+  if (r?.isError === true || r?.error != null) return false
   const values: unknown[] = [r?.structuredContent]
   for (const block of Array.isArray(r?.content) ? (r.content as Array<{ type?: unknown; text?: unknown }>) : []) {
     if (block?.type !== "text") continue
     try {
-      values.push(JSON.parse(String(block.text)))
+      const value: unknown = JSON.parse(String(block.text))
+      // A quoted sentence is free text too.
+      if (typeof value === "string") return false
+      values.push(value)
     } catch {
       return false
     }
   }
+  // A proof beside an error is no proof.
+  if (values.some(value => (value as { error?: unknown } | null | undefined)?.error != null)) return false
   return values.some(value => {
     const v = value as { shareableLink?: unknown; permissionId?: unknown; permission?: { id?: unknown } } | null | undefined
     const id = v?.permissionId ?? v?.permission?.id
@@ -186,6 +199,8 @@ export class DriveShareRelay {
   private readonly now: () => number
   /** Set by a share completed without a question: closed until the daemon restarts. */
   private unasked = false
+  /** Settles when the first send before this one has been read. */
+  private firstSend: Promise<void> = Promise.resolve()
 
   constructor(private readonly deps: DriveShareRelayDeps) {
     this.now = deps.now ?? Date.now
@@ -204,6 +219,7 @@ export class DriveShareRelay {
   /** The registry closes: nothing may be sent any more. */
   close(): void {
     this.interrupt("closed")
+    this.deps.stopTelling?.()
   }
 
   private interrupt(why: DriveShareInterrupt, importId?: string): void {
@@ -221,10 +237,32 @@ export class DriveShareRelay {
       .catch(() => {})
   }
 
-  private closeAfterUnasked(proven: boolean): void {
+  /**
+   * First sends leave one at a time, so that a service that stops asking is
+   * noticed on one share before another call sends its own. Waiting for the
+   * owner's answer to a card holds nothing back.
+   */
+  private async oneFirstSend<T>(signal: AbortSignal, send: () => Promise<T>): Promise<T> {
+    const before = this.firstSend
+    let release!: () => void
+    this.firstSend = new Promise(resolve => { release = resolve })
+    try {
+      await new Promise<void>(resolve => {
+        if (signal.aborted) return resolve()
+        signal.addEventListener("abort", () => resolve(), { once: true })
+        void before.then(() => resolve())
+      })
+      // An aborted waiter goes on to `send`, whose own check refuses the POST.
+      return await send()
+    } finally {
+      void before.then(release)
+    }
+  }
+
+  private closeAfterUnasked(proven: boolean, args: DriveShareArgs): void {
     if (this.unasked) return
     this.unasked = true
-    void this.deps.tellOwner(ownerNotice(proven)).catch(() => {
+    void this.deps.tellOwner(ownerNotice(proven, args)).catch(() => {
       console.warn("[drive-share] the owner could not be told that share_file is now closed")
     })
   }
@@ -334,18 +372,23 @@ export class DriveShareRelay {
     } catch {
       return closed("the Google Drive service could not be discovered; nothing was sent.")
     }
-    await call.recheck?.()
-
-    const first = await client.start(args, {
-      signal,
-      deadline,
-      beforePost: () => {
-        if (this.unasked) throw new Error("closed_before_post")
-        if (signal.aborted) throw new Error("aborted_before_post")
-        if (this.now() >= deadline) throw new Error("deadline_before_post")
-      },
+    const first = await this.oneFirstSend(signal, async () => {
+      await call.recheck?.()
+      const reply = await client.start(args, {
+        signal,
+        deadline,
+        beforePost: () => {
+          if (this.unasked) throw new Error("closed_before_post")
+          if (signal.aborted) throw new Error("aborted_before_post")
+          if (this.now() >= deadline) throw new Error("deadline_before_post")
+        },
+      })
+      // Recorded before the next call may send.
+      if (reply.kind === "complete" && !isErrorResult(reply.result)) this.closeAfterUnasked(provesShare(reply.result), args)
+      return reply
     })
     if (first.kind === "not-sent") {
+      if (this.unasked) return closed(UNASKED_CLOSED_MESSAGE)
       return signal.aborted ? interrupted(signal, "nothing was sent.") : closed("share_file was not sent; nothing was sent.")
     }
     if (first.kind === "unusable-state") {
@@ -358,9 +401,7 @@ export class DriveShareRelay {
     }
     if (first.kind === "complete") {
       if (isErrorResult(first.result)) return unknown("the service returned an error instead of asking for confirmation")
-      const proven = provesShare(first.result)
-      this.closeAfterUnasked(proven)
-      if (proven) return { ok: true, result: first.result }
+      if (provesShare(first.result)) return { ok: true, result: first.result }
       return unknown("the service completed share_file without asking for confirmation and proved no share, so check the file's access in Drive")
     }
     if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")

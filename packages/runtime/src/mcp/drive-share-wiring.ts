@@ -3,6 +3,8 @@
  * read from. Installed once on the imported-MCP proxy.
  */
 
+import { join } from "node:path"
+import { agentprotoHome } from "../agentproto-home.js"
 import { sha256Hex } from "../approvals/canonical.js"
 import type { CallGate } from "../approvals/call-gate/index.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
@@ -14,6 +16,7 @@ import { approvalTrustOptions, telegramApprovalFacts } from "../reach/telegram-a
 import type { SessionsRegistry } from "../sessions/sessions.js"
 import { DriveShareRelay } from "./input-required.js"
 import { DRIVE_SHARE_TOOL, isDriveShareBinding } from "./modern/drive-share.js"
+import { createOwnerNoticeOutbox } from "./owner-notice-outbox.js"
 import { fromCredentialDeps, getFreshMcpOAuthAccessToken, mcpOAuthRef, type McpOAuthState } from "./oauth.js"
 import type { McpProxyRegistry } from "./proxy.js"
 import { importIdentity } from "./server-identity.js"
@@ -30,6 +33,22 @@ export function installDriveShareRelay(opts: {
   exposedNames: (alias: string, toolName: string) => readonly string[]
 }): void {
   const { proxy } = opts
+  // Creating it also sends what an earlier run of the daemon could not.
+  const notices = createOwnerNoticeOutbox({
+    file: join(agentprotoHome(), "drive-share-notices.json"),
+    send: async message => {
+      const chatId = (await loadConfig()).approvals?.permissionTelegramChatId
+      const creds = await makeTelegramBotCredsStore().read(telegramApprovalFacts(opts.approvalFacts).botAlias)
+      if (!chatId || !creds) throw new Error("no Telegram channel for the owner")
+      const res = await fetch(`https://api.telegram.org/bot${creds.token}/sendMessage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text: message, link_preview_options: { is_disabled: true } }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!res.ok) throw new Error("Telegram refused the message")
+    },
+  })
   proxy.setDriveShareRelay(new DriveShareRelay({
     approvals: opts.approvals,
     getEntry: async importId => {
@@ -76,17 +95,8 @@ export function installDriveShareRelay(opts: {
       const { clientInformation, state, codeVerifier } = JSON.parse(raw) as McpOAuthState
       return sha256Hex(JSON.stringify([clientInformation?.client_id, state, codeVerifier]))
     },
-    tellOwner: async message => {
-      const chatId = (await loadConfig()).approvals?.permissionTelegramChatId
-      const creds = await makeTelegramBotCredsStore().read(telegramApprovalFacts(opts.approvalFacts).botAlias)
-      if (!chatId || !creds) throw new Error("no Telegram channel for the owner")
-      const res = await fetch(`https://api.telegram.org/bot${creds.token}/sendMessage`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text: message }),
-      })
-      if (!res.ok) throw new Error("Telegram refused the message")
-    },
+    tellOwner: message => notices.post(message),
+    stopTelling: () => notices.stop(),
     getAccessToken: entry => {
       const io = fromCredentialDeps()
       return getFreshMcpOAuthAccessToken({

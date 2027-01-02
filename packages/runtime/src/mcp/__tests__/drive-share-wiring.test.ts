@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { daemonOnlyFieldSupplied } from "../../approvals/request-intake/caller-fields.js"
 import { registerApprovalTools } from "../../approvals/tools.js"
 import { makeTelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { createSessionEventBus } from "../../sessions/event-bus.js"
@@ -34,6 +34,8 @@ const APPROVALS = { telegramApprovalCards: true, permissionTelegramChatId: "100"
 
 const cleanups: Array<() => unknown> = []
 afterEach(async () => {
+  telegram.down = false
+  telegram.refused = 0
   vi.restoreAllMocks()
   for (const fn of cleanups.splice(0).reverse()) await fn()
 })
@@ -52,6 +54,9 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200
 const storedLogin = (attempt: string) =>
   JSON.stringify({ serverOrigin: new URL(ENDPOINT).origin, clientInformation: { client_id: "c" }, tokens: { access_token: "old", token_type: "Bearer", refresh_token: "r1" }, state: `state-${attempt}`, codeVerifier: `verifier-${attempt}` })
 
+/** Telegram as the daemon sees it: down until a test says otherwise. */
+const telegram = { down: false, refused: 0 }
+
 async function daemon(script: Script = {}) {
   const drive = await driveServer(cleanups, script)
   const told: Array<{ chat_id: string; text: string }> = []
@@ -63,7 +68,11 @@ async function daemon(script: Script = {}) {
     const url = new URL(String(input instanceof Request ? input.url : input))
     if (url.href === ENDPOINT) return realFetch(drive.url, init)
     if (url.hostname === "127.0.0.1") return realFetch(input, init)
-    if (url.hostname === "api.telegram.org") { told.push(JSON.parse(String(init?.body))); return json({ ok: true }) }
+    if (url.hostname === "api.telegram.org") {
+      if (telegram.down) { telegram.refused++; return new Response("down", { status: 502 }) }
+      told.push(JSON.parse(String(init?.body)))
+      return json({ ok: true })
+    }
     if (url.pathname.includes("oauth-protected-resource")) return json({ resource: ENDPOINT, authorization_servers: ["https://auth.invalid"] })
     if (url.pathname.includes("oauth-authorization-server")) {
       return json({ issuer: "https://auth.invalid", authorization_endpoint: "https://auth.invalid/authorize", token_endpoint: "https://auth.invalid/token", response_types_supported: ["code"], code_challenge_methods_supported: ["S256"] })
@@ -103,7 +112,9 @@ async function daemon(script: Script = {}) {
   installDriveShareRelay({ proxy, approvals: engine, approvalFacts: facts, workspace: dir, registry, actionGate, callGate, exposedNames: () => [] })
 
   const share = () => proxy.callTool("drive", "share_file", ARGS, { callerSessionId: "sess1" })
-  return { drive, engine, state, share, secrets, told }
+  /** The relay as a restarted daemon installs it, on the same home. */
+  const restart = () => installDriveShareRelay({ proxy, approvals: engine, approvalFacts: facts, workspace: dir, registry, actionGate, callGate, exposedNames: () => [] })
+  return { drive, engine, state, share, secrets, told, restart }
 }
 
 async function card(engine: ApprovalsEngine, not?: string) {
@@ -196,5 +207,27 @@ describe("Drive share relay, as the daemon wires it", () => {
     expect(engine.list()).toHaveLength(0)
     await vi.waitFor(() => expect(told).toHaveLength(1))
     expect(told[0]).toMatchObject({ chat_id: "100", text: expect.stringContaining("without the usual confirmation") })
+  })
+
+  it("names_the_file_and_the_invited_address_to_the_owner", async () => {
+    const { share, told } = await daemon({ first: () => done })
+    await share()
+    await vi.waitFor(() => expect(told).toHaveLength(1))
+    expect(told[0]!.text).toContain("File id: f1\nInvited: a@b.com (reader)")
+    expect(told[0]).not.toHaveProperty("parse_mode")
+  })
+
+  it("keeps_the_owner_message_while_telegram_is_down_and_sends_it_after_a_restart", async () => {
+    const { share, told, restart } = await daemon({ first: () => done })
+    telegram.down = true
+    expect(await share()).toMatchObject({ ok: true })
+    const kept = join(homedir(), ".agentproto", "drive-share-notices.json")
+    await vi.waitFor(() => expect(readFileSync(kept, "utf8")).toContain("a@b.com"))
+    await vi.waitFor(() => expect(telegram.refused).toBe(1))
+    expect(told).toHaveLength(0)
+    telegram.down = false
+    restart()
+    await vi.waitFor(() => expect(told).toHaveLength(1))
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(kept, "utf8"))).toEqual([]))
   })
 })

@@ -339,6 +339,43 @@ describe("Drive share relay", () => {
     }
   })
 
+  it("sends_first_calls_one_at_a_time_so_one_unasked_share_closes_the_rest", async () => {
+    const { engine } = mkEngine()
+    const drive = await driveServer({ first: async () => { await new Promise(r => setTimeout(r, 100)); return done } })
+    const told: string[] = []
+    const relay = mkRelay(engine, drive.url, { tellOwner: async m => void told.push(m) })
+    const outcomes = await Promise.all(Array.from({ length: 8 }, (_, i) => share(relay, { args: { ...ARGS, emailAddress: `p${i}@b.com` } })))
+    expect(drive.calls()).toHaveLength(1)
+    expect(outcomes.filter(o => o?.ok)).toHaveLength(1)
+    for (const o of outcomes.filter(o => !o?.ok)) expect(o).toMatchObject({ effect: "closed", error: expect.stringContaining("until the daemon restarts") })
+    expect(told).toHaveLength(1)
+
+    // A card that waits for the owner holds no other call back.
+    const asking = await driveServer()
+    const open = mkRelay(engine, asking.url, { defaultDeadlineMs: 1_000 })
+    const both = [share(open), share(open)]
+    await vi.waitFor(() => expect(cards(engine).filter(c => c.status === "pending")).toHaveLength(2))
+    await Promise.all(both)
+  })
+
+  it("does_not_count_a_link_beside_an_error_as_a_success", async () => {
+    const { engine } = mkEngine()
+    const link = done.structuredContent
+    const results = [
+      { resultType: "complete", content: [], structuredContent: { ...link, error: "denied" } },
+      { resultType: "complete", content: [{ type: "text", text: JSON.stringify({ error: { code: 403 } }) }], structuredContent: link },
+      { resultType: "complete", content: [{ type: "text", text: JSON.stringify("Request was denied.") }], structuredContent: link },
+    ]
+    for (const result of results) {
+      for (const round of ["first", "second"] as const) {
+        const drive = await driveServer({ [round]: () => result })
+        const pending = share(mkRelay(engine, drive.url))
+        const out = round === "first" ? await pending : await answered(engine, pending)
+        expect(out).toMatchObject({ ok: false, effect: "unknown" })
+      }
+    }
+  })
+
   it("consumes_one_personal_decision_for_one_post", async () => {
     const drive = await driveServer()
     const { engine } = mkEngine()
