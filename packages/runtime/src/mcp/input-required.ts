@@ -19,13 +19,14 @@
  * - https://developers.google.com/workspace/guides/mcp-elicitation
  */
 
-import { randomUUID } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import { requestHumanApproval } from "../approvals/human-approval.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { ApprovalRequester } from "../approvals/types.js"
 import { importedTarget } from "../permissions/target-id.js"
 import { META_CLIENT_CAPABILITIES } from "../mcp-modern/constants.js"
 import type { ImportedMcpEntry } from "./imports.js"
+import type { ProxyCallOutcome } from "./proxy.js"
 import { getFreshMcpOAuthAccessToken } from "./oauth.js"
 import { fromCredentialDeps } from "./oauth.js"
 import { createDriveModernClient, type DriveContinuationResponse, type DriveShareArgs } from "./modern/drive-client.js"
@@ -393,7 +394,7 @@ export async function askHumanForInputRequired(
 
     if (outcome.outcome !== "decided" || outcome.status !== "approved") {
       continuations.clear(continuation.id)
-      return { ok: false, reason: `input_required confirmation for ${ctx.toolName} on ${ctx.alias} was not approved; nothing was sent.` }
+      return { ok: false, reason: `input_required confirmation for ${ctx.toolName} on ${ctx.alias} was denied / not approved; nothing was sent.` }
     }
 
     // Bind consumption to the continuation id only (no requestState in payload).
@@ -446,6 +447,79 @@ export async function handleInputRequired(
   }
 }
 
+
+const LOCAL_TEN_MIN_MS = 10 * 60 * 1000
+const MAX_REGISTRY = 1000
+
+type CallContext = { callerSessionId?: string; ownerOpening?: string; signal?: AbortSignal }
+
+interface RelayConfig {
+  binding?: DriveShareBinding
+  ownerProof?: ReturnType<typeof ownerProofFromHumans>
+  /** Human ids as declared in config; used to know if there is exactly one. */
+  ownerHumanIds: string[]
+}
+
+interface RegistryEntry extends DriveSharePending {
+  callerSessionId: string
+  importFingerprint: string
+  policyFingerprint: string
+  outcome?: DriveShareApprovalOutcome
+  unusableCode?: string
+  reserved: boolean
+  consumed: boolean
+  reconnectClosed: boolean
+  createdAt: number
+}
+
+export interface DriveShareRelayDeps {
+  approvals: Pick<ApprovalsEngine, "request" | "wait" | "consume" | "cancel" | "get">
+  /** Resolve the current entry for an import id. */
+  getEntry: (importId: string) => Promise<ImportedMcpEntry | undefined>
+  /** Read the daemon's current owner-proof config inputs. */
+  getOwner: () => Promise<RelayConfig>
+  /** Read current binding. */
+  getBinding: () => Promise<DriveShareBinding | undefined>
+  /** For revalidation: can the authority still be allowed? */
+  verifyAuthority: (authority: DriveShareAuthority, entry: ImportedMcpEntry, binding: DriveShareBinding) => Promise<DriveShareRecheck>
+  /** Returns a fresh bearer access token for the import. */
+  getAccessToken: (entry: ImportedMcpEntry) => Promise<string>
+  /** Current policy fingerprint inputs. */
+  getPolicyFingerprint: (alias: string, toolName: string, entry: ImportedMcpEntry) => Promise<string>
+  /** The caller's workspace/cwd for hook resolution. */
+  workspaceForCaller?: (callerSessionId: string | undefined) => string | undefined
+  log?: (line: string) => void
+  now?: () => number
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    const t = setTimeout(done, ms)
+    const done = () => {
+      clearTimeout(t)
+      signal?.removeEventListener("abort", onAbort)
+      resolve()
+    }
+    const onAbort = () => done()
+    if (signal?.aborted) return done()
+    signal?.addEventListener("abort", onAbort, { once: true })
+    if ((t as unknown as { unref?: () => void }).unref) (t as unknown as { unref: () => void }).unref()
+  })
+}
+
+function refusal(message: string, code = "drive_share_refused"): ProxyCallOutcome {
+  return { ok: false, error: message, answered: true }
+}
+
+function unknown(message: string): ProxyCallOutcome {
+  return { ok: false, error: `${message}\n\neffect: "unknown"`, answered: true }
+}
+
+function closedByReconnect(): ProxyCallOutcome {
+  return { ok: false, error: "the account of this import was connected again while the service question was open; nothing was sent", answered: true }
+}
 export class DriveShareRelay {
   private readonly pending = new Map<string, RegistryEntry>()
   private readonly byApproval = new Map<string, string>()
@@ -560,9 +634,9 @@ export class DriveShareRelay {
     }
 
     // Prepare auth header before engagement/commit window.
-    let accessToken: string
+    let currentToken: string
     try {
-      accessToken = await this.deps.getAccessToken(entry)
+      currentToken = await this.deps.getAccessToken(entry)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       return refusal(`Google Drive access is not available (${msg}); nothing was sent.`, "auth_unavailable")
@@ -574,8 +648,7 @@ export class DriveShareRelay {
       if (context.signal.aborted) onAbort()
       else context.signal.addEventListener("abort", onAbort, { once: true })
     }
-    const deadline = Math.min(this.now() + LOCAL_TEN_MIN_MS, this.now() + LOCAL_TEN_MIN_MS) // local ten-minute limit
-    let deadlineMs = deadline
+    const deadlineMs = this.now() + LOCAL_TEN_MIN_MS
 
     const relayId = randomBytes(12).toString("hex")
     let reserved = false
@@ -599,7 +672,7 @@ export class DriveShareRelay {
       // Build client.
       const client = createDriveModernClient({
         url: DRIVE_SHARE_ENDPOINT,
-        prepareHeaders: async () => ({ authorization: `Bearer ${accessToken}` }),
+        prepareHeaders: async () => ({ authorization: `Bearer ${currentToken}` }),
       })
 
       // We need to do the start call. The beforePost callback will do reservation/consumption checks.
@@ -721,10 +794,9 @@ export class DriveShareRelay {
         return refusal(`${why}; no confirmation response was sent.`, decision.kind)
       }
 
-      // Approved: commit continuation. Prepare auth header before (already have token; refresh for safety).
-      let resumeToken = accessToken
+      // Approved: commit continuation. Prepare auth header before (refresh for safety).
       try {
-        resumeToken = await this.deps.getAccessToken(entry)
+        currentToken = await this.deps.getAccessToken(entry)
       } catch (err) {
         this.pending.delete(relayId)
         this.byApproval.delete(approvalId)

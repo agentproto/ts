@@ -78,6 +78,7 @@ import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { grantsForCall, inheritedFor, readInheritedNow } from "../tools/inherit-deny.js"
 import { importedTarget } from "./target-id.js"
+import { canonicalPayloadFor, sha256Hex } from "../approvals/canonical.js"
 
 /** The daemon builds its call gate where it builds the first guard that reads it. */
 export { installDaemonCallGate } from "../approvals/call-gate/daemon.js"
@@ -373,4 +374,46 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
     })
     return approved.allow ? proceed : approved
   }
+}
+
+export interface ResolvedImportedAuthority {
+  allow: boolean
+  wouldAsk: boolean
+  fingerprint: string
+}
+
+/** Decision for a call without opening a card, consuming, or journaling (verifyOnly). */
+export async function resolveAuthority(opts: {
+  alias: string
+  toolName: string
+  callerSessionId?: string
+  workspace: string
+  registry: Pick<SessionsRegistry, "get">
+  toolModes?: Readonly<Record<string, StoredToolModeSetting>>
+  actionGate?: ActionGate
+  readOnlyHint?: boolean
+}): Promise<ResolvedImportedAuthority> {
+  const { alias, toolName } = opts
+  const caller = opts.callerSessionId ? opts.registry.get(opts.callerSessionId) : undefined
+  const target = importedTarget(alias, toolName)
+  const settings = opts.toolModes ?? (await configuredToolModes())
+  const principal = opts.callerSessionId ?? "owner"
+  const resolved = resolveMode(settings, target, principal)
+  const hookRules = resolved?.mode === undefined ? loadHooksConfig(caller?.cwd ?? opts.workspace) : []
+  const hooks = [toolName, `imported:${alias}/${toolName}`]
+    .map(name => decideRule(hookRules, { tool: name }, "allow"))
+    .filter(d => d.decision !== "allow")
+  const hookDeny = hooks.find(d => d.decision === "deny")?.rule?.id
+  const hookRefusals = hooks.filter(d => d.decision === "deny").map(d => d.rule?.id ?? d.decision)
+  const action = opts.actionGate?.peek
+    ? opts.actionGate.peek({ site: "imported", tool: target, callerSessionId: opts.callerSessionId, readOnlyHint: opts.readOnlyHint })
+    : undefined
+  const resolveModeLines = { target, mode: resolved?.mode ?? null }
+  const launcherRefusals: string[] = []
+  const fingerprint = sha256Hex(canonicalPayloadFor({ resolveModeLines, hookRefusals, launcherRefusals }))
+  if (hookDeny) return { allow: false, wouldAsk: false, fingerprint }
+  if (action?.verdict === "deny") return { allow: false, wouldAsk: false, fingerprint }
+  const forcedAsk = action?.verdict === "ask" && resolved?.mode !== "bypass"
+  const wouldAsk = forcedAsk || hooks.some(d => d.decision !== "allow" && d.decision !== "deny") || resolved?.mode === "approve"
+  return { allow: true, wouldAsk, fingerprint }
 }

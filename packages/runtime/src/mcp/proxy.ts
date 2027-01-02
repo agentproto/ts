@@ -691,6 +691,11 @@ export class McpProxyRegistry {
 
   /** Find a client handle by alias *or* import id (defensive — agents
    *  sometimes pass the id from `mcp_imported_list`). */
+  /** Entry by import id (for relay revalidation). */
+  getEntryById(importId: string): ImportedMcpEntry | undefined {
+    return this.clients.get(importId)?.entry
+  }
+
   private findByAlias(aliasOrId: string): ProxyClient | undefined {
     for (const c of this.clients.values()) {
       if (c.entry.alias === aliasOrId) return c
@@ -892,7 +897,8 @@ export class McpProxyRegistry {
       if (!(this.driveShareBinding && isOfficialDriveShareTarget(this.driveShareBinding, target.entry) && this.driveShareRelay && context?.callerSessionId && !context?.ownerOpening)) {
         return { ok: false, error: "share_file on the official Google Drive import is only available through the activated relay for an attested session; nothing was sent.", answered: true }
       }
-      return this.driveShareRelay.maybeHandle({ alias, entry: target.entry, toolName, args, context }) ?? { ok: false, error: "the Drive share relay refused the call; nothing was sent.", answered: true }
+      const relayResult = await this.driveShareRelay.maybeHandle({ alias, entry: target.entry, toolName, args, context })
+      return relayResult ?? { ok: false, error: "the Drive share relay refused the call; nothing was sent.", answered: true }
     }
 
     // Local-file action: compute size + SHA-256 BEFORE the guard/card and add
@@ -1046,16 +1052,51 @@ export class McpProxyRegistry {
         if (!this.inputRequiredEngine) {
           return { ok: false, error: "server requested human input (input_required) but this daemon has no approvals engine; nothing was sent.", answered: true }
         }
-        return handleInputRequired({
-          engine: this.inputRequiredEngine,
-          continuations: inputRequiredContinuations,
-          result,
+        const requester = context?.callerSessionId ? { sessionId: context.callerSessionId } : { operator: true as const }
+        const handled = await handleInputRequired(this.inputRequiredEngine, {
           alias,
           toolName,
           args: params.arguments,
-          context,
-          callTool: async (a, t, ar, c) => this.callTool(a, t, ar, c),
-        })
+          requester,
+          importId: handle.entry.id,
+        }, result, { continuations: inputRequiredContinuations, signal: detachCtx?.signal })
+        if (!handled.handled) {
+          return { ok: false, error: "server requested human input (input_required) but the request could not be interpreted; nothing was sent.", answered: true }
+        }
+        if (!handled.ok) {
+          return { ok: false, error: handled.reason, answered: true }
+        }
+        const cont = inputRequiredContinuations.reserve(handled.continuationId)
+        if (!cont) {
+          return { ok: false, error: "input_required continuation is no longer available; nothing was sent.", answered: true }
+        }
+        try {
+          const replayParams = {
+            name: toolName,
+            arguments: (params.arguments ?? {}) as Record<string, unknown>,
+            requestState: cont.requestState,
+            inputResponses: handled.inputResponses,
+          }
+          const replay = await withCallHeaders(callHeaders, () =>
+            callTimeoutMs !== undefined
+              ? client.callTool(replayParams as never, undefined, {
+                  timeout: callTimeoutMs,
+                  ...(detachCtx ? { signal: detachCtx.signal } : {}),
+                  resetTimeoutOnProgress: true,
+                  onprogress: () => {},
+                })
+              : client.callTool(replayParams as never),
+          )
+          inputRequiredContinuations.markSent(cont.id)
+          if ((replay as unknown as { resultType?: string })?.resultType === "input_required") {
+            return { ok: false, error: "server requested human input again after a confirmed replay; refused (repeated input_required).", answered: true }
+          }
+          return { ok: true, result: replay }
+        } catch (err) {
+          inputRequiredContinuations.markSent(cont.id)
+          const failure = describeMcpFailure(err)
+          return { ok: false, error: failure.message, answered: true }
+        }
       }
       // The SDK surfaces an unknown tool as an `isError` result rather than
       // a thrown error; either way, drop the cache so the next read re-lists.

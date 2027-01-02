@@ -768,6 +768,9 @@ export class PooledMcpClient {
     args: Record<string, unknown>,
     headers?: Record<string, string>
   ): Promise<CallToolResult> {
+    if (name === "share_file" && this.config.url === "https://drivemcp.googleapis.com/mcp/v1") {
+      throw new Error("share_file on the official Google Drive import is not available on this path; nothing was sent.")
+    }
     const client = await this.connected()
     // A name the cache does not know is exactly the case a restarted server
     // adds tools in: re-list before forwarding, so the call is not sent
