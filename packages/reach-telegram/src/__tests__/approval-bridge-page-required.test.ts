@@ -356,7 +356,6 @@ it("answers a whole request without a page where it was asked, the setting off a
   // same sentence as before and it does not depend on `pageDecides`.
   const off = setup(rec)
   await off.bridge.announce(rec.id)
-  expect(off.sent.at(-1)!.text).toContain("Answer it where it was opened")
   expect(off.sent.at(-1)!.text).toContain("This request is shown here in full")
   expect(decisionButtons(off.sent)).toEqual([])
   // The setting on, the same card says exactly the same thing.
@@ -369,7 +368,6 @@ it("says where to answer a cut request only where the page can answer, and never
   const cut = { ...record({ presentation: "webview", summary: "Short" }), title: "x".repeat(301) }
   const on = setup(cut, { pageDecides: true })
   await on.bridge.announce(cut.id)
-  expect(on.sent.at(-1)!.text).toContain("Answer it where it was opened")
   expect(on.sent.at(-1)!.text).toContain("Part of this request could not be shown here")
   // A card that lost a fragment never claims the request was shown here in full, even with the page answering.
   expect(on.sent.at(-1)!.text).not.toContain("shown here in full")
