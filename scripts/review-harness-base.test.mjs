@@ -222,7 +222,7 @@ test("instruction files in subfolders come from the default branch and stay out 
 
   const script = new URL("default-instructions.sh", import.meta.url).pathname
   const run = () => execFileSync("bash", [script, "main"], { cwd: repo })
-  const report = () => execFileSync("bash", [script, "--report"], { cwd: repo, encoding: "utf8" })
+  const report = () => execFileSync("bash", [script, "--report"], { cwd: repo, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "" } })
   assert.equal(report(), "", "nothing was set aside yet")
   run()
   run()
