@@ -13,6 +13,7 @@
 import type { ApprovalControl, ApprovalHostFacts, ApprovalSource } from "../classification.js"
 import type { RequestIntake } from "../request-intake/admit.js"
 import type { RequestClass } from "../request-intake/lookup.js"
+import type { Facts } from "../rules/conditions.js"
 import type { PolicyCall, PolicySource, RuleReport, Verdict } from "../rules/types.js"
 
 export type GateSite = "app" | "imported" | "harness" | "daemon" | "created-tool" | "workflow"
@@ -25,6 +26,8 @@ export interface GateCall extends PolicyCall {
   unidentified?: string
   /** The exact content a request about this call pins. It is hashed like any payload, so an approval binds this call. */
   payload: unknown
+  /** The facts the host read for this call (`server.identity`, and no other). A caller, a header or the server never fills them. */
+  facts?: Facts
   /** The path that exists today already refuses the call (a `deny` of hooks.json). An exception can lift it. */
   hookDeny?: { rule: string }
   /** A rule may only tighten this call (a created tool is always asked): `deny` applies, `allow` and `ask` do not. */
@@ -84,7 +87,7 @@ export interface GateOpen {
   intake: RequestIntake
 }
 
-interface GateDecisionBase { operationId: string; reports: RuleReport[]; /** Which copy of the rules the answer rests on (`PolicySource`): only `sealed` is the rules a proven human sealed. */ source?: PolicySource }
+interface GateDecisionBase { operationId: string; reports: RuleReport[]; /** Which copy of the rules the answer rests on (`PolicySource`): only `sealed` is the rules a proven human sealed. */ source?: PolicySource; /** The facts read, as the answer read them: a call is sent only on the connection they describe. */ facts?: Facts }
 
 /** The verdicts that let a call through. */
 export type PassVerdict = Extract<Verdict, "allow" | "notify">

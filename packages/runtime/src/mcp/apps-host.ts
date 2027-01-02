@@ -25,6 +25,7 @@ import type { McpServerConfigSource, ResolvedMcpServer } from "./app-resolve.js"
 import { authRequiredHint, describeMcpFailure, type AuthRequiredHint } from "./auth-required.js"
 import { callerSessionIdFromMcpPath, targetsDaemonGateway, targetsDaemonImportedPassthrough } from "../spawn/session-spawn/mcp-mounts.js"
 import { phoneResolveRefusal, type McpProxyRegistry, type ProxyCallContext } from "./proxy.js"
+import { serverIdentity } from "./server-identity.js"
 
 export type McpAppServerStatus =
   | "ok"
@@ -206,13 +207,16 @@ export class McpAppsHostService {
         return refused("this server is this daemon under another identity than the calling session's; nothing was sent.")
       }
       governed = await this.importsFor(server, target.resolved)
+      // The decision reads the connection this host is about to use (`resolved.config`), never an import the alias
+      // happens to name — and an unknown one is given as unknown, so it never falls back to that import's identity.
+      const onConnection = { identity: source === "imported" ? target.resolved.serverIdentity : serverIdentity(config) }
       // The lists first, so no approval is asked for a call another import's list refuses.
       const listed = await Promise.all(governed.map(async g => (await this.deps.imports.importFilter(g.id))(tool)))
       const refusing = governed.filter((_g, i) => !listed[i])
       decidedOn = await statesOf(governed)
       for (const { id, shape } of refusing.length > 0 ? refusing : governed) {
         const verdict = await this.deps.imports
-          .authorizeImport(id, tool, input.args ?? {}, context, shape)
+          .authorizeImport(id, tool, input.args ?? {}, context, shape, onConnection)
           .catch((err: unknown) => ({ allow: false as const, reason: errorMessage(err) }))
         if (!verdict.allow) return refused(verdict.reason)
         if (source === "imported" && id === importId) headers = verdict.headers

@@ -4702,7 +4702,7 @@
   },
   {
     "name": "mcp_imported_list",
-    "description": "Return the user's curated set of MCP servers — the ones they've imported from discovered local tool and workspace configs into the daemon. Use to know which MCPs the operator may freely call vs. ones still showing up in `mcp_discovered_list` waiting on the user's blessing. COMPACT BY DEFAULT: each entry carries id/alias/addedAt plus the snapshot's source/name/type; pass `full: true` for the complete entry including the full snapshot.",
+    "description": "Return the user's curated set of MCP servers — the ones they've imported from discovered local tool and workspace configs into the daemon. Use to know which MCPs the operator may freely call vs. ones still showing up in `mcp_discovered_list` waiting on the user's blessing. COMPACT BY DEFAULT: each entry carries id/alias/addedAt plus the snapshot's source/name/type and the `server.identity` of its connection when it can be named; pass `full: true` for the complete entry including the full snapshot.",
     "inputSchema": {
       "type": "object",
       "properties": {

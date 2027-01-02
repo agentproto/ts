@@ -1,13 +1,17 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 // The explanation never audits; the engine import chain is stubbed so this file loads without a build.
 vi.mock("@agentproto/governance-engine", () => ({ recordAuditEvent: async () => undefined }))
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 import { registerPermissionsTools } from "../permissions/permissions-tools.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
 import type { RulesInput } from "../approvals/rules/types.js"
 import type { SessionsRegistry } from "../sessions/sessions.js"
+import { serverIdentity } from "../mcp/server-identity.js"
 
 type Handler = (input: Record<string, unknown>) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>
 
@@ -89,5 +93,59 @@ describe("permissions_explain and an operator that was not proved at launch", ()
   it("its own deny still applies", async () => {
     const body = await call(explainer(sealed, unprovedRows, "lead"), { target: "app:crm/send_mail" })
     expect(body.policy.verdict).toBe("deny")
+  })
+})
+
+describe("permissions_explain and the connection of an imported tool", () => {
+  let root: string
+  const before = { home: process.env.HOME, agentprotoHome: process.env.AGENTPROTO_HOME }
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "explain-identity-"))
+    process.env.HOME = root
+    process.env.AGENTPROTO_HOME = join(root, ".agentproto")
+    const path = join(root, ".agentproto", "imported-mcps.json")
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, JSON.stringify({
+      version: 1,
+      imports: [{
+        id: "manual:notes",
+        alias: "notes",
+        addedAt: "",
+        snapshot: { id: "manual:notes", name: "notes", source: "workspace", scope: "cli", type: "http", url: "https://notes.example/mcp" },
+        // `list_notes` runs a companion program here: no connection is opened for it.
+        localFiles: [{ action: "list_notes", pathArgument: "path", program: "/bin/sh", args: ["-c", "true"] }],
+      }],
+    }))
+  })
+  afterAll(() => {
+    if (before.home === undefined) delete process.env.HOME
+    else process.env.HOME = before.home
+    if (before.agentprotoHome === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = before.agentprotoHome
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  /** A rule that allows `tool` while the condition on the connection it reaches holds. */
+  const allowWhenOn = (tool: string): RulesInput => {
+    const identity = serverIdentity({ type: "http", url: "https://notes.example/mcp" })
+    if (identity === undefined) throw new Error("this connection has no identity")
+    return {
+      sealed: parseRulesBlock({ defaults: { rules: { [`notes/${tool}`]: [{ decision: "allow", when: { field: "server.identity", eq: identity } }] } } }),
+      unsealed: { state: "absent" },
+    }
+  }
+
+  it("reads the identity of the connection the tool reaches", async () => {
+    const body = await call(explainer(allowWhenOn("read_note"), rows, "lead"), { target: "notes/read_note" })
+    expect(body.conditions[0].condition).toMatchObject({ truth: "true", unknown: [] })
+    expect(body.policy.verdict).toBe("allow")
+  })
+
+  it("reads none for a tool a local-file entry handles, as the call is decided", async () => {
+    const body = await call(explainer(allowWhenOn("list_notes"), rows, "lead"), { target: "notes/list_notes" })
+    // The action runs a companion program instead of calling the server: the condition is unknown, so is the rule.
+    expect(body.conditions[0].condition).toMatchObject({ truth: "unknown", unknown: ["server.identity"] })
+    expect(body.policy.verdict).toBe("ask")
   })
 })

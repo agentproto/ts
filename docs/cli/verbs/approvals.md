@@ -42,6 +42,15 @@ seal a first set of rules without an agent. It writes and seals nothing: only th
 
 The first seal changes the answer of every call that no rule names: each is then asked of the owner. Write `"*"` in `defaults` to say otherwise.
 
+A rule may be written as a list of entries that carry `when`, to apply only while a condition on a host fact holds. For an imported MCP tool, the fact
+`server.identity` is the fingerprint of the connection the import resolves to: `mcp_imported_list` and `GET /mcps/imports` give its value for each import,
+and the rule compares it with `eq` or `neq`. The value is `hmac-sha256:`, the id of the key it was made under and 64 lowercase hexadecimal digits, computed
+under a random key of this installation (a `0600` file of the daemon home, never shown, kept across restarts), so it only means something on this machine;
+`contains` and any other shape make the rule one that cannot be read, and the block is then refused whole like any other. What a variable, an argument or a
+header holds enters it under that key and is never shown; a value a `secretRefs` entry fills enters as the reference alone, so rotating a secret changes
+nothing. A rule written on a value of another key, or for an import whose identity is unknown, has no identity to compare: a condition on it is then unknown,
+so a conditional `allow` does not apply and the call is asked.
+
 The command needs a real terminal and is refused inside an agent session. The daemon accepts it (`POST /approvals/rules/request`) only with this machine's
 operator proof and no `Origin`. One proposal made this way waits at a time: answer it before making another. A block that cannot be read in full, or that holds
 a character which does not show on a screen (controls, direction marks, invisible characters, unusual spaces), is refused. After a daemon restart a waiting

@@ -6,8 +6,9 @@
 import { canonicalOperatorRef } from "../../sessions/operator.js"
 import { createCallGate, type LoadedRules } from "../call-gate/gate.js"
 import type { AssessCall, GateAssessment, GateDecision } from "../call-gate/types.js"
-import type { Condition } from "./conditions.js"
+import { evaluateCondition, factsReadBy, type Condition, type FactName, type Facts, type Truth } from "./conditions.js"
 import { agentLayerKey } from "./parse.js"
+import { patternMatches } from "./pattern.js"
 import type { SealRead } from "./seal.js"
 import type { AgentIdentity, ExceptionSpec, Layer, ParsedRules, Verdict, ResponderStep, RulesInput, RuleReport } from "./types.js"
 
@@ -16,6 +17,26 @@ export type RulesProvenance =
   | { state: "sealed"; author: string; channel: string; sealedAt: string; hash: string; perRule: "unknown" }
   | { state: "absent" }
   | { state: "corrupt"; reason: string }
+
+/**
+ * How the condition of a rule reads for the facts at hand: `true` (it holds), `false` (it does not) or `unknown`, a
+ * fact this reader had no value for. An `allow` whose condition is unknown does not apply.
+ */
+export interface ConditionReading {
+  truth: Truth
+  /** The facts the condition reads. */
+  reads: FactName[]
+  /** Those this reader had no value for. */
+  unknown: FactName[]
+}
+
+/** One reading of a rule's condition, or `undefined` for a rule that has none. */
+export const conditionReading = (when: Condition | undefined, facts: Facts): ConditionReading | undefined => {
+  if (when === undefined) return undefined
+  const reads = factsReadBy(when)
+  const unknown = reads.filter(name => facts[name] === undefined || facts[name] === null)
+  return { truth: evaluateCondition(when, facts), reads, unknown }
+}
 
 export interface RuleRow {
   /** `<layer>:<pattern>`, the name the gate gives a rule it retains. */
@@ -32,6 +53,8 @@ export interface RuleRow {
   timeoutMs?: number
   /** The condition of an entry of a list: every entry of a list is a row of its own, under the same id. */
   when?: Condition
+  /** Whether that condition holds for the facts this reader had; see {@link ConditionReading}. */
+  condition?: ConditionReading
   /** An entry of a list: a draft gesture neither edits nor removes it. */
   listed?: true
   /** Why the rule cannot be read; `verdict` is then only what its calls get at least. */
@@ -54,7 +77,7 @@ export interface LayerRow {
 }
 
 /** A rule written by hand in the configuration, outside the seal, with the effect it really has. */
-export interface HandWrittenRow extends Pick<RuleRow, "id" | "layer" | "target" | "understood" | "verdict" | "legacy" | "when" | "rejected"> {
+export interface HandWrittenRow extends Pick<RuleRow, "id" | "layer" | "target" | "understood" | "verdict" | "legacy" | "when" | "condition" | "rejected"> {
   /** What it does at the gate: nothing, asks the owner, refuses, or is kept as written and not applied. Responders and exceptions written on it are ignored by the gate, so they are not shown. */
   effectKind: "none" | "ask" | "deny" | "ignored"
   effect: string
@@ -78,12 +101,13 @@ const layerRowOf = (l: Layer): LayerRow => ({
   ...(l.exception !== undefined ? { exception: l.exception } : {}),
 })
 
-function rowsOf(rules: ParsedRules): { layers: LayerRow[]; rules: Omit<RuleRow, "author" | "writtenAt">[] } {
+function rowsOf(rules: ParsedRules, facts: Facts): { layers: LayerRow[]; rules: Omit<RuleRow, "author" | "writtenAt">[] } {
   const layers: LayerRow[] = []
   const out: Omit<RuleRow, "author" | "writtenAt">[] = []
   for (const l of rules.layers.values()) {
     layers.push(layerRowOf(l))
     for (const r of l.rules) {
+      const condition = conditionReading(r.when, facts)
       out.push({
         id: `${l.name}:${r.pattern.text}`,
         layer: { name: l.name, kind: l.kind, ...(l.extends !== undefined ? { extends: l.extends } : {}) },
@@ -94,6 +118,7 @@ function rowsOf(rules: ParsedRules): { layers: LayerRow[]; rules: Omit<RuleRow, 
         ...(r.legacy ? { legacy: true as const } : {}),
         ...(r.listed ? { listed: true as const } : {}),
         ...(r.when !== undefined ? { when: r.when } : {}),
+        ...(condition !== undefined ? { condition } : {}),
         ...(r.rejected !== undefined ? { rejected: r.rejected } : {}),
       })
     }
@@ -113,11 +138,16 @@ const effectOf = (r: { verdict: Verdict; target: string; understood: boolean; re
 
 const handWrittenOf = (r: Omit<RuleRow, "author" | "writtenAt">): HandWrittenRow => ({
   id: r.id, layer: r.layer, target: r.target, understood: r.understood, verdict: r.verdict, ...(r.legacy ? { legacy: true as const } : {}),
-  ...(r.when !== undefined ? { when: r.when } : {}), ...(r.rejected !== undefined ? { rejected: r.rejected } : {}), ...effectOf(r),
+  ...(r.when !== undefined ? { when: r.when } : {}), ...(r.condition !== undefined ? { condition: r.condition } : {}),
+  ...(r.rejected !== undefined ? { rejected: r.rejected } : {}), ...effectOf(r),
 })
 
 /** The sealed rules, one row each, with what the seal says about who wrote them and what the configuration holds beside them. */
-export function rulesView(snapshot: { loaded: LoadedRules | "unreadable"; seal: SealRead }): RulesView {
+export function rulesView(
+  snapshot: { loaded: LoadedRules | "unreadable"; seal: SealRead },
+  /** The facts this reader has; absent, every fact a condition names reads as unknown. */
+  facts: Facts = {},
+): RulesView {
   const { loaded, seal } = snapshot
   const unreadable = loaded === "unreadable"
   const input: RulesInput = unreadable ? { sealed: { state: "absent" }, unsealed: { state: "absent" } } : loaded.input
@@ -130,19 +160,49 @@ export function rulesView(snapshot: { loaded: LoadedRules | "unreadable"; seal: 
     seal.kind === "ok" ? { state: "sealed", author: seal.seal.author, channel: seal.seal.channel, sealedAt: seal.seal.sealedAt, hash: seal.seal.hash, perRule: "unknown" }
     : seal.kind === "corrupt" ? { state: "corrupt", reason: seal.reason }
     : { state: "absent" }
-  const sealed = input.sealed.state === "ok" ? rowsOf(input.sealed.rules) : { layers: [], rules: [] }
+  const sealed = input.sealed.state === "ok" ? rowsOf(input.sealed.rules, facts) : { layers: [], rules: [] }
   const loose = input.unsealed
   return {
     provenance,
     layers: sealed.layers,
     rules: sealed.rules.map(r => ({ ...r, author: "unknown" as const, writtenAt: "unknown" as const })),
     handWritten:
-      loose.state === "ok" ? { state: "rules", rules: rowsOf(loose.rules).rules.map(handWrittenOf) }
+      loose.state === "ok" ? { state: "rules", rules: rowsOf(loose.rules, facts).rules.map(handWrittenOf) }
       : loose.state === "unreadable" ? { state: "unreadable", reason: loose.reason }
       : { state: "none" },
     reports: input.reports ?? [],
     state: { configuration: unreadable ? "unreadable" : "readable", sealMissing, words },
   }
+}
+
+/**
+ * The rules that name this call and carry a condition, with whether it holds: what an explanation has to tell apart
+ * from the rules a call simply does not have. Both copies are read; nothing is decided here.
+ */
+export function conditionReadings(
+  rules: RulesInput,
+  call: { target: string; category?: string | undefined; matchString?: string | undefined; input?: Record<string, unknown> | undefined },
+  facts: Facts,
+): Array<{ id: string; copy: "sealed" | "unsealed"; verdict: Verdict; condition: ConditionReading }> {
+  const subject = {
+    key: call.target,
+    ...(call.category !== undefined ? { category: call.category } : {}),
+    ...(call.matchString !== undefined ? { matchString: call.matchString } : {}),
+    ...(call.input !== undefined ? { input: call.input } : {}),
+  }
+  const out: Array<{ id: string; copy: "sealed" | "unsealed"; verdict: Verdict; condition: ConditionReading }> = []
+  const copies = [["sealed", rules.sealed], ["unsealed", rules.unsealed]] as const
+  for (const [copy, state] of copies) {
+    if (state.state !== "ok") continue
+    for (const layer of state.rules.layers.values()) {
+      for (const rule of layer.rules) {
+        const condition = conditionReading(rule.when, facts)
+        if (condition === undefined || !patternMatches(rule.pattern, subject)) continue
+        out.push({ id: `${layer.name}:${rule.pattern.text}`, copy, verdict: rule.decision, condition })
+      }
+    }
+  }
+  return out
 }
 
 /** The key of an agent as a person names it (`drafter`) or as an operator reference (`operator:drafter`); undefined when it names nobody. */
