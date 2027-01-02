@@ -141,6 +141,22 @@ export function failureCause({ errorTexts, idleExpired } = {}) {
 export const hasReplied = sessions =>
   Object.values(sessions ?? {}).some(s => [s.toolCallsThisTurn, s.tokensIn, s.tokensOut, s.turnsCompleted].some(n => Number(n) > 0))
 
+/**
+ * Watches for a model that answers nothing. Call it with the sessions of each
+ * progress check: true once a session has been up for `seconds` without any
+ * reply. The clock starts when a session is first listed, so the time a box
+ * takes to start (several minutes are allowed) is not counted.
+ */
+export function firstReplyWatch(seconds) {
+  let since
+  let replied = false
+  return (sessions, now = Date.now()) => {
+    if (Object.keys(sessions ?? {}).length > 0) since ??= now
+    replied ||= hasReplied(sessions)
+    return !replied && since !== undefined && now - since >= seconds * 1000
+  }
+}
+
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
 
 // A role heading of an `agent_export` markdown transcript ("### 🧑 User",

@@ -15,6 +15,7 @@ import {
   errorLinesFromText,
   exhaustedRecord,
   failureCause,
+  firstReplyWatch,
   hasReplied,
   parseCredentialLadder,
   resolveCredentialRungs,
@@ -619,6 +620,22 @@ test("hasReplied: a tool call, a token or a finished turn, in any session", () =
   assert.equal(hasReplied({ a: { toolCallsThisTurn: 0, turnsCompleted: 0 } }), false)
   assert.equal(hasReplied({ a: {}, b: { toolCallsThisTurn: 1 } }), true)
   assert.equal(hasReplied({ a: { tokensOut: 5 } }), true)
+})
+
+test("firstReplyWatch: a slow box start is not a silent model", () => {
+  const silent = { s: { toolCallsThisTurn: 0 } }
+  const overdue = firstReplyWatch(60)
+  assert.equal(overdue(undefined, 0), false)
+  assert.equal(overdue(undefined, 300_000), false, "no session yet: the box is still starting")
+  assert.equal(overdue(silent, 330_000), false, "the clock starts here")
+  assert.equal(overdue(silent, 389_000), false)
+  assert.equal(overdue(silent, 390_000), true)
+
+  const working = firstReplyWatch(60)
+  working(silent, 0)
+  assert.equal(working({ s: { toolCallsThisTurn: 1 } }, 30_000), false)
+  assert.equal(working(silent, 900_000), false, "a model that answered once is left to the idle timeout")
+  assert.equal(firstReplyWatch(Infinity)(silent, 9e9), false, "off when unset")
 })
 
 // ── wiring ──────────────────────────────────────────────────────────────────

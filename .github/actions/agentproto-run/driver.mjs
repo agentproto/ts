@@ -22,8 +22,9 @@
  *   WORKFLOW_INPUT    JSON string bound to `$input`                default '{}'
  *   RUN_CWD           workspace root for the daemon + sessions     default cwd
  *   TIMEOUT_MINUTES   hard ceiling on the poll loop                default '360'
- *   FIRST_REPLY_TIMEOUT_SECONDS cut a run whose agent has shown no tool call
- *                     and no token by then (checked every 30 s)     optional
+ *   FIRST_REPLY_TIMEOUT_SECONDS cut a run whose agent session has shown no
+ *                     tool call and no token this long after it
+ *                     started (checked every 30 s)                  optional
  *   PORT              daemon HTTP port                             default '18790'
  *   ACTION_PATH       dir holding this script's own node_modules
  *                     (where `agentproto` was npm-installed)        default this dir
@@ -46,7 +47,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { parseArtifactMarkers } from "../../../scripts/lib/artifact-ledger.mjs"
 import { detectAdapterCrash } from "./crash-signals.mjs"
 import { pickDaemonToken, registryDirFor } from "./daemon-token.mjs"
-import { errorLinesFromText, hasReplied } from "./credential-rotation.mjs"
+import { errorLinesFromText, firstReplyWatch } from "./credential-rotation.mjs"
 import { describeRunProgress, progressFingerprint } from "../../../scripts/lib/workflow-progress.mjs"
 import { buildReviewSummary } from "../../../scripts/lib/review-run-summary.mjs"
 
@@ -426,7 +427,8 @@ async function main() {
   let lastActivityAt = pollStartedAt
   let lastActivitySig = ""
   let observedActivity = false
-  let replied = false
+  const overdue = firstReplyWatch(firstReplySeconds)
+  let noReply = false
   let timedOut = false
   let run
   for (;;) {
@@ -459,7 +461,7 @@ async function main() {
       // also advance stages with its session counters momentarily static.
       // Both must keep the idle watchdog from firing on a run that is plainly
       // working.
-      replied ||= hasReplied(context.sessions)
+      noReply = overdue(context.sessions)
       const activitySig = activitySignature(context)
       const countersAdvanced = activitySig !== "" && activitySig !== lastActivitySig
       if (activitySig !== "") lastActivitySig = activitySig
@@ -478,7 +480,6 @@ async function main() {
     // or a session-counter advance).
     const idleDeadline = lastActivityAt + idleTimeoutMinutes * 60_000
     const idleExpired = observedActivity && Date.now() > idleDeadline
-    const noReply = observedActivity && !replied && Date.now() > pollStartedAt + firstReplySeconds * 1000
     const ceiling = Date.now() > pollDeadline
     if (ceiling || idleExpired || noReply) {
       timedOut = true
