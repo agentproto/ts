@@ -86,16 +86,12 @@ const flags = new Set(parsed.args.split(/\s+/).filter((t) => t.startsWith('--'))
 const requestText = parsed.freeText.replace(/--\S+/g, '').trim()
 
 if (PARSE_ONLY) {
-  // Sandbox-capable verbs (the ones the agentproto-workflows cover) route to
-  // the sandboxed lane WHEN a sandbox is configured (reviewerSandbox or a
-  // reviewerPlacement ladder in agentic-review.json) and the target fits (review/fix need a PR).
-  // `/fix --pr` forces pr-delivery — surfaced so the workflow can pass it.
-  const SANDBOX_VERBS = new Set(['review', 'fix', 'pr', 'implement'])
+  // `/review` routes to the sandboxed lane when a sandbox is configured
+  // (reviewerSandbox or a reviewerPlacement ladder in agentic-review.json) and it
+  // targets a PR. The verbs that write run here, with this dispatcher's tools.
   const sandboxConfigured =
     Boolean(String(config.reviewerSandbox ?? '').trim()) || Boolean(config.reviewerPlacement?.ladder?.length)
-  const targetOk =
-    parsed.verb === 'pr' || parsed.verb === 'implement' ? true : Boolean(PR_NUMBER)
-  const sandboxable = SANDBOX_VERBS.has(parsed.verb) && sandboxConfigured && targetOk
+  const sandboxable = parsed.verb === 'review' && sandboxConfigured && Boolean(PR_NUMBER)
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(
       process.env.GITHUB_OUTPUT,
@@ -182,6 +178,28 @@ Comment any of these (slash-command, or \`${config.botMention} <verb> …\`):
 | \`/help\` | Show this list |
 
 You can also just \`${config.botMention} <free-text request>\` and I'll interpret it.`
+
+// A PR opened here runs in CI with the repository's secrets before anyone reads it.
+const WRITES_CODE = ['pr', 'implement', 'freeform']
+const ISSUE_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(process.env.ISSUE_ASSOCIATION)
+if (ISSUE_NUMBER && !PR_NUMBER && WRITES_CODE.includes(parsed.verb) && !ISSUE_TRUSTED) {
+  postComment('This command does not write code from an issue opened by someone outside the project. A member can open an issue that restates the request.')
+  process.exit(0)
+}
+
+const canWrite = (login) => {
+  try {
+    const out = execFileSync('gh', ['api', `repos/{owner}/{repo}/collaborators/${login}/permission`, '--jq', '.permission'],
+      { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
+    return ['admin', 'write'].includes(out.trim())
+  } catch {
+    return false
+  }
+}
+if (ISSUE_NUMBER && !PR_NUMBER && parsed.verb === 'wiki' && !canWrite(process.env.ISSUE_AUTHOR ?? '')) {
+  postComment('`/wiki` needs an issue opened by someone with write access to the repository.')
+  process.exit(0)
+}
 
 switch (parsed.verb) {
   case 'help': {

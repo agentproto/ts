@@ -107,8 +107,9 @@ export const stagePinned = (cwd, env = process.env) => {
 }
 
 /** Text this lane may act on: a member's, or our own bot's. Anyone can review or comment on a public repository. */
-const isTrusted = (association, login) =>
-  ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association) || login === 'agentproto-bot[bot]' || login === 'github-actions[bot]'
+const OWN_BOTS = ['ponytail-coder[bot]', 'agentproto-bot[bot]', 'github-actions[bot]']
+const isTrusted = (association, user) =>
+  ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association) || (user?.type === 'Bot' && OWN_BOTS.includes(user.login))
 
 /** A ref from the model: never an option, never shell text. */
 const isRef = (ref) => typeof ref === 'string' && /^[\w][\w./~^@{}-]*$/.test(ref)
@@ -556,7 +557,7 @@ function allTools(ctx) {
           cwd: ROOT, encoding: 'utf8', stdio: 'pipe',
         })
         const issue = JSON.parse(out)
-        issue.comments = (issue.comments ?? []).filter((c) => isTrusted(c.authorAssociation, c.author?.login))
+        issue.comments = (issue.comments ?? []).filter((c) => isTrusted(c.authorAssociation, c.author))
         return JSON.stringify(issue)
       } catch (e) {
         return `(error: ${e.message})`
@@ -578,7 +579,7 @@ function allTools(ctx) {
             { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
         )
         const changesReq = [...reviews].reverse().find(
-          (r) => r.state === 'CHANGES_REQUESTED' && isTrusted(r.author_association, r.user?.login),
+          (r) => r.state === 'CHANGES_REQUESTED' && isTrusted(r.author_association, r.user),
         )
         if (!changesReq) return '(no CHANGES_REQUESTED review found)'
         const allComments = JSON.parse(
@@ -586,7 +587,7 @@ function allTools(ctx) {
             { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
         )
         const inline = allComments
-          .filter((c) => c.pull_request_review_id === changesReq.id && isTrusted(c.author_association, c.user?.login))
+          .filter((c) => c.pull_request_review_id === changesReq.id && isTrusted(c.author_association, c.user))
           .map((c) => {
             const line = c.original_line ?? c.line ?? '?'
             return `**${c.path}** line ${line}:\n> ${c.body.replace(/\n/g, '\n> ')}`
@@ -759,9 +760,10 @@ function allTools(ctx) {
         let stampedBody = body
         // Lazy — see the top-of-file note: loading these statically would crash
         // every tools.mjs consumer that runs without a built @agentproto/runtime.
-        const { buildFooter, MARKER } = await import('./provenance-footer.mjs')
-        if (!body.includes(MARKER)) {
-          try {
+        // The branch is already pushed: a missing build must not stop the PR.
+        try {
+          const { buildFooter, MARKER } = await import('./provenance-footer.mjs')
+          if (!body.includes(MARKER)) {
             const { computeProvenance } = await import('../../packages/worktree/dist/index.mjs')
             const provInfo = await computeProvenance(ROOT)
             const sessions = provInfo?.sessions ?? []
@@ -780,9 +782,9 @@ function allTools(ctx) {
               const footer = buildFooter({ prov, authMode: primary.authMode, sha, kind: 'PR' })
               stampedBody = `${body}${footer}`
             }
-          } catch (err) {
-            console.warn(`[gh_open_pr] provenance footer skipped: ${err instanceof Error ? err.message : String(err)}`)
           }
+        } catch (err) {
+          console.warn(`[gh_open_pr] provenance footer skipped: ${err instanceof Error ? err.message : String(err)}`)
         }
         const url = execFileSync('gh', [
           'pr', 'create', '--base', target, '--head', branch, '--title', title, '--body', stampedBody,

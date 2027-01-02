@@ -15,8 +15,8 @@ for (const key of Object.keys(process.env)) {
 const dir = mkdtempSync(join(tmpdir(), "agent-trust-"))
 const log = join(dir, "gh.log")
 const reply = (name, value) => writeFileSync(join(dir, name), JSON.stringify(value))
-const review = (id, association, login, body) =>
-  ({ id, state: "CHANGES_REQUESTED", body, author_association: association, user: { login } })
+const review = (id, association, login, body, type = "User") =>
+  ({ id, state: "CHANGES_REQUESTED", body, author_association: association, user: { login, type } })
 reply("reviews.json", [review(1, "MEMBER", "m", "member review"), review(2, "NONE", "s", "STRANGER REVIEW")])
 reply("comments.json", [
   { pull_request_review_id: 1, path: "a", line: 1, body: "member line", author_association: "MEMBER", user: { login: "m" } },
@@ -51,6 +51,24 @@ test("only a member's or our bot's review and comments are acted on", () => {
   const issue = toolsFor(["gh_get_issue"], {}).gh_get_issue({ number: 9 })
   assert.match(issue, /the body[\s\S]*owner comment/)
   assert.doesNotMatch(issue, /STRANGER/)
+})
+
+test("the review bot's own review is acted on, by exact login and account type", () => {
+  const out = () => toolsFor(["get_review"], { prNumber: "7" }).get_review()
+  const original = readFileSync(join(dir, "reviews.json"), "utf8")
+  const only = (login, type) => reply("reviews.json", [review(3, "CONTRIBUTOR", login, "BOT FINDING", type)])
+  try {
+    for (const login of ["ponytail-coder[bot]", "agentproto-bot[bot]", "github-actions[bot]"]) {
+      only(login, "Bot")
+      assert.match(out(), /BOT FINDING/, login)
+    }
+    for (const [login, type] of [["ponytail-coder[bot]", "User"], ["ponytail-coder", "Bot"], ["other[bot]", "Bot"]]) {
+      only(login, type)
+      assert.doesNotMatch(out(), /BOT FINDING/, `${login} ${type}`)
+    }
+  } finally {
+    writeFileSync(join(dir, "reviews.json"), original)
+  }
 })
 
 test("a run writes only to the number that triggered it", () => {
