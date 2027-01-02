@@ -17,7 +17,7 @@ import { SandboxBootCancelledError, type BootedSandbox, type SandboxProvider } f
 
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
-import { readSandboxLedger, recordSandboxBoot } from "../sandbox/ledger.js"
+import { readSandboxLedger, recordSandboxBoot, recordSandboxState } from "../sandbox/ledger.js"
 import { isSandboxRetained, releaseSandboxAfterFailure, retainSandbox } from "../sandbox/retention.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 
@@ -415,7 +415,9 @@ describe("failed-boot sandbox reaping", () => {
   })
 
   it("a cancelled reconnect pauses the box it may have woken", async () => {
-    recordSandboxBoot({ sandboxId: "sbx_c3", provider: "fake", state: "paused" })
+    recordSandboxBoot({ sandboxId: "sbx_c3", provider: "fake", state: "booted" })
+    recordSandboxState("sbx_c3", "paused")
+    expect(row("sbx_c3")?.state).toBe("paused")
     const paused: string[] = []
     const removed: string[] = []
     await spawnCancelled(
