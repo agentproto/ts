@@ -1,7 +1,7 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "envMode": "loose",
-  "globalDependencies": ["vitest.shared.ts"],
+  "globalDependencies": ["vitest.shared.ts", "vitest.isolate-home.ts"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
