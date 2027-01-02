@@ -386,6 +386,8 @@ export interface PairingRegistryDeps {
   /** Serve the E2E-wrapped channel (the CLI builds `createTunnelServer` over
    *  it with the same config `serve --connect` uses). */
   serve: (sink: E2eFrameSink, ctx: PairingChannelContext) => PairingChannelHandle
+  /** Enable host-grant persistence. Off by default. */
+  manageHostGrants?: boolean
   /** Injectable clock (ms). Defaults to Date.now. */
   now?: () => number
   /** Maps a fingerprint to the short code shown on both screens. Defaults to
@@ -583,6 +585,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
   const codeForFingerprint = deps.codeForFingerprint ?? pairingCode
   const recoveryTtlMs = deps.recoveryTtlMs ?? DEFAULT_RECOVERY_TTL_MS
   const recoveryMaxFailures = deps.recoveryMaxFailures ?? DEFAULT_RECOVERY_MAX_FAILURES
+  const manageHostGrants = deps.manageHostGrants === true
 
   // Rate-limit dial-failure logging per loop key. A revoked/offline peer's
   // standing reconnect re-dials forever; without this a single dead pairing
@@ -850,7 +853,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         const fromV1 = parsed.v === LEGACY_PAIRINGS_VERSION
         let managedGrantAdded = false
         for (const rec of parsed.pairings) {
-          if (rec.scope === "host" && !Object.hasOwn(rec, "hostGrantManaged") && Object.hasOwn(rec, "hostGrant")) {
+          if (manageHostGrants && rec.scope === "host" && !Object.hasOwn(rec, "hostGrantManaged") && Object.hasOwn(rec, "hostGrant")) {
             rec.hostGrantManaged = true
             managedGrantAdded = true
           }
@@ -909,20 +912,22 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     if (refresh) await refreshLocalDevices()
     // The disk record remains authoritative for host grants when a reconnect
     // or a cosmetic change writes the surrounding record.
-    try {
-      const stored = await readStoredPairings()
-      for (const record of stored.pairings) {
-        const held = pairings.get(record.fingerprint)
-        if (held?.scope !== "host" || record.scope !== "host") continue
-        if (Object.hasOwn(record, "hostGrantManaged") || Object.hasOwn(record, "hostGrant")) held.hostGrantManaged = true
-        if (Object.hasOwn(record, "hostGrant")) {
-          Object.assign(held, { hostGrant: record.hostGrant })
-        } else {
-          delete held.hostGrant
+    if (manageHostGrants) {
+      try {
+        const stored = await readStoredPairings()
+        for (const record of stored.pairings) {
+          const held = pairings.get(record.fingerprint)
+          if (held?.scope !== "host" || record.scope !== "host") continue
+          if (Object.hasOwn(record, "hostGrantManaged") || Object.hasOwn(record, "hostGrant")) held.hostGrantManaged = true
+          if (Object.hasOwn(record, "hostGrant")) {
+            Object.assign(held, { hostGrant: record.hostGrant })
+          } else {
+            delete held.hostGrant
+          }
         }
+      } catch {
+        // Keep in-memory records when the stored record cannot be read.
       }
-    } catch (error) {
-      if (!isEnoent(error)) throw error
     }
     for (const [fp, rec] of revoked) if (!tombstoneLive(rec)) revoked.delete(fp)
     const file: PairingsFile = {

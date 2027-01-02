@@ -32,7 +32,6 @@ import type { ResolvedSessionSkill } from "../skill-imports.js"
 import type { InboxQueueFields } from "./descriptor-queues.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { CommandSandboxEcho, HostGrantSessionFields, OpenedPullRequest, PendingPromptView, QueuedPrompt, RestartPolicy, SandboxReattachRecord, SessionAccessProfileEcho, SessionAuthEcho, SessionCurrentPhase, SessionHandoff, SessionKind, SessionProvisioning, SessionStatus, SessionWatcherInfo } from "./types.js"
-
 export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSandboxEcho, CostCapFields, HostGrantSessionFields, InboxQueueFields, Pick<import("./types.js").AgentSessionLike, "program"> {
   id: string
   kind: SessionKind

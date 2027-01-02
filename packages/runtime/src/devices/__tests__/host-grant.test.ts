@@ -88,6 +88,25 @@ describe("host pairing grants", () => {
     expect(await policy.routeHttp(controller, call("agent_start", { adapter: "test", cwd: child }))).toBeUndefined()
   })
 
+  it("when disabled, ignores stored grants and does not read or validate them", async () => {
+    const readGrant = vi.fn(async () => ({ v: 1, actions: ["start"], folders: [root], confinement: "start-only" } satisfies HostGrant))
+    const spawnAllowed = vi.fn(async () => true)
+    const p = createHostGrantPolicy({
+      enabled: false,
+      spawnAllowed,
+      readGrant,
+      workspaceFolder: async () => undefined,
+      getSession: id => sessions.get(id),
+      listSessions: () => [...sessions.values()],
+      start: launch,
+    })
+    expect(await p.authorizeFrame(controller, "spawn")).toBeUndefined()
+    expect(await p.routeHttp(controller, request("/health"))).toBeUndefined()
+    expect(await p.routeHttp(controller, call("agent_start", { adapter: "test", cwd: child }))).toBeUndefined()
+    expect(readGrant).not.toHaveBeenCalled()
+    expect(spawnAllowed).not.toHaveBeenCalled()
+  })
+
   it.skipIf(process.platform === "win32")("accepts the device bridge launch, then its prompt, read and stop calls", async () => {
     expect(await policy.routeHttp(controller, request("/device-spawn/mcp", "POST", body({
       jsonrpc: "2.0", id: 0, method: "initialize", params: {

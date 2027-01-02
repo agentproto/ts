@@ -44,6 +44,12 @@ export function hostGrantMountRefusal(ctx: SpawnContext): SpawnAgentSessionResul
   }
 }
 
+export function hostGrantWorktreeRefusal(ctx: SpawnContext, action: string): SpawnAgentSessionResult | undefined {
+  if (ctx.deps.hostGrantLaunch && action === "provision") {
+    return { ok: false, code: "delegation_denied", message: "This linked-host session requires an existing folder." }
+  }
+}
+
 export async function recheckHostGrantCwd<T extends { cwd: string }>(ctx: SpawnContext, args: T, launch: HostGrantLaunch): Promise<T> {
   ctx.cwd = await launch.beforeStart(args.cwd)
   return { ...args, cwd: ctx.cwd }

@@ -212,10 +212,21 @@ export interface HostGrantPolicyOptions {
 }
 
 export function createHostGrantPolicy(options: HostGrantPolicyOptions) {
+  if (!options.enabled) {
+    return {
+      status: async (_fingerprint: string): Promise<HostGrantStatus> => noAccess,
+      authorizeFrame: async (_fingerprint: string, _type: string) => undefined,
+      routeHttp: async (
+        _fingerprint: string,
+        _request: { method: string; path: string; body: Uint8Array | undefined; signal: AbortSignal },
+      ): Promise<Response | { path: string } | undefined> => undefined,
+    }
+  }
   const pendingStarts = new Map<string, number>()
   const managed = new Set<string>()
 
   async function current(fingerprint: string): Promise<{ grant?: HostGrant; code?: Code }> {
+    if (!options.enabled) return {}
     try {
       const raw = await options.readGrant(fingerprint)
       // Removing a managed grant is a revocation. A channel that saw a grant
@@ -229,7 +240,7 @@ export function createHostGrantPolicy(options: HostGrantPolicyOptions) {
       for (const folder of grant.folders) {
         if (!await canonicalGrantRoot(folder)) return { code: "host_grant_invalid" }
       }
-      if (!options.enabled || !await options.spawnAllowed()) return { grant, code: "host_grant_action" }
+      if (!await options.spawnAllowed()) return { grant, code: "host_grant_action" }
       return { grant }
     } catch {
       return { code: "host_grant_invalid" }

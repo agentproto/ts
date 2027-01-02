@@ -6641,29 +6641,6 @@ export function createSessionsRegistry(opts?: {
         const turnNumber = (rt.desc.turnsCompleted ?? 0) + 1
         rt.desc.turnsCompleted = turnNumber
         rt.desc.lastTurnEndedAt = new Date().toISOString()
-        // ── Empty-turn detection (#1/#2) ─────────────────────────────
-        // A turn that completed the normal way (stream ended, no error/
-        // abort) yet produced NO assistant text, NO tool call, and isn't
-        // awaiting input is a silent no-op — the usual cause is a bad or
-        // unrecognized model id, or a provider that returned an empty
-        // completion at $0. Flag it loudly (a warning line + `empty` on
-        // the bus event) so an orchestrator doesn't mistake a green
-        // turn-end for real progress.
-        const emptyTurn =
-          !sawAssistantText && !sawToolCall && !(rt.desc.awaitingInput ?? false)
-        // Publish the turn outcome before context work can yield. A
-        // descriptor-based wait reads these fields once the completed
-        // turn becomes visible.
-        if (emptyTurn) {
-          rt.desc.lastTurnEmpty = true
-        } else if (rt.desc.lastTurnEmpty !== undefined) {
-          delete rt.desc.lastTurnEmpty
-        }
-        if (turnEndReason !== undefined) {
-          rt.desc.lastTurnReason = turnEndReason
-        } else if (rt.desc.lastTurnReason !== undefined) {
-          delete rt.desc.lastTurnReason
-        }
         noteTurnEnd(rt.desc, rt.turnAssistantText)
 
         // ── Interrupted-turn contract (§4): a SUCCESSFUL turn-end clears the
@@ -6761,6 +6738,16 @@ export function createSessionsRegistry(opts?: {
           tracedSessions.delete(rt.desc.id)
         }
 
+        // ── Empty-turn detection (#1/#2) ─────────────────────────────
+        // A turn that completed the normal way (stream ended, no error/
+        // abort) yet produced NO assistant text, NO tool call, and isn't
+        // awaiting input is a silent no-op — the usual cause is a bad or
+        // unrecognized model id, or a provider that returned an empty
+        // completion at $0. Flag it loudly (a warning line + `empty` on
+        // the bus event) so an orchestrator doesn't mistake a green
+        // turn-end for real progress.
+        const emptyTurn =
+          !sawAssistantText && !sawToolCall && !(rt.desc.awaitingInput ?? false)
         // ── Silent-turn detection (host-recorded explicit no-op) ─────
         // An agent woken by a daemon/session/system prompt can look at its
         // inbox and decide there is nothing to do. When it says so through
@@ -6791,10 +6778,23 @@ export function createSessionsRegistry(opts?: {
             "stderr",
           )
         }
+        // Persist alongside the bus event so `monitorSessionWait`'s sync
+        // fast-path (descriptor-only, no event object) can surface the
+        // same signal — see `SessionDescriptor.lastTurnEmpty`'s doc.
+        if (emptyTurn) {
+          rt.desc.lastTurnEmpty = true
+        } else if (rt.desc.lastTurnEmpty !== undefined) {
+          delete rt.desc.lastTurnEmpty
+        }
         if (silentTurn) {
           rt.desc.lastTurnSilent = true
         } else if (rt.desc.lastTurnSilent !== undefined) {
           delete rt.desc.lastTurnSilent
+        }
+        if (turnEndReason !== undefined) {
+          rt.desc.lastTurnReason = turnEndReason
+        } else if (rt.desc.lastTurnReason !== undefined) {
+          delete rt.desc.lastTurnReason
         }
         // Device-spawn first-turn failure — see `firstTurnFailed`'s doc.
         if (
