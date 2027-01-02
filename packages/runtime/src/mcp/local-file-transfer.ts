@@ -252,6 +252,19 @@ function buildProgramArgs(action: ImportedMcpLocalFileAction, prepared: Prepared
     args.splice(idx, (idx + 1 < args.length && !args[idx + 1]!.startsWith("--")) ? 2 : 1)
   }
   args.push(flag, prepared.filePath)
+  if (mode === "send") {
+    // The fingerprint shown on the card, never a value preconfigured on the import.
+    for (const [expectFlag, value] of [
+      ["--expectSize", String(prepared.fingerprint.sizeBytes)],
+      ["--expectSha256", prepared.fingerprint.sha256],
+    ] as const) {
+      const at = args.indexOf(expectFlag)
+      if (at !== -1) {
+        args.splice(at, (at + 1 < args.length && !args[at + 1]!.startsWith("--")) ? 2 : 1)
+      }
+      args.push(expectFlag, value)
+    }
+  }
   return args
 }
 

@@ -78,6 +78,11 @@
       "import": "./dist/workspace-fs.mjs",
       "default": "./dist/workspace-fs.mjs"
     },
+    "./drive-upload-companion": {
+      "types": "./dist/mcp/modern/drive-upload-companion.d.ts",
+      "import": "./dist/mcp/modern/drive-upload-companion.js",
+      "default": "./dist/mcp/modern/drive-upload-companion.js"
+    },
     "./package.json": "./package.json",
     "./schemas/checkpoint.v1.json": "./schemas/checkpoint.v1.json",
     "./pr-provenance": {

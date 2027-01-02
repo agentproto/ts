@@ -229,6 +229,37 @@ describe("local-file-transfer arg building / guards", () => {
     expect(seen.filter((x) => x === source)).toHaveLength(1)
   })
 
+  it("passes the prepared fingerprint as --expectSize and --expectSha256", async () => {
+    const source = join(dir, "expect.txt")
+    await writeFile(source, "hello", "utf8")
+    const script = join(dir, "expect-args.mjs")
+    const out = join(dir, "expect.json")
+    await writeFile(script, [
+      "import fs from 'node:fs'",
+      "fs.writeFileSync(process.argv[2], JSON.stringify(process.argv.slice(3)))",
+      "process.stdout.write('{}')",
+    ].join("\n"), "utf8")
+    const action = {
+      action: "upload_file",
+      pathArgument: "filePath",
+      program: process.execPath,
+      args: [script, out, "--expectSize", "999", "--expectSha256", "0".repeat(64)],
+    }
+
+    const prepared = await prepareLocalFileAction(action, { filePath: source }, [dir])
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    const result = await runLocalFileAction({ action, prepared: prepared.prepared })
+    expect(result.ok).toBe(true)
+    const seen = JSON.parse(await readFile(out, "utf8")) as string[]
+    const { sizeBytes, sha256 } = prepared.prepared.fingerprint
+    expect(seen).toEqual([
+      "--sourcePath", prepared.prepared.filePath,
+      "--expectSize", String(sizeBytes),
+      "--expectSha256", sha256,
+    ])
+  })
+
   it("refuses when companion is aborted before start", async () => {
     const source = join(dir, "abort.txt")
     await writeFile(source, "hello", "utf8")
