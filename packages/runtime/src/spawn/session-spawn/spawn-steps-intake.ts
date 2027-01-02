@@ -56,6 +56,7 @@ import type { Grant } from "@agentproto/policy"
 import { type AgentMemoryBinding } from "../../memory/stores.js"
 import { spawnAdmissionOutcome } from "./spawn-helpers.js"
 import { commandSandboxWritesProblem } from "./sandbox.js"
+import { inheritParentModelAccess } from "./parent-inheritance.js"
 import { resumedSessionCwd } from "./resume-cwd.js"
 import type { SpawnAgentSessionInput, SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
@@ -1340,47 +1341,7 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
     if (carried.exposedToolOptIn) callerExposedToolOptIn = [...carried.exposedToolOptIn]
     if (carried.toolDenyGrants) callerToolDenyGrants = [...carried.toolDenyGrants]
   }
-  // Inherit parent model/access only when NOTHING is indicated by the caller,
-  // a favorite/preset, a space default, a manifest, or a direct key/route.
-  // Attested caller only (never a caller-provided parent id). Same harness
-  // only. No inheritance across sandbox/machine boundaries. Model is inherited
-  // only together with access, or when the parent has no access profile.
-  {
-    const callerParentId = callerScope?.ownerSessionId ?? ctx.input.autoParentSessionId ?? ctx.input.callerSessionId
-    const callerParent = callerParentId ? registry.get(callerParentId) : undefined
-    if (callerParent) {
-      const childHarness = ctx.input.harness ?? ctx.input.adapter
-      const parentHarness = callerParent.harness ?? callerParent.adapter
-      const sameHarness = Boolean(childHarness && parentHarness && childHarness === parentHarness)
-      const childSandboxed = ctx.input.sandbox !== undefined || ctx.input.cloud !== undefined
-      const parentSandboxed = Boolean(callerParent.sandboxId || callerParent.sandboxProvider)
-      const sameLocation = !childSandboxed && !parentSandboxed
-      const nothingIndicated =
-        ctx.input.model === undefined &&
-        ctx.input.access === undefined &&
-        ctx.input.auth === undefined &&
-        ctx.input.route === undefined
-      if (sameHarness && sameLocation && nothingIndicated) {
-        const parentAccessRef = callerParent.accessProfile?.profileRef
-        if (parentAccessRef) {
-          ctx.input = {
-            ...ctx.input,
-            ...(typeof callerParent.model === "string" && callerParent.model.length > 0
-              ? { model: callerParent.model }
-              : {}),
-            access: {
-              profileRef: parentAccessRef,
-              ...(callerParent.accessProfile?.subaccount?.id
-                ? { subaccount: callerParent.accessProfile.subaccount.id }
-                : {}),
-            },
-          }
-        } else if (typeof callerParent.model === "string" && callerParent.model.length > 0) {
-          ctx.input = { ...ctx.input, model: callerParent.model }
-        }
-      }
-    }
-  }
+  await inheritParentModelAccess(ctx)
   // The AGENT level of the clerk hook, resolved once and recorded on the
   // descriptor (`clerkHook`) - the daemon's clerk-turn-end controller
   // resolves it against the workspace and daemon levels per session.
