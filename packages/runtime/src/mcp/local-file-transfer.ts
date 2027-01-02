@@ -17,7 +17,9 @@ import { createReadStream, promises as fs } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, isAbsolute, relative, resolve as resolvePath } from "node:path"
-import type { ImportedMcpLocalFileAction } from "./imports.js" 
+import { redactArgs, redactUrl } from "./discovery/redact.js"
+import type { ImportedMcpLocalFileAction } from "./imports.js"
+import { isSecretParam, SECRET_SHAPE } from "./secret-detection.js"
 
 export interface LocalFileFingerprint {
   sizeBytes: number
@@ -51,8 +53,18 @@ export type LocalFileOutcome = LocalFileRunResult | LocalFileRunError
 /** The argument names added by the daemon. They describe the content the agreement covers. */
 export const LOCAL_FILE_SIZE_ARG = "fileSizeBytes"
 export const LOCAL_FILE_SHA256_ARG = "fileSha256"
-/** Display only: the destination as the import describes it. */
-export const LOCAL_FILE_DESTINATION_ARG = "fileDestination"
+/** What the import says of the destination: its words, not something the daemon computed. */
+export const LOCAL_FILE_DESTINATION_ARG = "destinationDeclaredByImport"
+/** The configured companion command: shown, and part of the content the agreement covers. */
+export const LOCAL_FILE_COMMAND_ARG = "fileCommand"
+/** A path argument under one of these names would be replaced on the card. */
+export const LOCAL_FILE_RESERVED_ARGS: ReadonlySet<string> = new Set([
+  LOCAL_FILE_SIZE_ARG,
+  LOCAL_FILE_SHA256_ARG,
+  LOCAL_FILE_COMMAND_ARG,
+  LOCAL_FILE_DESTINATION_ARG,
+  "fileDestination",
+])
 
 const UNKNOWN_SEND_OUTCOME =
   "the outcome of this send is unknown: the destination may already hold the file, so check before sending it again"
@@ -156,6 +168,40 @@ export function localFileActionFor(
   return localFiles?.find(f => f.action === toolName)
 }
 
+const ASSIGNMENT_PREFIX = /^-{0,2}([\w.-]+)=/
+const SECRET_HEADER = /^\s*[\w-]*(?:authorization|api-?key|cookie|token|secret)[\w-]*\s*:/i
+const UNSHOWABLE = /[\p{C}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Z}/gu
+
+/**
+ * The configured command as the card shows it. An argument that can carry a
+ * secret is masked and followed by its SHA-256, so that the agreement still
+ * changes with the value.
+ */
+export function shownCommand(argv: readonly string[]): string {
+  const redacted = redactArgs(argv)
+  return argv
+    .map((arg, i) => {
+      const assignment = ASSIGNMENT_PREFIX.exec(arg)
+      const value = assignment ? arg.slice(assignment[0].length) : arg
+      const header = SECRET_HEADER.exec(value)?.[0]
+      const flag = argv[i - 1]
+      const named =
+        (assignment !== null && isSecretParam(assignment[1]!)) ||
+        (flag !== undefined && flag.startsWith("-") && !flag.includes("=") && !arg.startsWith("-") && isSecretParam(flag.replace(/^-+/, "")))
+      let masked: string | undefined
+      if (named || header !== undefined || SECRET_SHAPE.test(value)) {
+        masked = `${assignment?.[0] ?? ""}${header === undefined ? "" : `${header} `}[redacted]`
+      } else if (redacted[i] !== arg) {
+        masked = redacted[i]!
+      } else if (value.includes("://") && redactUrl(value) !== value) {
+        masked = `${assignment?.[0] ?? ""}[redacted]`
+      }
+      const text = masked === undefined ? arg : `${masked} sha256:${createHash("sha256").update(arg).digest("hex")}`
+      return JSON.stringify(text).replace(UNSHOWABLE, c => `\\u{${c.codePointAt(0)!.toString(16)}}`)
+    })
+    .join(" ")
+}
+
 /**
  * Prepare a local-file action before the agreement card: validate the path,
  * compute size + SHA-256, and return args augmented with the fingerprint.
@@ -177,7 +223,10 @@ export async function prepareLocalFileAction(
     return { ok: false, error: `local file action "${action.action}" only takes "${action.pathArgument}"; remove ${names}` }
   }
   const mode = action.mode ?? "send"
-  const shown = action.destination ? { [LOCAL_FILE_DESTINATION_ARG]: action.destination } : {}
+  const shown = {
+    ...(action.destination ? { [LOCAL_FILE_DESTINATION_ARG]: action.destination } : {}),
+    [LOCAL_FILE_COMMAND_ARG]: shownCommand([action.program, ...(action.args ?? [])]),
+  }
   const resolved = await resolveAllowedLocalPath(rawPath, allowedRoots, { mustExist: mode === "send" })
   if (!resolved.ok) return resolved
 

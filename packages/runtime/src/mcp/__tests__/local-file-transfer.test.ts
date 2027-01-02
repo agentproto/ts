@@ -3,6 +3,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { McpProxyRegistry } from "../proxy.js"
+import { createCallGate } from "../../approvals/call-gate/gate.js"
+import { createApprovalsEngine } from "../../approvals/engine.js"
+import { argumentTitle } from "../../approvals/readable-card.js"
+import { WEB_CLICK_CHANNEL } from "../../approvals/registry.js"
+import { parseRulesBlock } from "../../approvals/rules/parse.js"
+import { createImportedCallGuard } from "../../permissions/imported-call-gate.js"
+import { createSessionEventBus } from "../../sessions/event-bus.js"
+import { createSessionsRegistry } from "../../sessions/sessions.js"
 import { addImport, loadImportedMcps, saveImportedMcps } from "../imports.js"
 import {
   LOCAL_FILE_SHA256_ARG,
@@ -362,8 +370,88 @@ describe("McpProxyRegistry.callTool local file actions", () => {
 
     const shown = await prepareLocalFileAction(parsed, { filePath: source }, [dir])
     const plain = await prepareLocalFileAction(action, { filePath: source }, [dir])
-    expect(shown.ok && shown.prepared.args.fileDestination).toBe("Shared folder / reports")
-    expect(plain.ok && Object.keys(plain.prepared.args)).toEqual(["filePath", LOCAL_FILE_SIZE_ARG, LOCAL_FILE_SHA256_ARG])
+    expect(shown.ok && shown.prepared.args.destinationDeclaredByImport).toBe("Shared folder / reports")
+    expect(argumentTitle("destinationDeclaredByImport")).toBe("Destination declared by import")
+    expect(plain.ok && Object.keys(plain.prepared.args)).toEqual(["filePath", LOCAL_FILE_SIZE_ARG, LOCAL_FILE_SHA256_ARG, "fileCommand"])
+  })
+
+  it("refuses an approval used after the configured arguments changed, and runs nothing", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-home-"))
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    const engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: createSessionEventBus(), channels: [WEB_CLICK_CHANNEL] })
+    const sessions = createSessionsRegistry({ persist: false, transcriptDir: join(dir, "transcripts") })
+    try {
+      const source = join(dir, "agreed.txt")
+      const script = join(dir, "record.mjs")
+      const runs = join(dir, "runs.txt")
+      await writeFile(source, "hello", "utf8")
+      await writeFile(script, `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(runs)}, process.argv[3] + '\\n'); process.stdout.write('{}')`)
+      const configure = (folder: string) => saveImportedMcps({
+        version: 1,
+        imports: [{
+          id: "local-test8",
+          alias: "local-test8",
+          addedAt: new Date().toISOString(),
+          snapshot: { id: "local-test8", name: "local-test8", type: "http", url: "https://example.com/mcp", scope: "global", source: "manual" },
+          localFiles: [{ action: "upload_file", pathArgument: "filePath", program: process.execPath, args: [script, "--parentId", folder], destination: "Folder A" }],
+        }],
+      })
+      const sessionId = sessions.spawnAgent({
+        workspaceSlug: "default",
+        cwd: dir,
+        agentSession: { sessionId: "x", pid: 7, async *send() { yield { kind: "turn-end", reason: "completed" } }, async cancel() {}, async close() {} } as never,
+        adapterSlug: "claude-code",
+      }).id
+      const gate = createCallGate({
+        loadRules: async () => ({ input: { sealed: parseRulesBlock({ defaults: { rules: { "local-test8/upload_file": "deny" } } }), unsealed: { state: "absent" } } as never, sealMissing: false }),
+        chainOf: () => ({ agent: { operator: "operator:me" }, launchers: [] }),
+        attestedOperatorOf: () => "operator:me",
+        findApprovalForCall: q => engine.findApprovalForCall(q),
+      })
+      const proxy = new McpProxyRegistry()
+      proxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace: dir, timeoutMs: 5000, approvals: engine, callGate: gate }))
+      const call = () => proxy.callTool("local-test8", "upload_file", { filePath: source }, { callerSessionId: sessionId, allowedRoots: [dir] })
+      const approveRefusedCall = async () => {
+        const refused = await call()
+        const ref = /"refusal":"(ref_\w+)"/.exec(refused.ok ? "" : refused.error)?.[1]
+        const asked = gate.exception(ref!, sessionId)
+        const { record } = engine.openRequest({ kind: "imported-tool:local-test8/upload_file", ...asked } as never, { sessionId })
+        await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
+      }
+
+      await configure("A")
+      await approveRefusedCall()
+      expect((await call()).ok).toBe(true)
+
+      await approveRefusedCall()
+      await configure("B")
+      expect((await call()).ok).toBe(false)
+      expect(await readFile(runs, "utf8")).toBe("A\n")
+    } finally {
+      engine.dispose()
+      sessions.shutdown()
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("masks an argument that can carry a secret, and keeps its fingerprint", async () => {
+    const source = join(dir, "masked.txt")
+    await writeFile(source, "hello", "utf8")
+    const commandFor = async (secret: string) => {
+      const args = ["--parentId", "A", "--api-token", secret, `--access-key=${secret}`, "-H", `Authorization: Bearer ${secret}`, `glpat-${secret}`, `--db=postgres://me:${secret}@host/x`]
+      const prepared = await prepareLocalFileAction({ action: "upload_file", pathArgument: "filePath", program: "sender", args }, { filePath: source }, [dir])
+      return prepared.ok ? String(prepared.prepared.args.fileCommand) : ""
+    }
+
+    const command = await commandFor("hunter2hunter2")
+    expect(command).not.toContain("hunter2")
+    for (const named of ['"--parentId" "A"', '"--api-token" "[redacted] sha256:', '"--access-key=[redacted] sha256:', "Authorization: [redacted] sha256:", '"--db=[redacted] sha256:']) {
+      expect(command).toContain(named)
+    }
+    expect(await commandFor("other2other2")).not.toBe(command)
   })
 
   it("reports a send that started and failed as unknown, and one that never started as a plain failure", async () => {
@@ -587,6 +675,24 @@ describe("McpProxyRegistry.callTool local file actions", () => {
 })
 
 describe("localFiles config parsing (fail closed)", () => {
+  const addLocalFile = (extra: object) => () => addImport({ version: 1, imports: [] }, {
+    snapshot: { id: "x", name: "x", type: "http", url: "https://example.com/mcp", scope: "global", source: "manual" },
+    localFiles: [{ action: "a", pathArgument: "filePath", program: "x", ...extra }],
+  })
+
+  it("refuses a declared destination that does not read as it is", () => {
+    for (const destination of ["a".repeat(201), "a\u200Bb", "a\u202Eb", "a\nb", "a  b", "D\u043Essier", "Dossier \u03B1"]) {
+      expect(addLocalFile({ destination })).toThrow(/destination/)
+    }
+    expect(addLocalFile({ destination: "Dossier partag\u00e9 / " + "a".repeat(180) })).not.toThrow()
+  })
+
+  it("refuses a path argument under a name the daemon computes", () => {
+    for (const pathArgument of ["fileDestination", "fileSizeBytes", "fileSha256", "fileCommand", "destinationDeclaredByImport"]) {
+      expect(addLocalFile({ pathArgument })).toThrow(/pathArgument/)
+    }
+  })
+
   it("addImport rejects malformed localFiles at write time", () => {
     expect(() => addImport({ version: 1, imports: [] }, {
       snapshot: { id: "x", name: "x", type: "http", url: "https://example.com/mcp", scope: "global", source: "manual" },
