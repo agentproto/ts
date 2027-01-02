@@ -48,7 +48,10 @@ agentproto mcp add remote --url https://mcp.example.com/mcp --header "Authorizat
 
 `add` needs an interactive terminal. Without one it is refused before the server
 is started or contacted, nothing is saved, and the message gives the command to
-run by hand. `--yes` does not change this.
+run by hand. `--yes` does not change this. The check also refuses a process
+started by the daemon, even on a terminal, because that is not a person.
+`add-local`, and `login --url` when it would create an import, follow the same
+rule.
 
 Imports a server without a `.mcp.json` or a registered workspace. It prints the
 exact command and package version (with a warning when an `npx` / `bunx` / `dlx`

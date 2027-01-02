@@ -63,7 +63,7 @@ import {
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
-import { runMcpServers } from "./mcp-add.js"
+import { byHandArgv, cliPersonFacts, personPresent, runMcpServers, type PersonFacts } from "./mcp-add.js"
 import { runMcpAddLocal } from "./mcp-add-local.js"
 import { runMcpSearch } from "./mcp-search.js"
 
@@ -88,7 +88,9 @@ Usage:
 
 add needs an interactive terminal: without one it is refused before the server
 is started or contacted, nothing is saved, and the message gives the command to
-run by hand. --yes does not change this.
+run by hand. --yes does not change this. The check also refuses a process
+started by the daemon, even on a terminal, because that is not a person.
+add-local, and login --url when it would create an import, follow the same rule.
 
 add shows the exact command, starts the server and lists its tools, then saves
 the import in imported-mcps.json; nothing is saved if it does not start. It
@@ -309,7 +311,9 @@ export async function mountDefault(
   return { bundleId, bundle, added, linked, mcpImports }
 }
 
-export interface McpLoginDeps {
+export interface McpLoginDeps extends PersonFacts {
+  /** The words after `login`, for the command to run by hand. */
+  argv?: readonly string[]
   /** Revokes tokens at the server (default: `revokeMcpOAuthTokens`). */
   revoke?: typeof revokeMcpOAuthTokens
   load: () => Promise<ImportedMcpsConfig>
@@ -377,6 +381,10 @@ export async function mcpLogin(
       throw new Error(`unknown import '${key}' — pass --url <https://…> to create it`)
     }
     if (!ALIAS_SLUG.test(key)) throw new Error(`invalid alias '${key}'`)
+    // A new address: before anything is contacted or saved.
+    if (!personPresent(deps)) {
+      throw new Error(byHandArgv(["login", ...(deps.argv ?? [key, "--url", opts.url])]))
+    }
     entry = {
       id: `manual:cli:${key}`,
       alias: key,
@@ -715,6 +723,8 @@ async function runLoginLogout(verb: "login" | "logout", rest: readonly string[])
         save: c => saveImportedMcps(c),
         lock: fn => withImportsLock(fn),
         io,
+        argv: rest,
+        ...cliPersonFacts(),
         ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}),
         ...(args.manual
           ? {

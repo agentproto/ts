@@ -19,7 +19,7 @@ import {
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
-import { urlHoldsSecret } from "./mcp-add.js"
+import { byHandArgv, cliPersonFacts, personPresent, urlHoldsSecret, type PersonFacts } from "./mcp-add.js"
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,80}$/
 const MAX_CONFIG_BYTES = 64 * 1024
@@ -37,7 +37,7 @@ interface AddLocalSource {
   authorization: string
 }
 
-export interface McpAddLocalDeps {
+export interface McpAddLocalDeps extends PersonFacts {
   home: string
   cwd: string
   uid: number | undefined
@@ -315,6 +315,11 @@ function duplicate(config: ImportedMcpsConfig, alias: string): boolean {
 export async function mcpAddLocal(input: AddLocalArgs, deps: McpAddLocalDeps): Promise<{ entry: ImportedMcpEntry; credentialPath: string }> {
   const { alias } = input
   const fromPath = resolve(deps.cwd, input.from)
+  // Before the source file is read.
+  if (!personPresent(deps)) {
+    const allow = input.allowTools ? ["--allow-tools", input.allowTools.join(",")] : []
+    throw fail(byHandArgv(["add-local", alias, "--from", fromPath, ...allow]))
+  }
   const raw = await readSourceFile(fromPath, deps.uid)
   const source = extractLocalSource(raw, alias)
   if ("error" in source) throw fail(source.error)
@@ -393,6 +398,7 @@ export async function runMcpAddLocal(argv: readonly string[]): Promise<number> {
       lock: fn => withImportsLock(fn),
       print: line => void process.stdout.write(line + "\n"),
       file: IMPORTED_MCPS_PATH(),
+      ...cliPersonFacts(),
     })
     return 0
   } catch (err) {

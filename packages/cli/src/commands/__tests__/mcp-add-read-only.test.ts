@@ -3,22 +3,22 @@ import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadImportedMcps, saveImportedMcps, withImportsLock } from "@agentproto/runtime/mcp-imports"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mcpAdd, parseAddArgs, type McpAddDeps, type ServerProbe } from "../mcp-add.js"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { cliPersonFacts, mcpAdd, parseAddArgs, personPresent, type McpAddDeps, type PersonFacts, type ServerProbe } from "../mcp-add.js"
 
 let dir: string
 let file: string
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "agp-mcp-ro-")); file = join(dir, "imported-mcps.json") })
-afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
+afterEach(async () => { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }) })
 
-const run = (probe: ServerProbe | Error, argv = ["demo", "--url", "https://tool.example/mcp", "--read-only"], confirm: McpAddDeps["confirm"] = async () => true, interactive = true, touched: string[] = [], env: Record<string, string> = {}, cwd = dir) => {
+const run = (probe: ServerProbe | Error, argv = ["demo", "--url", "https://tool.example/mcp", "--read-only"], confirm: McpAddDeps["confirm"] = async () => true, interactive = true, touched: string[] = [], env: Record<string, string> = {}, cwd = dir, facts: PersonFacts = {}) => {
   const args = parseAddArgs(argv)
   if ("error" in args) throw new Error(args.error)
   const deps: McpAddDeps = {
     load: () => loadImportedMcps(file), save: c => saveImportedMcps(c, file), lock: fn => withImportsLock(fn, file),
     secrets: { store: async () => {}, resolve: async () => undefined, remove: async () => {} },
     print: () => {}, env, cwd, file, connect: async () => { touched.push("connect"); if (probe instanceof Error) throw probe; return probe },
-    interactive, confirm,
+    interactive, confirm, ...facts,
   }
   return mcpAdd(args, deps)
 }
@@ -95,6 +95,27 @@ describe("mcp add --read-only", () => {
       await expect(access(file)).rejects.toThrow()
     })
   }
+
+  for (const [who, facts] of [["a process started by the daemon", { startedByDaemon: true }], ["a process inside a daemon session", { insideDaemonSession: true }]] as const) {
+    it(`refuses ${who}, even on a terminal, and saves and launches nothing`, async () => {
+      const touched: string[] = []
+      const err = await run(readOnlyProbe, [...url, "--yes"], undefined, true, touched, {}, dir, facts).catch((e: Error) => e)
+      expect((err as Error).message).toMatch(/nothing was saved/)
+      expect((err as Error).message).toContain("\n  agentproto mcp add demo --url https://tool.example/mcp")
+      expect(touched).toEqual([])
+      await expect(access(file)).rejects.toThrow()
+    })
+  }
+
+  it("reads the daemon facts of this process from its environment", () => {
+    vi.stubEnv("AGENTPROTO_SESSION_ID", "")
+    vi.stubEnv("AGENTPROTO_DAEMON_PID", "")
+    expect(cliPersonFacts()).toMatchObject({ insideDaemonSession: false, startedByDaemon: false })
+    vi.stubEnv("AGENTPROTO_SESSION_ID", "sess_1")
+    vi.stubEnv("AGENTPROTO_DAEMON_PID", String(process.pid + 1))
+    expect(cliPersonFacts()).toMatchObject({ insideDaemonSession: true, startedByDaemon: true })
+    expect(personPresent({ ...cliPersonFacts(), interactive: true })).toBe(false)
+  })
 
   it("does not start a stdio command without an interactive terminal", async () => {
     const marker = join(dir, "started")

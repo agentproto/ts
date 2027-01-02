@@ -14,6 +14,7 @@ import { readFile, rm } from "node:fs/promises"
 import { createInterface } from "node:readline"
 import { basename, isAbsolute, resolve as resolvePath } from "node:path"
 import { KeychainStore } from "@agentproto/auth"
+import { insideDaemonSession, startedByDaemon } from "@agentproto/runtime/operator-credential"
 import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
 import {
   IMPORTED_MCPS_PATH,
@@ -194,7 +195,29 @@ export interface ServerProbe {
   tools: { name: string; readOnlyHint?: boolean }[]
 }
 
-export interface McpAddDeps {
+/** What tells whether a person is here. A terminal alone does not. */
+export interface PersonFacts {
+  /** stdin and stdout are a terminal. */
+  interactive?: boolean
+  /** This process runs inside a daemon session. */
+  insideDaemonSession?: boolean
+  /** This process was started by the daemon. */
+  startedByDaemon?: boolean
+}
+
+export const personPresent = (f: PersonFacts): boolean =>
+  Boolean(f.interactive) && !f.insideDaemonSession && !f.startedByDaemon
+
+/** The facts about this process, for the CLI wiring. */
+export function cliPersonFacts(): PersonFacts {
+  return {
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    insideDaemonSession: insideDaemonSession(),
+    startedByDaemon: startedByDaemon(),
+  }
+}
+
+export interface McpAddDeps extends PersonFacts {
   load: () => Promise<ImportedMcpsConfig>
   save: (c: ImportedMcpsConfig) => Promise<void>
   /** The imports file's lock: held across duplicate check, keychain writes and save. */
@@ -210,8 +233,6 @@ export interface McpAddDeps {
   /** Path of the imports file, for messages. */
   file: string
   connect?: (entry: ImportedMcpEntry) => Promise<ServerProbe>
-  /** A person is at a terminal. Every add is refused without one. */
-  interactive?: boolean
   /** Asked before a read-only list is saved, with the actions kept. */
   confirm?: (allowed: string[], all: string[]) => Promise<boolean>
   /** Overall bound on the start + tool listing. */
@@ -264,7 +285,7 @@ export interface McpAddReport {
 }
 
 /** Values that must never be shown: what --env and --header carry, and secret-named variables. */
-function knownSecrets(input: AddArgs, env: McpAddDeps["env"]): Set<string> {
+function knownSecrets(input: Pick<AddArgs, "env" | "headers">, env: McpAddDeps["env"]): Set<string> {
   const secrets = new Set<string>()
   const expand = (v: string): string => v.replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (_, k: string, d?: string) => env[k] ?? d ?? "")
   const given = [...input.env.map(([k, v]) => v ?? env[k] ?? ""), ...input.headers.map(([, v]) => v)]
@@ -275,17 +296,48 @@ function knownSecrets(input: AddArgs, env: McpAddDeps["env"]): Set<string> {
   return secrets
 }
 
-/** The refusal of an add made without a person: why, and the same add to type in a terminal, with no secret in it. */
-function byHand(input: AddArgs, deps: Pick<McpAddDeps, "env" | "cwd">): string {
-  const secrets = knownSecrets(input, deps.env)
+/** A word of a command to paste into a shell, with the known and secret-shaped parts hidden. */
+function pasteWord(secrets: ReadonlySet<string>): (s: string) => string {
   const scrub = (word: string): string =>
     redact(word, secrets)
       .split(/([/\\?&#=:;,\s]+)/)
       .map(part => (SECRET_SHAPE.test(part) ? HIDDEN : part))
       .join("")
   // Stricter than `shellQuote`, which is for display: this line gets pasted into a shell.
-  const quote = (s: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
-  const word = (s: string): string => quote(scrub(s))
+  return s => quoteWord(scrub(s))
+}
+
+const quoteWord = (s: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
+
+function refusedByHand(line: string, notes: string[] = []): string {
+  const all = [
+    ...notes,
+    ...(line.includes("<value>") || line.includes(HIDDEN) ? [`replace each <value> or ${HIDDEN} with the real one`] : []),
+  ]
+  return (
+    "adding an MCP server needs a person at an interactive terminal, so nothing was saved. " +
+    `Run this by hand in a terminal${all.length ? ` (${all.join("; ")})` : ""}:\n  ${line}`
+  )
+}
+
+/** The same refusal for the other ways in: `argv` is what follows `agentproto mcp`. */
+export function byHandArgv(argv: readonly string[], env: McpAddDeps["env"] = process.env): string {
+  const word = pasteWord(knownSecrets({ env: [], headers: [] }, env))
+  let fragment = false
+  const safe = hideArgs(argv).map((a, i) => {
+    if (argv[i - 1] !== "--url" || a === HIDDEN) return a
+    const [url = "", ...rest] = a.split("#")
+    fragment ||= rest.length > 0
+    return hideUrl(url)
+  })
+  const line = printable(["agentproto", "mcp", ...safe.map(word)].join(" "))
+  return refusedByHand(line, fragment ? ["the URL fragment, after #, was removed"] : [])
+}
+
+/** The refusal of an add made without a person: why, and the same add to type in a terminal, with no secret in it. */
+function byHand(input: AddArgs, deps: Pick<McpAddDeps, "env" | "cwd">): string {
+  const word = pasteWord(knownSecrets(input, deps.env))
+  const quote = quoteWord
 
   const words = ["agentproto", "mcp", "add", word(input.name)]
   // A fragment is never sent to a server, so leaving it out does not change what is added.
@@ -306,20 +358,15 @@ function byHand(input: AddArgs, deps: Pick<McpAddDeps, "env" | "cwd">): string {
     if (cwd) cd = `cd ${word(cwd)} && `
   }
   const line = printable(cd + words.join(" "))
-  const notes = [
+  return refusedByHand(line, [
     ...(input.env.length ? ["set each --env variable there first"] : []),
-    ...(line.includes("<value>") || line.includes(HIDDEN) ? [`replace each <value> or ${HIDDEN} with the real one`] : []),
     ...(fragment.length ? ["the URL fragment, after #, was removed"] : []),
-  ]
-  return (
-    "adding an MCP server needs a person at an interactive terminal, so nothing was saved. " +
-    `Run this by hand in a terminal${notes.length ? ` (${notes.join("; ")})` : ""}:\n  ${line}`
-  )
+  ])
 }
 
 export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddReport> {
   // First, before anything is started or contacted. `--yes` cannot stand in for the person.
-  if (!deps.interactive) throw new Error(byHand(input, deps))
+  if (!personPresent(deps)) throw new Error(byHand(input, deps))
   const { name, command, args } = input
   const duplicate = (c: ImportedMcpsConfig): boolean => c.imports.some(e => e.alias === name || e.id === `manual:cli:${name}`)
   const taken = `'${name}' is already imported; run \`agentproto mcp remove ${name}\` first, or pick another name`
@@ -606,7 +653,7 @@ function realDeps(): McpAddDeps {
     env: process.env,
     cwd: process.cwd(),
     file: IMPORTED_MCPS_PATH(),
-    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    ...cliPersonFacts(),
     confirm: askToConfirm,
   }
 }
