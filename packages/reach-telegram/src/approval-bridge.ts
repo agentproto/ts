@@ -703,6 +703,33 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     if (record.status !== "pending") return { posted: false, reason: "not-pending" }
     if (!record.channels.includes(APPROVAL_CHANNEL)) return { posted: false, reason: "channel-not-listed" }
     if (record.kind === VERBATIM_CARD_KIND) return announceVerbatim(record, present.ordinal ?? 1)
+    if (record.kind === "mcp-input-required") {
+      const preview = (record.preview && typeof record.preview === "object" && !Array.isArray(record.preview))
+        ? (record.preview as Record<string, unknown>) : {}
+      const act = typeof preview.act === "string" ? preview.act : record.title
+      const serviceText = typeof preview.serviceText === "string" ? preview.serviceText : ""
+      const serviceLabel = "Service question:"
+      const text = serviceText ? `${act}\n\n${serviceLabel}\n${serviceText}` : act
+      const offset = serviceText ? (`${act}\n\n${serviceLabel}\n`).length : 0
+      const entities = serviceText ? [{ type: "pre" as const, offset, length: serviceText.length }] : undefined
+      const token = randomBytes(6).toString("hex")
+      const body: Record<string, unknown> = {
+        chat_id: chatId,
+        text,
+        link_preview_options: { is_disabled: true },
+        reply_markup: { inline_keyboard: nativeKeyboard(token) },
+      }
+      if (entities) body.entities = entities
+      const result = await call("sendMessage", body)
+      const messageId = Number(result.message_id)
+      track(token, { approvalId, ordinal: present.ordinal ?? 1, messageId, text, actions: { approve: true, refuse: true } })
+      try {
+        opts.engine.putAdapterState(approvalId, ADAPTER_ID, { token, ordinal: present.ordinal ?? 1, messageId, text, actions: { approve: true, refuse: true }, previousTokens: replacedByApproval.get(approvalId) ?? [] })
+      } catch (err) { reportError(err) }
+      const now = opts.engine.get(approvalId)
+      if (now && now.status !== "pending") await finish(approvalId, outcomeLine(now))
+      return { posted: true }
+    }
     // The card's form, decided here alone (the engine is form-blind):
     //  - page-only when the substance is not on the card: the preview asks
     //    for the page (`presentation: "webview"`), or names files the chat

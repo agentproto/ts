@@ -197,6 +197,8 @@ export interface ActionGate {
   readonly mode: ActionGateMode
   readonly registry: ActionRegistry
   decide(input: ActionDecisionInput): ActionDecision
+  /** Same decision as `decide`, but with no journal line. */
+  peek?(input: ActionDecisionInput): ActionDecision
   /** Record a call that ran under a user's `bypass` setting: no verdict was
    *  consulted, so the journal line is the audit trail. */
   bypassed?(input: { site: ActionSite; tool: string; callerSessionId?: string | undefined }): void
@@ -229,38 +231,43 @@ export function createActionGate(
     })
   }
 
+  const compute = (input: ActionDecisionInput): ActionDecision => {
+    if (input.grantRefusal) {
+      return { verdict: "deny", reason: input.grantRefusal, source: "grant", mode, wouldDeny: false }
+    }
+    const decl = registry.lookup(input.tool)
+    if (decl) {
+      if (decl.effect === "none") {
+        return { verdict: "allow", action: decl.action, effect: "none", classification: "declared-none", mode, wouldDeny: false }
+      }
+      return { verdict: "ask", action: decl.action, effect: decl.effect, classification: "declared-effect", mode, wouldDeny: false }
+    }
+    if (input.readOnlyHint === true) {
+      return { verdict: "allow", effect: "none", classification: "read-only-hint", mode, wouldDeny: false }
+    }
+    if (input.site === "app" && input.mutates && input.mutates.length === 0) {
+      return { verdict: "allow", effect: "none", classification: "manifest-no-mutates", mode, wouldDeny: false }
+    }
+    const reason = `${input.tool} is an unclassified action: no action is declared for it (site ${input.site})`
+    const d: ActionDecision = { verdict: "deny", reason, source: "unclassified", effect: "unclassified", classification: "unclassified", mode, wouldDeny: true }
+    if (mode === "enforce") return { ...d, wouldDeny: false }
+    return { ...d, verdict: "allow" }
+  }
+
   return {
     mode,
     registry,
     decide(input) {
+      const d = compute(input)
       if (input.grantRefusal) {
-        // An explicit deny grant is refused in both modes, as before.
-        const d: ActionDecision = { verdict: "deny", reason: input.grantRefusal, source: "grant", mode, wouldDeny: false }
         record("deny", input, d)
-        return d
+      } else if (d.source === "unclassified") {
+        record(mode === "enforce" ? "deny" : "would_deny", input, { ...d, wouldDeny: true, verdict: mode === "enforce" ? "deny" : "allow" })
       }
-      const decl = registry.lookup(input.tool)
-      if (decl) {
-        if (decl.effect === "none") {
-          return { verdict: "allow", action: decl.action, effect: "none", classification: "declared-none", mode, wouldDeny: false }
-        }
-        return { verdict: "ask", action: decl.action, effect: decl.effect, classification: "declared-effect", mode, wouldDeny: false }
-      }
-      if (input.readOnlyHint === true) {
-        return { verdict: "allow", effect: "none", classification: "read-only-hint", mode, wouldDeny: false }
-      }
-      // Undeclared. An app tool that lists no `mutates` is classified as no effect by its own manifest.
-      if (input.site === "app" && input.mutates && input.mutates.length === 0) {
-        return { verdict: "allow", effect: "none", classification: "manifest-no-mutates", mode, wouldDeny: false }
-      }
-      const reason = `${input.tool} is an unclassified action: no action is declared for it (site ${input.site})`
-      const d: ActionDecision = { verdict: "deny", reason, source: "unclassified", effect: "unclassified", classification: "unclassified", mode, wouldDeny: true }
-      if (mode === "enforce") {
-        record("deny", input, d)
-        return { ...d, wouldDeny: false }
-      }
-      record("would_deny", input, d)
-      return { ...d, verdict: "allow" }
+      return d
+    },
+    peek(input) {
+      return compute(input)
     },
     bypassed(input) {
       journal?.append({

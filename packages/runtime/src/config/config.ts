@@ -738,6 +738,8 @@ export interface ReachConfig { routes?: Record<string, ReachRouteEntry[]>; tells
  * configures the MCP servers a SPAWN mounts.
  */
 export interface McpConfig {
+  /** Admin binding for the Drive share relay (D3). */
+  driveShare?: { importId: string; endpoint: "https://drivemcp.googleapis.com/mcp/v1" }
   /** How a tool call that reaches the gateway WITHOUT a caller identity
    *  (Claude Code / Claude Desktop talking to the MCP server directly, no
    *  `?session=` / bearer caller) is handled. `block` (default) refuses with

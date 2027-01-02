@@ -80,6 +80,9 @@ import {
   runLocalFileAction,
   type PreparedLocalFileAction,
 } from "./local-file-transfer.js"
+import { handleInputRequired, importedCallMeta, inputRequiredContinuations, type InputRequiredEngine } from "./input-required.js"
+import type { DriveShareRelay } from "./input-required.js"
+import { isOfficialDriveShareTarget, DRIVE_SHARE_ENDPOINT, DRIVE_SHARE_TOOL, type DriveShareBinding } from "./modern/drive-share.js"
 
 interface ProxyClient {
   entry: ImportedMcpEntry
@@ -289,6 +292,9 @@ async function serverOf(entry: ImportedMcpEntry): Promise<string> {
 export class McpProxyRegistry {
   private callGuard: ProxyCallGuard | undefined
   private resultHook: ProxyResultHook | undefined
+  private inputRequiredEngine: InputRequiredEngine | undefined
+  private driveShareRelay: DriveShareRelay | undefined
+  private driveShareBinding: DriveShareBinding | undefined
   private toolTimeoutResolver: ((alias: string, toolName: string) => number | undefined) | undefined
   private allowedRootsResolver: ((context: ProxyCallContext | undefined) => Promise<readonly string[]> | readonly string[]) | undefined
   private appEventSink: ((appId: string, params: unknown) => void) | undefined
@@ -335,6 +341,16 @@ export class McpProxyRegistry {
 
   setResultHook(hook: ProxyResultHook | undefined): void {
     this.resultHook = hook
+  }
+
+  /** Engine used to relay an upstream `input_required` tool result to a human. */
+  setInputRequiredEngine(engine: InputRequiredEngine | undefined): void {
+    this.inputRequiredEngine = engine
+  }
+
+  setDriveShareRelay(relay: DriveShareRelay | undefined, binding: DriveShareBinding | undefined): void {
+    this.driveShareRelay = relay
+    this.driveShareBinding = binding
   }
 
   private clients = new Map<string, ProxyClient>()
@@ -664,6 +680,8 @@ export class McpProxyRegistry {
     await this.ensureCurrent()
     const handle = this.findByAlias(importIdOrAlias)
     if (!handle) return
+    // Reconnect signal (D3): before any await, make continuations for this import unusable.
+    this.driveShareRelay?.onImportReconnected(handle.entry.id)
     await safeClose(handle.client)
     const fresh = freshPlaceholder(handle.entry)
     if (handle.liveSig !== undefined) fresh.liveSig = handle.liveSig
@@ -833,6 +851,9 @@ export class McpProxyRegistry {
     if (localFileActionFor(entry.localFiles, toolName)) {
       return { allow: false, reason: `tool "${toolName}" of import "${entry.alias}" is a local file action, which an app page may not use; nothing was sent.` }
     }
+    if (entry.snapshot.url === DRIVE_SHARE_ENDPOINT && toolName === DRIVE_SHARE_TOOL) {
+      return { allow: false, reason: "share_file on the official Google Drive import is not available on this surface; nothing was sent." }
+    }
     return this.decideCall(entry.alias, entry, toolName, args, context, onConnection)
   }
 
@@ -865,6 +886,14 @@ export class McpProxyRegistry {
     const target = this.findByAlias(alias)
     // A name no import has is refused before the guard: one created while it waited would not have its list read.
     if (!target) return { ok: false, error: `unknown alias "${alias}"` }
+
+    // Drive share relay (D3): share_file on the official destination never goes through the legacy SDK path.
+    if (target.entry.snapshot.url === DRIVE_SHARE_ENDPOINT && toolName === DRIVE_SHARE_TOOL) {
+      if (!(this.driveShareBinding && isOfficialDriveShareTarget(this.driveShareBinding, target.entry) && this.driveShareRelay && context?.callerSessionId && !context?.ownerOpening)) {
+        return { ok: false, error: "share_file on the official Google Drive import is only available through the activated relay for an attested session; nothing was sent.", answered: true }
+      }
+      return this.driveShareRelay.maybeHandle({ alias, entry: target.entry, toolName, args, context }) ?? { ok: false, error: "the Drive share relay refused the call; nothing was sent.", answered: true }
+    }
 
     // Local-file action: compute size + SHA-256 BEFORE the guard/card and add
     // them to the arguments (the agreement is about this content).
@@ -1012,6 +1041,22 @@ export class McpProxyRegistry {
             })
           : client.callTool(params),
       )
+      // input_required (MRTR) from a non-protected import: relay to a human and replay once.
+      if ((result as unknown as { resultType?: string })?.resultType === "input_required") {
+        if (!this.inputRequiredEngine) {
+          return { ok: false, error: "server requested human input (input_required) but this daemon has no approvals engine; nothing was sent.", answered: true }
+        }
+        return handleInputRequired({
+          engine: this.inputRequiredEngine,
+          continuations: inputRequiredContinuations,
+          result,
+          alias,
+          toolName,
+          args: params.arguments,
+          context,
+          callTool: async (a, t, ar, c) => this.callTool(a, t, ar, c),
+        })
+      }
       // The SDK surfaces an unknown tool as an `isError` result rather than
       // a thrown error; either way, drop the cache so the next read re-lists.
       if (resultIsUnknownTool(result)) {

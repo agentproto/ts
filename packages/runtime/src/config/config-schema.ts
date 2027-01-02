@@ -413,6 +413,7 @@ const spawnDefaultsConfigSchema: z.ZodType<SpawnDefaultsConfig> = z
 
 const mcpConfigSchema: z.ZodType<McpConfig> = z
   .object({
+    driveShare: z.object({ importId: z.string().min(1), endpoint: z.literal("https://drivemcp.googleapis.com/mcp/v1") }).strict().optional(),
     noCallerIdentity: z.enum(["block", "ask", "accept"]).optional(),
     modernEra: z.boolean().optional(),
     humanGate: z.boolean().optional(),

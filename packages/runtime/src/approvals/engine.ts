@@ -501,6 +501,14 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return Number.isFinite(requested) ? requested + defaultTtlMs : undefined
   }
   const approvals = loadAllApprovals(homeDir)
+  // D3: a relay card must never survive a restart; cancel pending mcp-input-required.
+  for (const [id, rec] of approvals) {
+    if (rec.status === "pending" && rec.kind === "mcp-input-required") {
+      const cancelled = { ...rec, status: "cancelled" as const, cancelledAt: new Date().toISOString(), cancelReason: "daemon_restart" }
+      writeApprovalRecord(homeDir, cancelled)
+      approvals.set(id, cancelled)
+    }
+  }
   const cardTickets = loadAllCardTickets(homeDir)
   const waiters = new Map<string, Array<(record: ApprovalRecord) => void>>()
 
