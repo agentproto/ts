@@ -238,7 +238,9 @@
     "list": [
       "opencode/deepseek-v4.1-flash-free@OPENCODE_API_KEY_WS001",
       "opencode/deepseek-v4.1-flash-free@OPENCODE_API_KEY_WS03",
-      "opencode/deepseek-v4.1-flash-free@OPENCODE_API_KEY",
+      "opencode/deepseek-v4.1-flash-free@no-key",
+      "opencode/flint-v1.1-free@no-key",
+      "opencode/big-pickle@no-key",
       "opencode-go/iceman-contributor-free@OPENCODE_GO_API_KEY",
       "opencode-go/iceman-contributor-free@OPENCODE_GO_API_KEY_WS01"
     ]

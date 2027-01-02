@@ -14,6 +14,9 @@ import {
   classifyCredentialFailure,
   errorLinesFromText,
   exhaustedRecord,
+  failureCause,
+  firstReplyWatch,
+  hasReplied,
   parseCredentialLadder,
   resolveCredentialRungs,
   reviewConfigForRung,
@@ -180,19 +183,23 @@ const FAKE_DRIVER = `
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-const key = process.env.PROVIDER_KEY
+const key = process.env.PROVIDER_KEY ?? "no-key"
 const config = JSON.parse(readFileSync(join(homedir(), ".agentproto", "config.json"), "utf8"))
 appendFileSync(process.env.FAKE_LOG, JSON.stringify({
   key,
   goKey: process.env.OPENCODE_GO_API_KEY ?? null,
-  configKey: config.defaults.adapters.opencode.auth.apiKey,
+  configKey: config.defaults.adapters.opencode.auth?.apiKey ?? null,
   configModel: config.defaults.adapters.opencode.options?.model ?? null,
   model: JSON.parse(process.env.WORKFLOW_INPUT).reviewConfig.reviewerModel,
   fixModel: JSON.parse(process.env.WORKFLOW_INPUT).reviewConfig.commands?.fix?.reviewerModel ?? null,
   port: process.env.PORT,
+  credentials: Object.keys(process.env).filter(n => /KEY|AUTH_TOKEN|OAUTH/.test(n) && process.env[n]),
+  passthrough: JSON.parse(process.env.WORKFLOW_INPUT).reviewConfig.reviewerSandboxEnv ?? null,
+  firstReply: process.env.FIRST_REPLY_TIMEOUT_SECONDS ?? null,
   ladderNamesVisible: ["ZEN_A", "ZEN_B", "GO_A"].filter(n => n in process.env),
 }) + "\\n")
-const plan = JSON.parse(process.env.FAKE_PLAN)[key] ?? { exit: 1, errorTexts: ["unplanned key"] }
+const plans = JSON.parse(process.env.FAKE_PLAN)
+const plan = plans[key + " " + JSON.parse(process.env.WORKFLOW_INPUT).reviewConfig.reviewerModel] ?? plans[key] ?? { exit: 1, errorTexts: ["unplanned key"] }
 if (process.env.DRIVER_RESULT_FILE) writeFileSync(process.env.DRIVER_RESULT_FILE, JSON.stringify({ exitCode: plan.exit, status: plan.exit ? "failed" : "done", artifacts: plan.artifacts ?? 0, stepsDone: plan.stepsDone ?? 0, errorTexts: plan.errorTexts ?? [], idleExpired: plan.idleExpired }))
 process.exit(plan.exit)
 `
@@ -498,6 +505,139 @@ test("run-with-rotation: no usable rung stops at once and names each rung and it
   assert.match(stdout, /GO_A is not set/)
 })
 
+// ── keyless rungs ───────────────────────────────────────────────────────────
+
+const FLINT = "opencode/flint-v1.1-free"
+const ICEMAN = "opencode-go/iceman-contributor-free"
+const KEYLESS_LADDER = `ZEN_A ${ZEN_FREE}\nno-key ${ZEN_FREE}\nno-key ${FLINT}\nGO_A ${ICEMAN} first-reply=60s OPENCODE_GO_API_KEY\n`
+const PINNED = {
+  CREDENTIAL_LADDER_PINNED: "true",
+  ANTHROPIC_API_KEY: "action-input-key",
+  OPENCODE_API_KEY_HODL: "other-key",
+  WORKFLOW_INPUT: JSON.stringify({
+    prNumber: 1,
+    reviewConfig: { reviewerModel: ZEN_FREE, reviewerSandboxEnv: ["OPENCODE_API_KEY", "GITHUB_TOKEN"] },
+  }),
+}
+// Verbatim from run 53291785249.
+const GO_ACTIVE = "Internal error: OpenCode Go is active. Switch to an OpenCode Go model to keep going."
+const AFTER_CUT = "Internal error: OpenCode server is unavailable"
+
+test("a declared keyless rung runs with no credential, and the next key gets its auth back", () => {
+  const { status, stdout, attempts, output } = runRotation({
+    ladder: KEYLESS_LADDER,
+    plan: {
+      "zen-a": { exit: 1, errorTexts: [EMPTY_TURN, GO_ACTIVE] },
+      [`no-key ${ZEN_FREE}`]: capped,
+      [`no-key ${FLINT}`]: capped,
+      "go-a": { exit: 0 },
+    },
+    env: PINNED,
+  })
+  assert.equal(status, 0, stdout)
+  assert.deepEqual(attempts.map(a => [a.key, a.model, a.configKey]), [
+    ["zen-a", ZEN_FREE, "zen-a"],
+    ["no-key", ZEN_FREE, null],
+    ["no-key", FLINT, null],
+    ["go-a", ICEMAN, "go-a"],
+  ])
+  for (const a of attempts.slice(1, 3)) {
+    assert.deepEqual(a.credentials, [], "no credential reaches a keyless run")
+    assert.deepEqual(a.passthrough, ["GITHUB_TOKEN"], "a box is not asked for a key that does not exist")
+    assert.equal(a.firstReply, null)
+  }
+  assert.deepEqual(attempts[0].passthrough, ["OPENCODE_API_KEY", "GITHUB_TOKEN"])
+  assert.equal(attempts[3].firstReply, "60")
+  assert.match(output, /@no-key: usage-limit, /)
+  assert.doesNotMatch(stdout, /::error/)
+})
+
+test("an expected secret that is empty or misspelt is an error, never a keyless run", () => {
+  for (const [ladder, env, name] of [
+    [`ZEN_A ${ZEN_FREE}\n`, { ZEN_A: "" }, "ZEN_A"],
+    [`ZEN_A ${ZEN_FREE}\n`, { ZEN_A: "  " }, "ZEN_A"],
+    [`ZEN_TYPO ${ZEN_FREE}\n`, {}, "ZEN_TYPO"],
+  ]) {
+    const { status, stdout, attempts, output } = runRotation({ ladder, plan: { "no-key": { exit: 0 } }, env: { ...PINNED, ...env } })
+    assert.equal(status, 1, stdout)
+    assert.deepEqual(attempts, [], "the driver must not run")
+    assert.match(stdout, new RegExp(`^::error title=[^:]+::${name} is not set or is empty`, "m"))
+    assert.match(output, new RegExp(`lanes=${ZEN_FREE}@${name}: secret not set`))
+  }
+  // Followed by a declared keyless rung: still reported, and that rung runs as itself.
+  const next = runRotation({
+    ladder: `ZEN_TYPO ${ZEN_FREE}\nno-key ${FLINT}\n`,
+    plan: { "no-key": { exit: 0 } },
+    env: PINNED,
+  })
+  assert.equal(next.status, 0, next.stdout)
+  assert.deepEqual(next.attempts.map(a => a.model), [FLINT])
+  assert.match(next.stdout, /^::error title=[^:]+::ZEN_TYPO is not set/m)
+  assert.match(next.output.trim().split("\n").at(-1), /@ZEN_TYPO: secret not set; .*@no-key: done/)
+})
+
+test("a keyless rung needs a free model and exports nothing", () => {
+  assert.throws(() => parseCredentialLadder("no-key opencode"), /needs a free model/)
+  assert.throws(() => parseCredentialLadder(`no-key ${GO_FLASH}`), /needs a free model/)
+  assert.throws(() => parseCredentialLadder(`no-key ${ZEN_FREE} OPENCODE_API_KEY`), /no key to export/)
+})
+
+test("the log names the provider's own error, not the one our cut caused", () => {
+  const { stdout } = runRotation({
+    ladder: KEYLESS_LADDER,
+    plan: {
+      "zen-a": { exit: 1, errorTexts: [EMPTY_TURN, GO_ACTIVE] },
+      [`no-key ${ZEN_FREE}`]: { exit: 1, errorTexts: [EMPTY_TURN, AFTER_CUT], idleExpired: true },
+      [`no-key ${FLINT}`]: { exit: 0 },
+    },
+    env: PINNED,
+  })
+  assert.match(stdout, /ZEN_A: provider error: Internal error: OpenCode Go is active/)
+  assert.match(stdout, /ZEN_A answered usage-limit/)
+  assert.match(stdout, /no-key: the provider gave no error/)
+  assert.match(stdout, /no-key answered silent/)
+  assert.equal(
+    failureCause({ errorTexts: [EMPTY_TURN, "other", "Free usage limit reached.\nDetails: https://x.test/wrk_0123456789/go wrk_0123456789"] }),
+    "Free usage limit reached. Details: <link> <redacted>",
+  )
+  assert.equal(failureCause({ errorTexts: [AFTER_CUT] }), AFTER_CUT, "kept when we did not cut the run")
+})
+
+test("a review stopped midway is a failure, whatever it had written", () => {
+  for (const cut of [{ idleExpired: true }, { errorTexts: [FREE_CAP] }, { errorTexts: ["conclusion: approve"] }]) {
+    const { status, output } = runRotation({
+      ladder: `no-key ${ZEN_FREE}\n`,
+      plan: { "no-key": { exit: 1, errorTexts: [], ...cut } },
+      env: PINNED,
+    })
+    assert.equal(status, 1)
+    assert.doesNotMatch(output, /: done/)
+  }
+})
+
+test("hasReplied: a tool call, a token or a finished turn, in any session", () => {
+  assert.equal(hasReplied(undefined), false)
+  assert.equal(hasReplied({ a: { toolCallsThisTurn: 0, turnsCompleted: 0 } }), false)
+  assert.equal(hasReplied({ a: {}, b: { toolCallsThisTurn: 1 } }), true)
+  assert.equal(hasReplied({ a: { tokensOut: 5 } }), true)
+})
+
+test("firstReplyWatch: a slow box start is not a silent model", () => {
+  const silent = { s: { toolCallsThisTurn: 0 } }
+  const overdue = firstReplyWatch(60)
+  assert.equal(overdue(undefined, 0), false)
+  assert.equal(overdue(undefined, 300_000), false, "no session yet: the box is still starting")
+  assert.equal(overdue(silent, 330_000), false, "the clock starts here")
+  assert.equal(overdue(silent, 389_000), false)
+  assert.equal(overdue(silent, 390_000), true)
+
+  const working = firstReplyWatch(60)
+  working(silent, 0)
+  assert.equal(working({ s: { toolCallsThisTurn: 1 } }, 30_000), false)
+  assert.equal(working(silent, 900_000), false, "a model that answered once is left to the idle timeout")
+  assert.equal(firstReplyWatch(Infinity)(silent, 9e9), false, "off when unset")
+})
+
 // ── wiring ──────────────────────────────────────────────────────────────────
 
 const read = rel => readFileSync(join(REPO, rel), "utf8")
@@ -526,7 +666,7 @@ test("the review, auto-fix and manual steps run the free lane list, pinned, with
     assert.ok(block.includes(`credential-ladder: \${{ steps.${from}.outputs.ladder }}`), `${id}: ladder from the list`)
     assert.match(block, /CREDENTIAL_LADDER_PINNED: "true"/, `${id}: each rung runs its own model`)
     assert.doesNotMatch(block, /AGENT_ALLOWED_METERED_MODELS/, `${id}: no billed allow-list`)
-    for (const { keyName } of lanes) {
+    for (const { keyName } of lanes.filter(l => l.keyName !== "no-key")) {
       assert.ok(block.includes(`${keyName}: \${{ secrets.${keyName} }}`), `${id}: ${keyName} comes from a secret`)
     }
   }

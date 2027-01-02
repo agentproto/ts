@@ -22,6 +22,9 @@
  *   WORKFLOW_INPUT    JSON string bound to `$input`                default '{}'
  *   RUN_CWD           workspace root for the daemon + sessions     default cwd
  *   TIMEOUT_MINUTES   hard ceiling on the poll loop                default '360'
+ *   FIRST_REPLY_TIMEOUT_SECONDS cut a run whose agent session has shown no
+ *                     tool call and no token this long after it
+ *                     started (checked every 30 s)                  optional
  *   PORT              daemon HTTP port                             default '18790'
  *   ACTION_PATH       dir holding this script's own node_modules
  *                     (where `agentproto` was npm-installed)        default this dir
@@ -44,7 +47,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { parseArtifactMarkers } from "../../../scripts/lib/artifact-ledger.mjs"
 import { detectAdapterCrash } from "./crash-signals.mjs"
 import { pickDaemonToken, registryDirFor } from "./daemon-token.mjs"
-import { errorLinesFromText } from "./credential-rotation.mjs"
+import { errorLinesFromText, firstReplyWatch } from "./credential-rotation.mjs"
 import { describeRunProgress, progressFingerprint } from "../../../scripts/lib/workflow-progress.mjs"
 import { buildReviewSummary } from "../../../scripts/lib/review-run-summary.mjs"
 
@@ -72,6 +75,8 @@ const timeoutMinutes = Number(process.env.TIMEOUT_MINUTES ?? "360")
 const idleTimeoutMinutes = Number(
   process.env.IDLE_TIMEOUT_MINUTES ?? String(Math.min(timeoutMinutes, 15)),
 )
+// Shorter cut for a provider that answers nothing at all. Off when unset.
+const firstReplySeconds = Number(process.env.FIRST_REPLY_TIMEOUT_SECONDS ?? "") || Infinity
 const port = Number(process.env.PORT ?? "18790")
 // Opt-in supervising session (pr-review's supervised loop): spawn one idle
 // session before the run and pass its id as the run's `supervisorSessionId`,
@@ -422,6 +427,8 @@ async function main() {
   let lastActivityAt = pollStartedAt
   let lastActivitySig = ""
   let observedActivity = false
+  const overdue = firstReplyWatch(firstReplySeconds)
+  let noReply = false
   let timedOut = false
   let run
   for (;;) {
@@ -454,6 +461,7 @@ async function main() {
       // also advance stages with its session counters momentarily static.
       // Both must keep the idle watchdog from firing on a run that is plainly
       // working.
+      noReply = overdue(context.sessions)
       const activitySig = activitySignature(context)
       const countersAdvanced = activitySig !== "" && activitySig !== lastActivitySig
       if (activitySig !== "") lastActivitySig = activitySig
@@ -473,13 +481,15 @@ async function main() {
     const idleDeadline = lastActivityAt + idleTimeoutMinutes * 60_000
     const idleExpired = observedActivity && Date.now() > idleDeadline
     const ceiling = Date.now() > pollDeadline
-    if (ceiling || idleExpired) {
+    if (ceiling || idleExpired || noReply) {
       timedOut = true
       // An idle cut, not the hard ceiling: the caller may try its next lane.
       if (!ceiling) failureEvidence.idleExpired = true
       const reason = ceiling
         ? `hard ceiling ${timeoutMinutes}m`
-        : `no progress for ${idleTimeoutMinutes}m`
+        : idleExpired
+          ? `no progress for ${idleTimeoutMinutes}m`
+          : `no reply from the model in ${firstReplySeconds}s`
       console.error(
         `driver: timed out (${reason}) waiting for run ${runId} — cancelling. ` +
           `Last progress: ${progress}`,

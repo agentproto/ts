@@ -97,7 +97,11 @@ inputs:
     description: >
       Optional ordered list of credentials to rotate through when a key's
       quota or credit is exhausted, one rung per line:
-      `<KEY_ENV> <ROUTE | MODEL> [<EXPORT_ENV> ...]`. KEY_ENV is an env var
+      `<KEY_ENV | no-key> <ROUTE | MODEL> [first-reply=<seconds>s] [<EXPORT_ENV> ...]`.
+      `no-key` declares a rung that runs a free MODEL with no credential; a
+      KEY_ENV that is unset or empty is reported and skipped, never run without
+      its key. `first-reply` cuts a run whose model answered nothing by then.
+      KEY_ENV is an env var
       the calling step sets from a secret; ROUTE (`opencode`) or MODEL
       (`opencode-go/deepseek-v4.1-flash`) is the model route that key funds:
       the rung runs the lane `model` when it is on that route, else the MODEL

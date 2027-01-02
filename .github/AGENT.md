@@ -9,8 +9,17 @@ commands and the other agent workflows are not covered by that list.
 ## Review lanes
 
 An ordered list of `<provider>/<model>@<SECRET_NAME>`; the first entry that
-posts a review wins, and an empty or capped key moves to the next one. When every
-entry is empty the PR waits: these lanes never move to a billed model.
+posts a review wins, and a capped key moves to the next one. When every
+entry fails the PR waits: these lanes never move to a billed model.
+
+`opencode/<model>@no-key` declares a lane that runs without a credential (the
+free Zen models answer without one, under a limit of their own). Only the word
+`no-key` does that. A named secret that is unset or empty is an error annotation
+on the job, the footer says `secret not set`, and that entry is skipped; an
+unknown secret name fails the step. The log of a failed lane shows the
+provider's own error when it gave one. A Go lane is cut after about a minute when the
+provider answers nothing. A lane that stops
+before it posts its review never counts as one.
 
 1. The repo variable `AGENT_REVIEW_LANES` (entries separated by spaces, commas or new lines).
 2. When it is unset, `reviewLanes.list` of `.github/agentic-review.json`, read from the base branch.

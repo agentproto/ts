@@ -12,8 +12,11 @@
 //
 // Ladder grammar, one rung per line (blank lines and `#` comments ignored):
 //
-//   <KEY_ENV> <ROUTE | MODEL> [<EXPORT_ENV> ...]
+//   <KEY_ENV | no-key> <ROUTE | MODEL> [first-reply=<seconds>s] [<EXPORT_ENV> ...]
 //
+//   · `no-key`: a declared keyless rung. It sends no credential at all, so it
+//     must name a free MODEL and can export nothing. Only this word makes a
+//     rung keyless: a KEY_ENV that is unset or empty is reported and skipped.
 //   · KEY_ENV: the env var on the action step that holds the key (from a
 //     secret). Every KEY_ENV is removed from the driver's env; only the active
 //     rung's key reaches the daemon, under the action's `provider-key-env` and
@@ -23,8 +26,22 @@
 //     lane model is on that route the rung runs the lane model; otherwise it
 //     runs MODEL, and a rung given only a ROUTE is skipped (that key cannot
 //     fund the lane model).
+//   · first-reply: cut the run when the agent has shown no tool call and no
+//     token by then (a provider that answers nothing), instead of waiting for
+//     the action's idle timeout.
 //   · EXPORT_ENV: extra env names that also receive the rung's key (an adapter
 //     that reads a second variable for the same route).
+
+/** The word that declares a rung without a credential. Not a valid env name, so
+ *  it can never be the name of a secret, misspelt or not. */
+export const NO_KEY = "no-key"
+
+/** Every env name that could hand a credential to the agent of a keyless rung. */
+const CREDENTIAL_ENV_RE =
+  /^(?:PROVIDER_KEY(?:_ENV)?|OPENCODE_(?:GO_)?API_KEY(?:_\w+)?|OPENCODE_CONFIG_CONTENT|ANTHROPIC_(?:API_KEY|AUTH_TOKEN)|CLAUDE_CODE_OAUTH_TOKEN)$/
+
+/** `env` without any model credential (a copy). */
+export const withoutCredentials = env => Object.fromEntries(Object.entries(env).filter(([name]) => !CREDENTIAL_ENV_RE.test(name)))
 
 /** Failure reasons that move a lane to its next credential. A refused key
  *  (`Invalid credential`, 401) is the one failure that does not. */
@@ -34,8 +51,11 @@ export const ROTATE_CLASSES = ["usage-limit", "credit-exhausted", "key-expired",
 // exceeded", Claude's "hit your weekly limit", OpenAI's "exceeded your current
 // quota"). A plain rate limit (429, "too many requests") is NOT one: it clears
 // with backoff on the same key, which the session's own turnRetry handles.
+// OpenCode 2.6 replaces the server's "Free usage limit reached. This workspace
+// has OpenCode Go ..." with "OpenCode Go is active. Switch to an OpenCode Go
+// model to keep going.": same refusal, so it is the same class.
 const USAGE_LIMIT_RE =
-  /\busage limit (?:reached|exceeded)\b|\bhit your (?:session|usage|weekly(?: usage)?) limit\b|\b(?:weekly|monthly|daily) limit (?:reached|exceeded)\b|\bquota (?:reached|exceeded|exhausted)\b|\bexceeded your (?:current )?quota\b|\binsufficient_quota\b|\bspend(?:ing)? limit (?:reached|exceeded)\b/i
+  /\bOpenCode Go is active\b.*\bswitch to an OpenCode Go model\b|\busage limit (?:reached|exceeded)\b|\bhit your (?:session|usage|weekly(?: usage)?) limit\b|\b(?:weekly|monthly|daily) limit (?:reached|exceeded)\b|\bquota (?:reached|exceeded|exhausted)\b|\bexceeded your (?:current )?quota\b|\binsufficient_quota\b|\bspend(?:ing)? limit (?:reached|exceeded)\b/i
 
 // The key's prepaid balance is gone. "Invalid credential" / 401 is NOT one:
 // a refused key is a configuration error, not something the next key fixes
@@ -92,6 +112,51 @@ export function classifyCredentialFailure(texts) {
   return credit ? "credit-exhausted" : undefined
 }
 
+// What OpenCode reports once the driver itself stopped the session: the result
+// of the cut, never its cause.
+const AFTER_CUT_RE = /\bOpenCode server is unavailable\b/i
+
+/**
+ * The provider's own words for a failed run, as one short line for the log, or
+ * undefined when it gave none. The text that decided the class comes first;
+ * the host's generic empty-turn wording and the error caused by our own idle
+ * cut are not causes. Keys, workspace ids and links are removed.
+ */
+export function failureCause({ errorTexts, idleExpired } = {}) {
+  const texts = (errorTexts ?? []).filter(
+    t => typeof t === "string" && t.trim() && !EMPTY_TURN_RE.test(t) && !(idleExpired === true && AFTER_CUT_RE.test(t)),
+  )
+  const text = [USAGE_LIMIT_RE, CREDIT_EXHAUSTED_RE, KEY_EXPIRED_RE, KEY_REFUSED_RE].map(re => texts.find(t => re.test(t))).find(Boolean) ?? texts[0]
+  if (!text) return undefined
+  const line = text
+    .replace(ANSI_RE, "")
+    .replace(/https?:\/\/\S+/g, "<link>")
+    .replace(/\b(?:sk|oc|ocg|key|wrk|org)[-_][A-Za-z0-9_-]{6,}/g, "<redacted>")
+    .replace(/\s+/g, " ")
+    .trim()
+  return line.length > 200 ? `${line.slice(0, 200)}...` : line
+}
+
+/** Has any session of the run shown a tool call, a token or a finished turn? */
+export const hasReplied = sessions =>
+  Object.values(sessions ?? {}).some(s => [s.toolCallsThisTurn, s.tokensIn, s.tokensOut, s.turnsCompleted].some(n => Number(n) > 0))
+
+/**
+ * Watches for a model that answers nothing. Call it with the sessions of each
+ * progress check: true once a session has been up for `seconds` without any
+ * reply. The clock starts when a session is first listed, so the time a box
+ * takes to start (several minutes are allowed) is not counted.
+ */
+export function firstReplyWatch(seconds) {
+  let since
+  let replied = false
+  return (sessions, now = Date.now()) => {
+    if (Object.keys(sessions ?? {}).length > 0) since ??= now
+    replied ||= hasReplied(sessions)
+    return !replied && since !== undefined && now - since >= seconds * 1000
+  }
+}
+
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
 
 // A role heading of an `agent_export` markdown transcript ("### 🧑 User",
@@ -124,14 +189,17 @@ const routeOf = model => (typeof model === "string" && model.includes("/") ? mod
 /** Same zero-priced test as the ci.yml metered guard. */
 const isFreeModel = model => /-free$/.test(model) || /\/big-pickle$/.test(model)
 
-/** Parse the ladder text into `{ keyEnv, route, model?, exportAs }` entries. */
+/** Parse the ladder text into `{ keyEnv, keyless?, route, model?, firstReplySeconds?, exportAs }` entries. */
 export function parseCredentialLadder(spec) {
   const entries = []
   for (const raw of String(spec ?? "").split("\n")) {
     const line = raw.replace(/#.*$/, "").trim()
     if (!line) continue
-    const [keyEnv, target, ...exportAs] = line.split(/\s+/)
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyEnv ?? "")) {
+    const [keyEnv, target, ...rest] = line.split(/\s+/)
+    const firstReply = rest.map(word => /^first-reply=([1-9]\d*)s$/.exec(word)).find(Boolean)
+    const exportAs = rest.filter(word => word !== firstReply?.[0])
+    const keyless = keyEnv === NO_KEY
+    if (!keyless && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyEnv ?? "")) {
       throw new Error(`credential-ladder: "${keyEnv}" is not an env var name`)
     }
     if (!target) throw new Error(`credential-ladder: ${keyEnv} names no route or model`)
@@ -141,10 +209,14 @@ export function parseCredentialLadder(spec) {
       }
     }
     const isModel = target.includes("/")
+    if (keyless && (!isModel || !isFreeModel(target))) throw new Error(`credential-ladder: ${NO_KEY} needs a free model, got "${target}"`)
+    if (keyless && exportAs.length > 0) throw new Error(`credential-ladder: ${NO_KEY} has no key to export to ${exportAs.join(", ")}`)
     entries.push({
       keyEnv,
+      ...(keyless ? { keyless } : {}),
       route: isModel ? routeOf(target) : target,
       ...(isModel ? { model: target } : {}),
+      ...(firstReply ? { firstReplySeconds: Number(firstReply[1]) } : {}),
       exportAs,
     })
   }
@@ -154,7 +226,9 @@ export function parseCredentialLadder(spec) {
 /**
  * Resolve the ladder into the rungs this run can try, in order.
  *
- *   · a rung whose KEY_ENV is unset or empty is skipped;
+ *   · a rung whose KEY_ENV is unset or empty is skipped and listed in
+ *     `missing`: it never runs without its key;
+ *   · a `no-key` rung always runs its own MODEL, with no credential;
  *   · a rung holding the same key as an earlier one for the same model is
  *     skipped (one secret copied under two names would only be rotated onto
  *     itself); the same key may appear again with a different model;
@@ -167,22 +241,25 @@ export function parseCredentialLadder(spec) {
  *   · a (key, model) pair listed in `exhausted` (an earlier lane of this job
  *     hit its cap) is skipped.
  *
- * Returns `{ rungs, skipped }`; `skipped` holds one log line per dropped rung
+ * Returns `{ rungs, skipped, missing }`; `skipped` holds one log line per dropped rung
  * (env names and models only, never a value).
  */
 export function resolveCredentialRungs({ ladder, env, laneModel, allowedMetered = [], exhausted = [], pinned = false }) {
   const rungs = []
   const skipped = []
+  const missing = []
   const seen = new Map()
   const lane = typeof laneModel === "string" ? laneModel.trim() : ""
   for (const entry of ladder) {
-    const value = env[entry.keyEnv]
+    const value = entry.keyless ? NO_KEY : env[entry.keyEnv]
     if (typeof value !== "string" || value.trim() === "") {
       skipped.push(`${entry.keyEnv} is not set`)
+      missing.push({ keyEnv: entry.keyEnv, model: entry.model ?? lane })
       continue
     }
     let model
-    if (lane && routeOf(lane) === entry.route && !(pinned && entry.model)) model = lane
+    if (entry.keyless) model = entry.model
+    else if (lane && routeOf(lane) === entry.route && !(pinned && entry.model)) model = lane
     else if (entry.model) model = entry.model
     else {
       skipped.push(`${entry.keyEnv} funds the ${entry.route} route, the lane model ${lane || "(none)"} is not on it`)
@@ -202,15 +279,21 @@ export function resolveCredentialRungs({ ladder, env, laneModel, allowedMetered 
       skipped.push(`${entry.keyEnv} already reported an exhausted quota or credit for ${model} in this job`)
       continue
     }
-    rungs.push({ keyEnv: entry.keyEnv, model, exportAs: entry.exportAs })
+    rungs.push({
+      keyEnv: entry.keyEnv,
+      ...(entry.keyless ? { keyless: true } : {}),
+      model,
+      ...(entry.firstReplySeconds ? { firstReplySeconds: entry.firstReplySeconds } : {}),
+      exportAs: entry.exportAs,
+    })
   }
-  return { rungs, skipped }
+  return { rungs, skipped, missing }
 }
 
 /** The exhausted-pair record of a failed rung: credit is per key, a usage
  *  cap is recorded for the (key, model) pair. */
 export const exhaustedRecord = (rung, failureClass) =>
-  failureClass === "credit-exhausted" ? `${rung.keyEnv} *` : `${rung.keyEnv} ${rung.model}`
+  failureClass === "credit-exhausted" && !rung.keyless ? `${rung.keyEnv} *` : `${rung.keyEnv} ${rung.model}`
 
 const isPlainObject = v => v !== null && typeof v === "object" && !Array.isArray(v)
 
@@ -281,9 +364,21 @@ function pinnedLayer(layer, model) {
   return next
 }
 
+/** The config with no credential name left in a box's env passthrough: each name
+ *  there is strict, and a keyless rung has none to give. */
+function withoutKeyPassthrough(value, key) {
+  if (Array.isArray(value)) {
+    return key === "reviewerSandboxEnv" || key === "passthrough"
+      ? value.filter(name => !CREDENTIAL_ENV_RE.test(name))
+      : value.map(v => withoutKeyPassthrough(v))
+  }
+  if (!isPlainObject(value)) return value
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutKeyPassthrough(v, k)]))
+}
+
 /** WORKFLOW_INPUT (a JSON string) with its `reviewConfig` moved to the rung
  *  model. A non-JSON input or one without a reviewConfig is returned as is. */
-export function workflowInputForRung(workflowInput, model, options) {
+export function workflowInputForRung(workflowInput, model, options = {}) {
   let parsed
   try {
     parsed = JSON.parse(workflowInput)
@@ -291,18 +386,21 @@ export function workflowInputForRung(workflowInput, model, options) {
     return workflowInput
   }
   if (!isPlainObject(parsed) || !isPlainObject(parsed.reviewConfig)) return workflowInput
-  return JSON.stringify({ ...parsed, reviewConfig: reviewConfigForRung(parsed.reviewConfig, model, options) })
+  const reviewConfig = reviewConfigForRung(parsed.reviewConfig, model, options)
+  return JSON.stringify({ ...parsed, reviewConfig: options.keyless ? withoutKeyPassthrough(reviewConfig) : reviewConfig })
 }
 
 /** `~/.agentproto/config.json` with the adapter's api-key auth and model
- *  option moved to the rung. Only an existing api-key auth is rewritten. */
+ *  option moved to the rung. Only an existing api-key auth is rewritten; a
+ *  keyless rung has its auth removed. */
 export function agentConfigForRung(config, adapter, rung, keyValue) {
   if (!isPlainObject(config)) return config
   const adapters = config.defaults?.adapters
   const current = isPlainObject(adapters) ? adapters[adapter] : undefined
   if (!isPlainObject(current)) return config
   const nextAdapter = { ...current }
-  if (isPlainObject(current.auth) && current.auth.mode === "api-key") {
+  if (rung.keyless) delete nextAdapter.auth
+  else if (isPlainObject(current.auth) && current.auth.mode === "api-key") {
     nextAdapter.auth = { ...current.auth, apiKey: keyValue }
   }
   if (rung.model) nextAdapter.options = { ...(isPlainObject(current.options) ? current.options : {}), model: rung.model }
