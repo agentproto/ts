@@ -25,3 +25,10 @@ export function bootNotice(line: string, secretValues: readonly string[]): strin
   const known = makeRedactor(secretValues)(line)
   return redactErrorText(known.replace(URL_CREDENTIALS, "$1[redacted]@").replace(URL_TAIL, "$1[redacted]"))
 }
+
+/** A failed boot's message as the session keeps it: a provider may append the
+ *  box's diagnostics, which stay in the daemon log and the spawn answer. */
+export function bootFailureText(message: string): string {
+  const text = message.split(/\n+--- boot diagnostics ---/i)[0] ?? message
+  return redactErrorText(text.replace(URL_CREDENTIALS, "$1[redacted]@").replace(URL_TAIL, "$1[redacted]"))
+}

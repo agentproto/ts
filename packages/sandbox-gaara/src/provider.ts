@@ -222,7 +222,12 @@ function asProviderError(err: unknown): unknown {
     : err
 }
 
-async function waitUntilRunning(client: GaaraClient, boxId: string, timeoutMs: number): Promise<void> {
+async function waitUntilRunning(
+  client: GaaraClient,
+  boxId: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     const box = await client.getSandbox(boxId)
@@ -236,6 +241,8 @@ async function waitUntilRunning(client: GaaraClient, boxId: string, timeoutMs: n
       )
     }
     await client.sleep(POLL_INTERVAL_MS)
+    // The caller has already moved on: no more calls about this box.
+    if (signal?.aborted) return
   }
 }
 
@@ -511,7 +518,7 @@ export function createGaaraSandboxProvider(baseConfig: GaaraSandboxSpecConfig = 
       }
       try {
         throwIfCancelled(opts, boxId)
-        await unlessCancelled(waitUntilRunning(client, boxId, READY_TIMEOUT_MS), opts, boxId)
+        await unlessCancelled(waitUntilRunning(client, boxId, READY_TIMEOUT_MS, opts.signal), opts, boxId)
         opts.log?.("running")
         throwIfCancelled(opts, boxId)
         const daemon = await unlessCancelled(provision(client, boxId, config, opts, false), opts, boxId)

@@ -189,4 +189,29 @@ describe("gaara commands and files", () => {
     ).rejects.toMatchObject({ name: "SandboxBootCancelledError" })
     expect(api.boxes.size).toBe(0)
   }, 5_000)
+
+  it("stops polling a box that is not running yet once the boot is cancelled", async () => {
+    const cancel = new AbortController()
+    vi.stubGlobal("fetch", (async (input: string | URL, init?: RequestInit) => {
+      const response = await api.fetch(input, init)
+      const box = api.boxes.get("box-1")
+      if (box) box.state = "starting"
+      if ((init?.method ?? "GET") === "GET") setTimeout(() => cancel.abort(), 0)
+      return response
+    }) as typeof fetch)
+    const unhandled = vi.fn()
+    process.on("unhandledRejection", unhandled)
+    try {
+      await expect(
+        gaaraSandboxProvider.boot(makeSpec() as never, { ...makeBootOpts(), signal: cancel.signal }),
+      ).rejects.toMatchObject({ name: "SandboxBootCancelledError" })
+      // Longer than one poll interval.
+      await new Promise(resolve => setTimeout(resolve, 900))
+    } finally {
+      process.off("unhandledRejection", unhandled)
+    }
+    const deleted = api.requests.findIndex(r => r.method === "DELETE")
+    expect(api.requests.slice(deleted + 1)).toEqual([])
+    expect(unhandled).not.toHaveBeenCalled()
+  })
 })

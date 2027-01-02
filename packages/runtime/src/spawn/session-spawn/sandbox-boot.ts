@@ -2,6 +2,7 @@
 
 import { AutomaticAccessPending } from "../../lifecycle/automatic-access.js"
 import { bootNotice, secretValuesOf } from "./boot-notice.js"
+export { bootFailureText } from "./boot-notice.js"
 import { withSandboxAuthAutoPassthrough, withSandboxAdapterPackages, withSandboxInstallHarnesses, DeviceSpawnUnreachableError, deviceTargetOf, startDeviceSessionWithRetry, AgentStartTimeoutError, startWithinBudget, boxStartDiagnostics, uploadBoxLoginCopy, failedBootProvider, markFailedBootLedger, resolveSandboxSecret, harnessDeprecationPrefix } from "./sandbox.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { randomBytes } from "node:crypto"

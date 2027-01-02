@@ -552,7 +552,9 @@ describe("agent_start sandbox — boot box + proxy session", () => {
     // the failure. It must end as a readable "error" row instead.
     const failingProvider: SandboxProvider = {
       async boot() {
-        throw new Error("box never came up")
+        throw new Error(
+          "box never came up: https://user:hunter2pw@example.test\n\n--- boot diagnostics ---\nDIAGNOSTICS-BODY",
+        )
       },
     }
     const failingResolver = vi.fn(async (slug: string): Promise<SandboxProviderHandle | null> => {
@@ -583,6 +585,7 @@ describe("agent_start sandbox — boot box + proxy session", () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]?.status).toBe("error")
     expect(rows[0]?.lastError).toContain("box never came up")
+    expect(rows[0]?.lastError).not.toMatch(/hunter2pw|DIAGNOSTICS-BODY/)
     // The durable transcript carries the failure too, so a later reader sees
     // WHY the session ended, not just that it did.
     const transcriptPath = sessionEventsPath(rows[0]!.id, join(workspace, "transcripts"))
