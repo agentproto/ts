@@ -306,7 +306,7 @@ import { makeTelegramBotCredsStore, registerTelegramBotTools } from "./messaging
 import type { InboundMessage, InboundRouteMode } from "./messaging/inbound-router.js"
 import { langfuseSessionTracer } from "./langfuse-session-tracer.js"
 import { makeEvalReporterCredsStore } from "@agentproto/eval-reporters"
-import { McpProxyRegistry } from "./mcp/proxy.js"
+import { McpProxyRegistry } from "./mcp/proxy.js"; import { installDriveShareRelay } from "./mcp/drive-share-wiring.js"
 import { McpClientPool } from "./mcp/client-pool.js"
 import { McpAppsHostService } from "./mcp/apps-host.js"
 import { resolveMcpServer } from "./mcp/app-resolve.js"
@@ -4334,8 +4334,8 @@ export async function createGateway(
   mcpProxy.setAppEventSink((appId, params) => void appEventRouter.accept(appId, params))
   // Action decision shared by the native, imported and app tool sites: `observe` (default) journals what `enforce` would refuse, nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
-  installActionGate(daemonActionGate); const daemonCallGate = installDaemonCallGate({ ephemeral: !sendsOutside, registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) })
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: daemonCallGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
+  installActionGate(daemonActionGate); const daemonCallGate = installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) })
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: daemonCallGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) })); installDriveShareRelay({ proxy: mcpProxy, approvals: approvalsEngine, approvalFacts: approvalWiring.facts, workspace, registry: sessions, actionGate: daemonActionGate, callGate: daemonCallGate, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool) })
   void mcpProxy.connectAppImports().catch(() => {}) // after the guards: nothing starts before them
   // Bureau's W3 result opens an approval. Its decision is relayed to W2.
   // The sessions registry attests the origin operator for designated approvals.

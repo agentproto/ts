@@ -103,6 +103,7 @@ import {
   appendReachReceipt,
   readReachReceipts,
 } from "./store.js"
+import { cancelRelayCardsOnRestart } from "./rules-change/cancel-on-restart.js"
 import {
   APPROVAL_CANCEL_REASON_MAX,
   CARD_TICKET_TTL_MS,
@@ -501,6 +502,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return Number.isFinite(requested) ? requested + defaultTtlMs : undefined
   }
   const approvals = loadAllApprovals(homeDir)
+  cancelRelayCardsOnRestart(approvals, homeDir)
   const cardTickets = loadAllCardTickets(homeDir)
   const waiters = new Map<string, Array<(record: ApprovalRecord) => void>>()
 

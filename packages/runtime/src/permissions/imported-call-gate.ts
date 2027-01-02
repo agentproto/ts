@@ -78,6 +78,7 @@ import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { grantsForCall, inheritedFor, readInheritedNow } from "../tools/inherit-deny.js"
 import { importedTarget } from "./target-id.js"
+import { canonicalPayloadFor, sha256Hex } from "../approvals/canonical.js"
 
 /** The daemon builds its call gate where it builds the first guard that reads it. */
 export { installDaemonCallGate } from "../approvals/call-gate/daemon.js"
@@ -373,4 +374,79 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
     })
     return approved.allow ? proceed : approved
   }
+}
+
+export interface ResolvedImportedAuthority {
+  allow: boolean
+  wouldAsk: boolean
+  fingerprint: string
+}
+
+/** Decision for a call without opening a card, consuming, or journaling (verifyOnly). It throws when it cannot tell. */
+export async function resolveAuthority(opts: {
+  alias: string
+  toolName: string
+  /** The name the caller used for the import, when it is not the alias. */
+  calledAs?: string
+  callerSessionId: string
+  workspace: string
+  registry: ImportedCallGuardOptions["registry"]
+  exposedNames?: ImportedCallGuardOptions["exposedNames"]
+  toolModes?: ImportedCallGuardOptions["toolModes"]
+  actionGate?: ActionGate
+  readOnlyHint?: boolean
+  /** The arguments of the call: `approvals.rules` may read them. */
+  args?: unknown
+  /** The fact `server.identity` of the connection the call would reach. */
+  serverIdentity?: string
+  /** `approvals.rules`. Unset: the daemon's installed gate. */
+  callGate?: CallGate
+}): Promise<ResolvedImportedAuthority> {
+  const { alias, toolName, callerSessionId } = opts
+  const calledAs = opts.calledAs !== alias ? opts.calledAs : undefined
+  const caller = opts.registry.get(callerSessionId)
+  const scope = callerScopes.resolve(callerSessionId, opts.registry)
+  const inherited = await readInheritedNow(inheritedFor(opts.registry, callerSessionId))
+  const own = caller?.toolDenyGrants ?? []
+  const carries = own.length > 0 || inherited !== undefined
+  const refusal = namesOf(carries ? opts.exposedNames : undefined, alias, toolName, calledAs)
+    .map(n => toolDenyRefusal(grantsForCall({ own, inherited, tool: n, sessionId: callerSessionId }), n, callerSessionId))
+    .find(r => r !== undefined)
+  const target = importedTarget(alias, toolName)
+  const settings = opts.toolModes ?? (await configuredToolModes())
+  const lines = [target, ...(calledAs !== undefined ? [importedTarget(calledAs, toolName)] : [])].map(t => resolveMode(settings, t, callerSessionId))
+  const resolved = lines.find(line => line?.mode === "approve") ?? lines.find(line => line !== undefined)
+  const hookRules = resolved?.mode === undefined ? loadHooksConfig(caller?.cwd ?? opts.workspace) : []
+  const hooks = [toolName, ...[alias, ...(calledAs !== undefined ? [calledAs] : [])].map(name => `imported:${name}/${toolName}`)]
+    .map(name => decideRule(hookRules, { tool: name }, "allow"))
+    .filter(d => d.decision !== "allow")
+  if (opts.actionGate && !opts.actionGate.peek) throw new Error("the action gate cannot be read without journaling")
+  const action = opts.actionGate?.peek?.({ site: "imported", tool: target, callerSessionId, grantRefusal: refusal?.reason, readOnlyHint: opts.readOnlyHint })
+  // The same question the guard puts to `approvals.rules`, as a peek: nothing opened, used or written.
+  const hookDeny = hooks.find(d => d.decision === "deny")?.rule
+  const ruled = await (opts.callGate ?? installedCallGate())?.check({
+    site: "imported", target, payload: { alias, toolName, args: opts.args },
+    category: "tool", categoryVerified: true,
+    ...(opts.serverIdentity !== undefined ? { facts: { "server.identity": opts.serverIdentity } } : {}),
+    sessionId: callerSessionId,
+    ...(hookDeny !== undefined ? { hookDeny: { rule: hookDeny.id } } : {}),
+    peek: true,
+  })
+  const rulesAnswer = ruled === undefined ? null
+    : ruled.kind === "refuse" ? { kind: ruled.kind, code: ruled.refusal.code, ruleIds: ruled.refusal.ruleIds }
+    : ruled.kind === "would-pass" ? { kind: ruled.kind, verdict: ruled.verdict, ruleIds: ruled.ruleIds }
+    : ruled.kind === "ask" ? { kind: ruled.kind, facts: ruled.open.facts, ruleIds: ruled.open.intake.policyRuleIds ?? [] }
+    : { kind: ruled.kind }
+  const known = caller !== undefined && scope.kind !== "refused"
+  const fingerprint = sha256Hex(canonicalPayloadFor({
+    resolveModeLines: lines.map(line => (line === undefined ? null : { mode: line.mode, approver: line.approver ?? null })),
+    rulesAnswer,
+    hookRefusals: hooks.map(d => ({ rule: d.rule?.id ?? null, decision: d.decision })),
+    launcherRefusals: refusal ? [refusal.reason] : [],
+  }))
+  const allow = known && refusal === undefined && action?.verdict !== "deny" && ruled?.kind !== "refuse" && !hooks.some(d => d.decision === "deny")
+  const byRule = ruled?.kind === "ask" || ruled?.kind === "would-pass"
+  const forcedAsk = action?.verdict === "ask" && (byRule || resolved?.mode !== "bypass")
+  const wouldAsk = allow && (forcedAsk || hooks.length > 0 || ruled?.kind === "ask" || (!byRule && resolved?.mode === "approve"))
+  return { allow, wouldAsk, fingerprint }
 }

@@ -37,12 +37,19 @@ export interface OutboundAttachment {
   caption?: string
 }
 
+export interface TelegramSendOptions {
+  plain?: boolean
+  entities?: Array<{ type: "pre"; offset: number; length: number }>
+  disableLinkPreview?: boolean
+}
+
 export interface SendOutboundInput {
   alias?: string
   source: string
   contactRef: string
   text: string
   attachments?: OutboundAttachment[]
+  telegram?: TelegramSendOptions
 }
 
 export interface SendOutboundDeps {
@@ -242,14 +249,18 @@ async function sendTelegram(
 
   if (!input.attachments || input.attachments.length === 0) {
     const url = `https://api.telegram.org/bot${tokenRecord.token}/sendMessage`
+    const plain = input.telegram?.plain === true
+    const body: Record<string, unknown> = {
+      chat_id: chatId,
+      text: plain ? input.text : convertMarkdownToTelegram(input.text),
+    }
+    if (!plain) body.parse_mode = "MarkdownV2"
+    if (input.telegram?.entities && input.telegram.entities.length > 0) body.entities = input.telegram.entities
+    if (input.telegram?.disableLinkPreview) body.link_preview_options = { is_disabled: true }
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: convertMarkdownToTelegram(input.text),
-        parse_mode: "MarkdownV2",
-      }),
+      body: JSON.stringify(body),
     })
 
     return parseTelegramSendResponse(res)

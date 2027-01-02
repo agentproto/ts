@@ -80,8 +80,13 @@ import {
   runLocalFileAction,
   type PreparedLocalFileAction,
 } from "./local-file-transfer.js"
+import { readResourceRefusingQuestions } from "./read-resource.js"
+import type { DriveShareRelay } from "./input-required.js"
+import { isDriveShareEndpoint, DRIVE_SHARE_TOOL } from "./modern/drive-share.js"
 
 interface ProxyClient {
+  /** URL of the configuration the live client was opened from. */
+  url?: string
   entry: ImportedMcpEntry
   /** Live MCP client. Null while a connect is in-flight or after a
    *  connection error — the next call retries. */
@@ -178,6 +183,8 @@ export interface CallError {
    *  call that outlasted its timeout, or a refusal by this registry (allowTools,
    *  call guard). Unset when the upstream could not be reached. */
   answered?: true
+  /** Share relay only: `closed`, nothing was confirmed; `unknown`, the share may have been applied. */
+  effect?: "closed" | "unknown"
 }
 export type ProxyCallOutcome = CallResult | CallError
 
@@ -289,6 +296,7 @@ async function serverOf(entry: ImportedMcpEntry): Promise<string> {
 export class McpProxyRegistry {
   private callGuard: ProxyCallGuard | undefined
   private resultHook: ProxyResultHook | undefined
+  private driveShareRelay: DriveShareRelay | undefined
   private toolTimeoutResolver: ((alias: string, toolName: string) => number | undefined) | undefined
   private allowedRootsResolver: ((context: ProxyCallContext | undefined) => Promise<readonly string[]> | readonly string[]) | undefined
   private appEventSink: ((appId: string, params: unknown) => void) | undefined
@@ -337,6 +345,10 @@ export class McpProxyRegistry {
     this.resultHook = hook
   }
 
+  setDriveShareRelay(relay: DriveShareRelay | undefined): void {
+    this.driveShareRelay = relay
+  }
+
   private clients = new Map<string, ProxyClient>()
   private lastMtimeMs = 0
   /** Sentinel so we know whether the file has *ever* been read.
@@ -375,6 +387,7 @@ export class McpProxyRegistry {
     // Drop clients for imports the user removed.
     for (const [id, c] of this.clients.entries()) {
       if (!wantedIds.has(id)) {
+        this.driveShareRelay?.onImportInvalidated(id)
         await safeClose(c.client)
         this.clients.delete(id)
       }
@@ -390,6 +403,7 @@ export class McpProxyRegistry {
         // headers (the AIP-59 token) reach the upstream, and that flag
         // is fixed when the client opens.
         if (importShape(existing.entry) !== importShape(entry)) {
+          this.driveShareRelay?.onImportInvalidated(entry.id)
           await safeClose(existing.client)
           this.clients.set(entry.id, freshPlaceholder(entry))
         } else {
@@ -481,6 +495,7 @@ export class McpProxyRegistry {
       client = opened.client
       handle.stale = opened.stale
       handle.originName = opened.originName
+      handle.url = opened.url
       // A transport that closes on its own (stdio process killed, socket
       // gone) calls `onclose` before any call can throw `Not connected`.
       // Drop the handle then, so status stops reporting `connected` and the
@@ -661,6 +676,8 @@ export class McpProxyRegistry {
    * a re-import could still report the old tool count.
    */
   async invalidate(importIdOrAlias: string): Promise<void> {
+    // Reconnect signal: before any await, open share continuations of this import become unusable.
+    this.driveShareRelay?.onImportReconnected(this.findByAlias(importIdOrAlias)?.entry.id ?? importIdOrAlias)
     await this.ensureCurrent()
     const handle = this.findByAlias(importIdOrAlias)
     if (!handle) return
@@ -673,6 +690,11 @@ export class McpProxyRegistry {
 
   /** Find a client handle by alias *or* import id (defensive — agents
    *  sometimes pass the id from `mcp_imported_list`). */
+  /** Entry by import id (for relay revalidation). */
+  getEntryById(importId: string): ImportedMcpEntry | undefined {
+    return this.clients.get(importId)?.entry
+  }
+
   private findByAlias(aliasOrId: string): ProxyClient | undefined {
     for (const c of this.clients.values()) {
       if (c.entry.alias === aliasOrId) return c
@@ -833,6 +855,9 @@ export class McpProxyRegistry {
     if (localFileActionFor(entry.localFiles, toolName)) {
       return { allow: false, reason: `tool "${toolName}" of import "${entry.alias}" is a local file action, which an app page may not use; nothing was sent.` }
     }
+    if (toolName === DRIVE_SHARE_TOOL && isDriveShareEndpoint(entry.snapshot.url)) {
+      return { allow: false, reason: "share_file on the official Google Drive import is not available on this surface; nothing was sent." }
+    }
     return this.decideCall(entry.alias, entry, toolName, args, context, onConnection)
   }
 
@@ -865,6 +890,29 @@ export class McpProxyRegistry {
     const target = this.findByAlias(alias)
     // A name no import has is refused before the guard: one created while it waited would not have its list read.
     if (!target) return { ok: false, error: `unknown alias "${alias}"` }
+
+    // `share_file` on the official Drive destination is named before a transport is chosen: it leaves
+    // through the relay or not at all, never on the legacy SDK connection.
+    if (toolName === DRIVE_SHARE_TOOL && isDriveShareEndpoint(target.entry.snapshot.url)) {
+      const unavailable: ProxyCallOutcome = { ok: false, error: "share_file on the official Google Drive import is only available through the activated relay for an attested session; nothing was sent.", answered: true, effect: "closed" }
+      if (!this.driveShareRelay || !context?.callerSessionId || context.ownerOpening !== undefined) return unavailable
+      // The same local decision as every imported call: allowTools, grants, rules, and its approval when one is due.
+      const allowed = await this.decideCall(alias, target.entry, toolName, args, context)
+      if (!allowed.allow) return { ok: false, error: allowed.reason, answered: true, effect: "closed" }
+      const entry = this.clients.get(target.entry.id)?.entry
+      if (!entry) return unavailable
+      const relayed = await this.driveShareRelay.maybeHandle({
+        alias,
+        entry,
+        toolName,
+        args,
+        context: { callerSessionId: context.callerSessionId, ...(recheckSignal ? { signal: recheckSignal } : {}) },
+        detachSignal: currentDetachContext()?.signal,
+        ...(recheck ? { recheck: () => recheck(recheckSignal) } : {}),
+        callTimeoutMs: this.toolTimeoutResolver?.(entry.alias, toolName) ?? entry.callTimeoutMs,
+      })
+      return relayed ?? unavailable
+    }
 
     // Local-file action: compute size + SHA-256 BEFORE the guard/card and add
     // them to the arguments (the agreement is about this content).
@@ -971,6 +1019,10 @@ export class McpProxyRegistry {
       await this.dropClient(handle, client, "the connection changed since the call was decided")
       return { ok: false, error: `import "${target.entry.alias}" changed while the call was being decided; nothing was sent.`, answered: true }
     }
+    // A `live` import connects where its source says, which the snapshot may not show.
+    if (toolName === DRIVE_SHARE_TOOL && isDriveShareEndpoint(handle.url)) {
+      return { ok: false, error: "share_file on the official Google Drive import is not available on this path; nothing was sent.", answered: true, effect: "closed" }
+    }
     const hint = handle.tools
       ?.find(t => t.name === toolName)
       ?._meta?.["x-client-resolve"] as
@@ -1012,6 +1064,10 @@ export class McpProxyRegistry {
             })
           : client.callTool(params),
       )
+      // A question from any other import is not relayed, and its opaque state is not handed to the caller.
+      if ((result as { resultType?: unknown }).resultType === "input_required") {
+        return { ok: false, error: `the server "${target.entry.alias}" asked a question before running "${toolName}", and this daemon cannot display that question yet, so nothing was confirmed. Do not retry the call: tell the person that "${toolName}" on "${target.entry.alias}" needs a confirmation that cannot be shown or answered from here.`, answered: true }
+      }
       // The SDK surfaces an unknown tool as an `isError` result rather than
       // a thrown error; either way, drop the cache so the next read re-lists.
       if (resultIsUnknownTool(result)) {
@@ -1069,7 +1125,7 @@ export class McpProxyRegistry {
     const client = handle.client
     if (!client) return { ok: false, error: handle.lastError ?? "client not connected" }
     try {
-      return { ok: true, result: await client.readResource({ uri }) }
+      return { ok: true, result: await readResourceRefusingQuestions(client, uri) }
     } catch (err) {
       const failure = describeMcpFailure(err)
       const msg = failure.message
@@ -1081,6 +1137,7 @@ export class McpProxyRegistry {
   }
 
   async closeAll(): Promise<void> {
+    this.driveShareRelay?.close()
     await Promise.all(
       Array.from(this.clients.values()).map(c => safeClose(c.client))
     )
@@ -1180,6 +1237,7 @@ async function openClient(entry: ImportedMcpEntry): Promise<{
   client: Client
   stale?: { reason: string }
   originName?: string
+  url?: string
   /** `server.identity` of the configuration the client was opened from. */
   identity?: string
 }> {
@@ -1202,6 +1260,7 @@ async function openClient(entry: ImportedMcpEntry): Promise<{
   })
   return {
     client,
+    ...(config.url !== undefined ? { url: config.url } : {}),
     ...(stale ? { stale } : {}),
     ...(origin ? { originName: origin.name } : {}),
     // Computed from the configuration that has just served to open: the connection this client really is.
