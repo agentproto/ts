@@ -124,6 +124,19 @@ describe("spawnAgentSession parent model/access inheritance", () => {
     expect(starts).toHaveLength(0)
   })
 
+  it("holds the inherited model to the child's model policy", async () => {
+    const parent = parentRow()
+    await expect(spawnChild(parent.id, { modelPolicy: { allow: ["zero-cost"] } })).rejects.toThrow(
+      /model_policy_refused.*claude-sonnet-4-5.*not in any allowed list/,
+    )
+    expect(starts).toHaveLength(0)
+  })
+
+  it("derives the route an inherited model spells", async () => {
+    const descriptor = await spawnChild(parentRow({ model: `${MODEL}@openrouter`, accessProfile: undefined }).id)
+    expect(descriptor.route?.gateway).toBe("openrouter")
+  })
+
   it("ignores a parent id the daemon did not prove", async () => {
     await spawnChild(parentRow().id, {}, {})
     expectNothingInherited()
