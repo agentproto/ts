@@ -14,6 +14,8 @@ export interface AuditArgsOptions {
   ratioFactor?: number
   percentChange?: number
   maxAgeDays?: number
+  /** Render the report saved here instead of fetching anything. */
+  report?: string
 }
 
 export interface AuditArgs {
@@ -24,8 +26,11 @@ export interface AuditArgs {
 
 export type AuditArgsResult = { ok: true; args: AuditArgs } | { ok: false; error: string }
 
-/** Flags that carry a value, and the option each one sets. */
-const VALUE_FLAGS = new Map<string, { key: keyof AuditArgsOptions; allowZero: boolean }>([
+/** The options a numeric flag writes: named so a path flag cannot land in one. */
+type NumericOptionKey = "limit" | "ratioFactor" | "percentChange" | "maxAgeDays"
+
+/** Flags that carry a number, and the option each one sets. */
+const VALUE_FLAGS = new Map<string, { key: NumericOptionKey; allowZero: boolean }>([
   // 0 is meaningful here: the run reads it as "every route".
   ["--limit", { key: "limit", allowZero: true }],
   ["--ratio", { key: "ratioFactor", allowZero: false }],
@@ -35,6 +40,9 @@ const VALUE_FLAGS = new Map<string, { key: keyof AuditArgsOptions; allowZero: bo
 
 const BOOLEAN_FLAGS = new Set(["--json"])
 
+/** Flags that carry a path rather than a number. */
+const PATH_FLAGS = new Map<string, "report">([["--report", "report"]])
+
 export function parseAuditArgs(argv: readonly string[]): AuditArgsResult {
   const options: AuditArgsOptions = {}
   let json = false
@@ -42,6 +50,16 @@ export function parseAuditArgs(argv: readonly string[]): AuditArgsResult {
     const arg = argv[i]!
     if (BOOLEAN_FLAGS.has(arg)) {
       json = true
+      continue
+    }
+    const pathKey = PATH_FLAGS.get(arg)
+    if (pathKey !== undefined) {
+      const value = argv[i + 1]
+      if (value === undefined || value.startsWith("--")) {
+        return { ok: false, error: `${arg} expects a file path` }
+      }
+      options[pathKey] = value
+      i++
       continue
     }
     const spec = VALUE_FLAGS.get(arg)

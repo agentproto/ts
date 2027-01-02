@@ -83,75 +83,90 @@ jobs:
       # against the one we published. After a refresh there is nothing left to
       # compare, so this step is the only place the question can be asked.
       #
-      # Its product is a report, not a gate: a drifted or stale panel is
-      # exactly what this job exists to surface, and the step must not be able
-      # to withhold the regeneration below. The exit code is preserved as an
-      # output and turned into an annotation + the sync PR's description.
+      # It reads the live panels, so it belongs with the live steps: a
+      # `refresh: false` dispatch promises "regenerate from committed snapshots
+      # only", and an audit that still hit the routers would make that untrue.
+      #
+      # Its product is a report, not a gate: a drifted or stale panel is exactly
+      # what this job exists to surface, so the step cannot withhold the
+      # regeneration below. Its verdict is read from the report the run wrote
+      # (`audit-outcome`), never from the exit code alone: a crash exits non-zero
+      # too, and "a published price moved" would then be a claim about a number
+      # nobody measured.
       - name: Audit the published per-host panels
         id: audit
+        if: ${{ github.event_name == 'schedule' || inputs.refresh }}
         continue-on-error: true
         run: |
-          report="$RUNNER_TEMP/endpoint-audit.md"
           json="$RUNNER_TEMP/endpoint-audit.json"
+          report="$RUNNER_TEMP/endpoint-audit.md"
+          outcome_file="$RUNNER_TEMP/endpoint-audit-outcome.txt"
+          # One live pass over the routes, not two: the text report is rendered
+          # from the JSON this run saved, so the log and the annotation cannot
+          # disagree about what was measured.
           if pnpm --filter @agentproto/catalog-sync exec node dist/bin.mjs \
                audit-endpoints --json > "$json"; then
             code=0
           else
             code=$?
           fi
-          # The human report is the markdown one; the JSON is kept for a later
-          # machine consumer and to keep the thresholds in the log.
           pnpm --filter @agentproto/catalog-sync exec node dist/bin.mjs \
-            audit-endpoints > "$report" 2>&1 || true
-          echo "breached=$([ "$code" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          # Exit 2 means the audit could not check everything it was asked to.
-          # That is not a failed sync, and it is not a clean run either: name
-          # what was left unchecked, straight from the report the run wrote.
-          reasons=$(node -e '
-            const fs = require("node:fs")
-            const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
-            const blind = (reason) => report.uncheckable.filter(row => row.reason === reason).length
-            const parts = []
-            if (report.unreachable.length > 0) parts.push(`${report.unreachable.length} route(s) the router did not answer for`)
-            if (blind("no-readable-hosts") > 0) parts.push(`${blind("no-readable-hosts")} route(s) whose live panel carried nothing readable`)
-            if (blind("no-published-hosts") > 0) parts.push(`${blind("no-published-hosts")} route(s) we published no priced host for`)
-            if (report.partial.length > 0) parts.push(`${report.partial.length} route(s) compared on part of their rows only`)
-            for (const gap of report.ageGaps) parts.push(`age not verified for ${gap.source} (${gap.ledger} is missing)`)
-            if (report.unknownAge.length > 0) parts.push(`${report.unknownAge.length} panel(s) with no date`)
-            process.stdout.write(parts.join("; "))
-          ' "$json" 2>/dev/null) || reasons=""
-          [ -n "$reasons" ] || reasons="the audit left no readable machine report"
-          if [ "$code" -eq 1 ]; then
-            {
-              echo '## Per-host price audit'
-              echo
-              echo 'A published hosting-provider rate has moved past 2x / 20 %, or a'
-              echo 'panel is older than 30 days. The rows are regenerated below; this'
-              echo 'report says which ones were already wrong.'
-              echo
-              echo '```'
-              cat "$report"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning title=catalog endpoint audit::published per-host prices drifted or went stale (see the summary)"
-          elif [ "$code" -eq 2 ]; then
-            {
-              echo '## Per-host price audit (incomplete)'
-              echo
-              echo 'The audit could not check everything it was asked to. The sync'
-              echo 'itself is fine, and nothing below is regenerated on a guess: the'
-              echo 'rows it could not read are simply not vouched for this run.'
-              echo
-              echo "Not checked: $reasons"
-              echo
-              echo '```'
-              cat "$report"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning title=catalog endpoint audit::incomplete check - $reasons (see the summary)"
-          else
-            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+            audit-endpoints --report "$json" > "$report" 2>&1 || true
+          pnpm --filter @agentproto/catalog-sync exec node dist/bin.mjs \
+            audit-outcome "$json" "$code" > "$outcome_file" 2>&1 || true
+          outcome=$(sed -n 's/^outcome=//p' "$outcome_file")
+          reasons=$(sed -n 's/^reasons=//p' "$outcome_file")
+          echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
+          echo "breached=$([ "$outcome" = breach ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ ! -s "$report" ]; then
+            report="$outcome_file"
           fi
+          case "$outcome" in
+            breach)
+              {
+                echo '## Per-host price audit'
+                echo
+                echo 'A published hosting-provider rate has moved past 2x / 20 %, or a'
+                echo 'panel is older than 30 days. The rows are regenerated below; this'
+                echo 'report says which ones were already wrong.'
+                echo
+                echo '```'
+                cat "$report"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning title=catalog endpoint audit::published per-host prices drifted or went stale (see the summary)"
+              ;;
+            incomplete)
+              {
+                echo '## Per-host price audit (incomplete)'
+                echo
+                echo 'The audit could not check everything it was asked to. The sync'
+                echo 'itself is fine, and nothing below is regenerated on a guess: the'
+                echo 'rows it could not read are simply not vouched for this run.'
+                echo
+                echo "Not checked: $reasons"
+                echo
+                echo '```'
+                cat "$report"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning title=catalog endpoint audit::incomplete check - $reasons (see the summary)"
+              ;;
+            clean)
+              cat "$report" >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            *)
+              {
+                echo '## Per-host price audit (did not run)'
+                echo
+                echo 'The audit did not produce a usable report, so nothing is claimed'
+                echo 'about prices this run. The regeneration below is unaffected.'
+                echo
+                echo "Reason: $reasons"
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning title=catalog endpoint audit::the audit did not run - $reasons (no price claim)"
+              ;;
+          esac
           exit 0
 
       # `--refresh` re-fetches the pinned provider sources and rewrites the
@@ -188,6 +203,12 @@ jobs:
           pnpm --filter @agentproto/catalog-sync exec node dist/bin.mjs generate \
             ${{ (github.event_name == 'schedule' || inputs.refresh) && '--refresh' || '' }}
 
+      # The zero-retention host list (`scripts/catalog-sync/sync-zdr.mjs`) needs
+      # no step of its own: `run-all.mjs` discovers every `sync-*.mjs` in
+      # `scripts/catalog-sync/` by glob, so the vendor run below refreshes it
+      # once, under the same live-only gate. A dedicated step would fetch and
+      # write the same file twice.
+
       # The OTHER half of the catalog. `catalog-sync generate` above only runs
       # the generators in packages/catalog-sync/src/generators/; the per-vendor
       # `scripts/catalog-sync/sync-*.mjs` scripts — which write the NATIVE
@@ -220,25 +241,6 @@ jobs:
       # stays visible as a red step with an annotation; it just doesn't
       # swallow the run. run-all.mjs already runs every script before
       # reporting, so the on-disk drift is complete either way.
-      # The zero-retention host list is a DATA-POLICY fact, not a price, and it
-      # lives in its own script (`scripts/catalog-sync/sync-zdr.mjs`, public and
-      # keyless). It is wired HERE, under the same live-only gate as the vendor
-      # scripts below, so this job is the single place a scheduled refresh
-      # happens instead of two workflows competing for the same hour.
-      #
-      # Guarded on existence: the script lands with the data-sheet work, and a
-      # tree without it must not fail this job (the step would then be the only
-      # thing red on a run whose actual product — the sync PR — is fine).
-      - name: Sync the zero-retention host list
-        if: ${{ github.event_name == 'schedule' || inputs.refresh }}
-        continue-on-error: true
-        run: |
-          if [ -f scripts/catalog-sync/sync-zdr.mjs ]; then
-            node scripts/catalog-sync/sync-zdr.mjs
-          else
-            echo "scripts/catalog-sync/sync-zdr.mjs is not in this tree — skipping the ZDR refresh."
-          fi
-
       - name: Regenerate native vendor lists
         if: ${{ github.event_name == 'schedule' || inputs.refresh }}
         continue-on-error: true
@@ -314,29 +316,30 @@ jobs:
           exit 0
 
       # Every generated file carries a "synced <ISO timestamp>" header comment
-      # that changes on each run, so a run with no upstream change still left
-      # ~7 modified *.generated.ts files (anthropic/google/xai/minimax/moonshot
-      # showed one comment line each) and opened a PR for nothing. Restore any
-      # generated file whose ONLY difference is that timestamp.
+      # that changes on each run, and the zero-retention list carries its own
+      # "Read on <date>" plus `ZDR_FETCHED_AT`. A run with no upstream change
+      # still rewrote those lines and opened a PR for nothing — the dated ZDR
+      # lines were not covered by the original pattern, so that one slipped
+      # through on every scheduled run.
       #
-      # The candidate list is materialised before the loop, and the read-only
-      # diffs run with GIT_OPTIONAL_LOCKS=0. `git diff` refreshes the index and
-      # takes `.git/index.lock` to write it back, so piping its output straight
-      # into a loop that runs `git checkout` (which needs that same lock) races
-      # itself: on the runner the very first restore died with
+      # The ignored stamps live in `scripts/catalog-sync/timestamp-churn.mjs`,
+      # with a test per format, because a missing entry here is invisible until
+      # the job starts opening empty PRs again.
+      #
+      # The candidate list is materialised before the loop, and every git call
+      # runs with `GIT_OPTIONAL_LOCKS=0` (the script does it): `git diff`
+      # refreshes the index and takes `.git/index.lock`, which the `git
+      # checkout` below needs. Piping the diff straight into the loop raced
+      # itself, and the first restore died on the runner with
       # `fatal: Unable to create '.git/index.lock': File exists` (exit 128),
-      # failing the job and skipping drift detection + the PR. Neither change
-      # is cosmetic — the temp file removes the overlap, the env var removes
-      # the write.
+      # failing the job and skipping drift detection + the PR.
       - name: Drop timestamp-only churn
         run: |
           list="$RUNNER_TEMP/timestamp-only-candidates.txt"
-          GIT_OPTIONAL_LOCKS=0 git diff --name-only -- '*.generated.ts' > "$list"
+          GIT_OPTIONAL_LOCKS=0 node scripts/catalog-sync/timestamp-churn.mjs > "$list"
           while read -r f; do
-            if GIT_OPTIONAL_LOCKS=0 git diff -I'synced [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z' --quiet -- "$f"; then
-              echo "timestamp-only change, restoring: $f"
-              git checkout -- "$f"
-            fi
+            echo "timestamp-only change, restoring: $f"
+            git checkout -- "$f"
           done < "$list"
 
       - name: Detect drift

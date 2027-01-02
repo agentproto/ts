@@ -6,6 +6,8 @@
  *   catalog-sync generate [--refresh] [--check]
  *   catalog-sync audit-endpoints [--json] [--limit N] [--ratio R]
  *                                [--percent P] [--max-age-days D]
+ *                                [--report <saved.json>]
+ *   catalog-sync audit-outcome <saved.json> <exit-code>
  *
  * - `generate` (default)  — generate from pinned snapshots, write changed files.
  * - `--refresh`           — re-fetch each source's pinned URL into snapshots/.
@@ -21,6 +23,11 @@
  * this audit owns, could not be read), 0 when everything was checked and
  * clean. It must run BEFORE `generate --refresh`, which overwrites the snapshot
  * it compares against.
+ *
+ * `--report` renders a report a previous run saved (no network), so a scheduled
+ * job can fetch once and still print both the JSON and the text. `audit-outcome`
+ * says what such a run PROVED — a crash is not a price move — and is what the
+ * workflow annotates from.
  */
 
 import { llmOpenRouterGenerator } from "./generators/llm-openrouter.js"
@@ -46,12 +53,49 @@ import {
   formatEndpointAudit,
   runEndpointAudit,
 } from "./endpoint-audit-run.js"
+import {
+  classifyAuditRun,
+  formatAuditOutcome,
+  readAuditReport,
+} from "./audit-outcome.js"
+
+/**
+ * `audit-outcome <report.json> <exit-code>` — what a finished run proved, for a
+ * scheduled job. Prints `outcome=…` and `reasons=…`; always exits 0, because the
+ * verdict is the answer, not a failure.
+ */
+if (process.argv[2] === "audit-outcome") {
+  const reportPath = process.argv[3]
+  const rawCode = process.argv[4]
+  const exitCode = rawCode === undefined ? Number.NaN : Number(rawCode)
+  const verdict = classifyAuditRun({
+    exitCode: Number.isFinite(exitCode) ? exitCode : -1,
+    report: reportPath === undefined ? undefined : readAuditReport(reportPath),
+  })
+  process.stdout.write(formatAuditOutcome(verdict))
+  process.exit(0)
+}
 
 if (process.argv[2] === "audit-endpoints") {
   const parsed = parseAuditArgs(process.argv.slice(3))
   if (!parsed.ok) {
     process.stderr.write(`catalog-sync: audit-endpoints ${parsed.error}\n`)
     process.exit(2)
+  }
+  // `--report` renders a run that already happened: no network, and the text
+  // and the JSON cannot disagree about what was measured.
+  if (parsed.args.options.report !== undefined) {
+    const saved = readAuditReport(parsed.args.options.report)
+    if (saved === undefined) {
+      process.stderr.write(
+        `catalog-sync: ${parsed.args.options.report} is not an audit report\n`,
+      )
+      process.exit(2)
+    }
+    process.stdout.write(
+      parsed.args.json ? `${JSON.stringify(saved, null, 2)}\n` : formatEndpointAudit(saved),
+    )
+    process.exit(endpointAuditExitCode(saved))
   }
   const report = await runEndpointAudit(parsed.args.options)
   if (parsed.args.json) {
@@ -72,7 +116,7 @@ const unknownFlags = [...flags].filter((f) => !KNOWN_FLAGS.has(f))
 if (command !== "generate" || unknownFlags.length > 0) {
   if (command !== "generate") {
     process.stderr.write(
-      `catalog-sync: unknown command "${command}". Usage: catalog-sync generate [--refresh] [--check] | audit-endpoints [--json] [--limit N] [--ratio R] [--percent P] [--max-age-days D]\n`
+      `catalog-sync: unknown command "${command}". Usage: catalog-sync generate [--refresh] [--check] | audit-endpoints [--json] [--limit N] [--ratio R] [--percent P] [--max-age-days D] [--report <saved.json>] | audit-outcome <saved.json> <exit-code>\n`
     )
   }
   if (unknownFlags.length > 0) {
