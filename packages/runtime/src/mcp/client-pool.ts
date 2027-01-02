@@ -16,7 +16,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
 import type { ClientCapabilities } from "@modelcontextprotocol/sdk/types.js"
@@ -162,6 +162,17 @@ export async function safeClose(client: Client | null): Promise<void> {
 }
 
 /** This process's marker and session id, when it has them: a server's own env never replaces them. */
+/** Beside the SDK's default set (`PATH`, `HOME`, …): temporary files, the locale, and where the daemon's own home is. */
+const EXTRA_PROGRAM_ENV = ["TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "AGENTPROTO_HOME"] as const
+
+function basicProgramEnv(): Record<string, string> {
+  const extra = EXTRA_PROGRAM_ENV.flatMap(key => {
+    const value = process.env[key]
+    return value === undefined ? [] : [[key, value]]
+  })
+  return { ...getDefaultEnvironment(), ...Object.fromEntries(extra) }
+}
+
 function ownIdentityEnv(): Record<string, string> {
   return Object.fromEntries(
     [DAEMON_PID_ENV, SESSION_ID_ENV].flatMap(key => {
@@ -316,7 +327,8 @@ export async function openMcpClient(
       command: config.command,
       args: config.args ?? [],
       cwd: config.cwd,
-      env: { ...process.env, ...expandedEnv, ...ownIdentityEnv() } as Record<string, string>,
+      // Never the daemon's whole environment: a program gets what its entry declares, over a basic set.
+      env: { ...basicProgramEnv(), ...expandedEnv, ...ownIdentityEnv() },
       // Pipe stderr so we can include it in the error message instead of
       // surfacing the opaque "Connection closed" MCP error code.
       stderr: "pipe",

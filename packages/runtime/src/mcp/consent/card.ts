@@ -53,6 +53,9 @@ export function renderImportCard(content: McpImportContent, askedBy: string): Mc
   }
   const tools = content.allowTools === null ? "all tools" : content.allowTools.length === 0 ? "none" : content.allowTools.join(", ")
   lines.push(`Allowed tools: ${tools}`, `Read-only requested: ${content.readOnly ? "yes" : "no"}`)
+  if (content.transport === "stdio") {
+    lines.push("Environment: a basic set (PATH, HOME, locale, temporary folder) and the variables named here, not the daemon's other variables")
+  }
   const names = [...content.envNames.map(name => ({ kind: "Variable", name })), ...content.headerNames.map(name => ({ kind: "Header", name }))]
   if (names.length === 0) lines.push("Variables and headers: none")
   for (const { kind, name } of names) {

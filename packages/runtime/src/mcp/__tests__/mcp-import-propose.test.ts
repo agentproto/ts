@@ -232,6 +232,7 @@ describe("the route", () => {
     expect(card.text.endsWith(shown)).toBe(true)
     expect(card.text).toContain("The SHA-256 covers this request, not the program: it can be changed later")
     expect(shown).toContain(`Program: ${program}`)
+    expect(shown).toContain("not the daemon's other variables")
     expect(shown).toContain(`Argument 2: "${upstreamUrl}"`)
     expect(shown).toContain(`Variable FIXTURE_NAME\n  goes to: ${program} "--url" "${upstreamUrl}"\n  value to provide yourself, kept in the system keychain`)
     expect(shown).toContain(`SHA-256: ${body.contentHash}`)
