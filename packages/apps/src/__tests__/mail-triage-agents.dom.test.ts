@@ -51,6 +51,9 @@ describe("Agents page", () => {
     expect(rule("mailtriage.settings.set")?.textContent).toContain("set on this host")
     expect(rule("mailtriage.rules.get")?.querySelector("[data-mode]")?.getAttribute("data-mode")).toBe("auto")
     expect(rule("mailtriage.rules.get")?.textContent).toContain("declared by the tool")
+    // Each cell names its column, so the phone card layout keeps its meaning when the table headers are hidden.
+    expect(doc.querySelector("#view [data-tool='mailtriage.rules.get'] td[data-label='Kind']")?.textContent).toBe("Reads")
+    expect(rule("mailtriage.rules.get")?.getAttribute("data-label")).toBe("Rule in force")
     expect(view(doc)).not.toContain("config.json")
   })
 

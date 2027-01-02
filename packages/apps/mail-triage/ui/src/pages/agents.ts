@@ -49,7 +49,7 @@ function accessWords(access: string | null): string {
 function rulesTable(tools: ManifestTool[], modes: ModesState): string {
   const head = `<thead><tr><th scope="col">${escapeHtml(t("agents.rules.tool"))}</th><th scope="col">${escapeHtml(t("agents.rules.access"))}</th><th scope="col">${escapeHtml(t("agents.rules.inForce"))}</th></tr></thead>`
   const body = tools
-    .map(tool => `<tr data-tool="${escapeHtml(tool.id)}"><th scope="row"><code>${escapeHtml(tool.name)}</code></th><td>${escapeHtml(accessWords(tool.access))}</td><td data-slot="rule">${ruleCell(tool, modes)}</td></tr>`)
+    .map(tool => `<tr data-tool="${escapeHtml(tool.id)}"><th scope="row"><code>${escapeHtml(tool.name)}</code></th><td data-label="${escapeHtml(t("agents.rules.access"))}">${escapeHtml(accessWords(tool.access))}</td><td data-slot="rule" data-label="${escapeHtml(t("agents.rules.inForce"))}">${ruleCell(tool, modes)}</td></tr>`)
     .join("")
   return `<table class="as-table" data-slot="agreement-rules">${head}<tbody>${body}</tbody></table>`
 }
