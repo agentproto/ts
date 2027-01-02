@@ -271,8 +271,11 @@ function acceptanceOf(entry: ImportedMcpEntry, config: McpConnectionConfig): { i
 /** Does every value a reference fills come from the secret store? A reference enters the identity as itself, so a value from anywhere else would go unseen. */
 async function refsHold(config: McpConnectionConfig, entry: ImportedMcpEntry): Promise<boolean> {
   const read = getMcpCredentialDeps().resolveMcpSecret
-  for (const [name, ref] of Object.entries(entry.secretRefs?.env ?? {})) {
-    const value = await read?.(ref).catch(() => undefined)
+  const refs = Object.entries(entry.secretRefs?.env ?? {})
+  // References with no way to resolve them hold nothing: the values cannot be checked, so the start is not covered.
+  if (read === undefined) return refs.length === 0
+  for (const [name, ref] of refs) {
+    const value = await read(ref).catch(() => undefined)
     if (value === undefined || value !== config.env?.[name]) return false
   }
   return true
