@@ -163,7 +163,16 @@ export const RESERVED_LINK_CLAIM_NAMES: readonly string[] = Object.freeze([
   "authBot",
   "ownerKeyRef",
   "ownerKeyBound",
+  "pageOnly",
 ])
+
+/** The claim that marks a session as a card's page's own: it reads and decides one act, and opens nothing else. */
+export const PAGE_ONLY_CLAIM = "pageOnly"
+export const PAGE_ONLY_VALUE = "approval"
+
+/** Whether a session token is a page's: such a token never reaches an app's tools or its data, only one approval. */
+export const isPageOnlyClaim = (claims: Readonly<Record<string, string>>): boolean =>
+  claims[PAGE_ONLY_CLAIM] === PAGE_ONLY_VALUE
 
 const LINK_CLAIM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,31}$/
 const MAX_LINK_CLAIMS = 8

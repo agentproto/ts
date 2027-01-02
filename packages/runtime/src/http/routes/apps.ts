@@ -23,6 +23,7 @@ import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
 import type { AgentAdapterResolver } from "../http-adapter-types.js"
 import { requestHttpBaseUrl } from "../http-app-ui.js"
 import { readJsonBody } from "../http-request-body.js"
+import { handleAppPageAuth, type AppPageAuthDeps } from "./app-page-auth.js"
 import { namesNoSession } from "../../apps/page-only/index.js"
 import { operatorProofMissing } from "../edge.js"
 import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
@@ -249,6 +250,8 @@ export async function handleAppLinkAuth(
   pageDecides?: {
     /** The request as the daemon holds it, or undefined when it does not. */
     read: (approvalId: string) => { id: string; payloadHash?: string } | undefined
+    /** The page's own door, when the host opens it: the body of a card's page, with no link token. */
+    pageAuth?: AppPageAuthDeps
   },
 ): Promise<void> {
   const json = (status: number, body: unknown): void => {
@@ -263,6 +266,10 @@ export async function handleAppLinkAuth(
     | { linkToken?: unknown; initData?: unknown; approvalId?: unknown; viewedPayloadHash?: unknown }
     | null
   if (operatorProofMissing(req)) return refuseNoProof(res)
+  // Two forms, one door: a page opened from a card has no link token, only its own proof and the request it names. Which form a
+  // body is, is all this route decides; what happens then lives in `app-page-auth.ts`.
+  const pageShaped = body !== null && typeof body === "object" && ("approvalId" in body || "viewedPayloadHash" in body)
+  if (pageDecides?.pageAuth !== undefined && pageShaped) return handleAppPageAuth(res, body, appId, pageDecides.pageAuth)
   if (!body || typeof body.linkToken !== "string" || typeof body.initData !== "string") {
     json(400, { ok: false, error: 'body must be `{ "linkToken": string, "initData": string }`.' })
     return

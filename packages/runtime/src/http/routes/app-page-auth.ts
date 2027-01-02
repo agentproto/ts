@@ -1,0 +1,156 @@
+/**
+ * The second body of `POST /apps/:appId/link-auth`: a page opened from a card, with no link token.
+ *
+ * A card's button opens the approval page as a Telegram Mini App. That page has the signed `initData` of whoever opened it and
+ * nothing else: no link token was minted for it, so the link exchange cannot be its door. This is that door, and it is narrower
+ * than the link one — it is accepted for the approval page's app only, it anchors on the receipt the daemon wrote when it sent
+ * the card (which bot, to which conversation) instead of on a link, and everything it mints opens exactly two routes: reading
+ * that one act, and deciding it.
+ *
+ * The body says which form it is. A body carrying a link token and an approval id, or a field nobody asked for, is refused: two
+ * readings of one request is how a door ends up wider than it looks.
+ *
+ * The exchange itself (order of the brake, the proof, the identity, the act) is `approvals/page-authorize.ts`. This module reads
+ * the request, resolves the card's bot, calls it, and, on success only, mints the session and returns the act's hash.
+ */
+
+import type { ServerResponse } from "node:http"
+
+import { DEFAULT_INIT_DATA_MAX_AGE_SECONDS } from "../../apps/link-auth.js"
+import { currentApprovalPageApp } from "../../apps/link-gate.js"
+import { mintAppLinkSessionToken, PAGE_ONLY_CLAIM, PAGE_ONLY_VALUE } from "../../apps/link-token.js"
+import { authorizePageExchange, PAGE_REFUSAL, PAGE_TOO_MANY } from "../../approvals/page-authorize.js"
+import { createPageAttempts, type PageAttempts } from "../../approvals/page-attempts.js"
+import { validateTelegramInitData } from "../../messaging/telegram-init-data.js"
+
+/** How long the page's session lives. Short: a decision is answered now, and a stale tab must exchange again. */
+export const PAGE_SESSION_TTL_MS = 5 * 60_000
+
+/** The fields this body may carry, and no others. */
+const PAGE_FORM_FIELDS: readonly string[] = ["approvalId", "initData", "viewedPayloadHash"]
+
+export interface AppPageAuthDeps {
+  /** The app the daemon itself serves the approval page from. Absent: resolved now, from the daemon's own configuration —
+   *  never from anything the opener says. Injected by tests. */
+  pageAppId?: string
+  /** The request as the daemon holds it. */
+  read(approvalId: string): { id: string; status: string; payloadHash: string } | undefined
+  /** The receipt the daemon wrote when it posted this card, as it was written. */
+  receiptOf(approvalId: string): { botId: string; chatId: string; alias: string } | undefined
+  /** The token of one credential alias today, or undefined when that alias holds none. */
+  botTokenOf(alias: string): Promise<string | undefined>
+  /** `approvals.humanTelegramIds`. */
+  ownerIds: readonly string[]
+  /** Injected by tests; a route-wide brake otherwise. Never shared with the link exchange's own limits. */
+  attempts?: PageAttempts
+  mint?(input: { claims: Record<string, string>; ttlMs: number }): { token: string; exp: number }
+  keyPath?: string
+  /** The exact reason of a refusal, locally only. */
+  log?(line: { reason: string; approvalId?: string; telegramUserId?: string }): void
+}
+
+interface PageForm {
+  approvalId: string
+  initData: string
+  viewedPayloadHash?: string
+}
+
+/** The page form of the body, or undefined when the body is not exactly that. */
+export function pageFormOf(body: unknown): PageForm | undefined {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return undefined
+  const fields = body as Record<string, unknown>
+  // One form, and only one: a link token beside an approval id would make the same request two doors.
+  if ("linkToken" in fields) return undefined
+  if (Object.keys(fields).some(key => !PAGE_FORM_FIELDS.includes(key))) return undefined
+  const { approvalId, initData, viewedPayloadHash } = fields
+  if (typeof approvalId !== "string" || approvalId.trim() === "") return undefined
+  if (typeof initData !== "string" || initData === "") return undefined
+  if (viewedPayloadHash !== undefined && typeof viewedPayloadHash !== "string") return undefined
+  return { approvalId, initData, ...(typeof viewedPayloadHash === "string" ? { viewedPayloadHash } : {}) }
+}
+
+const oncePerRoute = (): PageAttempts => createPageAttempts()
+
+/** One brake for the whole process, so its allowance is the route's own and not one per request. */
+let routeBrake: PageAttempts | undefined
+
+const botIdOf = (token: string): string | undefined => /^(\d{1,20}):/.exec(token)?.[1]
+
+/**
+ * Answers the page's exchange. `body` is the parsed request body: the caller dispatched on it, the door is here.
+ */
+export async function handleAppPageAuth(
+  res: ServerResponse,
+  body: unknown,
+  appId: string,
+  deps: AppPageAuthDeps,
+): Promise<void> {
+  const json = (status: number, payload: unknown): void => {
+    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
+    res.end(JSON.stringify(payload))
+  }
+  const refuse = (status: number, error: string, message: string, reason: string): void => {
+    deps.log?.({ reason })
+    json(status, { error, message })
+  }
+  const unavailable = (reason: string): void => refuse(PAGE_REFUSAL.status, PAGE_REFUSAL.error, PAGE_REFUSAL.message, reason)
+  const spent = (reason: string): void => refuse(PAGE_TOO_MANY.status, PAGE_TOO_MANY.error, PAGE_TOO_MANY.message, reason)
+
+  // The approval page's app, as the daemon resolves it: the exchange is for that page and for no other.
+  const pageAppId = deps.pageAppId ?? (await currentApprovalPageApp())
+  if (pageAppId === "" || appId !== pageAppId) {
+    unavailable("another_app")
+    return
+  }
+  const form = pageFormOf(body)
+  if (form === undefined) {
+    unavailable("not_the_page_form")
+    return
+  }
+  const approval = deps.read(form.approvalId)
+  const receipt = approval === undefined ? undefined : deps.receiptOf(approval.id)
+  // The token of the bot that carried this card, resolved now: an alias whose credential is gone, or names nobody, proves nothing.
+  const token = receipt === undefined ? undefined : await deps.botTokenOf(receipt.alias)
+  const resolvedBotId = token === undefined ? undefined : botIdOf(token)
+
+  routeBrake ??= oncePerRoute()
+  const result = await authorizePageExchange({
+    attempts: deps.attempts ?? routeBrake,
+    askedApprovalId: form.approvalId,
+    approval,
+    receipt,
+    resolvedBotId,
+    // Verified against the card's own bot, and against no other: the signed identity must be the one it vouched for.
+    verify: async () => {
+      if (token === undefined) return { ok: false }
+      const validated = validateTelegramInitData(form.initData, token, { maxAgeSeconds: DEFAULT_INIT_DATA_MAX_AGE_SECONDS })
+      if (!validated.ok) {
+        deps.log?.({ reason: `init_data: ${validated.error}`, approvalId: form.approvalId })
+        return { ok: false }
+      }
+      return { ok: true, telegramUserId: String(validated.user.id) }
+    },
+    ownerIds: deps.ownerIds,
+    viewedPayloadHash: form.viewedPayloadHash,
+  })
+
+  if (!result.ok) {
+    if (result.status === PAGE_TOO_MANY.status) spent(result.reason)
+    else unavailable(result.reason)
+    return
+  }
+
+  const claims: Record<string, string> = {
+    approvalId: result.claims.approvalId,
+    telegramUserId: result.claims.telegramUserId,
+    viewedPayloadHash: result.claims.viewedPayloadHash,
+    ...(receipt === undefined ? {} : { authBot: receipt.alias }),
+    [PAGE_ONLY_CLAIM]: PAGE_ONLY_VALUE,
+  }
+  const minted = deps.mint
+    ? deps.mint({ claims, ttlMs: PAGE_SESSION_TTL_MS })
+    : mintAppLinkSessionToken({ appId, claims, ttlMs: PAGE_SESSION_TTL_MS, ...(deps.keyPath ? { keyPath: deps.keyPath } : {}) })
+  deps.log?.({ reason: "ok", approvalId: result.claims.approvalId, telegramUserId: result.claims.telegramUserId })
+  // The act, and the hash it belongs to — on success only, never beside a refusal.
+  json(200, { ok: true, token: minted.token, exp: minted.exp, appId, claims: result.claims, act: result.act })
+}

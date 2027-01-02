@@ -46,7 +46,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { verifyAppLinkSessionToken, extractAppLinkBearer, type VerifiedAppLinkToken } from "./link-token.js"
+import { verifyAppLinkSessionToken, extractAppLinkBearer, isPageOnlyClaim, type VerifiedAppLinkToken } from "./link-token.js"
 import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { readLinkPolicySync } from "../links/read-settings.js"
 import { telegramPolicyRefusal } from "../links/settings.js"
@@ -238,7 +238,13 @@ export function linkScopeClaims(claims: Readonly<Record<string, string>>): Recor
   return ownerKeyRef === undefined ? rest : { ...rest, ownerKeyBound: "1" } // daemon-owned: this token was obtained with an owner key
 }
 
-function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined, policyCheck: "request" | "fresh" | "skip" = "request"): AppLinkSessionAuth | undefined {
+function resolveSessionAuth(
+  req: IncomingMessage,
+  keyPath: string | undefined,
+  policyCheck: "request" | "fresh" | "skip" = "request",
+  /** A card's page session is one act's to read and decide: everywhere else it is not a link session at all. */
+  allowPageOnly = false,
+): AppLinkSessionAuth | undefined {
   const token = extractAppLinkBearer(req)
   if (!token) return undefined
   const verified = verifyAppLinkSessionToken(token, keyPath)
@@ -247,6 +253,7 @@ function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined, p
   if (policyCheck !== "skip" && legacyLinkPolicyRefuses(req, keyPath, token, verified.payload, policyCheck === "fresh")) return undefined
   const sessionId = claims.sessionId
   if (claims.ownerKeyRef !== undefined && !ownerKeyRefLive(claims.ownerKeyRef, keyPath)) return undefined
+  if (!allowPageOnly && isPageOnlyClaim(claims)) return undefined
   const scopeClaims = linkScopeClaims(claims)
   return {
     appId,
@@ -266,7 +273,8 @@ export function appLinkSessionStillValid(req: IncomingMessage, keyPath?: string)
  *  refuses such a request outright: a link proves one human for one
  *  approval's read and decide, never the operator. */
 export function presentsAppLinkSession(req: IncomingMessage, keyPath?: string): boolean {
-  return resolveSessionAuth(req, keyPath, "skip") !== undefined
+  // A page's session counts here too: the answer is used to refuse a credential that is not the operator's, never to grant it.
+  return resolveSessionAuth(req, keyPath, "skip", true) !== undefined
 }
 
 /** A valid link-session token scoped to exactly `appId`'s own tool-call
@@ -397,7 +405,7 @@ export function appLinkApprovalRequest(
     approvalRequestMemo.set(req, null)
     return undefined
   }
-  const auth = resolveSessionAuth(req, keyPath)
+  const auth = resolveSessionAuth(req, keyPath, "request", true)
   const result: AppLinkApprovalRequest | null = auth
     ? {
         action: files ? "files" : method === "GET" ? "read" : "decide",
