@@ -36,7 +36,8 @@ import {
 import { validateTelegramInitData } from "../messaging/telegram-init-data.js"
 import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 
-const DEFAULT_INIT_DATA_MAX_AGE_SECONDS = 300
+/** Most seconds a Telegram proof may be old, shared with the page exchange so both doors use one bound. */
+export const DEFAULT_INIT_DATA_MAX_AGE_SECONDS = 300
 const DEFAULT_SESSION_TTL_MS = 30 * 60_000
 /** Hard cap on `sessionTtlMs` — it's only ever set by the privileged
  *  `app_link_mint`, but an unbounded value there would still mean a typo'd
