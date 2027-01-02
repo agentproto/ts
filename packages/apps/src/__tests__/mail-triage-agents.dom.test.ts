@@ -51,6 +51,20 @@ describe("Agents page", () => {
     expect(rule("mailtriage.settings.set")?.textContent).toContain("set on this host")
     expect(rule("mailtriage.rules.get")?.querySelector("[data-mode]")?.getAttribute("data-mode")).toBe("auto")
     expect(rule("mailtriage.rules.get")?.textContent).toContain("declared by the tool")
+    // Each cell names its column, so the phone card layout keeps its meaning when the table headers are hidden.
+    expect(doc.querySelector("#view [data-tool='mailtriage.rules.get'] td[data-label='Kind']")?.textContent).toBe("Reads")
+    expect(rule("mailtriage.rules.get")?.getAttribute("data-label")).toBe("Rule in force")
+    // The table roles stay in the markup even when the phone layout drops the table model.
+    const table = doc.querySelector("#view [data-slot=agreement-rules]")!
+    expect(table.getAttribute("role")).toBe("table")
+    expect(table.querySelector("thead")?.getAttribute("role")).toBe("rowgroup")
+    expect(table.querySelector("thead tr")?.getAttribute("role")).toBe("row")
+    expect(table.querySelector("thead th")?.getAttribute("role")).toBe("columnheader")
+    expect(table.querySelector("tbody")?.getAttribute("role")).toBe("rowgroup")
+    const row = doc.querySelector("#view [data-tool='mailtriage.rules.get']")!
+    expect(row.getAttribute("role")).toBe("row")
+    expect(row.querySelector("th")?.getAttribute("role")).toBe("rowheader")
+    expect(row.querySelectorAll("td[role=cell]")).toHaveLength(2)
     expect(view(doc)).not.toContain("config.json")
   })
 

@@ -116,10 +116,47 @@ describe("phone: the history totals", () => {
   it("never breaks a word to make a number fit", () => {
     const breaking = totalsRules().filter(rule => [...rule.declarations].some(([name, value]) => /^(overflow-wrap|word-break|hyphens)$/.test(name) && /anywhere|break-all/.test(value)))
     expect(breaking.map(rule => rule.selector)).toEqual([])
-    for (const selector of ["table[data-slot=totals] th[scope=row]", "table[data-slot=totals] td"]) {
+    for (const selector of ["table[data-slot=totals] caption", "table[data-slot=totals] th[scope=row]", "table[data-slot=totals] td"]) {
       expect(decl(selector).get("word-break")).toBe("normal")
       expect(decl(selector).get("overflow-wrap")).toBe("normal")
     }
+  })
+})
+
+describe("phone: long content and the fixed tab bar", () => {
+  it("wraps a long URL, reference or rule query inside the page instead of widening it", () => {
+    expect(decl(".content").get("overflow-wrap")).toBe("anywhere")
+  })
+
+  it("leaves room under the page for the fixed bottom tab bar", () => {
+    const padding = decl(".content").get("padding-bottom") ?? ""
+    expect(padding).toContain("var(--space-12)")
+    expect(padding).toContain("var(--space-6)")
+    expect(padding).toContain("env(safe-area-inset-bottom)")
+  })
+
+  it("stacks the agreement rules table into one card per tool", () => {
+    expect(decl("table[data-slot=agreement-rules]").get("display")).toBe("block")
+    expect(decl("table[data-slot=agreement-rules] tr").get("display")).toBe("grid")
+    expect(decl("table[data-slot=agreement-rules] td[data-label]:before").get("content")).toBe('attr(data-label) " · "')
+  })
+})
+
+describe("phone: readable thread and reachable actions", () => {
+  it("separates two messages in a conversation", () => {
+    expect(decl(".as-section .as-field[data-message]+.as-field[data-message]").get("border-top")).toContain("--color-border")
+  })
+
+  it("gives buttons and fields a 44 px touch target", () => {
+    expect(decl(".btn").get("min-height")).toBe("44px")
+    expect(decl(".as-section select").get("min-height")).toBe("44px")
+    expect(decl(".as-section form[data-action=search] input").get("min-height")).toBe("44px")
+    expect(decl(".as-section form[data-action=search] input").get("flex")).toMatch(/^1\b/)
+  })
+
+  it("puts the change request button on its own line under the mail", () => {
+    expect(decl(".as-section li[data-mail]>[data-slot=mail-text]").get("display")).toBe("block")
+    expect(decl(".as-section li[data-mail]>[data-action=request-change]").get("margin-top")).toContain("--space-2")
   })
 })
 
