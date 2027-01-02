@@ -2584,12 +2584,7 @@ export async function startHttpServer(
             const contentType = version.isDirectory
               ? appUiContentType(extname(target))
               : (version.contentType ?? mimeTypeForExtension(extname(target).slice(1).toLowerCase()))
-            res.writeHead(200, {
-              "content-length": String(bytes.length),
-              "cache-control": "public, max-age=31536000, immutable",
-              ...artifactHeaders(contentType),
-            })
-            res.end(bytes)
+            sendArtifact(req, res, contentType, bytes)
           } catch {
             res.writeHead(404, { "content-type": "application/json" })
             res.end(JSON.stringify({ error: "artifact_not_found" }))
@@ -8815,7 +8810,7 @@ function identityRouteClass(path: string): string {
 }
 
 import { handleNativeInbound, handleProviderInbound, journaledInbound } from "../messaging/http-inbound.js"
-import { artifactHeaders, attachmentHeaders } from "./session-file-headers.js"
+import { attachmentHeaders } from "./session-file-headers.js"; import { sendArtifact } from "./session-artifact-send.js"
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"

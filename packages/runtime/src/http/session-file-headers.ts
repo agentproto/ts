@@ -28,7 +28,8 @@ export function attachmentHeaders(contentType: string): Record<string, string> {
 }
 
 /** What an HTML or site artifact may do: run its inline scripts on an opaque origin, never the daemon's (no `allow-same-origin`). */
-const ARTIFACT_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+export const ARTIFACT_FRAME_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+const ARTIFACT_SANDBOX = `sandbox ${ARTIFACT_FRAME_SANDBOX}`
 
 /** `GET /sessions/:id/artifacts/:key/raw`: it renders, but reaches neither the daemon nor another site. */
 export function artifactHeaders(contentType: string): Record<string, string> {
