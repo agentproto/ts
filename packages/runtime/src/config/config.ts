@@ -26,7 +26,7 @@
  */
 
 import { promises as fs } from "node:fs"
-import { hashConfigContent } from "./hash.js"
+import { hashConfigContent } from "./hash.js"; import type { ApprovalPageConfig } from "./approval-page-config.js"
 import type { SpawnDefaultsConfig } from "./spawn-defaults.js"
 import { adapterDeprecation } from "../harness-alias.js"
 import type { ModelRolesConfig } from "../model-roles.js"
@@ -640,7 +640,7 @@ export interface ProvenanceConfig {
  * the `web_click` human decision channel. See AIP-7
  * (https://agentproto.dev/docs/aip-7) for the full channel design.
  */
-export interface ApprovalsConfig {
+export interface ApprovalsConfig extends ApprovalPageConfig {
   /** Installed packages contributing approval decision surfaces. The daemon
    * owner installs these trusted packages beside config.json or the runtime. */
   decisionAdapters?: Array<{ package: string; secret: string }>

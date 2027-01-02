@@ -154,6 +154,10 @@ export interface ApprovalTelegramBridgeOptions {
    *  closed by the native Approve / Refuse, with the receipt
    *  `approval-page-unavailable`. */
   pageUrl?: (approvalId: string) => string | { refusal: string } | undefined | Promise<string | { refusal: string } | undefined>
+  /** Whether that page can show the request AND decide it. False (default): the page only reads, so the button stays a plain
+   *  link (and only where that link shows the request). True: the button is a Mini App button, so the page opens inside
+   *  Telegram with the opener's signed identity — and only in a private chat, which is the only place Telegram opens one. */
+  pageDecides?: boolean
   fetchImpl?: typeof fetch
   onError?: (err: unknown) => void
   /** Default true: every `approval:requested` is announced by the bridge
@@ -676,7 +680,13 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       return announceByFullText(record, attachments, files, token, present)
     }
     const text = withPreface(body, present.preface)
-    const cardKeyboard = pageOnly || truncated ? [[{ text: "Voir", url: pageUrl }]] : nativeKeyboard(token)
+    // A Mini App button, when the page decides and the chat is private: anywhere else Telegram will not open one, and a plain
+    // link there would open a page that cannot present anybody's identity.
+    const pageButton =
+      opts.pageDecides === true && /^\d{1,20}$/.test(chatId) && pageUrl !== undefined
+        ? { text: "Voir", web_app: { url: pageUrl } }
+        : { text: "Voir", url: pageUrl }
+    const cardKeyboard = pageOnly || truncated ? [[pageButton]] : nativeKeyboard(token)
     await postCard(
       approvalId,
       token,

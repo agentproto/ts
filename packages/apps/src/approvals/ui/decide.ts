@@ -102,3 +102,25 @@ export function createDecider(deps: DeciderDeps): Decider {
     },
   }
 }
+
+/** The signed proof a Telegram Mini App carries, and nothing else does: read off the page's own window, defensively. */
+export function initDataOf(scope: unknown): string | undefined {
+  if (scope === null || typeof scope !== "object") return undefined
+  const telegram = (scope as Record<string, unknown>).Telegram
+  if (telegram === null || typeof telegram !== "object") return undefined
+  const webApp = (telegram as Record<string, unknown>).WebApp
+  if (webApp === null || typeof webApp !== "object") return undefined
+  const initData = (webApp as Record<string, unknown>).initData
+  return typeof initData === "string" && initData !== "" ? initData : undefined
+}
+
+/** The app this page is served by: the id in `/apps/<id>/ui`, wherever the daemon put it. Absent for any other address. */
+export function appIdOfPath(pathname: string): string | undefined {
+  const match = /\/apps\/([^/]+)\/ui(?:\/|$)/.exec(pathname)
+  if (match?.[1] === undefined || match[1] === "") return undefined
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return undefined
+  }
+}
