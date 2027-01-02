@@ -72,6 +72,28 @@ test("no code is written from an issue opened outside the project", t => {
   assert.match(dispatch(t, "/explain why", "NONE"), /^model$/m)
 })
 
+test("/explain reads the issue it was asked on, whoever opened it", t => {
+  const box = sandbox(t)
+  writeFileSync(join(box.dir, "bin", "gh"), `#!/bin/sh
+case "$*" in
+  *permission*) echo read ;;
+  "issue view"*) echo '{"title":"the title","body":"the body","author":{"login":"s"},"comments":[]}' ;;
+esac
+`, { mode: 0o755 })
+  const stub = `import { appendFileSync } from "node:fs"
+let turn = 0
+globalThis.fetch = async (url, options) => {
+  if (turn++) { appendFileSync(${JSON.stringify(box.log)}, options.body); throw new Error("done") }
+  const content = [{ type: "tool_use", id: "t1", name: "gh_get_issue", input: { number: "9" } }]
+  return new Response(JSON.stringify({ content, stop_reason: "tool_use", usage: {} }), { headers: { "content-type": "application/json" } })
+}`
+  spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(stub)}`, here("agent-command.mjs").pathname], {
+    encoding: "utf8",
+    env: { ...box.env, CLAUDE_CODE_OAUTH_TOKEN: "fake", COMMENT_BODY: "/explain why", ISSUE_NUMBER: "9", ISSUE_ASSOCIATION: "NONE", AGENTFLOW_PINNED_PATHS: ".github scripts" },
+  })
+  assert.match(box.calls(), /tool_result[\s\S]*the body/)
+})
+
 test("the sandbox gets a token limited to reading code and writing the review", () => {
   const yml = readFileSync(here("../.github/workflows/agent-command.yml"), "utf8")
   const steps = yml.split(/\n(?= {6}- )/)

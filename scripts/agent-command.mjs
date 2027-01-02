@@ -141,6 +141,8 @@ async function runFlow({ command, system, toolNames, userPrompt, maxTokens = 819
   const skills = loadSkills(rc.skills ?? [], { allowExternal: rc.externalSkills?.allow ?? [] })
   const { defs, impls } = buildToolset(toolNames, {
     prNumber: PR_NUMBER, number: PR_NUMBER ?? ISSUE_NUMBER, dryRun: false, baseRef: 'origin/main',
+    // `/explain` only reads and comments: it gets the issue it was asked on, whoever opened it.
+    openIssue: command === 'explain' && !PR_NUMBER ? ISSUE_NUMBER : null,
   })
   console.log(`   model=${rc.model}  skills=[${skills.map((s) => s.name).join(', ')}]  tools=[${defs.map((d) => d.name).join(', ')}]`)
   const result = await runAgentLoop({
