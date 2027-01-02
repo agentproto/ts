@@ -78,3 +78,10 @@ test('API trouble ends in "unknown", never in a skip', async () => {
   assert.equal(await waitForPriorBuild({ fetchRuns: fail, waitSeconds: 900, pollSeconds: 20, ...c }), 'unknown')
   assert.equal(await waitForPriorBuild({ fetchRuns: fail, waitSeconds: 0, pollSeconds: 20, ...clock() }), 'unknown')
 })
+
+test('marking a draft ready reuses the head\'s green build, and only a green one', () => {
+  const wf = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
+  const guard = wf.split('\n  increment-guard:\n')[1].split('\n  typecheck:\n')[0]
+  assert.match(guard, /if \[ "\$EVENT_ACTION" = "ready_for_review" \]; then\n\s+BEFORE_SHA="\$HEAD_SHA"/)
+  assert.match(guard, /--sha "\$BEFORE_SHA" --wait-seconds 900\)" = "success" \]; then[\s\S]{0,200}skip=true/)
+})
