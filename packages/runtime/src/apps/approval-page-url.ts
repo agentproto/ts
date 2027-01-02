@@ -89,13 +89,14 @@ export type CardPage = { url: string; decides: boolean } | { refusal: string; de
  *
  * The role and the address come from ONE read, the very read `currentApprovalPageApp` judges the exchange with: a card built from
  * the settings the daemon saw at boot would keep promising a page the operator has since turned off, or stop promising the one just
- * turned on, until the daemon restarts — and the button would lead to a page the door refuses. An unreadable read carries no button
- * at all: a card never opens a page by default. With the setting off there is nothing to promise either, so "no page" stays "no
- * page" — the sentence is for a page that was turned on and cannot be named, never for the ordinary card.
+ * turned on, until the daemon restarts — and the button would lead to a page the door refuses. With the setting off there is nothing
+ * to promise, and an unreadable read promises nothing either: both answer `undefined`, which leaves the card exactly the card it
+ * always was. The sentence is for a page that was turned on and cannot be named — never for the ordinary card.
  */
 export async function currentCardPage(approvalId: string): Promise<CardPage | undefined> {
   const settings = await currentApprovalPageSettings()
-  if (settings === undefined) return { refusal: PAGE_ADDRESS_REFUSAL, decides: false }
+  // Unknown is not refused: a card that carried no page before this app existed must not start explaining one.
+  if (settings === undefined) return undefined
   const decides = settings.pageDecides === true
   const page = cardPageUrl(settings, approvalId)
   if (page === undefined) return decides ? { refusal: PAGE_ADDRESS_REFUSAL, decides } : undefined

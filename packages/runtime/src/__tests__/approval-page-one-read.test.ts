@@ -9,7 +9,7 @@
 import { APPROVAL_PAGE_APP_ID } from "@agentproto/apps"
 import { describe, expect, it } from "vitest"
 
-import { cardPageUrl, currentCardPage, PAGE_ADDRESS_REFUSAL } from "../apps/approval-page-url.js"
+import { cardPageUrl, currentCardPage } from "../apps/approval-page-url.js"
 import { currentApprovalPageApp, installApprovalPageSettings, type ApprovalPageSettings } from "../apps/link-gate.js"
 
 const SESSION_CHAT = "@agentproto/session-chat"
@@ -89,12 +89,13 @@ describe("the page's role and a card's address, from one read", () => {
     })
   })
 
-  it("carries no button when the settings cannot be read, and never opens a page by default", async () => {
+  it("carries nothing at all when the settings cannot be read: no page is opened by default", async () => {
     const restore = installApprovalPageSettings(async () => {
       throw new Error("unreadable")
     })
     try {
-      expect(await currentCardPage("apr_1")).toEqual({ refusal: PAGE_ADDRESS_REFUSAL, decides: false })
+      // Unknown is not refused: a card that carried no page before this app existed must not start explaining one.
+      expect(await currentCardPage("apr_1")).toBeUndefined()
     } finally {
       restore()
     }
