@@ -51,6 +51,11 @@ export type LocalFileOutcome = LocalFileRunResult | LocalFileRunError
 /** The argument names added by the daemon. They describe the content the agreement covers. */
 export const LOCAL_FILE_SIZE_ARG = "fileSizeBytes"
 export const LOCAL_FILE_SHA256_ARG = "fileSha256"
+/** Display only: the destination as the import describes it. */
+export const LOCAL_FILE_DESTINATION_ARG = "fileDestination"
+
+const UNKNOWN_SEND_OUTCOME =
+  "the outcome of this send is unknown: the destination may already hold the file, so check before sending it again"
 
 function asObject(args: unknown): Record<string, unknown> {
   if (!args || typeof args !== "object" || Array.isArray(args)) return {}
@@ -165,7 +170,14 @@ export async function prepareLocalFileAction(
   if (typeof rawPath !== "string") {
     return { ok: false, error: `local file action "${action.action}" requires a "${action.pathArgument}" argument` }
   }
+  // The companion only receives the path: another argument would be on the card and have no effect.
+  const ignored = Object.keys(obj).filter(key => key !== action.pathArgument)
+  if (ignored.length > 0) {
+    const names = ignored.map(k => `"${k}"`).join(", ")
+    return { ok: false, error: `local file action "${action.action}" only takes "${action.pathArgument}"; remove ${names}` }
+  }
   const mode = action.mode ?? "send"
+  const shown = action.destination ? { [LOCAL_FILE_DESTINATION_ARG]: action.destination } : {}
   const resolved = await resolveAllowedLocalPath(rawPath, allowedRoots, { mustExist: mode === "send" })
   if (!resolved.ok) return resolved
 
@@ -174,7 +186,7 @@ export async function prepareLocalFileAction(
     return {
       ok: true,
       prepared: {
-        args: { ...obj, [action.pathArgument]: resolved.path },
+        args: { ...obj, [action.pathArgument]: resolved.path, ...shown },
         filePath: resolved.path,
         fingerprint: { sizeBytes: 0, sha256: "" },
         allowedRoots,
@@ -199,6 +211,7 @@ export async function prepareLocalFileAction(
         [action.pathArgument]: resolved.path,
         [LOCAL_FILE_SIZE_ARG]: fingerprint.sizeBytes,
         [LOCAL_FILE_SHA256_ARG]: fingerprint.sha256,
+        ...shown,
       },
       filePath: resolved.path,
       fingerprint,
@@ -258,6 +271,9 @@ function buildProgramArgs(action: ImportedMcpLocalFileAction, prepared: Prepared
 class CompanionAbortError extends Error {
   constructor(message: string) { super(message); this.name = "CompanionAbortError" }
 }
+
+/** An error raised by a process that did start. */
+class CompanionStartedError extends Error {}
 
 async function runProgram(
   program: string,
@@ -321,7 +337,8 @@ async function runProgram(
     child.stderr?.setEncoding("utf8")
     child.stdout?.on("data", (chunk: string) => { if (stdout.length < 64_000) stdout += chunk })
     child.stderr?.on("data", (chunk: string) => { if (stderr.length < 64_000) stderr += chunk })
-    child.on("error", (err) => finishReject(err))
+    // No pid means the process never started.
+    child.on("error", (err) => finishReject(child.pid === undefined ? err : new CompanionStartedError(err.message)))
     child.on("exit", () => {
       // If we aborted, settle now even if inherited stdio keeps pipes open.
       if (abortReason) forceSettleAbort()
@@ -364,6 +381,11 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
     }
   }
 
+  // Checked before the start, so that an abort already raised sends nothing.
+  if (opts.signal?.aborted) {
+    return { ok: false, error: "local file companion aborted", answered: true }
+  }
+
   const mkdtempFn = opts.mkdtempImpl ?? mkdtemp
   const tempHome = await mkdtempFn(resolvePath(tmpdir(), "agentproto-local-file-"))
   try {
@@ -381,14 +403,19 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
 
     const args = buildProgramArgs(action, prepared)
     const spawnImpl = opts.spawnImpl ?? spawn
+    // Once a send has started, a failure does not say whether the file arrived.
+    const failedAfterStart = (error: string): LocalFileRunError => ({
+      ok: false,
+      error: mode === "send" ? `${UNKNOWN_SEND_OUTCOME} (${error})` : error,
+      answered: true,
+    })
     let ran: { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }
     try {
       ran = await runProgram(action.program, args, env, spawnImpl, { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 120_000 })
     } catch (err) {
       const msg = redact(err instanceof Error ? err.message : String(err), secret)
-      if (err instanceof CompanionAbortError) {
-        return { ok: false, error: msg, answered: true }
-      }
+      if (err instanceof CompanionAbortError) return failedAfterStart(msg)
+      if (err instanceof CompanionStartedError) return failedAfterStart(`local file companion failed: ${msg}`)
       return { ok: false, error: `local file companion failed to start: ${msg}`, answered: true }
     }
 
@@ -396,7 +423,7 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
     const stderr = redact(ran.stderr.trim(), secret)
     if (ran.code !== 0) {
       const detail = stderr || stdout || (ran.signal ? `signal ${ran.signal}` : `exit code ${ran.code ?? "unknown"}`)
-      return { ok: false, error: `local file companion failed: ${detail}`, answered: true }
+      return failedAfterStart(`local file companion failed: ${detail}`)
     }
 
     let parsed: unknown = stdout

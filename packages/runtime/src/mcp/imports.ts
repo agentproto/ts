@@ -119,6 +119,9 @@ export interface ImportedMcpLocalFileAction {
   accessEnv?: string
   /** Extra arguments passed to the program before the file path arguments. */
   args?: string[]
+  /** Human-readable destination shown on the agreement card. Display only: it
+   *  has no effect on where the program writes. */
+  destination?: string
 }
 
 export const MIN_CALL_TIMEOUT_MS = 1_000
@@ -592,6 +595,8 @@ function parseLocalFiles(v: unknown): ParsedLocalFiles {
     if (o.accessEnv !== undefined && (typeof o.accessEnv !== "string" || o.accessEnv.trim() === "")) return { ok: false, reason: "localFiles entry.accessEnv must be a non-empty string" }
     const args = Array.isArray(o.args) ? o.args.filter((a): a is string => typeof a === "string") : undefined
     if (o.args !== undefined && (!Array.isArray(o.args) || args?.length !== o.args.length)) return { ok: false, reason: "localFiles entry.args must be an array of strings" }
+    const destination = typeof o.destination === "string" && o.destination.trim() !== "" ? o.destination : undefined
+    if (o.destination !== undefined && destination === undefined) return { ok: false, reason: "localFiles entry.destination must be a non-empty string" }
     out.push({
       action: o.action,
       pathArgument: o.pathArgument,
@@ -599,6 +604,7 @@ function parseLocalFiles(v: unknown): ParsedLocalFiles {
       program: o.program,
       ...(accessEnv ? { accessEnv } : {}),
       ...(args && args.length > 0 ? { args } : {}),
+      ...(destination ? { destination } : {}),
     })
   }
   return { ok: true, value: out.length > 0 ? out : undefined }
