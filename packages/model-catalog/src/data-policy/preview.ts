@@ -12,7 +12,7 @@
  * instead of inventing a destination.
  */
 
-import type { DataPolicyRegistry, DataPolicyEntry } from "./schema.js"
+import type { DataPolicyRegistry, DataPolicyEntry, RegionCode } from "./schema.js"
 import { resolveDataPolicy, type DataPolicyQuery, type DataPolicyStatus } from "./resolve.js"
 import { DATA_POLICY_REGISTRY } from "./registry.js"
 
@@ -23,6 +23,17 @@ export interface DataPolicyEvidenceView {
   readAt: string
   /** `partial` means only fragments of the page were reachable. */
   status: "read" | "partial"
+}
+
+/**
+ * The normalized geography of one hop, so a surface can answer "which countries"
+ * beside "who" and "how long" — the three facts a person asks for together.
+ * Absent codes mean the source published no geography, which prints as unknown.
+ */
+export interface LaunchDataPolicyRegionFacts {
+  operator: string
+  inference?: readonly RegionCode[]
+  storage?: readonly RegionCode[]
 }
 
 /** Why a preview is incomplete or dated. */
@@ -41,6 +52,8 @@ export interface LaunchDataPolicyPreview {
   entryId?: string
   /** The operators the request traverses, in order. This is the "who". */
   destinations: readonly string[]
+  /** The normalized geography of each hop, parallel to {@link destinations}. */
+  regions: readonly LaunchDataPolicyRegionFacts[]
   /** True when the last hop is picked per call, so the host is not known yet. */
   relayChoosesHost: boolean
   retention?: DataPolicyEntry["retention"]
@@ -77,6 +90,7 @@ export function launchDataPolicyPreview(
       status: resolution.status,
       version: resolution.version,
       destinations: [],
+      regions: [],
       relayChoosesHost: false,
       reviewDue: false,
       evidence: [],
@@ -107,6 +121,11 @@ export function launchDataPolicyPreview(
     version: resolution.version,
     entryId: entry.id,
     destinations: entry.hops.map((hop) => hop.operator),
+    regions: entry.hops.map((hop) => ({
+      operator: hop.operator,
+      ...(hop.inferenceRegions !== undefined ? { inference: hop.inferenceRegions } : {}),
+      ...(hop.storageRegions !== undefined ? { storage: hop.storageRegions } : {}),
+    })),
     relayChoosesHost: entry.hops.some((hop) => hop.hostChosenAtCall === true),
     retention: entry.retention,
     training: entry.training,
