@@ -78,6 +78,9 @@ const WRITING = [
   "identity remove --person per_x --provider telegram --subject 222",
   "identity suspend --person per_x --provider telegram --subject 222",
   "identity activate --person per_x --provider telegram --subject 222",
+  "person add --name Mat --provider telegram --subject 222",
+  "speak grant --person per_x --agent coach",
+  "speak revoke --person per_x --agent coach",
   "withdraw --telegram-id 111",
   "repair",
 ]
@@ -549,6 +552,82 @@ describe("changing what is bound", () => {
     await init()
     expect((await run("remove bnd_none")).err).toMatch(/no binding/)
     expect((await run("identity suspend --person per_none --provider telegram --subject 1")).err).toMatch(/no person/)
+  })
+})
+
+describe("persons, and speaking to an agent", () => {
+  const addPerson = async (): Promise<string> => {
+    const before = (await registry()).persons.map(p => p.id)
+    expect((await run("person add --name Mathilde --provider telegram --subject 222")).code).toBe(0)
+    return (await registry()).persons.filter(p => !before.includes(p.id))[0]!.id
+  }
+
+  it("adds a person held by the account given, and gives them nothing", async () => {
+    await init()
+    const id = await addPerson()
+    const { persons, bindings } = await registry()
+    const added = persons.find(p => p.id === id)!
+    expect(added).toMatchObject({ name: "Mathilde", state: "active", created_by: persons[0]!.id })
+    expect(added.identities.map(i => [i.provider, i.subject, i.state])).toEqual([["telegram", "222", "active"]])
+    expect(bindings).toHaveLength(1)
+    const again = await run("person add --name Again --provider telegram --subject 222")
+    expect(again).toMatchObject({ code: 1, asked: 0 })
+    expect(again.err).toMatch(/already held by person/)
+  })
+
+  it("says yes for one agent once the line is there, and no before and after", async () => {
+    await init()
+    const id = await addPerson()
+    await run(`identity add --person ${id} --provider device --subject 222`)
+    const ask = (provider: string, agent = "coach") => run(`ask --person ${id} --provider ${provider} --subject 222 --agent ${agent}`)
+    expect((await ask("telegram")).out).toMatch(/^no \(no-line\)/)
+    expect((await run(`speak grant --person ${id} --agent coach`)).code).toBe(0)
+    for (const channel of ["telegram", "device"]) {
+      const yes = await ask(channel)
+      expect(yes).toMatchObject({ code: 0, asked: 0 })
+      expect(yes.out).toMatch(/^yes \(allowed\)/)
+    }
+    expect((await ask("telegram", "nurse")).out).toMatch(/^no \(no-line\)/)
+    const wrote = (await registry()).bindings.find(b => b.on === "host/agents/coach")!
+    expect(wrote).toMatchObject({ who: `user://${id}`, role: null, permissions: ["agent.message.send"], effect: "allow", origin: "manual" })
+    expect(acts().at(-1)).toBe("speak-grant")
+    expect((await run(`speak revoke --person ${id} --agent coach`)).code).toBe(0)
+    expect((await ask("telegram")).out).toMatch(/^no \(no-line\)/)
+    expect(acts().at(-1)).toBe("speak-revoke")
+  })
+
+  it("shows the person, the agent and the right before asking, and writes nothing without a yes", async () => {
+    await init()
+    const id = await addPerson()
+    const shown = await run(`speak grant --person ${id} --agent coach`, { answer: "y" })
+    expect(shown).toMatchObject({ code: 1, asked: 1 })
+    expect(shown.out).toContain(`person ${id} "Mathilde" may speak to agent coach: allow agent.message.send on host/agents/coach`)
+    expect((await registry()).bindings).toHaveLength(1)
+    const piped = await run(`speak grant --person ${id} --agent coach`, { interactive: () => false })
+    expect(piped).toMatchObject({ code: 1, asked: 0 })
+    expect(piped.err).toMatch(/needs a real terminal/)
+  })
+
+  it("answers nothing a line does not say, and never a name", async () => {
+    await init()
+    const id = await addPerson()
+    expect((await run("speak grant --person per_nobody --agent coach")).err).toMatch(/no person "per_nobody" is on record/)
+    expect((await run(`speak grant --person ${id} --agent ../coach`)).err).toMatch(/not an agent id/)
+    expect((await run(`speak revoke --person ${id} --agent coach`)).err).toMatch(/nothing to take away/)
+    // The owner of the host still reaches an agent with no line of their own.
+    const owner = (await registry()).persons[0]!
+    expect((await run(`ask --person ${owner.id} --provider telegram --subject 111 --agent coach`)).out).toMatch(/^yes \(allowed\)/)
+  })
+
+  it("answers about records it could not read, apart from a refusal", async () => {
+    await init()
+    unlinkSync(accessRegistryPath())
+    const missing = await run("ask --person per_a --provider telegram --subject 111 --agent coach", { env: {}, interactive: () => false })
+    expect(missing.code).toBe(1)
+    expect(missing.out).toMatch(/^no \(records-missing\)/)
+    expect(missing.out).toMatch(/the access records are missing/)
+    const json = JSON.parse((await run("ask --person per_a --provider telegram --subject 111 --agent coach --json")).out)
+    expect(json).toMatchObject({ allow: false, reason: "records-missing", records: "missing" })
   })
 })
 
