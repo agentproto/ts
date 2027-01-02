@@ -5878,7 +5878,7 @@ export async function createGateway(
             )
             return { ok: result.ok }
           },
-          ...(reachOn ? { announceOnRequested: false } : {}), cards: filePermissionCardStore(),
+          ...(reachOn ? { announceOnRequested: false } : {}), ...(persist ? { cards: filePermissionCardStore() } : {}),
         })
       : undefined
   permissionTelegram?.start()

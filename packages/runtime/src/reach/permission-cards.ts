@@ -33,7 +33,7 @@ function cardOf(value: unknown): StoredPermissionCard | undefined {
   if (typeof c.token !== "string" || c.token === "") return undefined
   if (typeof c.messageId !== "number" || !Number.isFinite(c.messageId)) return undefined
   if (typeof c.text !== "string" || c.text === "") return undefined
-  return { permissionId: c.permissionId, token: c.token, messageId: c.messageId, text: c.text }
+  return { permissionId: c.permissionId, token: c.token, messageId: c.messageId, text: c.text, ...(typeof c.scope === "string" ? { scope: c.scope } : {}) }
 }
 
 /**

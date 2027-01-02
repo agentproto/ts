@@ -172,7 +172,7 @@ describe("a permission card whose request goes away", () => {
     h.forget("per_3")
     await vi.waitFor(() => expect(h.edits()).toHaveLength(1), { timeout: 2_000 })
     expect(closedKeyboard(h.edits()[0])).toEqual([])
-    expect(String(h.edits()[0]!.body.text)).toMatch(/nothing was launched\.$/)
+    expect(String(h.edits()[0]!.body.text)).toMatch(/No longer pending\.$/)
     h.bridge.stop()
   })
 
@@ -198,7 +198,7 @@ describe("a daemon restart between the card and its expiry", () => {
     const second = harness({ store })
     second.bridge.start()
     await vi.waitFor(() => expect(second.edits()).toHaveLength(1), { timeout: 2_000 })
-    expect(String(second.edits()[0]!.body.text)).toMatch(/Expired or cancelled: nothing was launched\.$/)
+    expect(String(second.edits()[0]!.body.text)).toMatch(/No longer pending\.$/)
     expect(closedKeyboard(second.edits()[0])).toEqual([])
     await vi.waitFor(() => expect(store.current()).toEqual([]))
     second.bridge.stop()
@@ -292,7 +292,7 @@ describe("what the store keeps", () => {
   it("skips a damaged entry instead of trusting it", async () => {
     const store = memoryStore([
       { permissionId: "per_13", token: "", messageId: 1, text: "x" },
-      { permissionId: "per_14", token: "tok", messageId: 2, text: "kept" },
+      { permissionId: "per_14", token: "tok", messageId: 2, text: "kept", scope: JSON.stringify(["default", "100"]) },
     ])
     const h = harness({ store })
     h.bridge.start()

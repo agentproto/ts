@@ -262,6 +262,11 @@ function wantsFullPage(preview: unknown): boolean {
   return isRecord(preview) && preview.presentation === "webview"
 }
 
+/** A message Telegram no longer has, or already closed: nothing left to retry. */
+const MESSAGE_GONE_RE = /message to edit not found|message can't be edited|MESSAGE_ID_INVALID|message is not modified/i
+/** A close that keeps failing is retried by the sweep this many times. */
+const MAX_CLOSE_TRIES = 120
+
 export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions): ApprovalTelegramBridge {
   if (opts.allowedUserIds.length === 0) {
     throw new Error("approval-telegram-bridge: allowedUserIds must list at least one Telegram user id")
@@ -279,6 +284,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
   /** Tokens of replaced cards: a tap still reaches the approval's judge. */
   const replaced = new Map<string, string>()
   const replacedByApproval = new Map<string, string[]>()
+  /** Cards whose approval is over but whose message is not closed yet (Telegram
+   *  could not be reached): retried by the sweep, their state kept until then. */
+  const unclosed = new Map<string, { t: Tracked; status: string; tries: number }>()
   let unsubscribe: (() => void) | undefined
   let timer: ReturnType<typeof setInterval> | undefined
 
@@ -320,6 +328,30 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     replacedByApproval.set(approvalId, list)
   }
 
+  function dropState(approvalId: string): void {
+    try {
+      opts.engine.removeAdapterState(approvalId, ADAPTER_ID)
+    } catch (err) {
+      reportError(err)
+    }
+  }
+
+  /** Close a card that is over; its state goes only once the message is closed. */
+  async function closeForGood(t: Tracked, status: string, tries = 0): Promise<void> {
+    unclosed.delete(t.approvalId)
+    try {
+      await closeMessage(t, status)
+    } catch (err) {
+      const gone = MESSAGE_GONE_RE.test(err instanceof Error ? err.message : String(err))
+      if (!gone) reportError(err)
+      if (!gone && tries + 1 < MAX_CLOSE_TRIES) {
+        unclosed.set(t.approvalId, { t, status, tries: tries + 1 })
+        return
+      }
+    }
+    dropState(t.approvalId)
+  }
+
   function forget(token: string): Tracked | undefined {
     const t = byToken.get(token)
     if (!t) return undefined
@@ -327,11 +359,6 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     tokenByApproval.delete(t.approvalId)
     for (const old of replacedByApproval.get(t.approvalId) ?? []) replaced.delete(old)
     replacedByApproval.delete(t.approvalId)
-    try {
-      opts.engine.removeAdapterState(t.approvalId, ADAPTER_ID)
-    } catch (err) {
-      reportError(err)
-    }
     return t
   }
 
@@ -425,7 +452,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     if (!token) return
     const t = forget(token)
     if (!t) return
-    await closeMessage(t, status)
+    await closeForGood(t, status)
   }
 
   /** The native Approve / Refuse row, the buttons of the plain card and of
@@ -715,16 +742,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         }
         continue
       }
-      try {
-        await closeMessage(t, record ? outcomeLine(record) : "No longer pending.")
-      } catch (err) {
-        reportError(err)
-      }
-      try {
-        opts.engine.removeAdapterState(entry.approvalId, ADAPTER_ID)
-      } catch (err) {
-        reportError(err)
-      }
+      await closeForGood(t, record ? outcomeLine(record) : "No longer pending.")
     }
   }
 
@@ -733,6 +751,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
    *  Run by the sweep at `reconcileMs`, and by nothing else — a card is always
    *  closed on its own event first, so this only catches what was missed. */
   async function reconcile(): Promise<void> {
+    for (const { t, status, tries } of [...unclosed.values()]) await closeForGood(t, status, tries)
     for (const approvalId of [...tokenByApproval.keys()]) {
       let record: BridgeApprovalRecord | undefined
       try {
@@ -812,6 +831,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       unsubscribe = undefined
       if (timer) clearInterval(timer)
       timer = undefined
+      unclosed.clear()
       byToken.clear()
       tokenByApproval.clear()
       replaced.clear()
@@ -879,13 +899,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
           retryable = true
         } else {
           const left = forget(token!)
-          if (left) {
-            try {
-              await closeMessage(left, now ? outcomeLine(now) : "No longer pending.")
-            } catch (closeErr) {
-              reportError(closeErr)
-            }
-          }
+          if (left) await closeForGood(left, now ? outcomeLine(now) : "No longer pending.")
         }
       }
       await answer(cq.id, decided ? (approve ? "Approved." : "Declined.") : retryable ? "Decision not saved. Try again." : "This request is no longer available on this message.")
