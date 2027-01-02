@@ -268,9 +268,10 @@ published as `eu`. `canonicalRegionCodes` and `normalizeRegionCode` are exported
 for a caller that compares or forwards codes itself.
 
 A malformed shape is a problem like any other: `regions: null`, a bare string, a
-list of numbers, a level that is not an object. Each is reported by
-`validateDataRequirement` and refused by `assertDataRequirement`, never thrown out
-of the validator as a `TypeError`.
+list of numbers, a level that is not an object — an array included, since
+`typeof []` is `"object"` and an array has no keys of its own to check. Each is
+reported by `validateDataRequirement` and refused by `assertDataRequirement`,
+never thrown out of the validator as a `TypeError`.
 
 Two levels that share nothing on a field are a CONTRADICTION, not a missing
 value. Two disjoint region lists merge to an empty list, which refuses every

@@ -21,6 +21,7 @@
 import { describe, expect, it } from "vitest"
 import {
   ZDR_MAX_AGE_DAYS,
+  assertDataRequirement,
   evaluateHosts,
   mergeDataRequirement,
   satisfiesRequirement,
@@ -180,9 +181,17 @@ describe("a level is normalised and checked before it is merged", () => {
     }
   })
 
-  it("refuses a level that is not an object", () => {
+  it("refuses a level that is not an object, an array included", () => {
+    // `typeof [] === "object"` and `Object.keys([])` is empty, so an array would
+    // otherwise read as a requirement that demands nothing.
     expect(() => mergeDataRequirement(null as unknown as DataRequirement, {})).toThrow(
       /invalid finer data requirement/,
+    )
+    expect(() => mergeDataRequirement([] as unknown as DataRequirement, { zdr: true })).toThrow(
+      /invalid finer data requirement/,
+    )
+    expect(() => assertDataRequirement([] as unknown as DataRequirement)).toThrow(
+      /a data requirement is an object/,
     )
   })
 })

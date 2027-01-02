@@ -112,10 +112,12 @@ export function validateDataRequirement(
   opts: { allowEmptyRegions?: boolean } = {},
 ): string[] {
   const problems: string[] = []
-  // A null or a bare string where a requirement belongs is already the answer:
-  // reading `Object.keys(null)` would throw out of a validator.
+  // A null, a bare string or an ARRAY where a requirement belongs is already the
+  // answer: reading `Object.keys(null)` would throw out of a validator, and
+  // `typeof [] === "object"` with no keys of its own would read as a requirement
+  // that demands nothing.
   const level: unknown = requirement
-  if (level === null || typeof level !== "object") {
+  if (level === null || typeof level !== "object" || Array.isArray(level)) {
     return ["a data requirement is an object whose fields are all optional"]
   }
   for (const field of Object.keys(requirement)) {
