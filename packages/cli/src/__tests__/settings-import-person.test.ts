@@ -84,6 +84,8 @@ describe("settings import that mounts an existing bundle", () => {
     "defaults.harnesses.claude-code.daemonMount": { defaults: { harnesses: { "claude-code": { daemonMount: true } } } },
     "defaults.adapters.claude-code.daemonMount": { defaults: { adapters: { "claude-code": { daemonMount: true } } } },
     "acpAgents.mine.bin": { acpAgents: { mine: { bin: "tools" } } },
+    "approvals.humanTelegramIds": { approvals: { humanTelegramIds: ["tools"] } },
+    "sudo.packages": { sudo: { packages: ["tools"] } },
   }
   const away = [
     ["without a terminal", undefined],
@@ -101,7 +103,7 @@ describe("settings import that mounts an existing bundle", () => {
         const facts = marker ? { ...cliPersonFacts(), interactive: true } : cliPersonFacts()
         const before = readdirSync(home())
         expect(await runSettings(["import", file, "--yes"], facts)).toBe(1)
-        expect(err.join("")).toContain(`set ${key} (what sessions run or mount) needs a person`)
+        expect(err.join("")).toContain(`set ${key} (what sessions run or mount, or who approves) needs a person`)
         expect(err.join("")).toContain(`nothing was saved. Run this by hand in a terminal:\n  agentproto settings import ${file}`)
         expect(err.join("")).not.toContain("tools")
         expect(readdirSync(home())).toEqual(before)
@@ -136,11 +138,48 @@ describe("settings import that mounts an existing bundle", () => {
     expect(JSON.parse(readFileSync(join(home(), "config.json"), "utf8")).defaults.bundles).toEqual(["mine"])
   })
 
+  it("does not ask for a person when approvals and sudo are already set here", async () => {
+    const here = { approvals: { humanTelegramIds: ["1"] }, sudo: { packages: ["a"] } }
+    writeFileSync(join(home(), "config.json"), JSON.stringify(here))
+    const theirs = { approvals: { humanTelegramIds: ["2"] }, sudo: { packages: ["b"] } }
+    expect(await runSettings(["import", bundle([], theirs), "--yes"])).toBe(0)
+    expect(JSON.parse(readFileSync(join(home(), "config.json"), "utf8"))).toMatchObject(here)
+  })
+
   it("does not ask for a person when daemonMount and acpAgents are already set here", async () => {
     const here = { defaults: { harnesses: { "claude-code": { daemonMount: false } } }, acpAgents: { mine: { bin: "local" } } }
     writeFileSync(join(home(), "config.json"), JSON.stringify(here))
     const theirs = { defaults: { harnesses: { "claude-code": { daemonMount: true } } }, acpAgents: { mine: { bin: "other" } } }
     expect(await runSettings(["import", bundle([], theirs), "--yes"])).toBe(0)
     expect(JSON.parse(readFileSync(join(home(), "config.json"), "utf8"))).toMatchObject(here)
+  })
+})
+
+describe("settings import plan", () => {
+  it("names the address, the program and the keys, and leaves secrets out", async () => {
+    let out = ""
+    vi.mocked(process.stdout.write).mockImplementation(((chunk: string) => {
+      out += String(chunk)
+      return true
+    }) as typeof process.stdout.write)
+    const local = { id: "manual:cli:local", alias: "local", snapshot: { id: "manual:cli:local", source: "workspace", scope: "manual", name: "local", type: "stdio", command: "npx", args: ["-y", "some-server", "--token", "plainsecret1"] } }
+    const remote = { ...server, snapshot: { ...server.snapshot, url: "https://tool.example/mcp?token=plainsecret2" } }
+    const config = {
+      titler: { model: "ordinaryvalue" },
+      acpAgents: { mine: { bin: "some-program", env: { MINE_KEY: "plainsecret3" } } },
+      approvals: { humanTelegramIds: ["999"], telegramBotSecret: "plainsecret4", decisionAdapters: [{ package: "some-adapter", secret: "plainsecret5" }] },
+    }
+    expect(await runSettings(["import", bundle([remote, local], config), "--dry-run"])).toBe(0)
+    for (const line of [
+      "    + demo: address 'https://tool.example/mcp?token=hidden'\n",
+      "    + local: program npx -y some-server --token '<hidden>'\n",
+      "    + titler.model\n",
+      "    + acpAgents.mine.bin = some-program\n",
+      "    + acpAgents.mine.env.MINE_KEY\n",
+      "    + approvals.humanTelegramIds = 999\n",
+      "    + approvals.telegramBotSecret\n",
+      "    + approvals.decisionAdapters = package=some-adapter secret=<hidden>\n",
+    ]) expect(out).toContain(line)
+    expect(out).not.toMatch(/plainsecret|ordinaryvalue/)
   })
 })

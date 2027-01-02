@@ -66,7 +66,7 @@ function secretArgIndexes(args: readonly string[]): number[] {
   return [...found]
 }
 
-function hideArgs(args: readonly string[]): string[] {
+export function hideArgs(args: readonly string[]): string[] {
   const hidden = new Set(secretArgIndexes(args))
   return args.map((a, i) => {
     if (!hidden.has(i)) return a
@@ -75,7 +75,7 @@ function hideArgs(args: readonly string[]): string[] {
   })
 }
 
-function hideUrl(raw: string): string {
+export function hideUrl(raw: string): string {
   try {
     const u = new URL(raw)
     if (!urlHoldsSecret(u)) return raw
@@ -318,6 +318,12 @@ function refusedByHand(line: string, notes: string[] = [], what = "adding an MCP
     `${what} needs a person at an interactive terminal, so nothing was saved. ` +
     `Run this by hand in a terminal${all.length ? ` (${all.join("; ")})` : ""}:\n  ${line}`
   )
+}
+
+/** A word safe to show on a terminal: quoted as for a shell, with secret-looking parts hidden. */
+export function shownWord(env: McpAddDeps["env"] = process.env): (s: string) => string {
+  const word = pasteWord(knownSecrets({ env: [], headers: [] }, env))
+  return s => printable(word(s))
 }
 
 /** The same refusal for the other ways in: `argv` is what follows `base` on the command line. */

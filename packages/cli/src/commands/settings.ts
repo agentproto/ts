@@ -27,8 +27,18 @@ import {
   type SettingsBundle,
 } from "../lib/settings-bundle.js"
 import { promptBoolean } from "../lib/setup-prompts.js"
-import { byHandArgv, cliPersonFacts, personPresent, printable, type PersonFacts } from "./mcp-add.js"
+import {
+  byHandArgv,
+  cliPersonFacts,
+  hideArgs,
+  hideUrl,
+  personPresent,
+  printable,
+  shownWord,
+  type PersonFacts,
+} from "./mcp-add.js"
 import { ConfigUnreadableError } from "@agentproto/runtime/config"
+import { SECRET_NAME } from "@agentproto/runtime/mcp-imports"
 
 const USAGE = `agentproto settings — export/import this machine's setup
 
@@ -65,13 +75,13 @@ import:
   --yes                          Apply without an interactive confirmation
                                  (required in non-interactive contexts).
                                  A bundle that adds an MCP server, or sets what
-                                 sessions run or mount, also needs a person at a
-                                 terminal; --yes does not replace one.
+                                 sessions run or mount or who approves, also needs
+                                 a person at a terminal; --yes does not replace one.
   --unseal-passphrase-env <VAR>  Name of an env var holding the passphrase to
                                  restore any sealed secrets in the bundle.
 `
 
-/** Config keys that decide what sessions run or mount: a value matching `inert` does neither. */
+/** Config keys that decide what sessions run or mount, or who approves: a value matching `inert` does none of it. */
 const SESSION_KEYS: { key: RegExp; inert?: (value: unknown) => boolean }[] = [
   {
     key: /^defaults\.(bundles|browser\.proxyImport|(harnesses|adapters)\.[^.]+\.bundles)(\.|$)/,
@@ -80,6 +90,9 @@ const SESSION_KEYS: { key: RegExp; inert?: (value: unknown) => boolean }[] = [
   { key: /^defaults\.(harnesses|adapters)\.[^.]+\.daemonMount(\.|$)/, inert: value => value === false },
   // Programs that can run as an agent.
   { key: /^acpAgents(\.|$)/ },
+  // Who approves, and what may be done with privileges.
+  { key: /^approvals(\.|$)/ },
+  { key: /^sudo(\.|$)/ },
 ]
 
 /**
@@ -274,7 +287,7 @@ async function runImport(args: readonly string[], facts: PersonFacts): Promise<n
       what:
         preview.mcpServers.added.length > 0
           ? "importing settings that add an MCP server"
-          : printable(`importing settings that set ${keys.join(", ")} (what sessions run or mount)`),
+          : printable(`importing settings that set ${keys.join(", ")} (what sessions run or mount, or who approves)`),
       base: ["agentproto", "settings"],
     })
     process.stderr.write(`agentproto settings import: ${message}\n`)
@@ -300,9 +313,60 @@ async function runImport(args: readonly string[], facts: PersonFacts): Promise<n
   return 0
 }
 
+/** A config value as the plan shows it. Anything under a secret-like name is left out. */
+function shownValue(value: unknown, word: (s: string) => string): string {
+  if (typeof value === "string") return word(value.includes("://") ? hideUrl(value) : value)
+  if (Array.isArray(value)) {
+    if (value.every(v => typeof v === "string")) return hideArgs(value).map(v => shownValue(v, word)).join(" ") || "(empty)"
+    return value.map(v => shownValue(v, word)).join("; ")
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value)
+      .map(([k, v]) => `${printable(k)}=${SECRET_NAME.test(k) ? "<hidden>" : shownValue(v, word)}`)
+      .join(" ")
+  }
+  return String(value)
+}
+
+/** One line per added item, saying what it brings: an address, a program, or the key it sets. */
+function addedLines(report: SettingsApplyReport, bundle: SettingsBundle): Record<"mcp" | "endpoints" | "config", string[]> {
+  const word = shownWord()
+  const mcp = bundle.mcpServers
+    .filter(e => report.mcpServers.added.includes(e.id))
+    .map(e => {
+      const { url, command, args = [] } = e.snapshot
+      // What is glued to a short option may be its value.
+      const shown = hideArgs(args).map(a => (/^-[A-Za-z0-9]./.test(a) ? `${a.slice(0, 2)}<hidden>` : a))
+      const what = url
+        ? `address ${word(hideUrl(url))}`
+        : command
+          ? `program ${[command, ...shown].map(word).join(" ")}`
+          : "program not in the bundle"
+      return `${printable(e.alias)}: ${what}`
+    })
+  const endpoints = bundle.llmEndpoints
+    .filter(e => report.llmEndpoints.added.includes(e.id))
+    .map(e => `${printable(e.id)}: address ${word(hideUrl(e.baseUrl))}`)
+  // The last spelling of a key is the one written.
+  const values = new Map(flattenConfig(bundle.config).map(leaf => [leaf.path, leaf.value]))
+  const config = [...new Set(report.config.added)].map(path => {
+    const name = printable(path)
+    // Ordinary settings are named only; environment values and secrets are never shown.
+    const hidden = path.split(".").some(part => SECRET_NAME.test(part)) || /^acpAgents\.[^.]+\.env\./.test(path)
+    if (hidden || !SESSION_KEYS.some(r => r.key.test(path))) return name
+    return `${name} = ${shownValue(values.get(path), word)}`
+  })
+  return { mcp, endpoints, config }
+}
+
 function printReport(report: SettingsApplyReport, bundle: SettingsBundle): void {
-  const line = (label: string, outcome: { added: string[]; skipped: { item: string; reason: string }[] }): string =>
-    `  ${label}: ${outcome.added.length} to add, ${outcome.skipped.length} skipped\n`
+  const items = (names: readonly string[]): string => names.map(n => `    + ${n}\n`).join("")
+  const line = (
+    label: string,
+    outcome: { added: string[]; skipped: { item: string; reason: string }[] },
+    added: readonly string[] = outcome.added.map(printable),
+  ): string => `  ${label}: ${outcome.added.length} to add, ${outcome.skipped.length} skipped\n` + items(added)
+  const named = addedLines(report, bundle)
 
   process.stdout.write(
     `\nPlan for this bundle (from ${bundle.sourceHost}, ${bundle.createdAt}):\n\n` +
@@ -311,9 +375,9 @@ function printReport(report: SettingsApplyReport, bundle: SettingsBundle): void 
         ? `    (restoring credential for: ${report.secretsRestored.join(", ")})\n`
         : "") +
       line("harness presets", report.harnessPresets) +
-      line("LLM endpoints", report.llmEndpoints) +
-      line("imported MCP servers", report.mcpServers) +
-      line("config.json keys", report.config),
+      line("LLM endpoints", report.llmEndpoints, named.endpoints) +
+      line("imported MCP servers", report.mcpServers, named.mcp) +
+      line("config.json keys", report.config, named.config),
   )
   if (report.missingAdapters.length > 0) {
     process.stdout.write(
