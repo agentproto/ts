@@ -8,6 +8,7 @@ import assert from "node:assert/strict"
 import { CAS_STOP_RULE } from "../../../packages/git-cas/dist/index.mjs"
 import {
   bootstrapBlock,
+  restPostReviewBlock,
    commitDeliveryBlock, restOpenPrBlock } from "./sandbox-agent.mjs"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -275,3 +276,9 @@ for (const [mode, delivery] of Object.entries(DELIVERIES)) {
   })
 }
 
+
+test("the sandbox review payload names the commit read when the job gives it", () => {
+  const sha = "a".repeat(40)
+  assert.match(restPostReviewBlock({ repo: "o/r", prNumber: 7, headSha: sha }), new RegExp(`commit_id:"${sha}"`))
+  assert.doesNotMatch(restPostReviewBlock({ repo: "o/r", prNumber: 7 }), /commit_id/)
+})

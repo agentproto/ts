@@ -488,3 +488,10 @@ test('the single review keeps the changeset on its first pass and says no fixer 
   const loopText = reviewPrompt({ input: { prNumber: 42, autofix: true } })
   assert.match(loopText, /pass 1 of a supervised review\/fix loop/)
 })
+
+test("with the commit to read, the host review is posted under that commit", () => {
+  const sha = "a".repeat(40)
+  const text = reviewPrompt({ input: { prNumber: 42, repo: "o/r", headSha: sha } })
+  assert.match(text, new RegExp(`gh api repos/o/r/pulls/42/reviews -f commit_id=${sha} `))
+  assert.doesNotMatch(text, /gh pr review 42/)
+})

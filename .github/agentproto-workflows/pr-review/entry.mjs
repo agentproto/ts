@@ -11,6 +11,7 @@ import {
   adapterFor,
   bootstrapBlock,
   changesetRulesBlock,
+  ghPostReviewLines,
   hardRulesBlock,
   restPostReviewBlock,
   reviewerModelFor,
@@ -68,7 +69,7 @@ const LOCAL_VERDICT_SHAPE =
 // How to post the review — the ONE Phase-2 posting instruction, switched on
 // placement so the sandbox path never references the absent `gh` CLI, and
 // the local path never references GitHub at all.
-const postReviewInstruction = (placement, prNumber, repo) => {
+const postReviewInstruction = (placement, prNumber, repo, headSha) => {
   if (placement === "local") {
     return [
       `   Do NOT call \`gh\` or \`curl\` — this is a LOCAL run, there is no PR to post to.`,
@@ -77,8 +78,8 @@ const postReviewInstruction = (placement, prNumber, repo) => {
     ].join("\n")
   }
   return placement === "sandbox"
-    ? restPostReviewBlock({ repo, prNumber })
-    : [
+    ? restPostReviewBlock({ repo, prNumber, headSha })
+    : (ghPostReviewLines({ repo, prNumber, headSha }) ?? [
         `   Run (the flag must match your verdict deterministically):`,
         `   \`\`\`bash`,
         `   gh pr review ${prNumber} --approve --body "<your review markdown>"`,
@@ -86,7 +87,7 @@ const postReviewInstruction = (placement, prNumber, repo) => {
         `   Use \`--approve\` when your verdict is approve (low-severity findings stay under an approve).`,
         `   Use \`--request-changes\` ONLY for real correctness problems (bugs, broken contracts, security).`,
         `   NEVER use \`--comment\` for a final verdict - GitHub does not count it as an approval.`,
-      ].join("\n")
+      ]).join("\n")
 }
 
 // Changeset delivery, switched on placement: the host lane's checkout is the
@@ -161,7 +162,7 @@ const reviewPrompt = (bindings) => {
         `## Phase 2: Report`,
         ``,
         `1. **EMIT THE VERDICT** (mandatory — this is your only output):`,
-        postReviewInstruction(placement, prNumber, repo),
+        postReviewInstruction(placement, prNumber, repo, bindings.input.headSha),
         `   Every finding needs a \`file\` and a one-line \`note\` explaining what + why. Use "request_changes" only for real correctness problems (bugs, broken contracts, security) — simplifications are "low" findings under "approve".`,
         `   Do NOT write to \`.changeset/\` — a local run has no PR to attach a changeset to.`,
       ].join("\n")
@@ -169,7 +170,7 @@ const reviewPrompt = (bindings) => {
         `## Phase 2: Act (in this order)`,
         ``,
         `1. **POST THE REVIEW FIRST** (mandatory — do this before anything else):`,
-        postReviewInstruction(placement, prNumber, repo),
+        postReviewInstruction(placement, prNumber, repo, bindings.input.headSha),
         `   The review body must follow this format:`,
         ``,
         `   \`\`\`markdown`,
