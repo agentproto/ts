@@ -1,5 +1,5 @@
 /** `mcp add --read-only`: the allow-list is written with the import, from what the server declared at that moment. */
-import { mkdtemp, rm } from "node:fs/promises"
+import { access, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadImportedMcps, saveImportedMcps, withImportsLock } from "@agentproto/runtime/mcp-imports"
@@ -11,14 +11,14 @@ let file: string
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "agp-mcp-ro-")); file = join(dir, "imported-mcps.json") })
 afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
 
-const run = (probe: ServerProbe | Error, argv = ["demo", "--url", "https://tool.example/mcp", "--read-only"], confirm?: McpAddDeps["confirm"]) => {
+const run = (probe: ServerProbe | Error, argv = ["demo", "--url", "https://tool.example/mcp", "--read-only"], confirm: McpAddDeps["confirm"] = async () => true, interactive = true) => {
   const args = parseAddArgs(argv)
   if ("error" in args) throw new Error(args.error)
   const deps: McpAddDeps = {
     load: () => loadImportedMcps(file), save: c => saveImportedMcps(c, file), lock: fn => withImportsLock(fn, file),
     secrets: { store: async () => {}, resolve: async () => undefined, remove: async () => {} },
     print: () => {}, env: {}, cwd: dir, file, connect: async () => { if (probe instanceof Error) throw probe; return probe },
-    ...(confirm ? { confirm } : {}),
+    interactive, confirm,
   }
   return mcpAdd(args, deps)
 }
@@ -74,5 +74,37 @@ describe("mcp add --read-only", () => {
     let asked = false
     await run({ tools: [{ name: "a", readOnlyHint: true }] }, ["other", "--url", "https://tool.example/mcp", "--read-only", "--yes"], async () => { asked = true; return false })
     expect(asked).toBe(false)
+  })
+
+  const readOnlyProbe: ServerProbe = { tools: [{ name: "a", readOnlyHint: true }, { name: "b" }] }
+  const url = ["demo", "--url", "https://tool.example/mcp"]
+
+  for (const extra of [[], ["--yes"]]) {
+    it(`refuses without an interactive terminal${extra.length ? ", --yes included" : ""}, and saves nothing`, async () => {
+      let asked = false
+      const err = await run(readOnlyProbe, [...url, "--read-only", ...extra], async () => { asked = true; return true }, false).catch((e: Error) => e)
+      expect((err as Error).message).toMatch(/nothing was saved/)
+      expect((err as Error).message).toContain("\n  agentproto mcp add demo --url https://tool.example/mcp --read-only")
+      expect((err as Error).message).not.toContain("--read-only --yes")
+      expect(asked).toBe(false)
+      await expect(access(file)).rejects.toThrow()
+    })
+  }
+
+  it("does not print a header or env value in the command to run by hand", async () => {
+    const http = await run(readOnlyProbe, [...url, "--read-only", "--sse", "--header", "X-Key: plainvalue1", "--header", "Authorization: Bearer ${TOKEN}"], undefined, false).catch((e: Error) => e)
+    expect((http as Error).message).toContain("--sse --read-only --header 'X-Key: <value>' --header 'Authorization: Bearer ${TOKEN}'")
+    expect((http as Error).message).not.toContain("plainvalue1")
+    const stdio = await run(readOnlyProbe, ["demo", "--read-only", "--env", "DEMO_KEY=plainvalue2", "--", "server", "a b", ">out"], undefined, false).catch((e: Error) => e)
+    expect((stdio as Error).message).toContain("agentproto mcp add demo --read-only --env DEMO_KEY -- server 'a b' '>out'")
+    expect((stdio as Error).message).not.toContain("plainvalue2")
+    await expect(access(file)).rejects.toThrow()
+  })
+
+  it("adds without --read-only and without a question when there is no interactive terminal", async () => {
+    let asked = false
+    await run(readOnlyProbe, url, async () => { asked = true; return false }, false)
+    expect(asked).toBe(false)
+    expect((await loadImportedMcps(file)).imports).toHaveLength(1)
   })
 })

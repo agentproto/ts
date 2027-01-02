@@ -52,8 +52,14 @@ package is not pinned to an exact version), starts the server, lists its tools,
 and only then saves the import. If the server does not start, nothing is saved.
 
 With `--read-only`, `add` allows only the tools the server declares read-only
-when imported. On a terminal, it asks for confirmation before saving. Use
-`--yes` (or `-y`) to skip the prompt in scripts.
+when imported.
+
+- Without an interactive terminal, a read-only add is refused and nothing is
+  saved; the message gives the command to run by hand.
+- In a terminal, `add` asks for confirmation before saving. `--yes` (or `-y`)
+  skips the question but never replaces the person.
+- The read-only allow-list is only the server's own declaration at the moment of
+  the add, so it is not a guarantee of what that server will do later.
 
 Secrets:
 

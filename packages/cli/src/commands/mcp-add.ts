@@ -137,7 +137,7 @@ export interface AddArgs {
   headers: Array<[string, string]>
   /** Only the actions the server declares read-only, as listed now, may be called. */
   readOnly: boolean
-  /** Do not ask before saving a read-only list (for a script). */
+  /** Do not ask before saving a read-only list, in an interactive terminal. */
   yes: boolean
 }
 
@@ -210,7 +210,9 @@ export interface McpAddDeps {
   /** Path of the imports file, for messages. */
   file: string
   connect?: (entry: ImportedMcpEntry) => Promise<ServerProbe>
-  /** Asked before a read-only list is saved, with the actions kept. Absent = not interactive: no question. */
+  /** A person is at a terminal. A read-only add is refused without one. */
+  interactive?: boolean
+  /** Asked before a read-only list is saved, with the actions kept. */
   confirm?: (allowed: string[], all: string[]) => Promise<boolean>
   /** Overall bound on the start + tool listing. */
   timeoutMs?: number
@@ -254,6 +256,22 @@ async function probeServer(entry: ImportedMcpEntry): Promise<ServerProbe> {
 function neededCwd(command: string, args: readonly string[], cwd: string): string | undefined {
   const relative = (v: string): boolean => !v.startsWith("-") && !isAbsolute(v) && (v.startsWith(".") || existsSync(resolvePath(cwd, v)))
   return (command.includes("/") && !isAbsolute(command)) || args.some(relative) ? cwd : undefined
+}
+
+/** The read-only add to type in a terminal. Env and header values are left out, except a bare `${VAR}` reference. */
+function byHand(input: AddArgs): string {
+  // Stricter than `shellQuote`, which is for display: this line gets pasted into a shell.
+  const quote = (s: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
+  const words = ["agentproto", "mcp", "add", input.name]
+  if (input.url !== undefined) words.push("--url", input.url)
+  if (input.sse) words.push("--sse")
+  words.push("--read-only")
+  for (const [key] of input.env) words.push("--env", key)
+  for (const [key, value] of input.headers) {
+    words.push("--header", `${key}: ${/^((Bearer|Basic|Token) )?\$\{\w+\}$/.test(value) ? value : "<value>"}`)
+  }
+  if (input.command !== undefined) words.push("--", input.command, ...input.args)
+  return printable(words.map(quote).join(" "))
 }
 
 export interface McpAddReport {
@@ -371,7 +389,19 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
   if (allowTools) {
     deps.print(`Read-only: ${allowTools.length} of ${toolNames.length} tool(s) allowed, the ones the server declares read-only. Actions it adds later stay blocked.`)
     if (allowTools.length) deps.print(`  allowed: ${printable(redact(allowTools.join(", "), secrets))}`)
-    if (!input.yes && deps.confirm && !(await deps.confirm(allowTools, toolNames))) throw new Error("not confirmed, so nothing was saved")
+    // `--yes` answers the question but cannot stand in for the person: any caller can pass a flag.
+    if (!deps.interactive) {
+      const notes = [
+        ...(input.env.length ? ["set each --env variable there first"] : []),
+        ...(input.headers.length ? ["replace each <value> with the header's value"] : []),
+        ...(cwd ? [`run it from ${printable(cwd)}`] : []),
+      ]
+      throw new Error(
+        "a read-only add needs a person at an interactive terminal, so nothing was saved. " +
+          `To add it, run this by hand in a terminal${notes.length ? ` (${notes.join("; ")})` : ""}:\n  ${byHand(input)}`,
+      )
+    }
+    if (!input.yes && !(await deps.confirm?.(allowTools, toolNames))) throw new Error("not confirmed, so nothing was saved")
     deps.print("  A read still sends what it asks to the server, and the declaration is the server's own word.")
   }
 
@@ -553,7 +583,8 @@ function realDeps(): McpAddDeps {
     env: process.env,
     cwd: process.cwd(),
     file: IMPORTED_MCPS_PATH(),
-    ...(process.stdin.isTTY && process.stdout.isTTY ? { confirm: askToConfirm } : {}),
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    confirm: askToConfirm,
   }
 }
 

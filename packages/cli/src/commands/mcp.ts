@@ -100,8 +100,12 @@ passed as an argument, env var, log, or saved in imported-mcps.json/keychain.
 mcp remove removes this managed credential file when the import is removed.
 --read-only (add only) allows just the actions the server declares read-only
 (readOnlyHint) at that moment; an action it adds later stays blocked, and a
-server listing an action named with a pattern character is refused. On a
-terminal, add asks for confirmation before saving. Use --yes or -y to skip it.
+server listing an action named with a pattern character is refused. Without an
+interactive terminal a read-only add is refused and nothing is saved. In a
+terminal, add asks for confirmation before saving; --yes or -y skips the
+question but never replaces the person. The read-only allow-list is only the
+server's own declaration at the moment of the add, so it is not a guarantee of
+what that server will do later.
 
 search looks in the open MCP registry, which is not checked, and contacts the
 best results (no account, no registration, no token, never your words) to show

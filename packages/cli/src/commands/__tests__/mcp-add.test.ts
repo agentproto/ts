@@ -54,6 +54,9 @@ const deps = (env: Record<string, string> = {}): McpAddDeps => ({
   env,
   cwd: dir,
   file,
+  // A person at a terminal who agrees: a read-only add is refused without one.
+  interactive: true,
+  confirm: async () => true,
 })
 
 const add = (argv: string[], env?: Record<string, string>) => {
