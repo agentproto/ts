@@ -10,6 +10,7 @@ import { createMcpObservationStore } from "../mcp/session-observer.js"
 import { GATEWAY_ADVERTISED_VERSIONS, MODERN_PROTOCOL_VERSION } from "../mcp-modern/index.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import { useTempHome, type TempHome } from "./helpers/temp-home.js"
 
 type Json = Record<string, any>
 
@@ -162,7 +163,9 @@ describe("modern MCP 2026-07-28 gateway on /mcp", () => {
   const observations = createMcpObservationStore()
   const url = (path = "/mcp") => `http://127.0.0.1:${port}${path}`
 
+  let suiteHome: TempHome | undefined
   beforeAll(async () => {
+    suiteHome = await useTempHome()
     port = await freePort()
     const http = await startHttpServer({
       port,
@@ -179,6 +182,7 @@ describe("modern MCP 2026-07-28 gateway on /mcp", () => {
   })
 
   afterAll(async () => {
+    await suiteHome?.restore()
     await stop()
   })
 

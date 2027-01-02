@@ -19,6 +19,7 @@ import { startHttpServer } from "../http/http-server.js"
 import type { PtyFactory } from "../sessions/sessions.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
+import { useTempHome, type TempHome } from "./helpers/temp-home.js"
 
 const BROWSER = process.env.AGENTPROTO_TEST_BROWSER
 const TOKEN = "test-secret-token"
@@ -64,7 +65,9 @@ describe.skipIf(!BROWSER)("an artifact opened with a credential in its address, 
     return JSON.parse(read.result.value)
   }
 
+  let suiteHome: TempHome | undefined
   beforeAll(async () => {
+    suiteHome = await useTempHome()
     dir = await mkdtemp(join(tmpdir(), "session-artifact-browser-"))
     setDefaultSessionsBaseDir(dir)
     const port = await new Promise<number>((resolve) => {
@@ -125,6 +128,7 @@ describe.skipIf(!BROWSER)("an artifact opened with a credential in its address, 
   }, 60_000)
 
   afterAll(async () => {
+    await suiteHome?.restore()
     socket?.close()
     // The profile is removed below: wait until the browser has stopped writing in it.
     if (browser?.exitCode === null) {
