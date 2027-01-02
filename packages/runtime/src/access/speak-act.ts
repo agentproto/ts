@@ -3,23 +3,22 @@
  * itself, and the one thing this version accepts as the owner's yes.
  *
  * Today the owner types "yes" at a real terminal (`agentproto access speak`).
- * That stays the only way in. The second way is prepared, not enabled: an act is
- * a plain value (`SpeakCard`) naming the person, the agent and the right, so a
- * request can carry it and show exactly that; applying it needs an
- * `OwnerConsent`, and `ownerConsent()` mints one only for the operator at this
- * machine — no agent session, a real terminal, this machine's credential — after
- * "yes" was typed on that act. No other producer of a consent exists here, so an
- * agent, a session or a text can neither write nor approve. When a card can be
- * answered from elsewhere, a remote yes mints the same value and nothing else
- * moves.
+ * The act is a plain value (`SpeakCard`) naming the person, the agent and the
+ * right, so a request can carry it and show exactly that; applying it needs an
+ * `OwnerConsent`, and `ownerConsent()` is the only producer of one: it mints
+ * when `notTheOperator()` finds nothing — no session id, not a process a daemon
+ * started, a terminal, this machine's operator credential — and the exact word
+ * "yes" was typed for that card. When a card can be answered from elsewhere, a
+ * remote yes mints the same value and nothing else moves.
  *
- * The card carries no function: what is shown is what is written. `writeSpeak()`
- * rebuilds the change from the card under the registry's lock, and the writer
- * refuses it if the registry is no longer the one the card was planned on.
+ * The card carries no function, and `writeSpeak()` copies it once before
+ * checking it: what is verified is what is written. The writer still refuses a
+ * card older than the file, since the copy names the registry it was planned on.
  */
 
 import { createHash, randomBytes } from "node:crypto"
-import type { AccessRegistry } from "./format.js"
+import { decide } from "./decide.js"
+import type { AccessRegistry, Binding, Person } from "./format.js"
 import {
   accessRegistryDigest,
   AccessWriteError,
@@ -70,11 +69,65 @@ export type SpeakPlan = { card: SpeakCard } | { refused: string }
 
 const newBindingId = (): string => `bnd_${randomBytes(6).toString("hex")}`
 
+/** Whether a line has an end, and it has passed: it says nothing any more. */
+const ended = (b: Binding, now: Date): boolean =>
+  b.until !== null && b.until !== undefined && !Number.isNaN(Date.parse(b.until)) && now.getTime() >= Date.parse(b.until)
+
 /** The lines through which this person already speaks to this agent, and no other. */
 const speakingLines = (registry: AccessRegistry, person: string, path: string) =>
   registry.bindings.filter(
     b => b.who === `user://${person}` && (b.effect ?? "allow") === "allow" && (b.permissions ?? []).includes(SPEAK_PERMISSION) && b.on === path,
   )
+
+/**
+ * An allow of this person above the agent whose scope holds it (a role on
+ * `host`, say): the line that makes them reach the agent without one of their own.
+ */
+const coveringLine = (registry: AccessRegistry, person: string, path: string, now: Date): Binding | undefined =>
+  registry.bindings.find(
+    b =>
+      b.who === `user://${person}` &&
+      (b.effect ?? "allow") === "allow" &&
+      b.on !== path &&
+      path.startsWith(`${b.on}/`) &&
+      !ended(b, now),
+  )
+
+/** The line a grant adds. */
+const lineOf = (card: SpeakCard): Binding => {
+  const [id] = card.bindingIds
+  if (id === undefined) throw new AccessWriteError("refused", "this card adds no line")
+  return {
+    id,
+    who: `user://${card.person}`,
+    role: null,
+    permissions: [card.permission],
+    on: card.path,
+    effect: "allow",
+    until: null,
+    when: null,
+    given_by: card.givenBy,
+    given_at: card.givenAt,
+    origin: "manual",
+  }
+}
+
+/**
+ * What the decision says of this person on this agent, the new line included.
+ * `undefined` when no active account of theirs can be asked.
+ */
+const afterGrant = (registry: AccessRegistry, person: Person, path: string, now: Date, added: Binding) => {
+  const account = person.identities.find(i => i.state === "active")
+  if (account === undefined) return undefined
+  return decide({
+    registry: { state: "ok", registry: { ...registry, bindings: [...registry.bindings, added] }, warnings: [] },
+    identity: { provider: account.provider, subject: account.subject },
+    permission: SPEAK_PERMISSION,
+    resource: path,
+    context: { now },
+    agent: null,
+  })
+}
 
 /** The act as it would be written, or why it cannot be: nothing is written here. */
 export function speakCard(registry: AccessRegistry, request: SpeakPlanRequest): SpeakPlan {
@@ -83,28 +136,44 @@ export function speakCard(registry: AccessRegistry, request: SpeakPlanRequest): 
   if (path === undefined) return { refused: "the agent is not an agent id: one name, no separator, no percent escape" }
   const person = registry.persons.find(p => p.id === request.person)
   if (person === undefined) return { refused: `no person "${request.person}" is on record` }
-  const held = speakingLines(registry, person.id, path)
+  const lines = speakingLines(registry, person.id, path)
   if (request.act === "grant") {
     if (person.state === "disabled") return { refused: `person "${person.id}" is disabled: a disabled person holds nothing, so there is nothing to give` }
-    const [first] = held
+    // A line that has ended says nothing: another one is due, not a refusal.
+    const speaking = lines.filter(b => !ended(b, now))
+    const [first] = speaking
     if (first !== undefined) return { refused: `person "${person.id}" already speaks to that agent: binding ${first.id} says it` }
-    const bindingIds = [request.bindingId ?? newBindingId()]
+    const card: SpeakCard = {
+      act: "grant",
+      person: person.id,
+      personName: person.name,
+      agent: request.agent,
+      permission: SPEAK_PERMISSION,
+      path,
+      bindingIds: [request.bindingId ?? newBindingId()],
+      givenBy: request.givenBy,
+      givenAt: now.toISOString(),
+      shown: accessRegistryDigest(registry),
+    }
+    // A deny that swallows the new line makes the yes an act with no effect: said before, never after.
+    const verdict = afterGrant(registry, person, path, now, lineOf(card))
+    if (verdict !== undefined && (verdict.reason === "denied-by-binding" || verdict.reason === "denied-unevaluated")) {
+      const denied = verdict.bindingId === undefined ? "a deny applies to it" : `binding ${verdict.bindingId} denies person "${person.id}" this agent`
+      return {
+        refused: `${denied}: an allow here would change nothing. Lift that binding first (agentproto access remove ${verdict.bindingId ?? "<binding id>"})`,
+      }
+    }
+    return { card }
+  }
+  if (lines.length === 0) {
+    const above = coveringLine(registry, person.id, path, now)
     return {
-      card: {
-        act: "grant",
-        person: person.id,
-        personName: person.name,
-        agent: request.agent,
-        permission: SPEAK_PERMISSION,
-        path,
-        bindingIds,
-        givenBy: request.givenBy,
-        givenAt: now.toISOString(),
-        shown: accessRegistryDigest(registry),
-      },
+      refused:
+        above === undefined
+          ? `nothing to take away: no line of person "${person.id}" gives it this agent`
+          : `nothing to take away: person "${person.id}" reaches this agent through binding ${above.id}, and this command only takes away a line on the agent itself`,
     }
   }
-  if (held.length === 0) return { refused: `nothing to take away: person "${person.id}" does not speak to that agent` }
   return {
     card: {
       act: "revoke",
@@ -113,7 +182,7 @@ export function speakCard(registry: AccessRegistry, request: SpeakPlanRequest): 
       agent: request.agent,
       permission: SPEAK_PERMISSION,
       path,
-      bindingIds: held.map(b => b.id),
+      bindingIds: lines.map(b => b.id),
       givenBy: request.givenBy,
       givenAt: now.toISOString(),
       shown: accessRegistryDigest(registry),
@@ -121,47 +190,44 @@ export function speakCard(registry: AccessRegistry, request: SpeakPlanRequest): 
   }
 }
 
-/** Names one card: what a yes was given for. */
+/** Names one card: every field a yes is given for, the name shown and the giver included. */
 export const speakCardId = (card: SpeakCard): string =>
   createHash("sha256")
-    .update(JSON.stringify([card.act, card.person, card.agent, card.permission, card.path, card.bindingIds, card.shown]))
+    .update(
+      JSON.stringify([
+        card.act,
+        card.person,
+        card.personName,
+        card.agent,
+        card.permission,
+        card.path,
+        card.bindingIds,
+        card.givenBy,
+        card.givenAt,
+        card.shown,
+      ]),
+    )
     .digest("hex")
 
 const changeFor =
   (card: SpeakCard): RegistryChange =>
   current => {
     if (card.act === "revoke") return { ...current, bindings: current.bindings.filter(b => !card.bindingIds.includes(b.id)) }
-    const [id] = card.bindingIds
-    if (id === undefined) throw new AccessWriteError("refused", "this card adds no line")
-    if (current.bindings.some(b => b.id === id)) throw new AccessWriteError("refused", `binding ${id} is already there`)
-    return {
-      ...current,
-      bindings: [
-        ...current.bindings,
-        {
-          id,
-          who: `user://${card.person}`,
-          role: null,
-          permissions: [card.permission],
-          on: card.path,
-          effect: "allow" as const,
-          until: null,
-          when: null,
-          given_by: card.givenBy,
-          given_at: card.givenAt,
-          origin: "manual" as const,
-        },
-      ],
-    }
+    const line = lineOf(card)
+    if (current.bindings.some(b => b.id === line.id)) throw new AccessWriteError("refused", `binding ${line.id} is already there`)
+    return { ...current, bindings: [...current.bindings, line] }
   }
 
 /**
- * What the operator acts under: the three things `agentproto access` checks
- * before it asks anything. Nothing here reads the environment itself.
+ * What the operator acts under: the four things `agentproto access` reads before
+ * it asks anything. Nothing here reads the environment itself, so a caller says
+ * what it saw.
  */
 export interface TerminalProof {
-  /** `AGENTPROTO_SESSION_ID`: set inside an agent session, so never the operator. */
+  /** `AGENTPROTO_SESSION_ID`: set inside a session the daemon launched. */
   sessionId: string
+  /** `startedByDaemon()`: this process carries a daemon's pid. */
+  daemon: boolean
   /** Both input and output are a terminal. */
   interactive: boolean
   /** `operatorCredentialState()`. */
@@ -170,7 +236,7 @@ export interface TerminalProof {
 
 /** Why this caller cannot be the operator, if so. */
 export function notTheOperator(proof: TerminalProof): string | undefined {
-  if (proof.sessionId !== "") return "this command is for the operator and is refused inside an agent session. Run it from your own terminal."
+  if (proof.sessionId !== "" || proof.daemon) return "this command is for the operator and is refused inside an agent session. Run it from your own terminal."
   if (!proof.interactive) return "this command needs a real terminal: it asks you at the keyboard, and reads nothing from a pipe or a file."
   if (proof.credential !== "valid") return "this machine has no valid operator credential. See `agentproto operator-credential status`."
   return undefined
@@ -189,9 +255,9 @@ export function isOwnerConsent(consent: unknown, card: SpeakCard): consent is Ow
 }
 
 /**
- * The owner's yes: the operator at this machine, on this act, after "yes" was
- * typed. Returns the refusal rather than throwing, so no caller can turn a
- * missing yes into a write.
+ * A yes on one card: minted when `notTheOperator()` finds nothing and the word
+ * typed was exactly "yes". Returns the refusal rather than throwing, so a caller
+ * that gets no yes has nothing to write with.
  */
 export function ownerConsent(proof: TerminalProof, typed: string, card: SpeakCard): { consent: OwnerConsent } | { refused: string } {
   const why = notTheOperator(proof)
@@ -212,7 +278,11 @@ export interface WriteSpeakOptions {
 
 /**
  * Writes the act the card names, on the registry as it is now. Refuses a yes
- * given for another act, and a card older than the file.
+ * given for another card, and a card older than the file.
+ *
+ * The card is copied and frozen once, before the yes is checked, and the change
+ * is built from that copy: what was verified is what is written, whatever the
+ * object handed in does afterwards.
  */
 export async function writeSpeak(
   access: LockedAccess,
@@ -220,14 +290,15 @@ export async function writeSpeak(
   consent: OwnerConsent,
   options: WriteSpeakOptions = {},
 ): Promise<AccessWritten> {
-  if (!isOwnerConsent(consent, card)) throw new AccessWriteError("refused", "this yes was given for another act: nothing was written")
+  const frozen: SpeakCard = Object.freeze({ ...card, bindingIds: Object.freeze([...card.bindingIds]) })
+  if (!isOwnerConsent(consent, frozen)) throw new AccessWriteError("refused", "this yes was given for another act: nothing was written")
   const act = {
-    act: `speak-${card.act}`,
+    act: `speak-${frozen.act}`,
     via: options.via ?? "machine",
     ...(options.now === undefined ? {} : { now: options.now }),
   }
-  return access.write(changeFor(card), act, {
-    shown: card.shown,
+  return access.write(changeFor(frozen), act, {
+    shown: frozen.shown,
     ...(options.acceptDrift === undefined ? {} : { acceptDrift: options.acceptDrift }),
   })
 }

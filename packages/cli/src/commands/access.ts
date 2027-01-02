@@ -2,9 +2,10 @@
  * `agentproto access`: the local administration of the access registry (who is a
  * person of this host, through which identities, and what is bound to them).
  *
- * Every command that writes needs the operator at this machine: a real terminal,
- * not an agent session, the operator credential, and "yes" typed after the change
- * is shown. No option answers for them. `show` and `explain` only read.
+ * Every command that writes asks for the same four things before it asks anything
+ * else: no session id, not a process a daemon started, a real terminal, this
+ * machine's operator credential. It then shows the change and writes only what was
+ * typed as "yes". No option answers for them. `show`, `explain` and `ask` only read.
  *
  * The rules of what may be written are the writer's (`@agentproto/runtime/access`),
  * not this command's. Everything printed is escaped.
@@ -60,7 +61,7 @@ import {
   type TerminalProof,
 } from "@agentproto/runtime/access"
 import { CONFIG_FILE_PATH, ConfigChangedError, ConfigLockError, ConfigUnreadableError, loadConfigStrict, updateConfig, withConfigLock, type AgentprotoConfig } from "@agentproto/runtime/config"
-import { operatorCredentialState } from "@agentproto/runtime/operator-credential"
+import { operatorCredentialState, startedByDaemon } from "@agentproto/runtime/operator-credential"
 
 import { escapeUnits, plain } from "../util/plain-text.js"
 
@@ -98,9 +99,9 @@ Usage:
             vouches for it, else offers a new owner record. Files replaced are kept.
             On a registry that reads but gives no owner this machine, gives it back.
 
-Every command but show, explain and ask needs a real terminal outside any agent session and this machine's
-operator credential, shows the change, and waits for "yes" to be typed. No option answers for you: an agent,
-a session or a message is never that yes.
+Every command but show, explain and ask refuses to ask anything with a session id set, from a process a daemon
+started, without a real terminal, or without this machine's operator credential; it then shows the change and
+writes only what was typed as "yes". No option answers for you.
 `
 
 export interface AccessDeps {
@@ -305,9 +306,14 @@ function said(deps: AccessDeps, done: AccessWritten): void {
 
 // ── the operator's proof ───────────────────────────────────────────
 
-/** What the operator acts under here: the three things `notTheOperator` reads. */
+/** What the operator acts under here: the four things `notTheOperator` reads. */
 function terminalProof(deps: AccessDeps): TerminalProof {
-  return { sessionId: deps.env.AGENTPROTO_SESSION_ID ?? "", interactive: deps.interactive(), credential: operatorCredentialState() }
+  return {
+    sessionId: deps.env.AGENTPROTO_SESSION_ID ?? "",
+    daemon: startedByDaemon(deps.env),
+    interactive: deps.interactive(),
+    credential: operatorCredentialState(),
+  }
 }
 
 function requireOperator(deps: AccessDeps): void {
@@ -527,9 +533,9 @@ const speakLine = (card: SpeakCard): string =>
   )
 
 /**
- * Shows the act as it will be written, takes the owner's yes on that act, and
- * writes it. The yes is the terminal one: `writeSpeak` refuses a consent given
- * for another act, and one that a session or a message could have produced.
+ * Shows the act as it will be written, asks for a yes on that act, and writes it
+ * with the consent `ownerConsent()` mints for it. `writeSpeak` refuses a consent
+ * given for another card, and a card older than the file.
  */
 async function actSpeak(deps: AccessDeps, act: SpeakAct, values: Values): Promise<number> {
   const read = await readRegistry()

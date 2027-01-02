@@ -106,6 +106,15 @@ describe("the operator's proof", () => {
     expect((await readAccessRegistry()).state).toBe("missing")
   })
 
+  it("refuses the yes from a process a daemon started", async () => {
+    await init()
+    const before = bytes()
+    const daemon = await run("deny --who public://all --on host/folders/a --role role://owner", { env: { AGENTPROTO_DAEMON_PID: "424242" } })
+    expect(daemon).toMatchObject({ code: 1, asked: 0 })
+    expect(daemon.err).toMatch(/refused inside an agent session/)
+    expect(bytes()).toBe(before)
+  })
+
   it("sees that the test's own input and output are not a terminal", async () => {
     let err = ""
     expect(await runAccess(["init", "--telegram-id", "111"], { env: {}, err: t => void (err += t) })).toBe(1)

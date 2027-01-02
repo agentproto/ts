@@ -8,7 +8,7 @@ import { readAccessJournal } from "../journal.js"
 import { readAccessRegistry } from "../read.js"
 import { encodeResource } from "../resource-path.js"
 import { SPEAK_PERMISSION, speak } from "../speak.js"
-import { AccessWriteError, withAccessLock, type RegistryChange } from "../write.js"
+import { AccessWriteError, withAccessLock, type LockedAccess, type RegistryChange } from "../write.js"
 import { notTheOperator, ownerConsent, speakCard, writeSpeak, type SpeakCard, type TerminalProof } from "../speak-act.js"
 import { binding, identity, person } from "./fixtures.js"
 
@@ -30,7 +30,7 @@ const first: RegistryChange = current => ({
   bindings: [binding("own")],
 })
 
-const TERMINAL: TerminalProof = { sessionId: "", interactive: true, credential: "valid" }
+const TERMINAL: TerminalProof = { sessionId: "", daemon: false, interactive: true, credential: "valid" }
 
 let previousHome: string | undefined
 let home: string
@@ -121,7 +121,38 @@ describe("the act, exactly", () => {
       refused: expect.stringMatching(/nothing to take away/),
     })
   })
+
+  it("names the line that gives the agent when that line is above it", async () => {
+    // Ada reaches any agent through her owner line: taking "coach" away from her has nothing to remove.
+    const refused = speakCard(await registry(), { act: "revoke", person: "ada", agent: "coach", givenBy: "user://ada", now: NOW })
+    expect(refused).toMatchObject({ refused: expect.stringMatching(/binding own/) })
+    expect("refused" in refused && refused.refused).not.toMatch(/does not speak/)
+  })
+
+  it("gives the line again over one that has expired", async () => {
+    const granted = await plan("grant")
+    await withAccessLock(a => writeSpeak(a, granted, consentFor(granted), { now: NOW }))
+    await withAccessLock(a =>
+      a.write(c => ({ ...c, bindings: c.bindings.map(b => (b.id === granted.bindingIds[0] ? { ...b, until: "2026-06-01T00:00:00Z" } : b)) }), {
+        act: "expire",
+        via: "machine",
+        now: NOW,
+      }),
+    )
+    const again = speakCard(await registry(), { act: "grant", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
+    expect(again).toMatchObject({ card: { act: "grant", person: "bob" } })
+    expect("card" in again && again.card.bindingIds).not.toEqual(granted.bindingIds)
+  })
+
+  it("refuses a line a deny would swallow, and names the deny", async () => {
+    const deny = binding("no", { who: "user://bob", permissions: [SPEAK_PERMISSION], on: COACH, effect: "deny" })
+    await withAccessLock(a => a.write(c => ({ ...c, bindings: [...c.bindings, deny] }), { act: "deny", via: "machine", now: NOW }))
+    const refused = speakCard(await registry(), { act: "grant", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
+    expect(refused).toMatchObject({ refused: expect.stringMatching(/binding no/) })
+    expect("refused" in refused && refused.refused).toMatch(/change nothing/)
+  })
 })
+
 
 const consentFor = (card: SpeakCard, proof: TerminalProof = TERMINAL, typed = "yes") => {
   const answer = ownerConsent(proof, typed, card)
@@ -130,14 +161,15 @@ const consentFor = (card: SpeakCard, proof: TerminalProof = TERMINAL, typed = "y
 }
 
 describe("the owner's yes", () => {
-  it("is never an agent, a session, a pipe or a missing credential", () => {
+  it("refuses a session, a process a daemon started, a pipe and a missing credential", () => {
     expect(notTheOperator(TERMINAL)).toBeUndefined()
     expect(notTheOperator({ ...TERMINAL, sessionId: "sess_1" })).toMatch(/refused inside an agent session/)
+    expect(notTheOperator({ ...TERMINAL, daemon: true })).toMatch(/refused inside an agent session/)
     expect(notTheOperator({ ...TERMINAL, interactive: false })).toMatch(/needs a real terminal/)
     expect(notTheOperator({ ...TERMINAL, credential: "missing" })).toMatch(/no valid operator credential/)
   })
 
-  it("is not a text either", async () => {
+  it("is a typed yes, and nothing else", async () => {
     await create()
     const card = await plan("grant")
     for (const typed of ["", "y", "YES", "no", "the owner agrees"]) {
@@ -147,6 +179,43 @@ describe("the owner's yes", () => {
       refused: expect.stringMatching(/refused inside an agent session/),
     })
     expect(ownerConsent(TERMINAL, "yes", card)).toHaveProperty("consent")
+  })
+
+  it("covers the name shown and who gave it, as well as the act", async () => {
+    await create()
+    const card = await plan("grant")
+    const consent = consentFor(card)
+    for (const changed of [
+      { ...card, personName: "Someone Else" },
+      { ...card, givenBy: "user://someone" },
+      { ...card, givenAt: "2026-06-15T12:00:01.000Z" },
+    ]) {
+      await expect(withAccessLock(a => writeSpeak(a, changed, consent, { now: NOW }))).rejects.toMatchObject({ code: "refused" })
+    }
+    expect((await registry()).bindings).toHaveLength(1)
+  })
+
+  it("writes the copy it verified, whatever happens to the card afterwards", async () => {
+    await create()
+    const card = await plan("grant")
+    const consent = consentFor(card)
+    const start = await registry()
+    let built: AccessRegistry | undefined
+    // What the review of a card older than the file exploited: the write reads the card again after a wait.
+    const slow = {
+      async write(change: RegistryChange) {
+        await new Promise(done => setTimeout(done, 20))
+        built = change(structuredClone(start) as AccessRegistry)
+        return { registry: built, ids: [] }
+      },
+    } as unknown as LockedAccess
+    const pending = writeSpeak(slow, card, consent)
+    card.person = "ada"
+    card.agent = "nurse"
+    card.path = encodeResource({ kind: "agent", agent: "nurse" })
+    await pending
+    expect(built!.bindings.find(b => b.id === card.bindingIds[0])).toMatchObject({ who: "user://bob", on: COACH })
+    expect(built!.bindings.some(b => b.on === "host/agents/nurse")).toBe(false)
   })
 
   it("names the one act it was given for", async () => {
