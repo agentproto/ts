@@ -419,6 +419,7 @@ jobs:
         run: |
           # Attribute the commit to the App bot (mentionable) when available.
           bash scripts/configure-bot-git.sh
+          bash scripts/default-instructions.sh --report
           CUR=$(git rev-parse --abbrev-ref HEAD)
           case "$CUR" in
             bot/*) echo "On bot branch $CUR — agent opened its own PR, nothing to push."; exit 0 ;;

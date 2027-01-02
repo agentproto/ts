@@ -652,6 +652,7 @@ const commitLines = ({ pinned, repo, prNumber }) => {
     `   fi`,
     // Not `:(exclude)`: git add fails on an excluded path that .gitignore lists.
     `   git add -A -- . && git reset -q -- ${list}`,
+    `   bash scripts/default-instructions.sh --report`,
   ]
 }
 

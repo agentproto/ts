@@ -1667,6 +1667,7 @@ jobs:
           # Not `:(exclude)`: git add fails on an excluded path that .gitignore lists.
           git add -A -- .
           git reset -q "$HEAD_SHA" -- .github scripts $REVIEW_CONFIG_PATHS
+          bash scripts/default-instructions.sh --report
           git diff --cached --binary "$HEAD_SHA" > "$RUNNER_TEMP/reviewer-tree.patch"
           BYTES=$(wc -c < "$RUNNER_TEMP/reviewer-tree.patch" | tr -d ' ')
           echo "Reviewer working tree vs $HEAD_SHA: $BYTES bytes"
@@ -1928,6 +1929,7 @@ jobs:
           # Not `:(exclude)`: git add fails on an excluded path that .gitignore lists.
           git add -A -- .
           git reset -q -- .changeset .github scripts $REVIEW_CONFIG_PATHS
+          bash scripts/default-instructions.sh --report
           if git diff --cached --quiet; then
             echo "committed=false" >> "$GITHUB_OUTPUT"
             echo "cas_outcome=noop" >> "$GITHUB_OUTPUT"
@@ -2816,6 +2818,7 @@ jobs:
           # Not `:(exclude)`: git add fails on an excluded path that .gitignore lists.
           git add -A -- .
           git reset -q -- .github scripts $REVIEW_CONFIG_PATHS
+          bash scripts/default-instructions.sh --report
           # Say on the PR which edits the line above left out.
           if [ -n "$TOOLS_SHA" ]; then
             export GIT_INDEX_FILE="$RUNNER_TEMP/tools-index"

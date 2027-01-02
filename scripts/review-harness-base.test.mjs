@@ -222,6 +222,8 @@ test("instruction files in subfolders come from the default branch and stay out 
 
   const script = new URL("default-instructions.sh", import.meta.url).pathname
   const run = () => execFileSync("bash", [script, "main"], { cwd: repo })
+  const report = () => execFileSync("bash", [script, "--report"], { cwd: repo, encoding: "utf8" })
+  assert.equal(report(), "", "nothing was set aside yet")
   run()
   run()
   assert.equal(text("pkg/AGENTS.md"), "default")
@@ -238,9 +240,20 @@ test("instruction files in subfolders come from the default branch and stay out 
   assert.equal(text("pkg/AGENTS.md"), "default")
 
   write("pkg/x.ts", "fixed")
+  assert.equal(report(), "", "the default branch's own files are not edits")
+  write("pkg/AGENTS.md", "edited")
+  write("pkg/sub dir/CLAUDE.md", "recreated")
+  assert.deepEqual(report().trim().split("\n").sort(), ["pkg/AGENTS.md", "pkg/sub dir/CLAUDE.md"].map(p => `NOT DELIVERED (instruction file in a subfolder): ${p}`))
   git("add", "-A", "--", ".", ":(exclude)AGENTS.md")
   git("commit", "--quiet", "-m", "fix")
   assert.equal(git("show", "--name-only", "--format=", "HEAD"), "pkg/x.ts")
   assert.equal(git("show", "HEAD:pkg/AGENTS.md"), git("show", `${head}:pkg/AGENTS.md`))
 })
 
+
+test("every delivery logs the instruction files in subfolders it leaves out", () => {
+  const count = (file, text) => read(file).split(text).length - 1
+  assert.equal(count(".github/workflows/ci.yml", "default-instructions.sh --report"), 3)
+  assert.equal(count(".github/workflows/agent-command.yml", "default-instructions.sh --report"), 1)
+  assert.equal(count(".github/agentproto-workflows/lib/sandbox-agent.mjs", "default-instructions.sh --report"), 1)
+})
