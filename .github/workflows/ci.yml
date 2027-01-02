@@ -63,6 +63,7 @@ jobs:
           EVENT_ACTION: ${{ github.event.action }}
           BEFORE_SHA: ${{ github.event.before }}
           AFTER_SHA: ${{ github.event.after }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.head_ref }}
         run: |
           skip=false
@@ -88,9 +89,22 @@ jobs:
           # main, and Release rebuilds (and publishes) from main after merge.
           # It is regenerated on every push to main, and each "Update branch"
           # merge re-ran a full ~13min build for nothing — skip it outright.
+          # Draft then ready runs CI twice on one head. Reuse the draft run's build:
+          # BEFORE is then the head itself, and only a green build skips.
+          if [ "$EVENT_ACTION" = "ready_for_review" ]; then
+            BEFORE_SHA="$HEAD_SHA"
+          fi
+
           if [[ "$HEAD_REF" == changeset-release/* ]]; then
             echo "Release PR ($HEAD_REF) — already built on main, skipping Build+test."
             skip=true
+          elif [ "$EVENT_ACTION" = "ready_for_review" ]; then
+            if [ "$(node scripts/prior-build-status.mjs --sha "$BEFORE_SHA" --wait-seconds 900)" = "success" ]; then
+              echo "Head $BEFORE_SHA already has a green Build + test — skipping the rebuild."
+              skip=true
+            else
+              echo "No green Build + test on $BEFORE_SHA yet — running it."
+            fi
           elif [ "$EVENT_ACTION" != "synchronize" ]; then
             echo "action=$EVENT_ACTION (not a synchronize push) — running Build+test."
           elif [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
@@ -711,7 +725,10 @@ jobs:
           echo "Tests (all shards):      $TESTS"
           echo "Storage contract (Postgres): $STORAGE_PG"
           if [ "$BUILD" != "success" ] || [ "$TYPECHECK" != "success" ] || [ "$TESTS" != "success" ] || [ "$STORAGE_PG" != "success" ]; then
-            echo "::error::Build + test is red — see the failing piece above."
+            case " $BUILD $TYPECHECK $TESTS $STORAGE_PG " in
+              *" failure "*) echo "::error::Build + test is red — see the failing piece above." ;;
+              *) echo "::error::Build + test did not run to the end (cancelled, likely by a newer run). No test failed." ;;
+            esac
             exit 1
           fi
 
