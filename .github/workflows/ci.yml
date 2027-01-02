@@ -1016,6 +1016,7 @@ jobs:
       reviewer__auth_mode: ${{ steps.reviewer.outputs.auth-mode }}
       reviewer__outcome: ${{ steps.reviewer.outputs.outcome }}
       reviewer__provenance: ${{ steps.reviewer.outputs.provenance }}
+      readhead__failed: ${{ steps.readhead.outputs.failed }}
       lane__model: ${{ steps.reviewer-agentproto.outputs.model }}
       lane__key: ${{ steps.reviewer-agentproto.outputs.credential }}
       lane__journal: ${{ steps.reviewer-agentproto.outputs.lanes }}
@@ -1118,7 +1119,7 @@ jobs:
         run: |
           # --paginate + `jq -s add` (per-page eval otherwise miscounts, matches
           # the postcheck step's recipe).
-          REVIEWS=$(gh api --paginate "repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews" | jq -s 'add // []')
+          REVIEWS=$(gh api --paginate "repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews" | jq -s 'add // [] | [.[] | select((.body // "" | endswith("<!-- read-head -->") | not))]')
           # commit_id drifts with the branch HEAD after force-pushes — extract
           # the frozen SHA from the provenance footer instead (#1088).
           HEAD_SHORT="${HEAD_SHA:0:7}"
@@ -1213,7 +1214,7 @@ jobs:
           # match the frozen SHA from the provenance footer instead (#1088).
           HEAD_SHORT="${HEAD_SHA:0:7}"
           EXISTING=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" \
-            | jq -s --arg hs "$HEAD_SHORT" 'add // [] | [.[] | select(
+            | jq -s --arg hs "$HEAD_SHORT" 'add // [] | [.[] | select((.body // "" | endswith("<!-- read-head -->") | not) and
               ((try (.body // "" | match("sha `([0-9a-f]{7,40})`").captures[0].string) catch null) // "")[:7] == $hs
             )] | length')
           if [ "${EXISTING:-0}" -gt 0 ] 2>/dev/null && [ "$CHANGESET_SETTLED" = "true" ]; then
@@ -1270,7 +1271,7 @@ jobs:
             # review-post no-op) would otherwise slip through as a FALSE GREEN
             # (PR #625). Only trust the bypass if a real review exists for HEAD^.
             PARENT_SHA="$(git rev-parse HEAD^)"
-            REVIEW_COUNT="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" | jq -s "add | [.[] | select(.commit_id==\"$PARENT_SHA\")] | length")"
+            REVIEW_COUNT="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" | jq -s "add | [.[] | select(.commit_id==\"$PARENT_SHA\" and (.body // \"\" | endswith(\"<!-- read-head -->\") | not))] | length")"
             if [ "${REVIEW_COUNT:-0}" -gt 0 ] 2>/dev/null; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
               echo "HEAD is the reviewer's changeset commit; parent $PARENT_SHA has $REVIEW_COUNT review(s) — skipping the re-review."
@@ -1468,6 +1469,7 @@ jobs:
               "prNumber": ${{ github.event.pull_request.number }},
               "baseRef": "${{ github.base_ref }}",
               "repo": "${{ github.repository }}",
+              "headSha": "${{ steps.headsha.outputs.sha }}",
               "lastReviewedSha": "${{ steps.lastreview.outputs.sha }}",
               "priorReviewBody": ${{ toJSON(steps.lastreview.outputs.body) }},
               "githubToken": "${{ steps.setup.outputs.token }}",
@@ -1478,6 +1480,30 @@ jobs:
           # A lane with no progress this long is cut and the next one runs. A
           # supervised fix can sit in one long command, so it keeps 15.
           idle-timeout-minutes: ${{ (vars.AGENTFLOW_AUTOFIX == 'true' || contains(github.event.pull_request.labels.*.name, 'agentflow:autofix')) && '15' || '3' }}
+
+      # The review must name the commit it read. A model-independent check, run
+      # whatever the reviewer step ended with.
+      - name: Set aside reviews that are not on the commit read
+        id: readhead
+        if: |
+          always() &&
+          steps.prstate.outputs.skip != 'true' &&
+          steps.bypass.outputs.skip != 'true' &&
+          steps.headsha.outputs.sha != ''
+        env:
+          GITHUB_TOKEN: ${{ steps.setup.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ steps.headsha.outputs.sha }}
+          JOB_START: ${{ steps.headsha.outputs.job-start }}
+          BOT_SLUG: ${{ steps.setup.outputs.app-slug }}
+        run: |
+          # `scripts/` is the default branch's: absent until this check is on it.
+          if [ ! -f scripts/review-read-head.mjs ]; then
+            echo "::warning::scripts/review-read-head.mjs is not on the default branch yet."
+            exit 0
+          fi
+          node scripts/review-read-head.mjs || echo "failed=true" >> "$GITHUB_OUTPUT"
 
       # The native lane can POST its review and STILL report failure — the
       # box session erroring during post-review wind-down (changeset delivery)
@@ -1514,6 +1540,8 @@ jobs:
           # elsewhere in this file (it's machine-written JSON, but the
           # convention is uniform regardless of source).
           REVIEWER_ARTIFACTS: ${{ steps.reviewer-agentproto.outputs.artifacts }}
+          # The ledger does not know that a review was set aside.
+          SET_ASIDE: ${{ steps.readhead.outputs.set_aside }}
         run: |
           # Prefer the ledger over a live-head guess: on the sandbox lane,
           # deliver-artifact.mjs records the review's id the INSTANT it posts
@@ -1528,7 +1556,7 @@ jobs:
           # account tier fired a genuine duplicate review against the new
           # head. An empty ledger (host placement, no e2b box) falls straight
           # through to the pre-existing live-head recount.
-          if node -e '
+          if [ "$SET_ASIDE" != "true" ] && node -e '
             import("./scripts/lib/artifact-ledger.mjs").then(({ parseArtifacts, pickArtifact }) => {
               const artifacts = parseArtifacts(process.env.REVIEWER_ARTIFACTS)
               process.exit(pickArtifact(artifacts, "review") ? 0 : 1)
@@ -1562,7 +1590,7 @@ jobs:
           # which only ever disarms the fallback tiers (no duplicate risk).
           count_reviews() {
             gh api --paginate "repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews" \
-              | jq -s --arg since "$JOB_START" 'add | [.[] | select(.user.type=="Bot" and .submitted_at >= $since)] | length'
+              | jq -s --arg since "$JOB_START" 'add | [.[] | select(.user.type=="Bot" and .submitted_at >= $since and .state != "DISMISSED" and (.body // "" | endswith("<!-- read-head -->") | not))] | length'
           }
           COUNT=""
           for attempt in 1 2 3; do
@@ -2155,6 +2183,7 @@ jobs:
           # The commit the reviewer actually reviewed (captured before this
           # job's own "Commit changeset" step could move the branch head).
           REVIEWED_SHA: ${{ needs.pr-review.outputs.headsha__sha }}
+          READ_HEAD_FAILED: ${{ needs.pr-review.outputs.readhead__failed }}
           FINAL_HEAD: ${{ steps.finalhead.outputs.sha }}
           CHANGESET_COMMITTED: ${{ steps.changeset.outputs.committed }}
           FIXES_COMMITTED: ${{ steps.fixes.outputs.committed }}
@@ -2171,12 +2200,17 @@ jobs:
           # off steps.verify.outputs.posted) — reviewer-pushed commits (like
           # the changeset commit itself) were landing with no provenance
           # footer for exactly this reason.
+          if [ "$READ_HEAD_FAILED" = "true" ]; then
+            echo "posted=false" >> "$GITHUB_OUTPUT"
+            echo "::error::A review could not be checked against the commit read. See the pr-review job."
+            exit 1
+          fi
           resolve_sha() {
             gh pr view "$PR_NUMBER" --repo "${{ github.repository }}" --json headRefOid --jq .headRefOid
           }
           count_reviews() {
             gh api --paginate "repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews" \
-              | jq -s "add | [.[] | select(.commit_id==\"$1\")] | length"
+              | jq -s "add | [.[] | select(.commit_id==\"$1\" and (.body // \"\" | endswith(\"<!-- read-head -->\") | not))] | length"
           }
           # Retry the API calls — this is the step whose `posted` output the
           # provenance stamp keys off, so a transient failure here silently

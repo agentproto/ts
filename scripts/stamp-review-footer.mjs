@@ -64,7 +64,7 @@ const findReview = async (repo, pr, sha) => {
     if (json.length < 100) break
   }
   return reviews
-    .filter((r) => r?.commit_id === sha && r?.user?.type === "Bot")
+    .filter((r) => r?.commit_id === sha && r?.user?.type === "Bot" && !String(r.body ?? "").trimEnd().endsWith("<!-- read-head -->"))
     .sort((a, b) => Date.parse(b.submitted_at ?? 0) - Date.parse(a.submitted_at ?? 0))[0]
 }
 
@@ -83,6 +83,8 @@ const resolveProv = () => {
 
 /** PUT the footer onto a resolved review object. Returns true when it stamped. */
 const stampReview = async (repo, pr, review, sha) => {
+  // A footer appended after the set-aside mark would undo it.
+  if (String(review?.body ?? "").trimEnd().endsWith("<!-- read-head -->")) return true
   if (typeof review?.body === "string" && review.body.includes(MARKER)) {
     console.log(`stamp-review-footer: review ${review.id} already carries the marker — idempotent skip.`)
     return true

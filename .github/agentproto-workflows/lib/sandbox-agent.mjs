@@ -610,17 +610,35 @@ export const skillsBlock = (config, verb) => {
   ].join("\n")
 }
 
+const isCommit = (sha) => /^[0-9a-f]{40}$/.test(sha ?? "")
+
+/** Host delivery under the commit read; null when the job did not name it. */
+export const ghPostReviewLines = ({ repo, prNumber, headSha }) =>
+  repo && isCommit(headSha)
+    ? [
+        `   Post the review under the commit you read, the markdown on stdin:`,
+        `   \`\`\`bash`,
+        `   gh api repos/${repo}/pulls/${prNumber}/reviews -f commit_id=${headSha} -f event=APPROVE -F body=@- <<'REVIEW'`,
+        `   <your review markdown>`,
+        `   REVIEW`,
+        `   \`\`\``,
+        `   \`event\` follows the verdict DETERMINISTICALLY: \`APPROVE\` (low-severity findings stay under an approve),`,
+        `   or \`REQUEST_CHANGES\` ONLY for real correctness problems (bugs, broken contracts, security).`,
+        `   NEVER \`COMMENT\` for a final verdict - GitHub does not count it as an approval.`,
+      ]
+    : null
+
 /**
  * Post a PR review via the shared delivery helper (write body to a file first —
  * safe JSON quoting). The helper does the REST POST AND records the created
  * review to the artifact ledger, so the runner stamps the provenance footer by
  * id instead of re-discovering the review.
  */
-export const restPostReviewBlock = ({ repo, prNumber }) => [
+export const restPostReviewBlock = ({ repo, prNumber, headSha }) => [
   `   Write the review body to a file first (safe JSON quoting), then deliver it via the shared helper (which POSTs to the GitHub REST API AND records the created review to the artifact ledger so CI can stamp its provenance footer):`,
   `   \`\`\`bash`,
   `   # review.md contains your review markdown`,
-  `   node -e 'const fs=require("fs");fs.writeFileSync("payload.json",JSON.stringify({event:process.argv[1],body:fs.readFileSync("review.md","utf8")}))' APPROVE`,
+  `   node -e 'const fs=require("fs");fs.writeFileSync("payload.json",JSON.stringify({${isCommit(headSha) ? `commit_id:"${headSha}",` : ""}event:process.argv[1],body:fs.readFileSync("review.md","utf8")}))' APPROVE`,
   `   node .github/agentproto-workflows/lib/deliver-artifact.mjs \\`,
   `     --kind review --body-file payload.json \\`,
   `     --url "https://api.github.com/repos/${repo}/pulls/${prNumber}/reviews"`,

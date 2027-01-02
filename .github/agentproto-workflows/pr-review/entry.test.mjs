@@ -879,3 +879,10 @@ test('step: the ladder does not apply to a config with no reviewConfig (host)', 
   assert.equal(step.sandbox(b), undefined)
   assert.equal(step.turnRetry(b), undefined)
 })
+
+test("with the commit to read, the host review is posted under that commit", () => {
+  const sha = "a".repeat(40)
+  const text = prompt({ prNumber: 42, repo: "o/r", headSha: sha })
+  assert.match(text, new RegExp(`gh api repos/o/r/pulls/42/reviews -f commit_id=${sha} `))
+  assert.doesNotMatch(text, /gh pr review 42/)
+})
