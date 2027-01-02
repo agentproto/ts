@@ -7587,7 +7587,7 @@ export function createSessionsRegistry(opts?: {
           id,
         )
       let desc: SessionDescriptor = {
-        id,
+        id, ...(input.hostGrantFingerprint ? { hostGrantFingerprint: input.hostGrantFingerprint } : {}),
         kind: "agent-cli",
         slug,
         workspaceSlug: input.workspaceSlug,

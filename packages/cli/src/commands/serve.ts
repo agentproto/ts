@@ -123,7 +123,7 @@ import {
   type AgentAdapterResolver,
   type AdapterAuthDescriptor,
   type GatewayHandle,
-  type PairingRegistry,
+  createHostGrantPolicy,
   type PairingChannelContext,
   type PairingChannelHandle,
   type HostRegistry,
@@ -923,6 +923,22 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // Identity is loaded lazily — a daemon that never pairs writes no identity file.
   const cfgPairing = cfg.pairing ?? {}
   let gateway: GatewayHandle
+  const deviceSpawnAllow = cfgFeatures.deviceSpawnAllow === true
+  // The one switch for per-pairing permissions: channel policy, grant storage
+  // and session ownership. It stays off, with no setting to turn it on, until
+  // a change of permissions also ends the streams that are already open.
+  const hostGrantsEnabled: boolean = false
+  const hostGrantPolicy = hostGrantsEnabled
+    ? createHostGrantPolicy({
+        enabled: true,
+        spawnAllowed: async () => deviceSpawnAllow,
+        readGrant: fingerprint => pairingRegistry.readHostGrant(fingerprint),
+        workspaceFolder: async slug => (await loadWorkspacesConfig()).workspaces.find(workspace => workspace.slug === slug)?.path,
+        getSession: id => gateway.sessions.get(id),
+        listSessions: () => gateway.sessions.list({ includeArchived: true }),
+        start: (args, launch) => gateway.startGrantedHostSession(args, launch),
+      })
+    : undefined
   const servePairedChannel = (sink: E2eFrameSink, ctx: PairingChannelContext): PairingChannelHandle => {
     const publicBase = ctx.daemonFingerprint
       ? pairingPublicBase(cfgPairing.pairPage ?? DEFAULT_PAIR_PAGE, ctx.daemonFingerprint)
@@ -952,6 +968,10 @@ export async function runServe(args: readonly string[]): Promise<number> {
         // app pages and links stop pointing at 127.0.0.1.
         ...(publicBase ? { publicBase } : {}),
       }),
+      ...(ctx.scope === "host" && hostGrantPolicy ? {
+        authorizeFrame: frame => hostGrantPolicy.authorizeFrame(ctx.fingerprint, frame.t),
+        routeHttp: request => hostGrantPolicy.routeHttp(ctx.fingerprint, request),
+      } : {}),
       // Pairing channels are always E2E. Advertise bucket padding so a newer
       // peer pads; an older peer ignores the capability and stays unpadded.
       e2e: true,
@@ -959,9 +979,10 @@ export async function runServe(args: readonly string[]): Promise<number> {
     })
     return { close: () => server.close() }
   }
-  const pairingRegistry: PairingRegistry = createPairingRegistry({
+  const pairingRegistry = createPairingRegistry({
     loadIdentity: () => loadOrCreateIdentity(joinPath(agentprotoHome(), "identity.json")),
     pairingsPath: joinPath(agentprotoHome(), "pairings.json"),
+    manageHostGrants: hostGrantsEnabled,
     // Pass `pairing.rendezvous` through verbatim, including "" — the registry
     // treats an explicit "" as an opt-out from the hosted default (an absent
     // key falls back to it). Coercing "" away here would silently re-enable it.
@@ -1144,7 +1165,9 @@ export async function runServe(args: readonly string[]): Promise<number> {
         // PR-D) — `agentproto devices allow-spawn on` is the deliberate
         // operator decision that lets a paired HOST-scoped controller spawn
         // agent sessions on THIS daemon.
-        deviceSpawnAllow: cfgFeatures.deviceSpawnAllow === true,
+        deviceSpawnAllow,
+        hostGrantsEnabled,
+        ...(hostGrantPolicy ? { readLocalHostGrantStatus: hostGrantPolicy.status } : {}),
         resolveAgentAdapter,
         // Injected port behind `agent_start.worktree` + the `worktrees.isolation`
         // policy: runs `worktree.provision` over @agentproto/worktree, a dep the

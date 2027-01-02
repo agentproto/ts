@@ -14,12 +14,15 @@
 
 import type { PairingRegistry, PairingRecord } from "./pairing-registry.js"
 import type { AccessDeviceInfo, DeviceAccessStore, DeviceGrant } from "./access.js"
+import { parseHostGrantStatus, type HostGrantStatus } from "./host-grant.js"
 import { isSessionsPath, type HostRegistry, type HostRecord, type ForwardHttpRequest, type ForwardHttpResponse } from "../host-registry.js"
 
 export type DeviceRole = "client" | "host"
 export type DeviceKind = "browser" | "cli" | "daemon" | "app"
 
 export interface Device {
+  /** Current session permissions reported by the host. Null when unavailable. */
+  hostGrant?: HostGrantStatus | null
   fingerprint: string
   name: string
   role: DeviceRole
@@ -177,19 +180,34 @@ export function createDeviceRegistry(
   pairing: PairingRegistry,
   hosts?: HostRegistry,
   access?: Pick<DeviceAccessStore, "list" | "rename" | "revoke">,
+  readLocalHostGrantStatus?: (fingerprint: string) => Promise<HostGrantStatus>,
 ): DeviceRegistry {
   return {
     async list(opts) {
       const records = await pairing.list()
       const devices = records.map(r => toDevice(r, pairing.isOnline(r.fingerprint)))
+      if (readLocalHostGrantStatus) {
+        await Promise.all(devices.filter(device => device.scope === "host").map(async device => {
+          device.hostGrant = await readLocalHostGrantStatus(device.fingerprint).catch(() => null)
+        }))
+      }
       if (access) devices.push(...access.list().map(toAccessDevice))
       if (hosts) {
         const hostRecords = await hosts.list()
-        devices.push(
-          ...hostRecords
+        const remote = hostRecords
             .filter(r => opts?.includeEnded || !r.ended)
-            .map(r => toHostDevice(r, hosts.isOnline(r.fingerprint))),
-        )
+            .map(r => toHostDevice(r, hosts.isOnline(r.fingerprint)))
+        if (readLocalHostGrantStatus) {
+          for (const device of remote) device.hostGrant = null
+          const online = remote.filter(device => device.online)
+          for (let offset = 0; offset < online.length; offset += 4) {
+            await Promise.all(online.slice(offset, offset + 4).map(async device => {
+              const status = await hosts.forwardHttp(device.fingerprint, { method: "GET", path: "/device-spawn/status" }).catch(() => undefined)
+              if (status?.status === 200) device.hostGrant = parseHostGrantStatus(status.body) ?? null
+            }))
+          }
+        }
+        devices.push(...remote)
       }
       return devices
     },

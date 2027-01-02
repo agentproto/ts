@@ -708,7 +708,12 @@ export interface RegisterSessionInput {
   cwd?: string
 }
 
-export interface SpawnAgentInput extends CostCapFields {
+/** Host-attested owner of a session started through a pairing grant. */
+export interface HostGrantSessionFields {
+  hostGrantFingerprint?: string
+}
+
+export interface SpawnAgentInput extends CostCapFields, HostGrantSessionFields {
   workspaceSlug: string
   cwd: string
   /** Optional pre-set id — lets the spawner (session-spawn.ts) mint the

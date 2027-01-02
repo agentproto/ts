@@ -105,6 +105,15 @@ export const TUNNEL_NEVER_FORWARDED_HEADERS: readonly string[] = ["x-agentproto-
 
 export interface TunnelServerOptions {
   sink: FrameSink
+  /** Gate non-HTTP frames before any transport handler runs. */
+  authorizeFrame?: (frame: TunnelFrame) => Promise<{ code: string; message: string } | undefined>
+  /** Decide a complete HTTP request, including bodies assembled from chunks. */
+  routeHttp?: (request: {
+    method: string
+    path: string
+    body: Uint8Array | undefined
+    signal: AbortSignal
+  }) => Promise<Response | { path: string } | undefined>
   /**
    * Authorization hook. Called for each `spawn` frame BEFORE the
    * subprocess is created. Return the (possibly mutated) frame to
@@ -340,6 +349,38 @@ interface HttpInflight {
   reader?: ReadableStreamDefaultReader<Uint8Array>
 }
 
+/** Forward one request under a channel policy: the policy answers it, names
+ *  the upstream path to use, or leaves it as it came. */
+async function fetchRouted(
+  routeHttp: NonNullable<TunnelServerOptions["routeHttp"]>,
+  upstream: string,
+  req: HttpRequestFrame,
+  headers: Record<string, string>,
+  body: Uint8Array | undefined,
+  signal: AbortSignal,
+): Promise<Response> {
+  const route = await routeHttp({ method: req.method, path: req.path, body, signal })
+  signal.throwIfAborted()
+  if (route instanceof Response) return route
+  const path = route?.path ?? req.path
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("..")) {
+    return Response.json({ error: "invalid_path" }, { status: 400 })
+  }
+  const url = `${upstream.replace(/\/$/, "")}${path}`
+  if (!route) return fetch(url, { method: req.method, headers, body, signal })
+  return fetch(url, {
+    method: req.method,
+    headers: {
+      accept: "application/json, text/event-stream",
+      ...(body ? { "content-type": "application/json" } : {}),
+      ...(headers.authorization ? { authorization: headers.authorization } : {}),
+    },
+    body,
+    signal,
+    redirect: "manual",
+  })
+}
+
 export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
   let opts = options
   const children = new Map<string, ChildProcess>()
@@ -411,6 +452,7 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
     },
   })
 
+  let frameAuthorization = Promise.resolve()
   const offFrame = opts.sink.onFrame((frame) => {
     handleFrame(frame).catch((err) => {
       const message = err instanceof Error ? err.message : String(err)
@@ -444,6 +486,20 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
   })
 
   async function handleFrame(frame: TunnelFrame): Promise<void> {
+    if (opts.authorizeFrame && frame.t !== "http_request" && frame.t !== "http_request_chunk" && frame.t !== "http_cancel") {
+      // Input and WebSocket fragments retain their wire order even if
+      // successive policy reads complete at different speeds.
+      const authorize = opts.authorizeFrame
+      const decision = frameAuthorization.then(() => closed ? undefined : authorize(frame))
+      frameAuthorization = decision.then(() => {}, () => {})
+      const refusal = await decision
+      if (closed) return
+      if (refusal) {
+        if (frame.t === "ws_open") opts.sink.send({ t: "ws_open_ack", reqId: frame.reqId, status: 403, error: refusal })
+        else opts.sink.send({ t: "error", ...refusal, ...("execId" in frame ? { execId: frame.execId } : {}) })
+        return
+      }
+    }
     switch (frame.t) {
       case "spawn":
         await handleSpawn(frame)
@@ -1104,7 +1160,9 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
       }
     }
     try {
-      const upstreamRes = await fetch(url, {
+      const upstreamRes = opts.routeHttp
+        ? await fetchRouted(opts.routeHttp, opts.httpUpstream, req, headers, bodyBytes, controller.signal)
+        : await fetch(url, {
         method: req.method,
         headers,
         body: bodyBytes,

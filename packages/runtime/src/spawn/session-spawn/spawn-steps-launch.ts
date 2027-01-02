@@ -1,5 +1,6 @@
 /** Ordered steps of `spawnAgentSessionOnce`; each runs once, in the order the caller invokes them. */
 import { subscriptionOauthMethodId, adapterNotResolvedRefusal, resolveAccessProfileAuth } from "../session-spawn/profile-auth.js"
+import { hostGrantMountRefusal } from "./host-grant.js"
 import { effectiveAdapterProvider } from "../../model-wire.js"
 import { PARENT_SESSION_ID_ENV } from "../../sessions/contract.js"
 import { credentialRelayForSession } from "../../orchestration/parent-relay.js"
@@ -513,6 +514,7 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
   ctx.boundaryIsolateContext = boundaryIsolateContext
   ctx.memoryProjection = memoryProjection
   ctx.resolvedContextContinuity = resolvedContextContinuity
+  return hostGrantMountRefusal(ctx)
 }
 
 

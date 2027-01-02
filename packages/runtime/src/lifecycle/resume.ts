@@ -39,6 +39,7 @@ export function isProviderBoxSession(desc: SessionDescriptor): boolean {
 export function isResumable(desc: SessionDescriptor): boolean {
   return (
     desc.kind === "agent-cli" &&
+    !desc.hostGrantFingerprint &&
     !!desc.adapterSlug &&
     !!desc.adapterSessionId &&
     !!desc.cwd &&

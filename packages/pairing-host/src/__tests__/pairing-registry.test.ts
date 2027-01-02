@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest"
-import { mkdtemp, rm, readFile } from "node:fs/promises"
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createTunnelServer, type E2eFrameSink, type FrameSink } from "@agentproto/acp/tunnel"
@@ -19,7 +19,7 @@ describe("pairing registry over an in-memory rendezvous", () => {
   const registries: PairingHostRegistry[] = []
   const served: PairingChannelContext[] = []
 
-  const make = (rv: FakeRendezvous): PairingHostRegistry => {
+  const make = (rv: FakeRendezvous, manageHostGrants = false): PairingHostRegistry => {
     const registry = createPairingRegistry({
       loadIdentity: async () => identity,
       pairingsPath: join(tmp, "pairings.json"),
@@ -33,6 +33,7 @@ describe("pairing registry over an in-memory rendezvous", () => {
       handshakeTimeoutMs: 5_000,
       reconnectMinMs: 20,
       reconnectMaxMs: 100,
+      ...(manageHostGrants ? { manageHostGrants } : {}),
     })
     registries.push(registry)
     return registry
@@ -117,6 +118,77 @@ describe("pairing registry over an in-memory rendezvous", () => {
       random.mockRestore()
       await second.shutdown()
     }
+  })
+
+  it("reads host grants from disk without returning their folders in pairing lists", async () => {
+    const rv = new FakeRendezvous()
+    const registry = make(rv, true)
+    const offer = await registry.createOffer({ scope: "host" })
+    const { client } = await pairViaOffer(rv, offer.url, "controller")
+    await client.ready()
+    const [pending] = await registry.listPending()
+    await registry.confirmPending(pending!.id)
+    const path = join(tmp, "pairings.json")
+    const file = JSON.parse(await readFile(path, "utf8"))
+    const fingerprint = pending!.fingerprint
+    expect(await registry.readHostGrant(fingerprint)).toBeUndefined()
+    const grant = { v: 1, actions: ["start"], folders: [tmp], confinement: "start-only" }
+    file.pairings[0].hostGrant = grant
+    await writeFile(path, JSON.stringify(file))
+    expect(await registry.readHostGrant(fingerprint)).toEqual(grant)
+    expect(await registry.rename(fingerprint, "renamed")).toBe(true)
+    expect(await registry.readHostGrant(fingerprint)).toEqual(grant)
+    expect((await registry.list())[0]?.hostGrant).toBeUndefined()
+    await client.close()
+    await registry.shutdown()
+    const restarted = make(new FakeRendezvous(), true)
+    expect(await restarted.readHostGrant(fingerprint)).toEqual(grant)
+    await writeFile(path, "{")
+    await expect(restarted.readHostGrant(fingerprint)).rejects.toThrow()
+  })
+
+  it("retains the grant boundary after the stored grant is cleared and the registry restarts", async () => {
+    const rv = new FakeRendezvous()
+    const registry = make(rv, true)
+    const offer = await registry.createOffer({ scope: "host" })
+    const { client } = await pairViaOffer(rv, offer.url, "controller")
+    await client.ready()
+    const [pending] = await registry.listPending()
+    await registry.confirmPending(pending!.id)
+    const path = join(tmp, "pairings.json")
+    const fingerprint = pending!.fingerprint
+    const file = JSON.parse(await readFile(path, "utf8"))
+    const grant = { v: 1, actions: ["start"], folders: [tmp], confinement: "start-only" }
+    file.pairings[0].hostGrant = grant
+    await writeFile(path, JSON.stringify(file))
+    expect(await registry.readHostGrant(fingerprint)).toEqual(grant)
+    await client.close()
+    await registry.shutdown()
+
+    const cleared = JSON.parse(await readFile(path, "utf8"))
+    delete cleared.pairings[0].hostGrant
+    await writeFile(path, JSON.stringify(cleared))
+    const restarted = make(new FakeRendezvous(), true)
+    expect(await restarted.readHostGrant(fingerprint)).toBeNull()
+  })
+
+  it("closes a revoked host channel even when the store cannot be rewritten", async () => {
+    const rv = new FakeRendezvous()
+    const registry = make(rv, true)
+    const offer = await registry.createOffer({ scope: "host" })
+    const { client, pairRoot, daemon } = await pairViaOffer(rv, offer.url, "controller")
+    await client.ready()
+    const [pending] = await registry.listPending()
+    await registry.confirmPending(pending!.id)
+    await client.close()
+    const again = await reconnect(rv, pairRoot, daemon, "controller")
+    await again.ready()
+    const path = join(tmp, "pairings.json")
+    await vi.waitFor(() => expect(registry.isOnline(pending!.fingerprint)).toBe(true))
+    await writeFile(path, "{")
+    await expect(registry.revoke(pending!.fingerprint)).rejects.toThrow()
+    await vi.waitFor(() => expect(registry.isOnline(pending!.fingerprint)).toBe(false))
+    expect(await readFile(path, "utf8")).toBe("{")
   })
 
   it("a paired device reconnects after a host restart", async () => {

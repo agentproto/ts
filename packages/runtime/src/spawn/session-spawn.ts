@@ -19,7 +19,7 @@ import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEn
 import { bootSandboxAgentSession, bootFailureText, type SandboxBootResult } from "./session-spawn/sandbox-boot.js"
 import { rungRowCleanup } from "./session-spawn/rung-rows.js"
 import { sandboxAuthFromResolved, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
-import { recordSpawnRequest } from "../handoff/spawn-request.js"
+import { recordSpawnRequest } from "../handoff/spawn-request.js"; import { hostGrantChildRefusal, hostGrantSpawnIdentity, recheckHostGrantCwd, type HostGrantSpawnOptions } from "./session-spawn/host-grant.js"
 import type { AcpMcpServer } from "@agentproto/acp"; import { waitPromptSendOpts } from "../messaging/turn-origin.js"
 import { type SandboxMode } from "@agentproto/command-sandbox"
 import { adapterProviderField } from "../model-wire.js"
@@ -102,7 +102,7 @@ export type SandboxSpecInput = SandboxSpec & {
   reuse?: string
 }
 
-export interface SpawnAgentSessionDeps {
+export interface SpawnAgentSessionDeps extends HostGrantSpawnOptions {
   recheckAccess?: import("../lifecycle/turn-retry.js").RecheckAutomaticAccess
   registry: SessionsRegistry
   /** Blind-secrets provider for `agent_start.secrets`. Defaults to the one the
@@ -939,7 +939,7 @@ export type SpawnAgentSessionResult =
     }
 
 export async function spawnAgentSession(deps: SpawnAgentSessionDeps, input: SpawnAgentSessionInput): Promise<SpawnAgentSessionResult> {
-  const spawned = input.placement === undefined ? await spawnAgentSessionOnce(deps, input) : await spawnWithPlacementLadder(deps, input, input.placement)
+  const refused = hostGrantChildRefusal(deps, input); if (refused) return refused; const spawned = input.placement === undefined ? await spawnAgentSessionOnce(deps, input) : await spawnWithPlacementLadder(deps, input, input.placement)
   return recordSpawnRequest(deps.registry, input, spawned)
 }
 
@@ -1260,7 +1260,7 @@ async function spawnAgentSessionOnce(
       startArgs: Awaited<ReturnType<typeof localStartOptions>>,
     ): Promise<{ agentSession: AgentSessionLike; resumed: boolean }> => {
       try {
-        await deps.recheckAccess?.(accessProfileEcho?.profileRef, true, authEcho?.authMode, ctx.accessIdentity)
+        await deps.recheckAccess?.(accessProfileEcho?.profileRef, true, authEcho?.authMode, ctx.accessIdentity); if (deps.hostGrantLaunch) startArgs = await recheckHostGrantCwd(ctx, startArgs, deps.hostGrantLaunch)
         return { agentSession: await resolved!.startSession(startArgs), resumed: !!resumeTarget }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
@@ -2040,7 +2040,7 @@ async function spawnAgentSessionOnce(
     const initialSystemPrompt = composedPreamble(ctx.effectivePrompt, ctx.input.prompt)
     const desc = registry.spawnAgent({
       id: mintedSessionId,
-      ...ctx.launchIdentity,
+      ...hostGrantSpawnIdentity(ctx),
       ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
       ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.inheritedToolDenyGrants ? { inheritedToolDenyGrants: ctx.inheritedToolDenyGrants } : {}),
       ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
