@@ -1,7 +1,8 @@
 import "./style.css"
 import { poll } from "@agentproto/app-client/poll"
 import { approvalIdFromSearch, inboxUnavailable, readInbox, singleRequestView, type SingleRequestView } from "@agentproto/approval-ui/read"
-import { emptyText, HISTORY_NOTE, MORE_NOTE, problemText, renderEntry, renderSingle, unreadableText, type Tab } from "./render.js"
+import { emptyText, HISTORY_NOTE, MORE_NOTE, problemText, renderEntry, renderSingle, unreadableText, type DecisionPanel, type Tab } from "./render.js"
+import { answersTheShownAct, appIdOfPath, createDecider, initDataOf } from "./decide.js"
 import { createStore, sourceOf, type Outcome, type Source } from "./state.js"
 import { createRulesClient, takeCode, type Problem } from "./rules-client.js"
 import { GRANT_NOTE, problemTextFor, renderPreview, renderRules } from "./rules-render.js"
@@ -231,17 +232,88 @@ function boot(): void {
  * became of it; a refusal, a missing request and an unreadable answer each get their own sentence, never an empty list.
  * It never decides: the answer belongs where the request was sent, and nothing here builds a decision route.
  */
+/** Where the answer belongs when this page cannot take it: the chat the card was sent to, or the window that asked. */
+const ANSWER_ELSEWHERE = "Answer it from the card in your chat, or in the window that asked for it: nothing runs before you answer."
+
+async function postJson(path: string, body: unknown, token?: string): Promise<{ status: number; body: unknown }> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  })
+  return { status: res.status, body: await res.json().catch(() => undefined) }
+}
+
 function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElement, moreEl: HTMLButtonElement, id: string): void {
   getEl("toolbar").hidden = true
   noteEl.textContent = ""
   statusEl.textContent = ""
   moreEl.hidden = true
-  const show = (view: SingleRequestView): void => { listEl.innerHTML = renderSingle(view) }
+  // The proof lives in the Mini App's own window; the app this page belongs to is the one in its address. Either one missing
+  // and the page reads only, which is what it did before.
+  const appId = appIdOfPath(window.location.pathname)
+  const proof = initDataOf(window as unknown)
+  const decider =
+    appId !== undefined && proof !== undefined
+      ? createDecider({
+          approvalId: id,
+          initData: proof,
+          exchange: body => postJson(`/apps/${encodeURIComponent(appId)}/link-auth`, body),
+          decide: (body, token) => postJson(`/approvals/${encodeURIComponent(id)}/decision/telegram`, body, token),
+        })
+      : undefined
+  let panel: DecisionPanel = { kind: "none" }
+  // The view, and the hash of the act it was built from: the page may only answer the act it is showing, so both travel together.
+  const read = async (): Promise<{ view: SingleRequestView; payloadHash: string | undefined }> => {
+    try {
+      const res = await fetch(`/approvals/${encodeURIComponent(id)}`, { headers: { accept: "application/json" }, cache: "no-store" })
+      const body = res.ok ? ((await res.json()) as unknown) : undefined
+      const act = body !== null && typeof body === "object" ? (body as Record<string, unknown>).payloadHash : undefined
+      return { view: singleRequestView(res.status, body), payloadHash: typeof act === "string" && act !== "" ? act : undefined }
+    } catch {
+      return { view: { kind: "error" }, payloadHash: undefined }
+    }
+  }
+  const show = (view: SingleRequestView): void => { listEl.innerHTML = renderSingle(view, panel) }
   // While the answer is on its way, the page says it is loading: never "could not be read, try again".
   listEl.innerHTML = `<div class="empty">Loading…</div>`
-  fetch(`/approvals/${encodeURIComponent(id)}`, { headers: { accept: "application/json" }, cache: "no-store" })
-    .then(async res => show(singleRequestView(res.status, res.ok ? await res.json() : undefined)))
-    .catch(() => show({ kind: "error" }))
+  void (async () => {
+    const shown = await read()
+    if (decider === undefined) {
+      show(shown.view)
+      return
+    }
+    if (shown.view.kind === "shown" && shown.view.entry.state === "pending") {
+      const out = await decider.exchange()
+      // The buttons answer the act this page displayed, and only that one: the session is bound to the hash the daemon returned,
+      // so a page whose request moved while it was opening would otherwise decide something its reader never saw. Say where to
+      // answer only when the daemon actually refused: with the setting off, the page reads exactly what it always read.
+      if (answersTheShownAct(out, shown.payloadHash)) {
+        panel = { kind: "ask" }
+        show(shown.view)
+        return
+      }
+      panel = { kind: "none", ...(out.kind === "refused" ? { note: out.message } : {}) }
+      // The act moved: the page shows the one in force now, with no button.
+      show((await read()).view)
+      return
+    }
+    panel = { kind: "none" }
+    show(shown.view)
+  })()
+  listEl.addEventListener("click", ev => {
+    const button = (ev.target as Element | null)?.closest?.("[data-decide-answer]") as HTMLElement | null
+    if (!button || decider === undefined) return
+    const answer = button.getAttribute("data-decide-answer") === "deny" ? "deny" : "approve"
+    for (const other of listEl.querySelectorAll<HTMLButtonElement>("[data-decide-answer]")) other.disabled = true
+    void (async () => {
+      const out = await decider.decide(answer)
+      panel = out.kind === "decided" || out.kind === "refused" ? { kind: "state", text: out.kind === "decided" ? out.text : out.message } : { kind: "none", note: ANSWER_ELSEWHERE }
+      // The request's own state is read again: after an answer, after a refusal, the page shows what the daemon holds now.
+      show((await read()).view)
+    })()
+  })
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot)

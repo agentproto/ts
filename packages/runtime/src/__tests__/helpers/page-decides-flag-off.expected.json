@@ -1,0 +1,349 @@
+[
+ [
+  "auth vide",
+  400,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"ok\":false,\"error\":\"body must be `{ \\\"linkToken\\\": string, \\\"initData\\\": string }`.\"}"
+ ],
+ [
+  "auth nul",
+  400,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"ok\":false,\"error\":\"body must be `{ \\\"linkToken\\\": string, \\\"initData\\\": string }`.\"}"
+ ],
+ [
+  "auth liste",
+  400,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"ok\":false,\"error\":\"body must be `{ \\\"linkToken\\\": string, \\\"initData\\\": string }`.\"}"
+ ],
+ [
+  "auth page",
+  400,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"ok\":false,\"error\":\"body must be `{ \\\"linkToken\\\": string, \\\"initData\\\": string }`.\"}"
+ ],
+ [
+  "auth pageHash",
+  400,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"ok\":false,\"error\":\"body must be `{ \\\"linkToken\\\": string, \\\"initData\\\": string }`.\"}"
+ ],
+ [
+  "auth deux",
+  200,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"capabilities\":{\"access\":\"link\",\"channel\":\"telegram\",\"appId\":\"@agentproto/session-chat\",\"can\":{\"listSessions\":false,\"readConversation\":false,\"createSession\":false,\"prompt\":false,\"message\":false,\"interrupt\":false,\"stop\":false,\"markDone\":false,\"restart\":false,\"continueFresh\":false,\"rename\":false,\"archive\":false,\"pin\":false,\"compact\":false,\"setModel\":false,\"setEffort\":false,\"setPosture\":false,\"queue\":{\"read\":false,\"deliver\":false,\"promote\":false,\"drop\":false},\"permissions\":{\"read\":false,\"answer\":false},\"usage\":false,\"sessionUsage\":false,\"artifacts\":false,\"activity\":false,\"settings\":false,\"tasks\":{\"read\":false,\"create\":false,\"update\":false},\"presets\":{\"read\":false,\"save\":false,\"delete\":false},\"accounts\":{\"read\":false,\"write\":false},\"schedule\":{\"read\":false,\"create\":false,\"update\":false,\"delete\":false,\"run\":false},\"approvals\":true,\"pair\":false,\"accessSettings\":false,\"tunnels\":false}},\"ok\":true,\"token\":\"JETON\",EXP,\"appId\":\"@agentproto/session-chat\",\"claims\":{\"approvalId\":\"A\"}}"
+ ],
+ [
+  "auth mauvaisHash",
+  200,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"capabilities\":{\"access\":\"link\",\"channel\":\"telegram\",\"appId\":\"@agentproto/session-chat\",\"can\":{\"listSessions\":false,\"readConversation\":false,\"createSession\":false,\"prompt\":false,\"message\":false,\"interrupt\":false,\"stop\":false,\"markDone\":false,\"restart\":false,\"continueFresh\":false,\"rename\":false,\"archive\":false,\"pin\":false,\"compact\":false,\"setModel\":false,\"setEffort\":false,\"setPosture\":false,\"queue\":{\"read\":false,\"deliver\":false,\"promote\":false,\"drop\":false},\"permissions\":{\"read\":false,\"answer\":false},\"usage\":false,\"sessionUsage\":false,\"artifacts\":false,\"activity\":false,\"settings\":false,\"tasks\":{\"read\":false,\"create\":false,\"update\":false},\"presets\":{\"read\":false,\"save\":false,\"delete\":false},\"accounts\":{\"read\":false,\"write\":false},\"schedule\":{\"read\":false,\"create\":false,\"update\":false,\"delete\":false,\"run\":false},\"approvals\":true,\"pair\":false,\"accessSettings\":false,\"tunnels\":false}},\"ok\":true,\"token\":\"JETON\",EXP,\"appId\":\"@agentproto/session-chat\",\"claims\":{\"approvalId\":\"A\"}}"
+ ],
+ [
+  "auth lien",
+  200,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"capabilities\":{\"access\":\"link\",\"channel\":\"telegram\",\"appId\":\"@agentproto/session-chat\",\"can\":{\"listSessions\":false,\"readConversation\":false,\"createSession\":false,\"prompt\":false,\"message\":false,\"interrupt\":false,\"stop\":false,\"markDone\":false,\"restart\":false,\"continueFresh\":false,\"rename\":false,\"archive\":false,\"pin\":false,\"compact\":false,\"setModel\":false,\"setEffort\":false,\"setPosture\":false,\"queue\":{\"read\":false,\"deliver\":false,\"promote\":false,\"drop\":false},\"permissions\":{\"read\":false,\"answer\":false},\"usage\":false,\"sessionUsage\":false,\"artifacts\":false,\"activity\":false,\"settings\":false,\"tasks\":{\"read\":false,\"create\":false,\"update\":false},\"presets\":{\"read\":false,\"save\":false,\"delete\":false},\"accounts\":{\"read\":false,\"write\":false},\"schedule\":{\"read\":false,\"create\":false,\"update\":false,\"delete\":false,\"run\":false},\"approvals\":true,\"pair\":false,\"accessSettings\":false,\"tunnels\":false}},\"ok\":true,\"token\":\"JETON\",EXP,\"appId\":\"@agentproto/session-chat\",\"claims\":{\"approvalId\":\"A\"}}"
+ ],
+ [
+  "auth lienSession",
+  200,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"capabilities\":{\"access\":\"link\",\"channel\":\"telegram\",\"appId\":\"@agentproto/session-chat\",\"sessionId\":\"s1\",\"can\":{\"listSessions\":false,\"readConversation\":false,\"createSession\":false,\"prompt\":false,\"message\":false,\"interrupt\":false,\"stop\":false,\"markDone\":false,\"restart\":false,\"continueFresh\":false,\"rename\":false,\"archive\":false,\"pin\":false,\"compact\":false,\"setModel\":false,\"setEffort\":false,\"setPosture\":false,\"queue\":{\"read\":false,\"deliver\":false,\"promote\":false,\"drop\":false},\"permissions\":{\"read\":false,\"answer\":false},\"usage\":false,\"sessionUsage\":false,\"artifacts\":false,\"activity\":false,\"settings\":false,\"tasks\":{\"read\":false,\"create\":false,\"update\":false},\"presets\":{\"read\":false,\"save\":false,\"delete\":false},\"accounts\":{\"read\":false,\"write\":false},\"schedule\":{\"read\":false,\"create\":false,\"update\":false,\"delete\":false,\"run\":false},\"approvals\":false,\"pair\":false,\"accessSettings\":false,\"tunnels\":false}},\"ok\":true,\"token\":\"JETON\",EXP,\"appId\":\"@agentproto/session-chat\",\"sessionId\":\"s1\",\"claims\":{\"sessionId\":\"s1\"}}"
+ ],
+ [
+  "auth faux",
+  401,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"ok\":false,\"error\":\"invalid link token: invalid signature\"}"
+ ],
+ [
+  "auth autrui",
+  403,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"ok\":false,\"error\":\"this Telegram account is not authorized for this link\"}"
+ ],
+ [
+  "lire",
+  200,
+  [
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: *",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"id\":\"A\",\"kind\":\"send\",\"title\":\"Submit application\",\"preview\":{\"note\":ETAG},\"payloadHash\":\"HA\",\"status\":\"pending\",\"requestedBy\":{\"operator\":true},\"category\":\"outbound\",\"categoryVerified\":false,\"source\":{\"type\":\"operator\",\"id\":\"operator\",\"verified\":false},\"channels\":[\"ui_card\",\"telegram\"],\"requestedAt\":\"DATE\",\"expiresAt\":\"DATE\"}"
+ ],
+ [
+  "lire autre",
+  403,
+  [
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: *",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"error\":ETAG}"
+ ],
+ [
+  "liste",
+  401,
+  [
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: *",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"error\":\"tunnel_unauthorized\",\"message\":\"This daemon is in bearer mode and the request did not arrive on loopback. Present the tunnel bearer as `Authorization: Bearer <token>` (or `?token=<token>` for SSE/WS) — an allowlisted Origin or the widget embed token is not sufficient once a request has crossed the network boundary.\"}"
+ ],
+ [
+  "operateur",
+  200,
+  [
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: *",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"id\":\"A\",\"kind\":\"send\",\"title\":\"Submit application\",\"preview\":{\"note\":ETAG},\"payloadHash\":\"HA\",\"status\":\"pending\",\"requestedBy\":{\"operator\":true},\"category\":\"outbound\",\"categoryVerified\":false,\"source\":{\"type\":\"operator\",\"id\":\"operator\",\"verified\":false},\"channels\":[\"ui_card\",\"telegram\"],\"requestedAt\":\"DATE\",\"expiresAt\":\"DATE\"}"
+ ],
+ [
+  "sans jeton",
+  401,
+  [
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: *",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"error\":\"tunnel_unauthorized\",\"message\":\"This daemon is in bearer mode and the request did not arrive on loopback. Present the tunnel bearer as `Authorization: Bearer <token>` (or `?token=<token>` for SSE/WS) — an allowlisted Origin or the widget embed token is not sufficient once a request has crossed the network boundary.\"}"
+ ],
+ [
+  "decide autre",
+  403,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"error\":ETAG}"
+ ],
+ [
+  "decide invalide",
+  400,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"error\":\"invalid_decision\",\"message\":\"body.decision must be \\\"approve\\\" or \\\"deny\\\"\"}"
+ ],
+ [
+  "reopen",
+  403,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"error\":ETAG}"
+ ],
+ [
+  "decide mauvais hash",
+  200,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"id\":\"A\",\"kind\":\"send\",\"title\":\"Submit application\",\"preview\":{\"note\":ETAG},\"payloadHash\":\"HA\",\"status\":\"approved\",\"requestedBy\":{\"operator\":true},\"category\":\"outbound\",\"categoryVerified\":false,\"source\":{\"type\":\"operator\",\"id\":\"operator\",\"verified\":false},\"channels\":[\"ui_card\",\"telegram\"],\"requestedAt\":\"DATE\",\"expiresAt\":\"DATE\",\"decision\":{\"decision\":\"approved\",\"channel\":\"telegram\",\"decidedAt\":\"DATE\",\"actorId\":\"4242\",\"signaturePath\":\"A/signatures/user-local-2027-01-02.signature.json\"}}"
+ ],
+ [
+  "redecide",
+  403,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"error\":ETAG}"
+ ],
+ [
+  "decide bon hash",
+  200,
+  [
+   "access-control-allow-credentials: true",
+   "access-control-allow-headers: authorization,content-type,mcp-session-id",
+   "access-control-allow-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS",
+   "access-control-allow-origin: BASE",
+   "connection: keep-alive",
+   "content-type: application/json",
+   "keep-alive: timeout=5",
+   "transfer-encoding: chunked",
+   "vary: Origin"
+  ],
+  "{\"id\":\"B\",\"kind\":\"send\",\"title\":\"Submit application\",\"preview\":{\"note\":ETAG},\"payloadHash\":\"HA\",\"status\":\"denied\",\"requestedBy\":{\"operator\":true},\"category\":\"outbound\",\"categoryVerified\":false,\"source\":{\"type\":\"operator\",\"id\":\"operator\",\"verified\":false},\"channels\":[\"ui_card\",\"telegram\"],\"requestedAt\":\"DATE\",\"expiresAt\":\"DATE\",\"decision\":{\"decision\":\"denied\",\"channel\":\"telegram\",\"decidedAt\":\"DATE\",\"actorId\":\"4242\"}}"
+ ]
+]

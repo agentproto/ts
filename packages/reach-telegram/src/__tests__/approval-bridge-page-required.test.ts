@@ -24,7 +24,7 @@ function record(preview: unknown): BridgeApprovalRecord {
   }
 }
 
-function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string | { refusal: string }; failWhenTextHas?: string; rejectHtml?: boolean } = {}) {
+function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string | { refusal: string }; failWhenTextHas?: string; rejectHtml?: boolean; pageDecides?: boolean } = {}) {
   const engine: BridgeApprovalsEngine = {
     get: id => (id === rec.id ? rec : undefined),
     decideByChannel: async () => rec,
@@ -67,6 +67,7 @@ function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string | { refusal: 
     announceOnRequested: false,
     onError: e => errors.push(e),
     ...(opts.pageUrl ? { pageUrl: () => opts.pageUrl } : {}),
+    ...(opts.pageDecides ? { pageDecides: true } : {}),
   })
   return { bridge, sent, errors, htmlAttempts: () => htmlAttempts }
 }
@@ -216,6 +217,31 @@ describe("a page-required request with no page address", () => {
     expect(htmlToPlain(sent.map(m => m.text).join("\n"))).toContain("shown here in full")
   })
 
+  it("cut on the way, answered elsewhere: no page to configure, and it says so", async () => {
+    const long = "y".repeat(1_500)
+    const rec = record({
+      presentation: "webview",
+      summary: "Starting a program",
+      sections: [
+        { title: "One", text: long },
+        { title: "Two", text: `${long} BOOM` },
+        { title: "Three", text: long },
+      ],
+    })
+    // A middle body message the chat refuses: the request did not reach the reader whole. Only where the page answers does the
+    // card say so; the setting is on here, which is the case this line was written for.
+    const { bridge, sent } = setup(rec, { failWhenTextHas: "BOOM", pageDecides: true })
+    const result = await bridge.announce(rec.id)
+    const all = htmlToPlain(sent.map(m => m.text).join("\n"))
+    // The instruction to configure a page is exactly what this path must not carry: the request is answered where it was opened.
+    expect(all).not.toContain("approvals.uiBaseUrl")
+    expect(all).toContain("cut or could not be sent")
+    expect(all).toContain("the window that asked for it")
+    expect(decisionButtons(sent)).toEqual([])
+    expect(sent.flatMap(m => labels(m.keyboard))).toEqual([])
+    expect(result).toEqual({ posted: true, fallback: "approval-page-required" })
+  })
+
   it("with a page address: only Voir (unchanged)", async () => {
     const rec = record({ presentation: "webview", summary: "Short" })
     const { bridge, sent } = setup(rec, { pageUrl: "https://example.test/p/1" })
@@ -322,6 +348,39 @@ it.each([
   expect(decisionButtons(sent)).toEqual([])
   expect(sent.at(-1)?.text).toContain("Part of this request was cut or could not be sent")
   expect(sent.some(card => card.text.includes("approvals.uiBaseUrl"))).toBe(false)
+})
+
+it("answers a whole request without a page where it was asked, the setting off as well as on", async () => {
+  const rec = { ...record({ presentation: "webview", summary: "Short" }), title: "Review" }
+  // The setting off: the line names the window that asked for the answer, which is true whatever the page can do, so it is the
+  // same sentence as before and it does not depend on `pageDecides`.
+  const off = setup(rec)
+  await off.bridge.announce(rec.id)
+  expect(off.sent.at(-1)!.text).toContain("This request is shown here in full")
+  expect(decisionButtons(off.sent)).toEqual([])
+  // The setting on, the same card says exactly the same thing.
+  const on = setup(rec, { pageDecides: true })
+  await on.bridge.announce(rec.id)
+  expect(on.sent.at(-1)!.text).toBe(off.sent.at(-1)!.text)
+})
+
+it("says where to answer a cut request only where the page can answer, and never claims it was shown in full", async () => {
+  const cut = { ...record({ presentation: "webview", summary: "Short" }), title: "x".repeat(301) }
+  const on = setup(cut, { pageDecides: true })
+  await on.bridge.announce(cut.id)
+  expect(on.sent.at(-1)!.text).toContain("Part of this request could not be shown here")
+  // A card that lost a fragment never claims the request was shown here in full, even with the page answering.
+  expect(on.sent.at(-1)!.text).not.toContain("shown here in full")
+  // With the setting off there is no page that answers: the card keeps the line it always carried, and says the page is missing.
+  const off = setup(cut)
+  expect(await off.bridge.announce(cut.id)).toEqual({ posted: true, fallback: "approval-page-required" })
+  expect(off.sent.at(-1)!.text).toContain("approvals.uiBaseUrl")
+  expect(off.sent.at(-1)!.text).not.toContain("Answer it where it was opened")
+  // A request that did reach the chat whole keeps the sentence that says so.
+  const whole = { ...record({ presentation: "webview", summary: "Short" }), title: "Review" }
+  const full = setup(whole, { pageDecides: true })
+  await full.bridge.announce(whole.id)
+  expect(full.sent.at(-1)!.text).toContain("This request is shown here in full")
 })
 
 it.each([
