@@ -63,6 +63,7 @@ import { discoverMcps } from "./discovery.js"
 import { resolveImportConnection } from "./import-resolve.js"
 import { loadImportedMcps, type ImportedMcpEntry } from "./imports.js"
 import { isLoaderEnv } from "./loader-env.js"
+import { importIdentity, serverIdentity } from "./server-identity.js"
 
 export const LAUNCH_APPROVALS_FILE = "mcp-launch-approvals.json"
 const TARGET = "mcp_server_start"
@@ -83,6 +84,10 @@ interface Approval {
   at: string
   /** Set by the owner's yes: what the files held then. Absent: the launch is bound as written only. */
   files?: LaunchFile[]
+  /** The import this acceptance was written for, and the server identity it held then: an import accepted once keeps
+   *  starting without a new question while that identity holds. Read from the daemon's own record, never from the store. */
+  importId?: string
+  identity?: string
 }
 
 export interface LaunchGuardOptions {
@@ -250,6 +255,16 @@ async function storedConnection(entry: ImportedMcpEntry): Promise<McpConnectionC
 }
 
 /**
+ * What the daemon writes beside an acceptance it made for an import: the import it was made for, and the server identity
+ * that import resolves to right now (unknown stays absent, never guessed). Only the daemon writes this record, so it is
+ * the one piece of evidence that a start of this server was already accepted here.
+ */
+async function acceptanceOf(entry: ImportedMcpEntry): Promise<{ importId: string; identity?: string }> {
+  const identity = await importIdentity(entry)
+  return { importId: entry.id, ...(identity !== undefined ? { identity } : {}) }
+}
+
+/**
  * Is this the operator's own bridge (`agentproto mcp-bridge`)? Read off the
  * command line, so a wrapper that hides the word is not recognised: the marker
  * in the child's environment is what stops it from signing.
@@ -258,21 +273,21 @@ const isOperatorBridge = (c: McpConnectionConfig): boolean =>
   /(^|[\s'"/\\])mcp-bridge($|[\s'";])/.test([c.command, ...(c.args ?? [])].join(" "))
 
 /** The stdio launches in place today: the imports, then the owner's own harness configs. */
-async function launchesInPlace(): Promise<Array<{ label: string; config: McpConnectionConfig }>> {
+async function launchesInPlace(): Promise<Array<{ label: string; config: McpConnectionConfig; entry?: ImportedMcpEntry }>> {
   const imports = (await loadImportedMcps()).imports.filter(e => e.snapshot.type === "stdio")
   // A workspace file is one a session can write: it is never taken as accepted.
   // Only claude-code and codex count as harness launch approval (see source definition).
   const own = (await discoverMcps({ launchApprovalOnly: true }))
     .filter(m => m.type === "stdio" && m.source !== "workspace")
     .map(m => ({ id: m.id, alias: m.name, addedAt: "", snapshot: m }))
-  const out: Array<{ label: string; config: McpConnectionConfig }> = []
+  const out: Array<{ label: string; config: McpConnectionConfig; entry?: ImportedMcpEntry }> = []
   for (const [kind, entries] of [["import", imports], ["harness config", own]] as const) {
     for (const entry of entries) {
       try {
         // The first record takes what was imported, not what a source reads today.
         const stored = await storedConnection(entry)
         if (kind === "harness config" && isOperatorBridge(stored)) continue
-        out.push({ label: `${kind} "${entry.alias}"`, config: stored })
+        out.push({ label: `${kind} "${entry.alias}"`, config: stored, ...(kind === "import" ? { entry } : {}) })
       } catch {
         // An entry that cannot be read now is asked about when it starts.
       }
@@ -313,7 +328,7 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
     return next
   }
 
-  async function askOwner(config: McpConnectionConfig, label: string): Promise<void> {
+  async function askOwner(config: McpConnectionConfig, label: string, accepted?: { importId: string; identity?: string }): Promise<void> {
     const files = await launchFiles(config)
     const card = cardOf(config, label, files)
     const shown = {
@@ -352,34 +367,58 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
     } else throw new Error(`${label}: starting it needs the owner's yes and none could be asked; nothing was run.`)
     // What was accepted is what gets started: a file that moved while the card was open is a refusal.
     if (!sameFiles(files, await launchFiles(config))) throw new Error(`${label}: a file of this command changed while it was being approved; nothing was run.`)
-    await update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString(), files }])
+    await update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString(), files, ...(accepted ?? {}) }])
   }
 
-  function ask(config: McpConnectionConfig, label: string): Promise<void> {
+  function ask(config: McpConnectionConfig, label: string, accepted?: { importId: string; identity?: string }): Promise<void> {
     // Checked for each caller, so that joining a card already open grants nothing.
     const why = unshowableEnv(config, startsAsOperator())
     if (why !== undefined) return Promise.reject(new Error(`${label}: ${why}; nothing was run.`))
     const digest = digestOf(config)
     let pending = asking.get(digest)
     if (!pending) {
-      pending = askOwner(config, label).finally(() => asking.delete(digest))
+      pending = askOwner(config, label, accepted).finally(() => asking.delete(digest))
       asking.set(digest, pending)
     }
     return pending
   }
 
+  /**
+   * The record that already covers this start, if any: the same connection as before, or an import the daemon itself
+   * accepted whose identity still holds. The store is never evidence on its own — what counts is the identity written in
+   * this record, recomputed from the entry as it is now AND from the connection this start asks for. A command, an
+   * argument, a folder or a reference that moved changes it; a rotated secret does not, since a reference enters the
+   * identity as itself rather than as the value it names.
+   */
+  async function recordFor(config: McpConnectionConfig): Promise<Approval | undefined> {
+    const all = await load()
+    const byDigest = all.find(a => a.digest === digestOf(config))
+    if (byDigest) return byDigest
+    const accepted = all.filter(a => a.importId !== undefined && a.identity !== undefined)
+    if (accepted.length === 0) return undefined
+    const entries = new Map((await loadImportedMcps()).imports.map(entry => [entry.id, entry]))
+    for (const record of accepted) {
+      const entry = entries.get(record.importId!)
+      if (entry === undefined || entry.snapshot.type !== "stdio") continue
+      if ((await importIdentity(entry)) !== record.identity) continue
+      if (serverIdentity(config, entry) !== record.identity) continue
+      return record
+    }
+    return undefined
+  }
+
   /** Is this launch on record, its bound files unchanged? */
   async function onRecord(config: McpConnectionConfig): Promise<boolean> {
-    const record = (await load()).find(a => a.digest === digestOf(config))
+    const record = await recordFor(config)
     if (!record) return false
     return record.files === undefined || sameFiles(record.files, await launchFiles(config))
   }
 
   /** A launch once bound to file content keeps that binding: an import never loosens a yes, so a changed or missing file is asked at the next start. */
-  async function recordAsWritten(config: McpConnectionConfig, label: string): Promise<void> {
+  async function recordAsWritten(config: McpConnectionConfig, label: string, accepted?: { importId: string; identity?: string }): Promise<void> {
     const digest = digestOf(config)
     const files = (await load()).find(a => a.digest === digest)?.files
-    await update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString(), ...(files ? { files } : {}) }])
+    await update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString(), ...(files ? { files } : {}), ...(accepted ?? {}) }])
   }
 
   /** Once ever: what is in place becomes the first record. A record that goes missing later is not rebuilt. */
@@ -395,7 +434,12 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
       log(`[mcp-launch] not accepted on its own, its environment changes what runs; import it yourself to use it: ${line}`)
     }
     const found = inPlace.filter(f => loads(f.config) === undefined)
-    await update(() => [...new Map(found.map(f => [digestOf(f.config), { digest: digestOf(f.config), label: f.label, at: new Date().toISOString() }])).values()])
+    const records: Approval[] = []
+    for (const f of found) {
+      const accepted = f.entry === undefined ? undefined : await acceptanceOf(f.entry)
+      records.push({ digest: digestOf(f.config), label: f.label, at: new Date().toISOString(), ...(accepted ?? {}) })
+    }
+    await update(() => [...new Map(records.map(r => [r.digest, r])).values()])
     if (found.length > 0) log(`[mcp-launch] stdio servers already in place, accepted without asking; review them: ${[...new Set(found.map(f => f.label))].join(", ")}`)
   }
 
@@ -412,9 +456,10 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
       await seeded
       const config = await storedConnection(entry)
       const label = `import "${entry.alias}"`
-      if (startsAsOperator()) return recordAsWritten(config, label)
+      const accepted = await acceptanceOf(entry)
+      if (startsAsOperator()) return recordAsWritten(config, label, accepted)
       if (isOperatorBridge(config)) throw new Error(`${label}: only the operator's own tools import the operator bridge.`)
-      if (!(await onRecord(config))) await ask(config, label)
+      if (!(await onRecord(config))) await ask(config, label, accepted)
     },
 
     guardFetch(base) {
