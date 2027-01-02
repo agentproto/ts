@@ -5853,7 +5853,7 @@ export async function createGateway(
   // router announces each parked permission as an ask and this bridge only
   // renders it and collects the tap.
   const permissionTelegram =
-    permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
+    sendsOutside && permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
       ? createPermissionTelegramBridge({
           events: sessionEvents,
           registry: sessions,
@@ -5881,7 +5881,7 @@ export async function createGateway(
           ...(reachOn ? { announceOnRequested: false } : {}), ...(persist ? { cards: filePermissionCardStore() } : {}),
         })
       : undefined
-  permissionTelegram?.start()
+  if (sendsOutside) permissionTelegram?.start()
   const approvalTelegram = telegramApprovalCardsOn && maySendOutside(approvalsHomeDir) // a card outlives the process posting it: a throwaway home posts none
     ? createApprovalTelegramBridge({
         events: sessionEvents,
