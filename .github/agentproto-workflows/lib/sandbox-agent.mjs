@@ -541,10 +541,11 @@ export const workspaceCwdFor = (config, verb) =>
  * GITHUB_TOKEN, optionally fetch a PR head. States up front that there is NO
  * `gh` CLI so the model never reaches for it.
  *
- * `defaultTools` (a lane that never commits): after the PR head is checked out,
+ * `defaultTools`: after the PR head is checked out,
  * the clone's `.github/` and `scripts/` are replaced by the default branch's, so
  * its helpers and skills are too. Files only the head has are removed. If the
- * replacement fails, both folders are deleted and the command fails.
+ * replacement fails, both folders are deleted and the command fails. A lane
+ * that commits passes `pinned` to its delivery block.
  */
 export const bootstrapBlock = ({ repo, baseRef = "main", prNumber, defaultTools = false }) => {
   const fetch = `git fetch origin ${baseRef} "pull/${prNumber}/head:pr-${prNumber}" && git checkout "pr-${prNumber}"`
@@ -613,6 +614,40 @@ export const restPostReviewBlock = ({ repo, prNumber }) => [
 ].join("\n")
 
 /**
+ * The stage-and-commit lines of a delivery. With `pinned` (the box took
+ * `.github/` and `scripts/` from the default branch, see `bootstrapBlock`) those
+ * folders are left out of the commit, and any change made to them is reported
+ * on `#prNumber` as not delivered.
+ */
+const commitLines = ({ pinned, repo, prNumber }) => {
+  const commit = `git commit -m "<concise conventional-commit title>"`
+  if (!pinned) return [`   git add -A && ${commit}`]
+  const note =
+    "**Not delivered:** this run cannot change files under `.github/` or `scripts/`. These changes were left out and need to be made by hand:"
+  const script = `const [note,files]=process.argv.slice(1);process.stdout.write(JSON.stringify({body:note+"\\n\\n"+files.split("\\n").map(f=>"- "+f).join("\\n")}))`
+  return [
+    `   export GIT_INDEX_FILE="$(mktemp -d)/index" && git read-tree origin/HEAD`,
+    `   REFUSED="$( { git diff --name-only -- .github scripts; git ls-files --others --exclude-standard -- .github scripts; } | sort -u )"`,
+    `   unset GIT_INDEX_FILE`,
+    `   if [ -n "$REFUSED" ]; then`,
+    `     echo "NOT DELIVERED (.github/, scripts/): $REFUSED"`,
+    `     node -e '${script}' '${note}' "$REFUSED" \\`,
+    `       | curl -fsS -X POST -H "Authorization: Bearer \${GITHUB_TOKEN}" "https://api.github.com/repos/${repo}/issues/${prNumber}/comments" --data-binary @- >/dev/null`,
+    `   fi`,
+    `   git reset -q -- .github scripts && git add -A -- . ':(exclude).github' ':(exclude)scripts'`,
+    `   git diff --cached --quiet && echo "NOTHING TO DELIVER" || ${commit}`,
+  ]
+}
+
+/** What the model is told around a pinned delivery. */
+const pinnedNotes = (pinned) =>
+  pinned
+    ? [
+        `   If a requested change is under \`.github/\` or \`scripts/\`, still make it: the commands above leave it out and tell the person. Say the same in your final answer. If they print NOTHING TO DELIVER, stop there: push nothing and open no PR.`,
+      ]
+    : []
+
+/**
  * Author changes on a branch and OPEN A PR via curl REST — the `pr`-delivery
  * recipe shared by /pr and /fix (fixDelivery: "pr"). gh-free by design.
  */
@@ -623,6 +658,8 @@ export const restOpenPrBlock = ({
   titleHint,
   expected = { absent: true },
   freshBranchOnCollision = "absent" in expected,
+  pinned = false,
+  prNumber,
 }) => {
   const push = buildCasPushCommand({ cwd: ".", branch, expected })
   return [
@@ -630,13 +667,14 @@ export const restOpenPrBlock = ({
     `   \`\`\`bash`,
     `   git config user.name "agentproto-bot" && git config user.email "agentproto-bot@users.noreply.github.com"`,
     `   git checkout -b "${branch}"`,
-    `   git add -A && git commit -m "<concise conventional-commit title>"`,
+    ...commitLines({ pinned, repo, prNumber }),
     `   ${push}`,
     `   node -e 'const fs=require("fs");fs.writeFileSync("pr.json",JSON.stringify({title:process.argv[1],head:"${branch}",base:"${base}",body:fs.readFileSync("pr-body.md","utf8")}))' "<PR title>"`,
     `   node .github/agentproto-workflows/lib/deliver-artifact.mjs \\`,
     `     --kind pr --body-file pr.json \\`,
     `     --url "https://api.github.com/repos/${repo}/pulls"`,
     `   \`\`\``,
+    ...pinnedNotes(pinned),
     ...(freshBranchOnCollision
       ? [
           `   If that push reports \`head_moved\` only because a branch named \`${branch}\` already exists, choose ONE fresh branch name by appending a short suffix to \`${branch}\` (for example \`${branch}-w1\`), then run the same commit, push and PR commands with that new name substituted for \`${branch}\` throughout. Do this at most once; if the fresh branch is also rejected, stop and report \`head_moved\`.`,
@@ -657,7 +695,7 @@ export const restOpenPrBlock = ({
  * falling back to a plain push. `expectAbsent` is for a brand-new branch
  * (docs-audit): the lease expects the ref not to exist yet.
  */
-export const commitDeliveryBlock = ({ branch, expectedSha, expectAbsent = false }) => {
+export const commitDeliveryBlock = ({ branch, expectedSha, expectAbsent = false, pinned = false, repo, prNumber }) => {
   const header = `   Deliver by committing DIRECTLY to the branch \`${branch}\`:`
   const shaOk = typeof expectedSha === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(expectedSha)
   if (!expectAbsent && !shaOk) {
@@ -677,9 +715,10 @@ export const commitDeliveryBlock = ({ branch, expectedSha, expectAbsent = false 
     header,
     `   \`\`\`bash`,
     `   git config user.name "agentproto-bot" && git config user.email "agentproto-bot@users.noreply.github.com"`,
-    `   git add -A && git commit -m "<concise conventional-commit title>"`,
+    ...commitLines({ pinned, repo, prNumber }),
     `   ${push}`,
     `   \`\`\``,
+    ...pinnedNotes(pinned),
     `   ${CAS_STOP_RULE}`,
   ].join("\n")
 }

@@ -105,3 +105,82 @@ test("bootstrapBlock: a failed replacement leaves no tool to run", () => {
   assert.equal(existsSync(join(repo.dir, "repo", "scripts")), false)
 })
 
+/** Runs a delivery's shell block in the box clone, with `curl` replaced by a recorder. */
+function deliver(block, repo) {
+  const clone = join(repo.dir, "repo")
+  const bin = join(repo.dir, "bin")
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, "curl"), `#!/bin/sh\ncat > "${repo.dir}/comment.json"\n`, { mode: 0o755 })
+  const script = block
+    .match(/```bash\n([\s\S]*?)\n\s*```/)[1]
+    .split("\n")
+    .filter((line) => !/git push|deliver-artifact|--kind|--url|pr\.json/.test(line))
+    .join("\n")
+    .replace(/git config user\.name[^\n]*/, "git config user.name t && git config user.email t@t")
+  const run = spawnSync("bash", ["-c", script], {
+    cwd: clone,
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  })
+  const git = (...args) => execFileSync("git", ["-C", clone, ...args], { encoding: "utf8" }).trim()
+  const comment = existsSync(join(repo.dir, "comment.json"))
+    ? JSON.parse(readFileSync(join(repo.dir, "comment.json"), "utf8")).body
+    : null
+  return { run, git, comment, clone }
+}
+
+const DELIVERIES = {
+  commit: (pinned) =>
+    commitDeliveryBlock({ branch: "feature", expectedSha: "a".repeat(40), pinned, repo: "o/r", prNumber: 7 }),
+  pr: (pinned) => restOpenPrBlock({ repo: "o/r", branch: "bot/fix-7", base: "feature", pinned, prNumber: 7 }),
+}
+
+for (const [mode, delivery] of Object.entries(DELIVERIES)) {
+  const boot = () => {
+    const repo = prRepository()
+    const run = runBootstrap(bootstrapBlock({ repo: "o/r", prNumber: 7, defaultTools: true }), repo)
+    assert.equal(run.status, 0, run.stderr)
+    return repo
+  }
+
+  test(`${mode} delivery: the default branch's tools stay out of the commit`, () => {
+    const repo = boot()
+    writeFileSync(join(repo.dir, "repo", "src.txt"), "fixed")
+    const { run, git, comment } = deliver(delivery(true), repo)
+    assert.equal(run.status, 0, run.stderr)
+    assert.equal(git("show", "--name-only", "--format=", "HEAD"), "src.txt")
+    assert.equal(git("show", "HEAD:.github/tool.mjs"), "head")
+    assert.equal(git("show", "HEAD:scripts/added.mjs"), "head")
+    assert.equal(comment, null, "nothing to report for an untouched folder")
+  })
+
+  test(`${mode} delivery: an edit to a pinned folder is refused out loud`, () => {
+    const repo = boot()
+    const clone = join(repo.dir, "repo")
+    writeFileSync(join(clone, "src.txt"), "fixed")
+    writeFileSync(join(clone, ".github/tool.mjs"), "edited")
+    writeFileSync(join(clone, "scripts/new.mjs"), "new")
+    const { run, git, comment } = deliver(delivery(true), repo)
+    assert.equal(run.status, 0, run.stderr)
+    assert.equal(git("show", "--name-only", "--format=", "HEAD"), "src.txt")
+    assert.match(comment, /Not delivered/)
+    assert.match(comment, /^- \.github\/tool\.mjs$/m)
+    assert.match(comment, /^- scripts\/new\.mjs$/m)
+  })
+
+  test(`${mode} delivery: only refused edits commit nothing`, () => {
+    const repo = boot()
+    writeFileSync(join(repo.dir, "repo", "scripts/a.mjs"), "edited")
+    const head = execFileSync("git", ["-C", join(repo.dir, "repo"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+    const { run, git, comment } = deliver(delivery(true), repo)
+    assert.match(run.stdout, /NOTHING TO DELIVER/)
+    assert.equal(git("rev-parse", "HEAD"), head)
+    assert.match(comment, /^- scripts\/a\.mjs$/m)
+  })
+
+  test(`${mode} delivery: unpinned boxes commit everything, as before`, () => {
+    assert.match(delivery(false), /git add -A && git commit/)
+    assert.doesNotMatch(delivery(false), /exclude|REFUSED/)
+  })
+}
+

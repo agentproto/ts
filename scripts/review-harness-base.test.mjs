@@ -14,6 +14,8 @@ const TAKE = "git restore --source=FETCH_HEAD --worktree -- .github scripts"
 const RUNS = /\b(node|bash) +(--\S+ +)*\.?\/?(\.github|scripts)\/|import\("\.\/scripts\/|require\('\.\/\.github\/|uses: \.\/\.github\/actions\/agentproto-run/
 const BUILDS = /^ +(pnpm|npm|yarn|turbo) (?!config)/m
 
+const configPaths = () => read(".github/workflows/ci.yml").match(/^ {2}REVIEW_CONFIG_PATHS: (.+)$/m)[1].split(" ")
+
 const code = text => text.replace(/^ *#.*$/gm, "")
 
 function job(yml, name) {
@@ -49,7 +51,9 @@ for (const name of ["describe", "pr-review", "review-gate", "pr-fix", "auto-merg
     assert.ok(steps.slice(taken).some(s => RUNS.test(s)), `${name}: the check sees what it guards`)
     assertBuildsOnDefault(steps, name)
     for (const add of block.match(/git add -A.*/g) ?? []) {
-      assert.match(add, /':\(exclude\)\.github' ':\(exclude\)scripts'/, `${name}: ${add}`)
+      for (const path of [".github", "scripts", ...configPaths()]) {
+        assert.ok(add.includes(`':(exclude)${path}'`), `${name}: ${path} left out of "${add}"`)
+      }
     }
   })
 }
@@ -82,4 +86,13 @@ test("pr-fix builds only while the fix budget lasts", () => {
   assert.equal(builds.length, 1)
   assert.match(builds[0], /steps\.budget\.outputs\.exhausted != 'true'/)
   assert.ok(steps.indexOf(builds[0]) > steps.findIndex(s => s.includes("id: budget")))
+})
+
+test("every place that takes the scripts also takes the project config", () => {
+  assert.ok(configPaths().includes("AGENTS.md"))
+  for (const file of [".github/workflows/ci.yml", ".github/workflows/agentic-review-manual.yml"]) {
+    const yml = read(file)
+    const count = needle => yml.split(needle).length - 1
+    assert.equal(count("for p in $REVIEW_CONFIG_PATHS; do"), count(TAKE), file)
+  }
 })
