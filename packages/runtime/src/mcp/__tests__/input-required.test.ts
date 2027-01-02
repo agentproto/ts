@@ -621,6 +621,38 @@ describe("Drive share relay", () => {
     await expect(read({ actionGate: {} as any })).rejects.toThrow()
   })
 
+  it("reads_the_rules_after_the_login_so_a_change_during_that_read_is_seen", async () => {
+    const { engine } = mkEngine()
+    const base: DriveShareAuthorityNow = { allow: true, wouldAsk: false, fingerprint: "fp" }
+    for (const next of [{ ...base, allow: false }, { ...base, fingerprint: "other" }]) {
+      const drive = await driveServer()
+      let rules = base
+      let logins = 0
+      const relay = mkRelay(engine, drive.url, {
+        resolveAuthority: async () => rules,
+        // The second read of the login is the one made before the confirmation.
+        getLogin: async () => { if (++logins === 2) rules = next; return "login-1" },
+      })
+      const pending = share(relay)
+      const first = await card(engine)
+      await decide(engine, first.id)
+      if (next.allow) {
+        const second = await vi.waitFor(async () => {
+          const opened = await card(engine)
+          expect(opened.id).not.toBe(first.id)
+          return opened
+        })
+        expect(drive.replays()).toHaveLength(0)
+        await decide(engine, second.id)
+        expect(await pending).toMatchObject({ ok: true })
+        expect(drive.replays()).toHaveLength(1)
+      } else {
+        expect(await pending).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("now refuse") })
+        expect(drive.replays()).toHaveLength(0)
+      }
+    }
+  })
+
   it("reports_unknown_without_retransmitting", async () => {
     const { engine } = mkEngine()
     const ends: Array<Script["second"]> = [

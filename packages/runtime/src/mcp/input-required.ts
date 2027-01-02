@@ -473,10 +473,11 @@ export class DriveShareRelay {
       // Every asynchronous preparation comes first; the checks then run right before the commit.
       await call.recheck?.()
       token = await this.deps.getAccessToken(entry)
-      const now = await this.revalidate(authority, alias, binding, wouldAskAtOpening)
-      if ((await this.deps.getLogin(entry)) !== login) return closed(RECONNECTED_MESSAGE)
+      const now = await this.revalidate(authority, alias, binding, wouldAskAtOpening, login)
       if (now.outcome === "same") break
-      if (now.outcome === "refused") return closed(`${now.why}; no confirmation response was sent.`)
+      if (now.outcome === "refused") {
+        return closed(now.why === RECONNECTED_MESSAGE ? now.why : `${now.why}; no confirmation response was sent.`)
+      }
       authority = Object.freeze({ ...authority, policyFingerprint: now.rules.fingerprint })
       wouldAskAtOpening = now.rules.wouldAsk
       shown = `${act}\n${SHOWN_AGAIN}`
@@ -518,6 +519,7 @@ export class DriveShareRelay {
     calledAs: string,
     opened: DriveShareBinding,
     wouldAskAtOpening: boolean,
+    login: string,
   ): Promise<Revalidation> {
     const refused = (why: string): Revalidation => ({ outcome: "refused", why })
     const changed = refused("the import or its binding changed while the card was open")
@@ -529,6 +531,8 @@ export class DriveShareRelay {
     if ((await this.deps.getOAuthOrigin(current)) !== new URL(DRIVE_SHARE_ENDPOINT).origin) {
       return refused("the stored Google Drive login can no longer be verified")
     }
+    if ((await this.deps.getLogin(current)) !== login) return refused(RECONNECTED_MESSAGE)
+    // Read last: the rules are what changes fastest.
     const rules = await this.deps.resolveAuthority(authority, current, calledAs)
     if (!rules.allow) return refused("the local rules now refuse this share")
     if (rules.fingerprint !== authority.policyFingerprint || (rules.wouldAsk && !wouldAskAtOpening)) {
