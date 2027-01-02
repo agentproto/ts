@@ -306,14 +306,17 @@ describe("page qui decide", () => {
       const own = mintAppLinkSessionToken({ appId: PAGE_APP, claims: { approvalId: a.id, telegramUserId: OWNER_TG, authBot: "default", pageOnly: "approval", viewedPayloadHash: a.payloadHash }, ttlMs: 60_000, keyPath }).token
       expect((await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve" }, bearer(own))).status).toBe(403) }, true)
   })
-  it("13. la page servie charge le script Telegram, sans lequel aucun bouton n'apparait", () => on(async base => {
+  it("13. la page servie ne charge rien d'exterieur : sa preuve vient de l'adresse Telegram", () => on(async base => {
     const res = await fetch(`${base}/apps/${encodeURIComponent(PAGE_APP)}/ui/`, { headers: { accept: "text/html" } })
     expect(res.status).toBe(200)
     const html = await res.text()
-    // Without Telegram's own script nothing creates `window.Telegram.WebApp`, so the page has no proof to present.
-    expect(html).toContain("https://telegram.org/js/telegram-web-app.js")
-    // And it loads before the page's own module, which reads the proof.
-    expect(html.indexOf("telegram-web-app.js")).toBeLessThan(html.indexOf("./main.ts"))
+    // Nothing of this page is fetched from a host other than the daemon: the signed proof rides in the address Telegram opens it
+    // with (`#tgWebAppData=`), which is the way the daemon's own opening page has always read it.
+    writeFileSync("/tmp/served-page.html", html)
+    expect(html).toContain("./main.ts")
+    // Nothing is fetched from another host to make the page work: no Telegram script, no script from outside at all.
+    expect(html).not.toContain("telegram-web-app.js")
+    expect(/<script[^>]+src="https?:/i.test(html)).toBe(false)
   }))
   it("12. le drapeau eteint a chaud : la session deja donnee ne decide plus", async () => {
     let decides = true

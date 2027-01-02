@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest"
 
-import { answersTheShownAct, createDecider, type DecideReply } from "../approvals/ui/decide.js"
+import { answersTheShownAct, createDecider, launchProofOf, proofOf, type DecideReply } from "../approvals/ui/decide.js"
 
 const OK_EXCHANGE: DecideReply = {
   status: 200,
@@ -62,6 +62,20 @@ describe("the page's decision", () => {
       kind: "refused",
       message: "This page no longer holds its session: open it again from the card.",
     })
+  })
+
+  it("takes the proof from the address Telegram opens it with, without loading anything from outside", () => {
+    // The fragment Telegram really hands an inline button's Mini App: the signed initData, encoded once, beside the launch params.
+    const initData = "auth_date=1767225600&query_id=q1&user=%7B%22id%22%3A42%7D&hash=abc123"
+    const hash = `#tgWebAppData=${encodeURIComponent(initData)}&tgWebAppPlatform=ios&tgWebAppVersion=7.0`
+    expect(launchProofOf(hash)).toBe(initData)
+    expect(proofOf(undefined, hash)).toBe(initData)
+    // Opened in a browser, or with the parameters cleaned away: no proof, and the page only reads.
+    expect(launchProofOf("")).toBeUndefined()
+    expect(launchProofOf("#tgWebAppPlatform=ios")).toBeUndefined()
+    expect(proofOf(undefined, "")).toBeUndefined()
+    // A client that already filled the Mini App object is still read, as a fallback.
+    expect(proofOf({ Telegram: { WebApp: { initData: "from-the-object" } } }, "")).toBe("from-the-object")
   })
 
   it("answers only the act the page is showing", () => {

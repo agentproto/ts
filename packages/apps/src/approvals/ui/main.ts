@@ -254,7 +254,7 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
   // The proof lives in the Mini App's own window; the app this page belongs to is the one in its address. Either one missing
   // and the page reads only, which is what it did before.
   const appId = appIdOfPath(window.location.pathname)
-  const proof = initDataOf(window as unknown)
+  const proof = proofOf(window as unknown, window.location.hash)
   const cardKey = cardKeyOfSearch(window.location.search)
   const decider =
     appId !== undefined && proof !== undefined && cardKey !== undefined

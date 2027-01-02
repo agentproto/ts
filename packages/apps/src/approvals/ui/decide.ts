@@ -136,6 +136,25 @@ export function initDataOf(scope: unknown): string | undefined {
   return typeof initData === "string" && initData !== "" ? initData : undefined
 }
 
+/**
+ * The signed proof Telegram hands a Mini App it opens: the launch parameters ride in the address FRAGMENT (`#tgWebAppData=`), the
+ * very place the daemon's own opening page reads them. That is one door fewer than a script fetched from elsewhere — nothing of
+ * this page comes from any host but the daemon — and it is the way Telegram actually opens an inline button's Mini App.
+ */
+export function launchProofOf(hash: string): string | undefined {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash
+  const value = new URLSearchParams(raw).get("tgWebAppData")
+  return value !== null && value !== "" ? value : undefined
+}
+
+/**
+ * The proof of whoever opened this page: the launch parameters Telegram handed it first, then the Mini App's own `initData` for a
+ * client that fills it. Absent both, this page was opened in a browser and only reads.
+ */
+export function proofOf(scope: unknown, hash: string): string | undefined {
+  return launchProofOf(hash) ?? initDataOf(scope)
+}
+
 /** The value the card's button carried, read off this page's own address. Absent: this page was not opened from a card. */
 export function cardKeyOfSearch(search: string): string | undefined {
   const key = new URLSearchParams(search).get("k")
