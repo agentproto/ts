@@ -22,3 +22,8 @@ request that may have moved since. Nothing sets it yet, so every host decides ex
 A page session can also be bound to what the page showed: `pageSessionBinding` decides, before any token is minted, whether the
 request the page asks for is the one its link names and whether the act it displayed is the act the request holds now. It mints
 nothing and is not wired yet: the route that would use it, the page and the card's button come in their own commits.
+
+The page's dedicated route also carries its own brake and its own identity rule: `pageAttempts` spends the route's and a
+request's allowance before any proof (behind a tunnel no address is trustworthy, so nothing is counted by one) and an
+identity's only once the exchange proved it; `pageIdentityRefusal` requires the identity the card was SENT to, from the
+receipt, and that the owner still lists them. Both are pure and unwired until the route exists.
