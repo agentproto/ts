@@ -252,6 +252,18 @@ takes the finer level and the coarser one and returns the requirement both name:
 A level that demands nothing leaves the other untouched, and the result is
 `undefined` when neither demands anything.
 
+Neither level is taken on trust, because types do not survive a boundary — these
+values arrive from JSON and from other languages. A retention that is not a
+non-negative integer, a region code outside the vocabulary, a `training` value
+other than `deny`, and a field this module does not know are all refused with an
+error naming the field, rather than merged into a requirement that would admit a
+host nobody allowed. A misspelled field is the case that matters most: dropping
+it quietly would leave a rule nobody enforces.
+
+Region codes are read whatever their case (`EU` and `eu` are one region) and
+leave in the registry's spelling. `canonicalRegionCodes` and `normalizeRegionCode`
+are exported for a caller that compares or forwards them itself.
+
 Two levels that share nothing on a field are a CONTRADICTION, not a missing
 value. Two disjoint region lists merge to an empty list, which refuses every
 host — never to `undefined`, which would admit them all. That contradiction is

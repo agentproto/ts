@@ -15,6 +15,7 @@
  */
 
 import {
+  REGION_CODES,
   daysBetween,
   type DataPolicyEntry,
   type DataPolicyFact,
@@ -53,6 +54,33 @@ export interface DataRequirement {
   zdr?: boolean
 }
 
+/** Every field a requirement may carry, for the check that refuses the others. */
+const DATA_REQUIREMENT_FIELDS = ["maxRetentionDays", "training", "regions", "zdr"] as const
+
+/**
+ * One region code as it denotes a region: trimmed, lowercased. A name spelled
+ * `EU` describes the same place as `eu`, so comparing the spellings would refuse
+ * a host for a difference that does not exist.
+ */
+export function normalizeRegionCode(code: string): string {
+  return code.trim().toLowerCase()
+}
+
+/**
+ * A permitted list in the registry's own spelling, one entry per region, in the
+ * order the caller wrote them. Whatever the case it was written in: the list is
+ * compared, quoted and sent, so it leaves canonical.
+ */
+export function canonicalRegionCodes(codes: readonly string[] | undefined): RegionCode[] | undefined {
+  if (codes === undefined) return undefined
+  const canonical: RegionCode[] = []
+  for (const code of codes) {
+    const normalized = normalizeRegionCode(code) as RegionCode
+    if (!canonical.includes(normalized)) canonical.push(normalized)
+  }
+  return canonical
+}
+
 /** Where a fact came from, so a surface can cite it. */
 export interface FactSource {
   url: string
@@ -71,12 +99,26 @@ export interface FactSource {
  * judge as an empty list so that it refuses every host instead of being read as
  * "no list permits everyone". Callers judging an already merged requirement pass
  * `allowEmptyRegions`.
+ *
+ * Types do not survive the boundary: a requirement may come from JSON, from
+ * another package or from a caller in plain JavaScript. So every field is
+ * checked for the value it can carry, and a field this module does not know is a
+ * problem rather than something to ignore — a requirement nobody can read is a
+ * rule nobody enforces. A region code is read whatever its case (`EU` and `eu`
+ * are one region); {@link canonicalRegionCodes} is what normalizes it.
  */
 export function validateDataRequirement(
   requirement: DataRequirement,
   opts: { allowEmptyRegions?: boolean } = {},
 ): string[] {
   const problems: string[] = []
+  for (const field of Object.keys(requirement)) {
+    if (!(DATA_REQUIREMENT_FIELDS as readonly string[]).includes(field)) {
+      problems.push(
+        `\`${field}\` is not a field of a data requirement (${DATA_REQUIREMENT_FIELDS.join(", ")})`,
+      )
+    }
+  }
   if (
     opts.allowEmptyRegions !== true &&
     requirement.regions !== undefined &&
@@ -89,6 +131,19 @@ export function validateDataRequirement(
     (!Number.isInteger(requirement.maxRetentionDays) || requirement.maxRetentionDays < 0)
   ) {
     problems.push("`maxRetentionDays` must be a non-negative integer")
+  }
+  if (requirement.training !== undefined && requirement.training !== "deny") {
+    problems.push('`training` has one value: "deny"')
+  }
+  if (requirement.zdr !== undefined && typeof requirement.zdr !== "boolean") {
+    problems.push("`zdr` must be a boolean")
+  }
+  for (const code of requirement.regions ?? []) {
+    if (!(REGION_CODES as readonly string[]).includes(normalizeRegionCode(code))) {
+      problems.push(
+        `\`regions\` names \`${code}\`, which is not one of ${REGION_CODES.join(", ")}`,
+      )
+    }
   }
   return problems
 }

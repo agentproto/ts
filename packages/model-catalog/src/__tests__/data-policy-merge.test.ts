@@ -67,8 +67,10 @@ describe("a merge hardens, never loosens", () => {
 
   it("keeps the other level when one of them is absent", () => {
     expect(mergeDataRequirement(undefined, undefined)).toBeUndefined()
-    expect(mergeDataRequirement(retention, undefined)).toBe(retention)
-    expect(mergeDataRequirement(undefined, retention)).toBe(retention)
+    // A copy, not the caller's object: a normalized list must not be shared with
+    // a level someone else still holds.
+    expect(mergeDataRequirement(retention, undefined)).toEqual(retention)
+    expect(mergeDataRequirement(undefined, retention)).toEqual(retention)
   })
 
   it("reports a merge of two levels that demand nothing as demanding nothing", () => {
@@ -126,6 +128,46 @@ describe("a merge hardens, never loosens", () => {
 
     expect(leftFirst).toEqual({ maxRetentionDays: 7, training: "deny", regions: ["eu"], zdr: true })
     expect(rightFirst).toEqual(leftFirst)
+  })
+})
+
+describe("a level is normalised and checked before it is merged", () => {
+  /** A level as it arrives from JSON: the closed type cannot be trusted. */
+  const fromJson = (requirement: Record<string, unknown>): DataRequirement =>
+    requirement as unknown as DataRequirement
+
+  it("reads a region code whatever its case, and returns the canonical spelling", () => {
+    // `EU` and `eu` are one region. Comparing the spelling would leave the
+    // request with an empty permitted list, so every host would be refused for
+    // a difference that does not exist.
+    expect(
+      mergeDataRequirement(fromJson({ regions: ["EU"] }), { regions: ["eu"] }),
+    ).toEqual({ regions: ["eu"] })
+    expect(
+      mergeDataRequirement(fromJson({ regions: ["EU", "Us"] }), { regions: ["eu"] }),
+    ).toEqual({ regions: ["eu"] })
+    expect(mergeDataRequirement(fromJson({ regions: ["EU"] }), {})).toEqual({ regions: ["eu"] })
+  })
+
+  it("refuses a retention that is not a non-negative integer", () => {
+    expect(() => mergeDataRequirement({ maxRetentionDays: Number.NaN }, { maxRetentionDays: 7 })).toThrow(
+      /maxRetentionDays/,
+    )
+    expect(() => mergeDataRequirement({ maxRetentionDays: -1 }, {})).toThrow(/maxRetentionDays/)
+    expect(() => mergeDataRequirement({}, { maxRetentionDays: 7.5 })).toThrow(/maxRetentionDays/)
+    expect(() =>
+      mergeDataRequirement({ maxRetentionDays: Number.NaN }, undefined),
+    ).toThrow(/maxRetentionDays/)
+  })
+
+  it("refuses a region code outside the closed vocabulary", () => {
+    expect(() => mergeDataRequirement({ regions: ["europe" as RegionCode] }, {})).toThrow(/regions/)
+  })
+
+  it("refuses a field it does not know, instead of dropping it quietly", () => {
+    const typo = { maxRetentionDay: 7 } as unknown as DataRequirement
+    expect(() => mergeDataRequirement(typo, {})).toThrow(/maxRetentionDay/)
+    expect(() => mergeDataRequirement({}, typo)).toThrow(/maxRetentionDay/)
   })
 })
 
