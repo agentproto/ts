@@ -398,9 +398,9 @@ jobs:
           case "$CUR" in
             bot/*) echo "On bot branch $CUR — agent opened its own PR, nothing to push."; exit 0 ;;
           esac
-          EXCLUDE=()
-          for p in .github scripts $REVIEW_CONFIG_PATHS; do EXCLUDE+=(":(exclude)$p"); done
-          git add -A -- . "${EXCLUDE[@]}"
+          # Not `:(exclude)`: git add fails on an excluded path that .gitignore lists.
+          git add -A -- .
+          git reset -q -- .github scripts $REVIEW_CONFIG_PATHS
           if git diff --cached --quiet; then
             echo "No working-tree changes to push."
           else

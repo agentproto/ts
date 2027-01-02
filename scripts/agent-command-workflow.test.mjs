@@ -123,13 +123,17 @@ test("a PR head is edited with the default branch's tooling, and what is left ou
   assert.equal(readFileSync(join(f.clone, "scripts/a.mjs"), "utf8"), "default")
   assert.equal(existsSync(join(f.clone, "scripts/new.mjs")), false)
 
-  const exclude = script("Commit + push").match(/EXCLUDE=\(\)\n[\s\S]*?git add [^\n]+/)[0]
-  execFileSync("bash", ["-c", exclude], { cwd: f.clone, env: { ...process.env, REVIEW_CONFIG_PATHS: paths(YML) } })
+  // Pinned paths that git ignores, and that are there, must not fail the step.
+  writeFileSync(join(f.clone, ".git/info/exclude"), ".agentproto\n.npmrc\n")
+  f.write(".agentproto/state", "ignored")
+  f.write(".npmrc", "ignored")
+  const stage = script("Commit + push").match(/git add -A[^\n]*\n\s*git reset -q [^\n]+/)[0]
+  execFileSync("bash", ["-e", "-c", stage], { cwd: f.clone, stdio: "pipe", env: { ...process.env, REVIEW_CONFIG_PATHS: paths(YML) } })
   assert.equal(f.git("diff", "--cached", "--name-only"), "src.txt")
 })
 
 test("the dispatcher's own tools neither run commands nor stage the pinned paths", async t => {
-  const { buildToolset, stageArgs } = await import("./lib/tools.mjs")
+  const { buildToolset, stagePinned } = await import("./lib/tools.mjs")
   const before = process.env.AGENTFLOW_PINNED_PATHS
   t.after(() => {
     if (before === undefined) delete process.env.AGENTFLOW_PINNED_PATHS
@@ -137,10 +141,29 @@ test("the dispatcher's own tools neither run commands nor stage the pinned paths
   })
   delete process.env.AGENTFLOW_PINNED_PATHS
   assert.ok(buildToolset(["run_command"]).impls.run_command)
-  assert.deepEqual(stageArgs(), ["add", "-A", "--", "."])
   process.env.AGENTFLOW_PINNED_PATHS = ".github scripts"
   assert.deepEqual(Object.keys(buildToolset(["run_command", "write_file"]).impls), ["write_file"])
-  assert.deepEqual(stageArgs(), ["add", "-A", "--", ".", ":(exclude).github", ":(exclude)scripts"])
+
+  const dir = mkdtempSync(join(tmpdir(), "stage-pinned-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
+  git("init", "--quiet")
+  mkdirSync(join(dir, "scripts"))
+  writeFileSync(join(dir, ".gitignore"), ".agentproto\n")
+  writeFileSync(join(dir, "src"), "base")
+  writeFileSync(join(dir, "scripts/a"), "base")
+  git("add", "-A")
+  git("commit", "--quiet", "-m", "base")
+  mkdirSync(join(dir, ".agentproto"))
+  writeFileSync(join(dir, ".agentproto/state"), "ignored")
+  writeFileSync(join(dir, "src"), "fixed")
+  writeFileSync(join(dir, "scripts/a"), "edited")
+  const staged = () => git("diff", "--cached", "--name-only")
+  stagePinned(dir, { AGENTFLOW_PINNED_PATHS: "scripts .agentproto" })
+  assert.equal(staged(), "src")
+  git("reset", "--quiet")
+  stagePinned(dir, {})
+  assert.equal(staged(), "scripts/a\nsrc", "nothing pinned: everything is staged")
 })
 
 test("on an issue too, the pinned paths are set and a refused write is said on the thread", t => {

@@ -638,7 +638,6 @@ const commitLines = ({ pinned, repo, prNumber }) => {
   if (!pinned) return []
   const paths = pinnedBoxPaths()
   const list = paths.join(" ")
-  const excludes = paths.map((p) => `':(exclude)${p}'`).join(" ")
   const note =
     "**Not delivered:** this run cannot change files under `.github/` or `scripts/`, nor the project configuration. These changes were left out and need to be made by hand:"
   const script = `const [note,files]=process.argv.slice(1);process.stdout.write(JSON.stringify({body:note+"\\n\\n"+files.split("\\n").map(f=>"- "+f).join("\\n")}))`
@@ -651,7 +650,8 @@ const commitLines = ({ pinned, repo, prNumber }) => {
     `     node -e '${script}' '${note}' "$REFUSED" \\`,
     `       | curl -fsS -X POST -H "Authorization: Bearer \${GITHUB_TOKEN}" "https://api.github.com/repos/${repo}/issues/${prNumber}/comments" --data-binary @- >/dev/null`,
     `   fi`,
-    `   git reset -q -- ${list} && git add -A -- . ${excludes}`,
+    // Not `:(exclude)`: git add fails on an excluded path that .gitignore lists.
+    `   git add -A -- . && git reset -q -- ${list}`,
   ]
 }
 

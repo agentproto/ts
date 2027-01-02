@@ -95,8 +95,16 @@ function randomSlug() {
 /** Set by agent-command.yml when the checkout is a PR head: see `pinnedPaths`. */
 export const pinnedPaths = (env = process.env) => (env.AGENTFLOW_PINNED_PATHS ?? '').split(' ').filter(Boolean)
 
-/** `git add -A` arguments that leave the pinned paths out. */
-export const stageArgs = (env = process.env) => ['add', '-A', '--', '.', ...pinnedPaths(env).map((p) => `:(exclude)${p}`)]
+/**
+ * Stages the working tree of `cwd` without the pinned paths. Not `:(exclude)`:
+ * git add fails on an excluded path that .gitignore lists.
+ */
+export const stagePinned = (cwd, env = process.env) => {
+  const pinned = pinnedPaths(env)
+  execFileSync('git', ['add', '-A', '--', '.'], { cwd, stdio: 'pipe' })
+  // With no path, `git reset --` would unstage everything.
+  if (pinned.length) execFileSync('git', ['reset', '-q', '--', ...pinned], { cwd, stdio: 'pipe' })
+}
 
 /** Text this lane may act on: a member's, or our own bot's. Anyone can review or comment on a public repository. */
 const isTrusted = (association, login) =>
@@ -730,7 +738,7 @@ function allTools(ctx) {
           execFileSync('git', localExists ? ['checkout', branch] : ['checkout', '-b', branch], { cwd: ROOT, stdio: 'pipe' })
           ownBranches.add(branch)
         }
-        execFileSync('git', stageArgs(), { cwd: ROOT })
+        stagePinned(ROOT)
         const staged = run('git diff --cached --name-only')
         if (!staged) return '(nothing to commit — no PR opened)'
         const msg = commitMessage ?? title

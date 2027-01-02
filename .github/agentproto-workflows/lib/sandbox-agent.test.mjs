@@ -247,6 +247,10 @@ for (const [mode, delivery] of Object.entries(DELIVERIES)) {
     writeFileSync(join(clone, "AGENTS.md"), "edited")
     // A configuration file the default branch does not have, made by the agent.
     writeFileSync(join(clone, "opencode.json"), "{}")
+    // A configuration path that git ignores, and that is there.
+    writeFileSync(join(clone, ".git/info/exclude"), ".agentproto\n")
+    mkdirSync(join(clone, ".agentproto"), { recursive: true })
+    writeFileSync(join(clone, ".agentproto/state"), "ignored")
     const { run, git, comment } = deliver(delivery(true), repo)
     assert.equal(run.status, 0, run.stderr)
     assert.equal(git("show", "--name-only", "--format=", "HEAD"), "src.txt")
