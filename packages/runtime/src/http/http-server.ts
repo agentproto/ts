@@ -223,7 +223,7 @@ import {
   type ActivityListFilter,
 } from "../orchestration/activity-projection.js"
 
-import { writeNeedsOriginCheck } from "./write-origin-exemptions.js"; import { APP_CALL_PROOF_PATH, handleApprovals } from "../approvals/http.js"; import { inboxAuthOf } from "../approvals/inbox/route.js"
+import { writeNeedsOriginCheck } from "./write-origin-exemptions.js"; import { APP_CALL_PROOF_PATH, handleApprovals } from "../approvals/http.js"; import { inboxAuthOf } from "../approvals/inbox/route.js"; import { handleImportPropose } from "../mcp/consent/propose.js"
 
 import {
   HANDOFF_DRY_RUN_NOTE,
@@ -4117,7 +4117,7 @@ export async function startHttpServer(
           })
         )
           return
-
+        if (path === "/mcps/imports/propose" && req.method === "POST") { const gate = checkSessionsToken(req); return gate !== "ok" ? rejectUnauthorizedSession(req, res, gate) : void (await handleImportPropose(req, res, opts.approvals)) }
         if (path === "/mcps/imports" && req.method === "GET") {
           const config = await loadImportedMcps()
           res.writeHead(200, { "content-type": "application/json" })

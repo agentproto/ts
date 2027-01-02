@@ -94,6 +94,8 @@ import {
 } from "./host.js"
 
 const CALLBACK_PREFIX = "apr:"
+/** Requests whose card is sent verbatim (`announceVerbatim`); the host reserves the kind. */
+const VERBATIM_CARD_KIND = "mcp-import"
 /** Buttons that are not decisions on the approval: `wt:<waitId>:<option>`
  *  with option `snooze:<id>` or `drop`. They carry the wait's id and are
  *  applied by the host to the judge of the subject. */
@@ -222,6 +224,8 @@ interface Tracked {
   messageId: number
   text: string
   parseMode?: "HTML"
+  /** Verbatim card only: the `pre` entity holding the requested content. */
+  pre?: { offset: number; length: number }
   actions: CardActions
 }
 
@@ -336,6 +340,8 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       message_id: t.messageId,
       text: `${t.text}\n\n${status}`,
       ...(t.parseMode ? { parse_mode: t.parseMode } : {}),
+      // A verbatim card stays verbatim once closed: no link, no mention, no preview.
+      ...(t.pre ? { entities: [{ type: "pre", ...t.pre }], link_preview_options: { is_disabled: true } } : {}),
       reply_markup: { inline_keyboard: [] },
     })
   }
@@ -540,11 +546,43 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     return refusal ? { posted: true } : { posted: true, fallback: "approval-page-unavailable" }
   }
 
+  /** The card of a request whose content is authorised exactly as shown: plain text (no `parse_mode`),
+   *  the content in one `pre` entity, no link preview, no extra button, never cut and never split. A
+   *  card that does not fit is not sent at all. */
+  async function announceVerbatim(record: BridgeApprovalRecord, ordinal: number): Promise<ApprovalTelegramAnnounceResult> {
+    const preview = isRecord(record.preview) ? record.preview : {}
+    const { act, block } = preview
+    if (typeof act !== "string" || typeof block !== "string") throw new Error("approval-telegram-bridge: this card has no content to show")
+    const text = `${act}\n\n${block}`
+    if (text.length > MAX_BODY_CHARS) throw new Error("approval-telegram-bridge: the content does not fit on one card, so no card is sent")
+    const pre = { offset: act.length + 2, length: block.length }
+    const token = randomBytes(6).toString("hex")
+    const result = await call("sendMessage", {
+      chat_id: chatId,
+      text,
+      entities: [{ type: "pre", ...pre }],
+      link_preview_options: { is_disabled: true },
+      reply_markup: { inline_keyboard: nativeKeyboard(token) },
+    })
+    const messageId = Number(result.message_id)
+    const actions = { approve: true, refuse: true }
+    track(token, { approvalId: record.id, ordinal, messageId, text, pre, actions })
+    try {
+      opts.engine.putAdapterState(record.id, ADAPTER_ID, { token, ordinal, messageId, text, pre, actions, previousTokens: replacedByApproval.get(record.id) ?? [] })
+    } catch (err) {
+      reportError(err)
+    }
+    const now = opts.engine.get(record.id)
+    if (now && now.status !== "pending") await finish(record.id, outcomeLine(now))
+    return { posted: true }
+  }
+
   async function announce(approvalId: string, present: AnnounceOptions = {}): Promise<ApprovalTelegramAnnounceResult> {
     const record = opts.engine.get(approvalId)
     if (!record) return { posted: false, reason: "not-found" }
     if (record.status !== "pending") return { posted: false, reason: "not-pending" }
     if (!record.channels.includes(APPROVAL_CHANNEL)) return { posted: false, reason: "channel-not-listed" }
+    if (record.kind === VERBATIM_CARD_KIND) return announceVerbatim(record, present.ordinal ?? 1)
     // The card's form, decided here alone (the engine is form-blind):
     //  - page-only when the substance is not on the card: the preview asks
     //    for the page (`presentation: "webview"`), or names files the chat
@@ -605,7 +643,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
    *  trusted (same policy the host's loader applied when it owned the shape). */
   function cardStateOf(
     state: unknown,
-  ): { token: string; ordinal: number; messageId: number; text: string; parseMode?: "HTML"; actions: CardActions; previousTokens: string[] } | undefined {
+  ): { token: string; ordinal: number; messageId: number; text: string; parseMode?: "HTML"; pre?: { offset: number; length: number }; actions: CardActions; previousTokens: string[] } | undefined {
     if (state === null || typeof state !== "object" || Array.isArray(state)) return undefined
     const s = state as Record<string, unknown>
     if (typeof s.token !== "string" || s.token === "") return undefined
@@ -624,6 +662,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       messageId: s.messageId,
       text: s.text,
       ...(s.parseMode === "HTML" ? { parseMode: "HTML" as const } : {}),
+      ...(isRecord(s.pre) && typeof s.pre.offset === "number" && typeof s.pre.length === "number" ? { pre: { offset: s.pre.offset, length: s.pre.length } } : {}),
       actions,
       previousTokens: Array.isArray(s.previousTokens) ? s.previousTokens.filter((x): x is string => typeof x === "string").slice(-MAX_PREVIOUS_TOKENS) : [],
     }
@@ -643,6 +682,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         messageId: card.messageId,
         text: card.text,
         ...(card.parseMode === "HTML" ? { parseMode: "HTML" as const } : {}),
+        ...(card.pre ? { pre: card.pre } : {}),
         actions: card.actions,
       }
       const record = opts.engine.get(entry.approvalId)

@@ -259,6 +259,7 @@ POST /host/orphans/reap
 POST /inbound
 POST /llm-endpoint/restart
 POST /mcp-app-sandbox/views
+POST /mcps/imports/propose
 POST /mcps/proxy/call
 POST /model/complete
 POST /owner-launcher/exchange
