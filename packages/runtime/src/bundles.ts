@@ -3,16 +3,16 @@
  * optionally the daemon's own `/mcp`), attachable to any harness in one
  * `agent_start({bundles:["research"]})` call.
  *
- * Same load/save/atomic-write pattern as `user-presets.ts`; validation
+ * Nothing read from the file is dropped (`config/kept-json-file.ts`); validation
  * against the live imported-MCP set is the single boundary every writer
  * (MCP tools, HTTP routes) goes through (`saveBundle`).
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
-import { promises as fs } from "node:fs"
-import { dirname, resolve as resolvePath } from "node:path"
+import { resolve as resolvePath } from "node:path"
 import { z } from "zod"
 import { loadConfig } from "./config/config.js"
+import { openKeptJsonForWrite, readKeptJson, warnOnce, writeKeptJson } from "./config/kept-json-file.js"
 import { loadImportedMcps, type ImportedMcpsConfig } from "./mcp/imports.js"
 
 /** Per-import tool filter, applied on the `/mcp/imported/<id>` mount as
@@ -108,12 +108,15 @@ const bundleSchema = z.object({
   provides: z.array(bundleCapabilitySchema).optional(),
 }) satisfies z.ZodType<Bundle>
 
-const bundlesFileSchema = z.object({
-  version: z.literal(1),
-  bundles: z.array(bundleSchema),
-})
+export interface BundlesFile {
+  version: 1
+  bundles: Bundle[]
+}
 
-export type BundlesFile = z.infer<typeof bundlesFileSchema>
+/** Entries stay unparsed here, so one this version cannot read survives a write. */
+const bundlesEnvelopeSchema = z
+  .object({ version: z.literal(1), bundles: z.array(z.unknown()) })
+  .passthrough()
 
 /** Built-in bundle that carries the Bureau MCP import + the shared browser
  *  skill. A user bundle with the same id in `bundles.json` replaces it. */
@@ -215,26 +218,47 @@ export function describeUnknownBundles(unknownIds: readonly string[], validIds: 
 
 export const BUNDLES_PATH = (): string => resolvePath(agentprotoHome(), "bundles.json")
 
-function emptyFile(): BundlesFile {
-  return { version: 1, bundles: [] }
+function readStored(path: string) {
+  return readKeptJson(path, bundlesEnvelopeSchema, { version: 1 as const, bundles: [] })
 }
 
-/** Missing or malformed user config is treated as empty — a bad bundle must
- * never prevent the daemon from starting. Writes always restore valid JSON. */
+function entryId(raw: unknown): unknown {
+  return (Object(raw) as { id?: unknown }).id
+}
+
+/** A file or bundle that cannot be read is skipped with a warning, never
+ *  thrown: user config must not stop the daemon from starting. */
 export async function loadBundles(path: string = BUNDLES_PATH()): Promise<BundlesFile> {
-  try {
-    return bundlesFileSchema.parse(JSON.parse(await fs.readFile(path, "utf8")))
-  } catch {
-    return emptyFile()
+  const stored = await readStored(path)
+  if (!stored.ok) {
+    warnOnce(`[bundles] ${path}: no bundle loaded, ${stored.reason}. The file is left as it is.`)
+    return { version: 1, bundles: [] }
   }
+  const bundles: Bundle[] = []
+  stored.value.bundles.forEach((raw, index) => {
+    const parsed = bundleSchema.safeParse(raw)
+    if (parsed.success) {
+      bundles.push(parsed.data)
+      return
+    }
+    const id = entryId(raw)
+    const name = typeof id === "string" ? `"${id}"` : `#${index + 1}`
+    const fields = [...new Set(parsed.error.issues.map(i => i.path[0] ?? "entry"))].join(", ")
+    warnOnce(`[bundles] ${path}: ignoring bundle ${name}, invalid ${fields}. It is kept in the file.`)
+  })
+  return { version: 1, bundles }
 }
 
-async function writeBundles(file: BundlesFile, path: string = BUNDLES_PATH()): Promise<void> {
-  const dir = dirname(path)
-  await fs.mkdir(dir, { recursive: true })
-  const tmp = `${path}.tmp.${process.pid}`
-  await fs.writeFile(tmp, JSON.stringify(file, null, 2) + "\n", { encoding: "utf8", mode: 0o600 })
-  await fs.rename(tmp, path)
+/** The file as it is on disk, for a change. */
+async function openForWrite() {
+  const path = BUNDLES_PATH()
+  return openKeptJsonForWrite(path, await readStored(path), message => new BundleValidationError(message))
+}
+
+/** The entry named `id`, a readable one first. */
+function indexOfBundle(entries: readonly unknown[], id: string): number {
+  const readable = entries.findIndex(raw => entryId(raw) === id && bundleSchema.safeParse(raw).success)
+  return readable === -1 ? entries.findIndex(raw => entryId(raw) === id) : readable
 }
 
 export async function listBundles(): Promise<Bundle[]> {
@@ -341,12 +365,11 @@ export async function createBundle(bundle: Bundle): Promise<Bundle> {
   await assertImportsKnown(validated.mcpImports)
   assertToolFiltersKnown(validated)
   assertOneEntryPerCapability(validated)
-  const file = await loadBundles()
-  if (file.bundles.some(b => b.id === validated.id)) {
+  const file = await openForWrite()
+  if (indexOfBundle(file.bundles, validated.id) !== -1) {
     throw new BundleValidationError(`bundle "${validated.id}" already exists — use bundle_update.`)
   }
-  file.bundles.push(validated)
-  await writeBundles(file)
+  await writeKeptJson(BUNDLES_PATH(), { ...file, bundles: [...file.bundles, validated] })
   return validated
 }
 
@@ -357,26 +380,30 @@ export async function updateBundle(
   id: string,
   patch: Partial<Omit<Bundle, "id">>,
 ): Promise<Bundle> {
-  const file = await loadBundles()
-  const index = file.bundles.findIndex(b => b.id === id)
+  const file = await openForWrite()
+  const index = indexOfBundle(file.bundles, id)
   if (index === -1) {
     throw new BundleValidationError(`bundle "${id}" not found — use bundle_create.`)
   }
-  const existing = file.bundles[index]!
+  const stored = bundleSchema.safeParse(file.bundles[index])
+  if (!stored.success) {
+    throw new BundleValidationError(
+      `bundle "${id}" exists but cannot be read; fix its entry in ${BUNDLES_PATH()} or delete it`,
+    )
+  }
+  const existing = stored.data
   const merged = bundleSchema.parse({ ...existing, ...patch, id })
   await assertImportsKnown(merged.mcpImports)
   assertToolFiltersKnown(merged)
   assertOneEntryPerCapability(merged)
-  file.bundles[index] = merged
-  await writeBundles(file)
+  await writeKeptJson(BUNDLES_PATH(), { ...file, bundles: file.bundles.map((raw, i) => (i === index ? merged : raw)) })
   return merged
 }
 
 export async function deleteBundle(id: string): Promise<boolean> {
-  const file = await loadBundles()
-  const index = file.bundles.findIndex(b => b.id === id)
+  const file = await openForWrite()
+  const index = indexOfBundle(file.bundles, id)
   if (index === -1) return false
-  file.bundles.splice(index, 1)
-  await writeBundles(file)
+  await writeKeptJson(BUNDLES_PATH(), { ...file, bundles: file.bundles.filter((_, i) => i !== index) })
   return true
 }

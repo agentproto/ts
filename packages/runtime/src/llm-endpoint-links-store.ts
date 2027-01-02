@@ -9,8 +9,9 @@
  * unlike `providers.json` / `FileStore` (secrets): it holds only profile ids,
  * never a credential, so it needs no encryption. It reuses the EXACT
  * persistence primitives `providers-store` established (a versioned JSON file
- * under `~/.agentproto/`, `node:fs/promises`, mode 0600, whole-file write) —
- * see `packages/providers-store/src/index.ts:88-151`.
+ * under `~/.agentproto/`, mode 0600) — see
+ * `packages/providers-store/src/index.ts:88-151`. Writes replace the file by
+ * rename and drop nothing (`config/kept-json-file.ts`).
  *
  * `provider` is validated against {@link CANONICAL_UPSTREAMS} on write — the 8
  * upstream ids are re-declared here (not imported) because `@agentproto/runtime`
@@ -27,8 +28,9 @@
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { resolve } from "node:path"
+import { z } from "zod"
+import { openKeptJsonForWrite, readKeptJson, warnOnce, writeKeptJson } from "./config/kept-json-file.js"
 import type { AuthProfile } from "@agentproto/auth"
 
 /**
@@ -75,54 +77,43 @@ export interface LlmEndpointLinksFile {
   links: Record<string, string>
 }
 
-/** Fresh empty file each call — never share the `links` object, or a later
- *  mutation leaks into every other load in-process (same defense
- *  `providers-store`'s `emptyFile()` establishes). */
-function emptyFile(): LlmEndpointLinksFile {
-  return { version: 1, links: {} }
-}
+/** Entries stay unparsed here, so one this version cannot read survives a write.
+ *  A hand-written file may omit `version`. */
+const linksEnvelopeSchema = z
+  .object({ version: z.literal(1).default(1), links: z.record(z.string(), z.unknown()) })
+  .passthrough()
 
 export function llmEndpointLinksPath(): string {
   return resolve(agentprotoHome(), "llm-endpoint-links.json")
 }
 
-export async function loadLlmEndpointLinks(): Promise<LlmEndpointLinksFile> {
-  try {
-    const raw = await readFile(llmEndpointLinksPath(), "utf8")
-    const parsed = JSON.parse(raw) as unknown
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      !("links" in parsed) ||
-      typeof (parsed as Record<string, unknown>).links !== "object" ||
-      (parsed as Record<string, unknown>).links === null
-    ) {
-      return emptyFile()
-    }
-    // Keep only string→string entries for canonical upstreams — defends against
-    // a hand-edited file carrying junk (never trust the disk blindly).
-    const rawLinks = (parsed as { links: Record<string, unknown> }).links
-    const links: Record<string, string> = {}
-    for (const [provider, profileId] of Object.entries(rawLinks)) {
-      if (isCanonicalUpstream(provider) && typeof profileId === "string" && profileId) {
-        links[provider] = profileId
-      }
-    }
-    return { version: 1, links }
-  } catch {
-    return emptyFile() // ENOENT / malformed → empty
-  }
+function readStored() {
+  return readKeptJson(llmEndpointLinksPath(), linksEnvelopeSchema, { version: 1 as const, links: {} })
 }
 
-async function writeLlmEndpointLinks(file: LlmEndpointLinksFile): Promise<void> {
-  const dir = agentprotoHome()
-  await mkdir(dir, { recursive: true })
-  // mode 0600 to match the sibling stores (providers.json / auth-profiles.json)
-  // even though this file holds no secret — same-user-only is the house style.
-  await writeFile(llmEndpointLinksPath(), JSON.stringify(file, null, 2) + "\n", {
-    encoding: "utf8",
-    mode: 0o600,
-  })
+export async function loadLlmEndpointLinks(): Promise<LlmEndpointLinksFile> {
+  const path = llmEndpointLinksPath()
+  const stored = await readStored()
+  if (!stored.ok) {
+    warnOnce(`[llm-endpoint-links] ${path}: no link loaded, ${stored.reason}. The file is left as it is.`)
+    return { version: 1, links: {} }
+  }
+  const links: Record<string, string> = {}
+  for (const [provider, profileId] of Object.entries(stored.value.links)) {
+    if (isCanonicalUpstream(provider) && typeof profileId === "string" && profileId) {
+      links[provider] = profileId
+    } else {
+      warnOnce(
+        `[llm-endpoint-links] ${path}: ignoring entry "${provider}", not a known upstream with a profile id. It is kept in the file.`,
+      )
+    }
+  }
+  return { version: 1, links }
+}
+
+/** The file as it is on disk, for a change. */
+async function openForWrite() {
+  return openKeptJsonForWrite(llmEndpointLinksPath(), await readStored(), message => new Error(message))
 }
 
 /** The full provider→profileId map (only SET links). A copy, safe to mutate. */
@@ -147,19 +138,18 @@ export async function setLlmEndpointLink(
   profileId: string,
 ): Promise<void> {
   if (!isCanonicalUpstream(provider)) throw new UnknownUpstreamError(provider)
-  const file = await loadLlmEndpointLinks()
-  file.links[provider] = profileId
-  await writeLlmEndpointLinks(file)
+  const file = await openForWrite()
+  await writeKeptJson(llmEndpointLinksPath(), { ...file, links: { ...file.links, [provider]: profileId } })
 }
 
 /** Remove `provider`'s link (unlink → env-key path). Returns true if one
  *  existed. Rejects an unknown upstream so a typo can't silently no-op. */
 export async function removeLlmEndpointLink(provider: string): Promise<boolean> {
   if (!isCanonicalUpstream(provider)) throw new UnknownUpstreamError(provider)
-  const file = await loadLlmEndpointLinks()
-  if (!(provider in file.links)) return false
-  delete file.links[provider]
-  await writeLlmEndpointLinks(file)
+  const file = await openForWrite()
+  if (!Object.hasOwn(file.links, provider)) return false
+  const { [provider]: _removed, ...links } = file.links
+  await writeKeptJson(llmEndpointLinksPath(), { ...file, links })
   return true
 }
 

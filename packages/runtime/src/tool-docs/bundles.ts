@@ -43,6 +43,7 @@ export const bundlesToolDoc = defineToolFamilyDoc({
         "A built-in `browser` bundle appears only when `defaults.browser.proxyImport` names an import, unless a bundle with that id is saved.",
         "A spawn that names a bundle with `dangling` imports skips those entries with a warning instead of failing.",
         "`capability` matches the bundle's own `provides` entries, case-insensitively; a bundle that declares none never matches, so an empty result means nobody labelled it yet, not that nothing serves it.",
+        "A bundle in `bundles.json` that cannot be read is left out of the list but kept: its id stays taken (`bundle_delete` removes it). A file that cannot be read at all is never rewritten.",
       ],
     },
     bundle_create: {
