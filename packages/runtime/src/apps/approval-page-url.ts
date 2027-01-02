@@ -84,26 +84,28 @@ export function cardPageUrl(settings: CardPageSettings | undefined, approvalId: 
 export type CardPage = { url: string; decides: boolean } | { refusal: string; decides: boolean }
 
 /**
- * What a card's button carries now, from the settings as they stand now.
+ * What a card's button carries now, from the settings as they stand now — or `undefined` when there is no page to name at all,
+ * which leaves the card exactly the card it always was.
  *
  * The role and the address come from ONE read, the very read `currentApprovalPageApp` judges the exchange with: a card built from
  * the settings the daemon saw at boot would keep promising a page the operator has since turned off, or stop promising the one just
- * turned on, until the daemon restarts — and the button would lead to a page the door refuses. An unreadable read carries no
- * button at all: a card never opens a page by default.
+ * turned on, until the daemon restarts — and the button would lead to a page the door refuses. An unreadable read carries no button
+ * at all: a card never opens a page by default. With the setting off there is nothing to promise either, so "no page" stays "no
+ * page" — the sentence is for a page that was turned on and cannot be named, never for the ordinary card.
  */
-export async function currentCardPage(approvalId: string): Promise<CardPage> {
+export async function currentCardPage(approvalId: string): Promise<CardPage | undefined> {
   const settings = await currentApprovalPageSettings()
   if (settings === undefined) return { refusal: PAGE_ADDRESS_REFUSAL, decides: false }
   const decides = settings.pageDecides === true
   const page = cardPageUrl(settings, approvalId)
-  if (page === undefined) return { refusal: PAGE_ADDRESS_REFUSAL, decides }
+  if (page === undefined) return decides ? { refusal: PAGE_ADDRESS_REFUSAL, decides } : undefined
   return typeof page === "string" ? { url: page, decides } : { ...page, decides }
 }
 
 /**
  * A card's page value with the host's link-policy sentence in front of it: that door decides nothing about this page, so the
  * sentence replaces the address — and what the settings said about the page still travels with it, for the cards that only need to
- * know whether a page could answer.
+ * know whether a page could answer. A card with no page keeps none: the sentence is about the door, not a page to open.
  */
-export const withLegacyRefusal = (page: CardPage, legacy: string | undefined): CardPage =>
-  legacy === undefined ? page : { refusal: legacy, decides: page.decides }
+export const withLegacyRefusal = (page: CardPage | undefined, legacy: string | undefined): CardPage | undefined =>
+  legacy === undefined ? page : { refusal: legacy, decides: page?.decides === true }

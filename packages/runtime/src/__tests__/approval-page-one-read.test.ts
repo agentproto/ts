@@ -82,6 +82,13 @@ describe("the page's role and a card's address, from one read", () => {
     })
   })
 
+  it("carries nothing at all when the page is off and there is no page to name", async () => {
+    // The default of any installation: the card must stay the card it always was, not become one that explains a missing page.
+    await withLiveSettings({ pageDecides: false }, async () => {
+      expect(await currentCardPage("apr_1")).toBeUndefined()
+    })
+  })
+
   it("carries no button when the settings cannot be read, and never opens a page by default", async () => {
     const restore = installApprovalPageSettings(async () => {
       throw new Error("unreadable")
