@@ -12,6 +12,7 @@
  */
 import type { IncomingMessage } from "node:http"
 import type { SessionsRegistry } from "../sessions/registry-interface.js"
+import { isReservedCallerName } from "./caller-claims.js"
 
 const SESSION_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/
 const HOST_RE = /^[A-Za-z0-9._-]{1,64}$/
@@ -41,6 +42,16 @@ export async function handleExternalSessionRoutes(deps: ExternalSessionRouteDeps
   if (!id) return true
   if (!SESSION_ID_RE.test(id)) {
     json(400, { error: "invalid_session_id", id })
+    return true
+  }
+  // `owner-opening:<account>` and `app-link:<account>` are the identities the
+  // daemon derives for itself (`caller-claims.ts`), and the request prelude
+  // already refuses them as a caller claim. A row registered under one of them
+  // would dress a caller's own session in the owner's name, so the id is
+  // refused here too, for both routes and before the claim-trust check: the
+  // name is not a session to trust, it is one the daemon alone mints.
+  if (isReservedCallerName(id)) {
+    json(403, { error: "identity_reserved", message: "this caller name is reserved to the daemon" })
     return true
   }
   if (!externalClaimTrustedFor?.(req)) {
