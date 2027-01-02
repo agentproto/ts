@@ -577,6 +577,9 @@ export interface RuntimeHttpServerOptions {
    *  Empty/absent ⇒ approval links are off: `GET /approvals/:id` and the
    *  link channel's decision route refuse every link token. */
   approvalsHumanTelegramIds?: readonly string[]
+  /** The approval page decides (approvals.pageDecides): a link decision must then carry the hash of the act it showed.
+   *  Off unless a host sets it, so today's console pages keep deciding as they do. */
+  approvalsPageDecides?: boolean
   /** The channel an approval link decides as (`approvals/approval-link`
    *  wiring): the adapter channel id whose link tokens this daemon mints.
    *  Absent ⇒ a link still reads (and reads files) but its decides always

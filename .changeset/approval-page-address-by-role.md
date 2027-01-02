@@ -14,3 +14,7 @@ Nothing calls it yet: the page it names does not decide yet, so no card gains a 
 The address is judged by the product's own link rule (`publicHttpsUrl`, `links/rule.ts`), which is now exported for it: https, a
 public host name, no port, no query, no fragment. A local name (`localhost`, `127.0.0.1`, `192.168.x`, `*.local`), a quick tunnel
 (`*.trycloudflare.com`) or a sandbox's raw port address is refused, because none of them is an address a phone can open.
+
+A link decision can also be held to what the page displayed: with `approvalsPageDecides` set by the host, a decision that
+does not name the act it showed (its `viewedPayloadHash`) is refused with `act_not_shown` instead of being applied to a
+request that may have moved since. Nothing sets it yet, so every host decides exactly as it does today.

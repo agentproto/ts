@@ -5005,7 +5005,7 @@ export async function startHttpServer(
               ? { link: approvalLink, ...(opts.approvalsLinkChannel ? { linkChannel: opts.approvalsLinkChannel } : {}) }
               : {}),
             linkActorIds: opts.approvalsHumanTelegramIds ?? [], linkBots: opts.appToolCallDeps?.linkOwner?.botAliases, ...inboxAuthOf(opts.sessions),
-            ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}),
+            ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}), ...(opts.approvalsPageDecides ? { requireActShown: true } : {}),
             ...(opts.sessions
               ? { sessionExists: (id: string) => opts.sessions?.get(id) !== undefined }
               : {}),
