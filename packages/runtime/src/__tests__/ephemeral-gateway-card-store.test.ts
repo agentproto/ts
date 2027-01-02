@@ -45,7 +45,7 @@ afterEach(async () => {
 })
 
 /** One live card, as the daemon that owns this home wrote it: a token, a message number, and its scope. */
-const LIVE_CARD = { permissionId: "perm_live", token: "aabbccddeeff", messageId: 7, text: "Approval needed", scope: JSON.stringify(["default", "100"]) }
+const LIVE_CARD = { permissionId: "perm_live", token: "aabbccddeeff", messageId: 7, text: "Approval needed", scope: JSON.stringify(["default", "100", "fake"]) }
 
 async function bootAndLook(persist: boolean): Promise<{ edits: string[]; cards: number }> {
   const home = await mkdtemp(join(tmpdir(), "card-store-home-"))
