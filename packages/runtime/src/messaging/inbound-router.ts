@@ -10,6 +10,7 @@
  *   - skip (no binding, routing-only mode).
  */
 
+import { plainPrompt } from "./plain-text.js"
 import { PERSON_INBOUND_PROVIDERS } from "./inbound-adapters.js"
 import type { TransmitterBindingStore } from "./transmitter-bindings.js"
 import { SessionRetiredError } from "../sessions/contract.js"
@@ -22,6 +23,9 @@ export interface InboundMessage {
   contactRef: string
   /** Rendered user-turn text. */
   text: string
+  /** Set by an in-process caller whose `text` mixes its own template with
+   *  contact values it has already made plain. Never read from a request. */
+  alreadyPlain?: true
   /** Human-readable name of the sender, when the ingress knows one.
    *  Present => the routed turn is prefixed so the agent can tell senders
    *  apart. Absent => the text is enqueued exactly as before. */
@@ -136,7 +140,8 @@ export async function routeInboundMessage(
     // Queue when the session is mid-turn instead of rejecting — an
     // inbound message must never be dropped just because the bound
     // session is still working on its previous turn.
-    await deps.enqueuePrompt(sessionId, attributeInboundText(msg), { queue: true, source: inboundSource(msg.surface) })
+    const text = attributeInboundText(msg)
+    await deps.enqueuePrompt(sessionId, msg.alreadyPlain ? text : plainPrompt(text), { queue: true, source: inboundSource(msg.surface) })
     deps.bindings.upsert({
       alias: binding.alias,
       source: binding.source,

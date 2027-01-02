@@ -112,3 +112,14 @@ describe("follow digest pinning", () => {
     )
   })
 })
+
+describe("follow digest text", () => {
+  it("renders labels, excerpts and board details as plain words", () => {
+    const entries: DigestEntry[] = [
+      { sessionId: "s1", event: "exited", ts: TS, label: "@lead", text: "read @a.md", cwd: "/tmp/@dir" },
+      { sessionId: "s2", event: "task-burst", ts: TS, boardId: "b", detail: "do @b.md" },
+    ]
+    const text = formatFollowDigest(entries, entry => entry.text, noDesc, "wake", 0, 1, NOW_MS)
+    for (const word of ["lead", "a.md", "dir", "b.md"]) expect(text).toContain(`@\u200b${word}`)
+  })
+})

@@ -47,7 +47,7 @@ import { anyPermanentFollow, compactParkedJournal, isParkedDigestExpired, type P
 import { allowPrDelivery, openPrSentJournal, prSignalOf } from "./follow-pr.js"
 import { burstSignalOf } from "./task-burst-signal.js"
 import { readTranscriptTail } from "../sessions/index-store.js"
-import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
+import { createSessionMessage, plainText, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
 import { createFollowTurnMemory, supersededByNewTurn } from "./follow-turn-memory.js"
 import { followSkipsSilentTurn, type FollowSilentTurnsInput } from "./follow-silent-turns.js"
@@ -544,7 +544,7 @@ export function formatFollowDigest(
   if (hidden > 0) {
     lines.push(`[session-follow] … and ${hidden} more event(s)`)
   }
-  return [header, ...(omittedLine ? [omittedLine] : []), ...lines].join("\n")
+  return [header, ...(omittedLine ? [omittedLine] : []), ...lines.map(plainText)].join("\n")
 }
 
 /** Union two queued digest payloads, keeping the newest
