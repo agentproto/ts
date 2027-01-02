@@ -38,6 +38,8 @@ import {
 } from "../lifecycle/turn-retry.js"
 import { parseTurnRetryPolicy, resolveTurnRetryPolicy, type TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { MigrateSandboxSessionResult } from "../lifecycle/migrate.js"
+// Imported up front so loading its module graph is not timed by a test.
+import { buildSpawnSessionHttpArgs } from "../http/http-server.js"
 
 // ── pure halves ──────────────────────────────────────────────────────────
 
@@ -837,7 +839,6 @@ describe("turn-end event fields the controller relies on", () => {
 
 describe("turnRetry plumbing", () => {
   it("POST /sessions/agent forwards a resolved policy and drops an invalid one", async () => {
-    const { buildSpawnSessionHttpArgs } = await import("../http/http-server.js")
     expect(buildSpawnSessionHttpArgs({ turnRetry: "rate-limit" }, "x").turnRetry).toEqual(
       resolveTurnRetryPolicy({ on: ["rate-limit"] }),
     )

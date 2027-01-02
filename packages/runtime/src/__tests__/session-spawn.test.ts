@@ -160,7 +160,9 @@ import { cdContractLine } from "../agents-md.js"
 import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { runWithProof } from "../operator-proof/context.js"
-import type { AgentAdapterResolver } from "../http/http-server.js"
+// Imported up front: loading the HTTP server's module graph takes seconds on a
+// busy runner, which must not count against one test's timeout.
+import { buildSpawnSessionHttpArgs, type AgentAdapterResolver } from "../http/http-server.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import { CALLER_SESSION_ID_HEADER, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import type {
