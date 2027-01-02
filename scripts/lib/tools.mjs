@@ -111,6 +111,17 @@ const OWN_BOTS = ['ponytail-coder[bot]', 'agentproto-bot[bot]', 'github-actions[
 const isTrusted = (association, user) =>
   ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association) || (user?.type === 'Bot' && OWN_BOTS.includes(user.login))
 
+/** Whether `login` can push to this repository. Anything unsure is a no. */
+export const canWrite = (login) => {
+  try {
+    const out = execFileSync('gh', ['api', `repos/{owner}/{repo}/collaborators/${login}/permission`, '--jq', '.permission'],
+      { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
+    return ['admin', 'write'].includes(out.trim())
+  } catch {
+    return false
+  }
+}
+
 /** A ref from the model: never an option, never shell text. */
 const isRef = (ref) => typeof ref === 'string' && /^[\w][\w./~^@{}-]*$/.test(ref)
 
@@ -132,6 +143,8 @@ function allTools(ctx) {
   const {
     prNumber = null, dryRun = false, baseRef = 'origin/main',
     discussionNumber = null, discussionNodeId = null, allowApprove = false,
+    // Triage: the one issue read whoever opened it, by tools that only label and comment.
+    openIssue = null,
   } = ctx
   // The issue or PR that triggered the run: the only one it may write to.
   const target = ctx.number ?? prNumber
@@ -532,7 +545,12 @@ function allTools(ctx) {
           'title,body,author,state,labels,headRefName,baseRefName,isDraft'], {
           cwd: ROOT, encoding: 'utf8', stdio: 'pipe',
         })
-        return out.trim()
+        // Same rule as gh_get_issue: a cited PR may be anyone's, from a fork.
+        const pr = JSON.parse(out)
+        if (String(n) !== String(prNumber) && !canWrite(pr.author?.login)) {
+          pr.title = pr.body = '(withheld: its author has no write access to the repository)'
+        }
+        return JSON.stringify(pr)
       } catch (e) {
         return `(error: ${e.message})`
       }
@@ -542,7 +560,7 @@ function allTools(ctx) {
   const gh_get_issue = {
     def: {
       name: 'gh_get_issue',
-      description: 'Read an issue: title, body, author, state, labels, and comments.',
+      description: 'Read an issue: title, body, author, state, labels, and comments. Title and body are withheld when the author has no write access.',
       input_schema: {
         type: 'object',
         required: ['number'],
@@ -558,6 +576,10 @@ function allTools(ctx) {
         })
         const issue = JSON.parse(out)
         issue.comments = (issue.comments ?? []).filter((c) => isTrusted(c.authorAssociation, c.author))
+        // A member citing an issue does not make its author's text theirs.
+        if (String(number) !== String(openIssue) && !canWrite(issue.author?.login)) {
+          issue.title = issue.body = '(withheld: its author has no write access to the repository)'
+        }
         return JSON.stringify(issue)
       } catch (e) {
         return `(error: ${e.message})`

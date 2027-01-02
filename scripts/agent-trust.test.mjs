@@ -24,15 +24,19 @@ reply("comments.json", [
 ])
 const comment = (association, login, body) => ({ authorAssociation: association, author: { login }, body })
 reply("issue.json", {
-  title: "t",
+  title: "the title",
+  author: { login: "writer" },
   body: "the body",
   comments: [comment("OWNER", "o", "owner comment"), comment("CONTRIBUTOR", "s", "STRANGER COMMENT")],
 })
 writeFileSync(join(dir, "gh"), `#!/bin/sh
 printf '%s\\n' "$*" >> "${log}"
 case "$*" in
+  *"collaborators/writer/permission"*) echo write ;;
+  *"collaborators/reader/permission"*) echo read ;;
   *reviews*) cat "${dir}/reviews.json" ;;
   *"/comments") cat "${dir}/comments.json" ;;
+  "pr view"*) cat "${dir}/issue.json" ;;
   "issue view"*) cat "${dir}/issue.json" ;;
 esac
 `, { mode: 0o755 })
@@ -51,6 +55,32 @@ test("only a member's or our bot's review and comments are acted on", () => {
   const issue = toolsFor(["gh_get_issue"], {}).gh_get_issue({ number: 9 })
   assert.match(issue, /the body[\s\S]*owner comment/)
   assert.doesNotMatch(issue, /STRANGER/)
+})
+
+test("an issue's title and body are withheld unless its author can write", () => {
+  const original = readFileSync(join(dir, "issue.json"), "utf8")
+  const read = (login, ctx) => {
+    reply("issue.json", { ...JSON.parse(original), author: { login } })
+    return toolsFor(["gh_get_issue"], ctx).gh_get_issue({ number: 9 })
+  }
+  try {
+    assert.match(read("writer", {}), /the title[\s\S]*the body/)
+    for (const login of ["reader", "stranger", "app/agentproto-bot"]) {
+      const out = read(login, { prNumber: "7" })
+      assert.doesNotMatch(out, /the title|the body/, login)
+      assert.match(out, /withheld[\s\S]*owner comment/, login)
+    }
+    reply("issue.json", { ...JSON.parse(original), author: { login: "stranger" } })
+    const pr = (number) => toolsFor(["gh_get_pr"], { prNumber: "7" }).gh_get_pr({ number })
+    assert.match(pr("8"), /withheld/)
+    assert.doesNotMatch(pr("8"), /the title|the body/, "a cited PR may come from a fork")
+    assert.match(pr("7"), /the body/, "the PR the command runs on")
+    // Triage reads the issue that triggered it, whoever opened it; no other one.
+    assert.match(read("stranger", { openIssue: "9" }), /the body/)
+    assert.doesNotMatch(read("stranger", { openIssue: "8" }), /the body/)
+  } finally {
+    writeFileSync(join(dir, "issue.json"), original)
+  }
 })
 
 test("the review bot's own review is acted on, by exact login and account type", () => {
