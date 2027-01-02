@@ -33,7 +33,7 @@ test("instruction files in subfolders come from the default branch and stay out 
 
   const script = new URL("default-instructions.sh", import.meta.url).pathname
   const run = () => execFileSync("bash", [script, "main"], { cwd: repo })
-  const report = () => execFileSync("bash", [script, "--report"], { cwd: repo, encoding: "utf8" })
+  const report = (actions = "") => execFileSync("bash", [script, "--report"], { cwd: repo, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: actions } })
   assert.equal(report(), "", "nothing was set aside yet")
   run()
   run()
@@ -60,4 +60,29 @@ test("instruction files in subfolders come from the default branch and stay out 
   git("commit", "--quiet", "-m", "fix")
   assert.equal(git("show", "--name-only", "--format=", "HEAD"), "pkg/x.ts")
   assert.equal(git("show", "HEAD:pkg/AGENTS.md"), git("show", `${head}:pkg/AGENTS.md`))
+
+  // New files, before and after they were staged, never reach a commit.
+  const added = ["new dir/AGENTS.md", "pkg/new/.claude/rules/[n].md"]
+  for (const staged of [false, true]) {
+    for (const path of added) write(path, "new")
+    write("pkg/x.ts", `again ${staged}`)
+    if (staged) git("add", "-A", "--", ".", ":(exclude)AGENTS.md")
+    const said = report(staged ? "true" : "")
+    for (const path of added) {
+      assert.ok(said.includes(`${staged ? "::warning::" : ""}NOT DELIVERED (instruction file in a subfolder): ${path}`), said)
+      assert.equal(existsSync(join(repo, path)), false, path)
+    }
+    git("add", "-A", "--", ".", ":(exclude)AGENTS.md")
+    git("commit", "--quiet", "-m", `fix ${staged}`)
+    assert.equal(git("show", "--name-only", "--format=", "HEAD"), "pkg/x.ts")
+  }
+
+  // Staged, then the script runs again: the file carries skip-worktree when --report drops it.
+  write("again/AGENTS.md", "new")
+  write("pkg/x.ts", "after a second pass")
+  git("add", "-A", "--", ".", ":(exclude)AGENTS.md")
+  run()
+  report()
+  git("commit", "--quiet", "-m", "after a second pass")
+  assert.equal(git("show", "--name-only", "--format=", "HEAD"), "pkg/x.ts")
 })
