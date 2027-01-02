@@ -87,13 +87,17 @@ the host clientInfo.
 
 ## parentSessionId
 
+Leave it out; the daemon knows the caller.
+
 Parent-lineage hint: attribute this spawn to a logical parent session so it
 nests under that node in the sessions tree instead of appearing as a
 depth-0 root. Pass the `id` of the session doing the spawning (e.g. an
 agent-to-agent `agent_start`). The child's `depth` is derived from the
 parent (parent depth + 1); you don't set it. Ignored when this call arrives
 through the scoped orchestrator gateway — that path derives the parent from
-its own token, which always wins over this hint.
+its own token, which always wins over this hint. When an attested caller
+passes an unknown session id here, the daemon ignores it, keeps the attested
+caller as parent, and returns a warning.
 
 ## parent
 

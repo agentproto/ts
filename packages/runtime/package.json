@@ -78,6 +78,11 @@
       "import": "./dist/workspace-fs.mjs",
       "default": "./dist/workspace-fs.mjs"
     },
+    "./drive-upload-companion": {
+      "types": "./dist/mcp/modern/drive-upload-companion.d.ts",
+      "import": "./dist/mcp/modern/drive-upload-companion.js",
+      "default": "./dist/mcp/modern/drive-upload-companion.js"
+    },
     "./package.json": "./package.json",
     "./schemas/checkpoint.v1.json": "./schemas/checkpoint.v1.json",
     "./pr-provenance": {
@@ -149,6 +154,16 @@
       "types": "./dist/mcp-imports.d.ts",
       "import": "./dist/mcp-imports.mjs",
       "default": "./dist/mcp-imports.mjs"
+    },
+    "./mcp-import-resolve": {
+      "types": "./dist/mcp-import-resolve.d.ts",
+      "import": "./dist/mcp-import-resolve.mjs",
+      "default": "./dist/mcp-import-resolve.mjs"
+    },
+    "./mcp-library": {
+      "types": "./dist/mcp-library.d.ts",
+      "import": "./dist/mcp-library.mjs",
+      "default": "./dist/mcp-library.mjs"
     },
     "./mcp-oauth": {
       "types": "./dist/mcp-oauth.d.ts",
@@ -332,6 +347,7 @@
     "@agentproto/clerk": "workspace:*",
     "@agentproto/cloud-agent": "workspace:*",
     "@agentproto/command-sandbox": "workspace:*",
+    "@agentproto/connector": "workspace:*",
     "@agentproto/conversation": "workspace:*",
     "@agentproto/decision": "workspace:*",
     "@agentproto/delivery": "workspace:*",
@@ -379,12 +395,13 @@
     "@agentproto/workflow-runtime": "workspace:*",
     "@agentproto/workspace": "workspace:*",
     "@agentproto/workspace-brain": "workspace:*",
+    "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/ext-apps": "1.7.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ai": "^6.0.344",
     "croner": "^9.1.0",
     "defuddle": "^0.19.13",
-    "ws": "^8.23.1",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {

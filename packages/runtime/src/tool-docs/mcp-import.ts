@@ -62,10 +62,15 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
     mcp_imported_list: {
       effect: "read",
       examples: [
-        { label: "List imports", args: {}, outcome: "Compact entries `{id, alias, addedAt, source, name, type}`." },
+        { label: "List imports", args: {}, outcome: "Compact entries `{id, alias, addedAt, source, name, type}`, plus `serverIdentity` when it can be named." },
         { label: "Full snapshot", args: { full: true }, outcome: "Includes the snapshot (command, args, env, headers, url); secret values are redacted in the answer." },
       ],
-      returns: "`imports[].alias` and `.id`.",
+      returns: "`imports[].alias` and `.id`; `imports[].serverIdentity`, an `hmac-sha256:` fingerprint of the connection the import resolves to (the value an approval rule's `server.identity` compares), absent when it is unknown.",
+      pitfalls: [
+        "`serverIdentity` covers how the server is started or reached, not what the program does; moving an installation changes it and the rule written on the old value no longer applies. It is computed under a key of this installation, so it means nothing on another machine, and it is never written back to the imports file.",
+        "What a variable, an argument or a header holds is part of it, under that key, and is never shown; a value a `secretRefs` entry fills enters as the reference alone. Two imports of one address that use two OAuth accounts share one value.",
+        "An import whose identity cannot be named — a `live` source that is gone, a value that hides a credential, a tool a local-file action handles — has none, and a rule on that fact then does not apply.",
+      ],
     },
     mcp_imported_status: {
       effect: "read",
@@ -98,6 +103,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
         "The daemon does not validate `args`; the upstream does, and its error comes back as the result.",
         "A tool outside `allowTools`, an unknown alias or a connection failure is returned as a tool error naming the alias and tool.",
         "A registry owner's app page calls under its owner-opening account. The import guard refuses approvals and local file resolution on that route.",
+        "On the official Google Drive HTTP import (drivemcp.googleapis.com/mcp/v1), `share_file` runs only through the relay, and only when `mcp.driveShare` binds that import: local rules apply first, then the daemon owner confirms the service's question on Telegram (one decision) before the single confirmation response is sent; if the local rules, grants or pin change while the card is open, a new card is opened. A completion, with or without a question, is a success only when the result carries the documented `shareableLink` (or a permission identifier), no `error` field and no free text; otherwise it is `effect: \"unknown\"`. A completion without a question, or a first call whose answer is never read, also closes `share_file` until the daemon restarts, and the owner is told on Telegram which file and address (sent later if Telegram cannot be reached). First calls to the service go one at a time; a first call left unread by a stopped daemon closes `share_file` at the next start. An HTTP 400, 401, 403, 404 or 429 from the service means nothing was shared, and `share_file` stays open. A new login of the import while the card is open closes the attempt. The relay covers only a plain ASCII emailAddress (letters, digits, . _ + - and @) + role reader|commenter|writer + optional expirationTime on a file/folder id made of letters, digits, - and _; other shapes are refused before sending. If an outcome is uncertain (`effect: \"unknown\"`), do not retry; check with the person before a further action.",
       ],
     },
     mcp_login_start: {

@@ -99,7 +99,7 @@ session attribution is lost.
 | | macOS | Linux |
 |-|-------|-------|
 | CPU, disks | `iostat -c 2 -w 1` | two `/proc/stat` and `/proc/diskstats` reads |
-| Memory | `vm_stat` | `/proc/meminfo` |
+| Memory | `vm_stat` + `memory_pressure` | `/proc/meminfo` |
 | Swap | `sysctl vm.swapusage` | `/proc/meminfo` |
 | Process table | `ps` | `ps` |
 | Footprint | `top -l 1 -o mem -stats pid,mem,cmprs` | `/proc/<pid>/smaps_rollup` |
@@ -171,7 +171,7 @@ swap CRIT limit (95%) is deliberately **not**: it is decoupled from the runtime'
 | `load`: 1-minute load / cores | `>= 2` | `>= 4` | `--warn-load` `--crit-load` |
 | `ram`: available / total (free + reclaimable) | `< 15%` | never alone | `--warn-mem` |
 | `swap`: used percent | `>= 50%` | never alone | `--warn-swap` |
-| `mem pressure`: swap **and** RAM exhausted together | - | swap `>= 95%` and RAM available `<= 5%` | `--crit-swap` `--crit-mem` |
+| `mem pressure`: RAM exhausted (plus swap on Linux) | - | Linux: swap `>= 95%` and RAM available `<= 5%`; macOS: `memory_pressure` free `<= 5%` | `--crit-swap` `--crit-mem` |
 | `daemon`: `GET /health` | uptime `< 60 s` (just restarted) | unreachable | `--warn-uptime` |
 | `daemon mem`: memory held by the daemon process | `>= 3 GB` | never | `--warn-daemon-mem` (GB) |
 | `sessions`: live agent sessions | `>= 30` | `>= 60` | `--warn-sessions` `--crit-sessions` |
@@ -182,9 +182,14 @@ swap CRIT limit (95%) is deliberately **not**: it is decoupled from the runtime'
 
 **Swap and RAM are advisory.** Each caps at `WARN` on its own: macOS does not
 release swap after a spike, so 91% swap with 59% of the RAM free is not an
-emergency (and `host guard` would otherwise block every gate for hours). Only
-both being at their limit at the same moment makes `mem pressure` (and the
-verdict) `CRIT`. `--crit-swap` and `--crit-mem` set that combined limit.
+emergency (and `host guard` would otherwise block every gate for hours). On
+Linux, only swap and RAM being at their limit at the same moment makes
+`mem pressure` (and the verdict) `CRIT`. On macOS swap is reported only and the
+free-memory percentage reported by `memory_pressure` alone makes `mem pressure`
+`CRIT` (together with load as a separate check). `host health` probes
+`memory_pressure` on macOS and grades the same measure as the command guard, so
+the two agree; it falls back to the `vm_stat` available split when the probe
+fails. `--crit-swap` and `--crit-mem` set those limits.
 
 \* **Busy sessions are advisory on their own.** A high busy-session count usually
 means sessions are waiting on a remote model, not that the host is under local
@@ -319,8 +324,8 @@ session it starts, of every worktree `depsCmd` / `setup` hook it runs, of
 `command_execute` and cron `command` jobs, and of the `ui.build` of an app (also
 under `agentproto app serve`, when the shims are installed). The terminals the
 daemon opens (`terminal_start`, the terminal panel, a restart into a terminal)
-get them too, observed only, once the shims are installed: the first agent
-session or hook installs them. A Claude Desktop session gets them through the opt-in
+get them too, once the shims are installed (the first agent session or hook
+installs them). A Claude Desktop session gets them through the opt-in
 [`hook command-guard`](hook.md#hook-command-guard). The shims cover `pnpm`, `npm`, `yarn`, `npx`, `turbo`, `tsup`, `tsc` and `vitest`.
 Each call is classified; only a **heavy** one is ever held:
 
@@ -349,10 +354,12 @@ package (`--filter <pkg>`), one test file, a dependency build
 (`turbo run build --filter <pkg>^...`). Installs are never broad: they queue.
 
 **Saturated host.** Either a 1-minute load above 1.5 per core, or
-memory exhausted, meaning swap at least 95% used and available RAM at most 5%
-at the same time (the limits `host health` grades `mem pressure` CRIT on;
-high swap alone does not count; a host with no swap configured counts on RAM
-alone). The shim measures load and memory itself, with
+memory exhausted: on Linux swap at least 95% used and available RAM at most 5%
+at the same time, and on macOS the `memory_pressure` free percentage at most
+5% (swap is reported in the journal but never causes saturation there). These
+are the limits `host health` grades `mem pressure` CRIT on; high swap alone
+does not count, and on Linux a host with no swap configured counts on RAM
+alone. The shim measures load and memory itself, with
 no daemon round trip; a probe that fails counts as healthy. The host guard
 marker (`~/.agentproto/host-guard/state.json`) does not hold a command: it is
 also armed for causes unrelated to load or memory. Its verdict is only recorded
@@ -366,6 +373,29 @@ After the max wait it exits 75, the code `pnpm gate` uses for "busy, not run";
 a broad command is refused with the same code. An error inside the guard lets
 the command through, journaled, except for an install, which is refused with
 exit 1. `off` passes everything through.
+
+**Chrome (macOS).** A session whose commands run under an OS sandbox cannot
+start Chrome: the launch aborts inside the sandbox and macOS shows the operator
+a crash dialog. On macOS the shim directory therefore also holds `google-chrome`,
+`google-chrome-stable`, `chrome`, `chromium`, `chromium-browser`, `open` and
+`chrome-headless-shell`. A spawn the daemon confines, and one whose adapter
+confines its own commands, tells its sessions so with
+`AGENTPROTO_CHROME_BLOCKED` (`app`: the Chrome app bundles abort here, the
+downloaded headless shell runs; `all`: nothing called Chrome runs, and every
+Chrome driver variable — `AGENTPROTO_CHROME_PATH`, `CHROME_PATH`,
+`PUPPETEER_EXECUTABLE_PATH`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` — points at
+the guard's refusing `chrome-headless-shell` instead of the shell). Each of
+those shims then answers one line naming the daemon tool to call instead,
+`page_render`, and exits 75; the journal records the name alone, never the
+arguments. This refusal is not a load decision: no wait, no slot, no operator
+exception, and no mode softens it. Every other session — no marker — is handed
+the real binary, unchanged, so the shims never stop a browser the operator
+opened, nor a session that can start Chrome. What a PATH shim cannot see stays
+as it was: a full path (`/Applications/Google Chrome.app/...`), Playwright's
+`channel: "chrome"`, and any Chromium browser whose name is not in that list
+still abort if they are launched inside a sandbox. Clearing the marker in a
+session restores the attempted launch: this is a refusal with a message, not a
+confinement.
 
 **Wait of a session's own commands.** The daemon sets
 `AGENTPROTO_COMMAND_GUARD_TOP_WAIT=90` in the env of the agent sessions it
@@ -394,16 +424,21 @@ write under `~/.agentproto`: a saturated host and a broad command are still
 refused, but the command takes no slot and is not journaled. With full access it
 behaves like any other session.
 
-**Terminals.** A terminal of the daemon runs in `observe` unless its caller or
-the daemon's own env sets `AGENTPROTO_COMMAND_GUARD`, so a host in `active` mode
-never holds or refuses a command typed there. This includes an agent CLI started
-in a terminal (`claude`, `codex`...): a person is at the keyboard. `gh` stays the
-plain `gh`.
+**Terminals.** A terminal of the daemon gets the shims like any other session and
+follows the host command-guard mode (`~/.agentproto/command-guard/mode`). The
+session environment cannot disable or redirect the guard; only the operator can
+grant a pid-bound, time-limited exception (`agentproto host guard-exception`).
+This includes an agent CLI started in a terminal (`claude`, `codex`...). `gh`
+stays the plain `gh`.
 
-**Wait of a daemon feature.** `ui.build` waits at most 60 s of its 180 s, and
-may queue even when it is broad. A `command_execute` or cron command waits at
-most half its `timeoutMs`, so a wait ends in exit 75 rather than in a timeout.
-Neither ever raises a shorter max wait set on the host.
+**Wait of a daemon feature.** `ui.build` waits at most 60 s of its 180 s. A
+`command_execute` or cron command waits at most half its `timeoutMs`, so a wait
+ends in exit 75 rather than in a timeout. Both are SHORTER ceilings: neither
+ever raises the max wait set on the host, and the guard takes whichever is
+smaller. Broad policy is not a per-command setting — an app whose build spans
+the workspace is queued when the host's `broad` file says `queue`, refused when
+it says `deny`, because a command that could ask for `queue` would lift that
+refusal for every session.
 
 **Exception.** Only the operator lets a session past the guard, from their own
 terminal (not from a daemon session):
@@ -428,9 +463,10 @@ saturated-host check: it still queues for its slot. Commands with no daemon
 session (a Claude Desktop session, a plain shell) have no per-session exception.
 
 **What this does not protect.** The guard is a regulation aid, not a security
-boundary, and the other settings below are still read from the environment of the
-command. A session with an unconfined shell runs as the same user as the
-daemon: it can write in the daemon's home, or
+boundary. Mode, home, policy (slots, broad policy, heavy packages, waits) and
+load/memory facts are read from the host-owned configuration and the system only;
+the session environment cannot change them. A session with an unconfined shell
+still runs as the same user as the daemon: it can write in the daemon's home, or
 not go through the shim at all. Only a confined session (no write access to the
 agentproto home) cannot create an exception for itself, and confinement is what
 to use when a command must really be impossible.
@@ -438,26 +474,31 @@ to use when a command must really be impossible.
 **Slots.** At most N heavy commands run at once, machine-wide (default 2). A
 slot is a lock directory holding its owner's pid: a killed command never leaks
 one, the next waiter takes it over. A command started under an admitted one
-(say the `pnpm` calls of a `turbo run build`) passes without a slot: the shim
-marks its child env with `AGENTPROTO_COMMAND_GUARD_ADMITTED`, and also
-recognises a slot holder among its parent processes (when `ps` fails and it
-cannot tell, the command passes, journaled). A repo with turbo
-`"envMode": "strict"` should still add `AGENTPROTO_COMMAND_GUARD_ADMITTED` (and
-`AGENTPROTO_SESSION_ID` for the journal) to `globalPassThroughEnv`.
+(say the `pnpm` calls of a `turbo run build`) passes without a slot. The shim
+sets `AGENTPROTO_COMMAND_GUARD_ADMITTED` in its child env for compatibility, but
+does not trust that marker as proof (a session can forge it). Nested admission
+is proven host-side: a live slot/overflow holder or a shim-written admission
+record under the daemon home whose pid is an ancestor. When ancestry cannot be
+proven, the command is not treated as nested (fail closed). A repo with turbo
+`"envMode": "strict"` should still add `AGENTPROTO_SESSION_ID` to
+`globalPassThroughEnv` for the journal.
 
-**Settings.** Each is read on every call, env first, then a one-line file in
-`~/.agentproto/command-guard/`, then the default, so a file edit applies to
-running sessions:
+**Settings.** Each is read on every call from a one-line host config file in
+`~/.agentproto/command-guard/` (or the built-in default). Session environment
+variables are not read for policy or load/memory facts, and the three wait
+variables are read only as a shorter ceiling:
 
-| Setting | Env | File | Default |
-|---------|-----|------|---------|
-| mode (`off`, `observe`, `active`) | `AGENTPROTO_COMMAND_GUARD` | `mode` | `observe` |
-| slots | `AGENTPROTO_COMMAND_GUARD_SLOTS` | `slots` | `2` |
-| max wait, seconds (`0` refuses at once) | `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` | `max-wait` | `480` |
-| max wait of a session's own command, seconds (never raises the max wait) | `AGENTPROTO_COMMAND_GUARD_TOP_WAIT` | none | `90` in agent sessions, else unset |
-| wait on a saturated host, seconds (never raises the max wait) | `AGENTPROTO_COMMAND_GUARD_HOST_WAIT` | `host-wait` | `20` |
-| broad commands (`deny` refuses at once, `queue` holds them like any heavy one) | `AGENTPROTO_COMMAND_GUARD_BROAD` | `broad` | `deny` |
-| packages whose type check is heavy even under a `--filter` (names, `none` for no package) | `AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES` | `heavy-packages` | `@agentproto/runtime` |
+| Setting | File | Default |
+|---------|------|---------|
+| mode (`off`, `observe`, `active`) | `mode` | `observe` |
+| slots | `slots` | `2` |
+| max wait, seconds (`0` refuses at once) | `max-wait` | `480` |
+| max wait of a session's own command, seconds (never raises the max wait) | `top-wait` | `90` in agent sessions, else unset |
+| wait on a saturated host, seconds (never raises the max wait) | `host-wait` | `20` |
+| broad commands (`deny` refuses at once, `queue` holds them like any heavy one) | `broad` | `deny` |
+| packages whose type check is heavy even under a `--filter` (names, `none` for no package) | `heavy-packages` | `@agentproto/runtime` |
+| load and memory facts, replacing the measured ones (tests, pinning a threshold) | `load` (`<load1>,<cores>`), `memory` (`<swap%>,<available%>`) | measured from the OS |
+| which `ps` the guard runs, as an absolute path (`none`: this host has none, so process ancestry comes from `/proc` where it exists) | `ps-path` | `/bin/ps`, else `/usr/bin/ps` |
 
 ```sh
 echo active > ~/.agentproto/command-guard/mode     # switch every session to active
@@ -473,7 +514,8 @@ Desktop shell (caller `desktop`) drops that shell's
 **Journal.** Decisions are appended to
 `~/.agentproto/command-guard/journal.jsonl`: command, session, caller
 (`AGENTPROTO_COMMAND_GUARD_CALLER`), cwd, parent pid, `--filter` values, class,
-host guard verdict, load, swap and RAM, kernel memory pressure level (macOS),
+host guard verdict, load, swap and RAM (with `memSource`: `memory_pressure`,
+`vm_stat` or `meminfo`), kernel memory pressure level (macOS),
 saturation `reasons` (`load`, `memory`), slot, wait seconds, and the decision:
 `allow`, `queued`, `deny`, `nested`, `bypass`, `would-deny`, `would-queue`,
 `pass` (a targeted command, or a failed `ps` lookup) or `error`. Two more lines

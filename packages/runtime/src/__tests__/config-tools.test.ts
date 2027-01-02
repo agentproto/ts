@@ -16,7 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerConfigTools, configSet, deriveValueType, isOperatorOnlyConfigKey, type ConfigToolsDeps } from "../config/config-tools.js"
 import { loadConfig, saveConfig, updateConfig, type AgentprotoConfig } from "../config/config.js"
-import { findConfigKey } from "../config/config-schema.js"
+import { findConfigKey, validateConfigKeyType } from "../config/config-schema.js"
 import { createRuntimeEvents, type RuntimeEvents } from "../events.js"
 import { WORKTREE_ISOLATION_ENV } from "../git/isolation.js"
 import { PROVENANCE_WRAP_GH_ENV } from "../git/provenance-shim.js"
@@ -877,6 +877,34 @@ describe("config_set and accounts.phoneConnect", () => {
   it("is a key of its own, apart from apps.ownerOpening", async () => {
     const { findConfigKey } = await import("../config/config-schema.js")
     expect(findConfigKey("accounts.phoneConnect")).toMatchObject({ writable: false, path: "accounts.phoneConnect" })
+  })
+})
+
+describe("config_set and the Drive share binding", () => {
+  const binding = { importId: "drive", endpoint: "https://drivemcp.googleapis.com/mcp/v1" } as const
+
+  it("refuses a session writing or removing either key, and leaves the operator's binding alone", async () => {
+    await writeCfg({ mcp: { driveShare: binding } })
+    const before = await readFile(configPath, "utf8")
+    const session = { claimedSessionId: "sess_x", isHostSpawned: () => true }
+    for (const [key, value] of [["mcp.driveShare.importId", "other"], ["mcp.driveShare.endpoint", binding.endpoint]] as const) {
+      expect(findConfigKey(key)).toMatchObject({ writable: false })
+      for (const change of [{ value }, { unset: true as const }]) {
+        expect(await configSet({ key, ...change }, makeDeps({}), session), key).toMatchObject({ ok: false, error: "not_writable" })
+      }
+    }
+    for (const key of ["mcp.driveShare", "mcp"]) {
+      expect(await configSet({ key, unset: true }, makeDeps({}), session), key).toMatchObject({ ok: false })
+    }
+    expect(await readFile(configPath, "utf8")).toBe(before)
+  })
+
+  it("accepts both keys on the operator's write path, which checks the type only", async () => {
+    for (const [key, value] of [["mcp.driveShare.importId", binding.importId], ["mcp.driveShare.endpoint", binding.endpoint]] as const) {
+      expect(validateConfigKeyType(key, value), key).toEqual({ ok: true })
+    }
+    await writeCfg({ mcp: { driveShare: binding } })
+    expect((await loadConfig(configPath)).mcp?.driveShare).toEqual(binding)
   })
 })
 

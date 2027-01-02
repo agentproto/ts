@@ -64,9 +64,12 @@ export const LlmPricingSchema = z.object({
   reasoning: z.boolean().optional(),
   supportsTools: z.boolean().optional(),
   supportsImageInput: z.boolean().optional(),
-  // Per-hosting-provider rates from OpenRouter's /endpoints route. Optional:
-  // existing rows and consumers keep the flat route-level fields.
+  // Per-hosting-provider rates from the source's per-model price panel.
+  // Optional: existing rows and consumers keep the flat route-level fields.
   endpoints: z.array(LlmPricingEndpointSchema).optional(),
+  // ISO date the endpoints rows were last observed to change. Optional and
+  // only meaningful alongside `endpoints`; absent means the age is unknown.
+  endpointsAsOf: z.string().optional(),
   // Charges billed besides the token rates (per search, per request, per
   // image/audio/reasoning token). See `LLMPricing.surcharges`.
   surcharges: z.array(LlmPricingSurchargeSchema).optional(),

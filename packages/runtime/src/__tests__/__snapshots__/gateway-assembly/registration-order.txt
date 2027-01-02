@@ -71,6 +71,7 @@ registerAccountSlotTools > registerBuiltinTool: account_slots_list, account_slot
 registerModelListTools: model_list_list, model_list_save, model_list_delete, model_list_resolve
 registerCredentialDiscoveryTools: auth_discover_credentials
 registerBrowserTools: fetch_page, list_browsers, browser_navigate, browser_screenshot, browser_extract_text, browser_get_dom, browser_click, browser_fill, browser_select, browser_evaluate, browser_scroll, browser_press_key, browser_list_tabs, browser_screencast_start, browser_screencast_frame, browser_screencast_stop
+registerPageRenderTools: page_render
 registerMcpAppHostTools: mcp_app_ui_index, mcp_app_ui_read, mcp_app_tool_call
 registerOrchestrationTools: session_events_poll
 registerOrchestrationTools > registerBuiltinTool: permissions_list
@@ -130,6 +131,7 @@ registerAppTunnelTools: app_tunnel
 registerTunnelAdapterTools: list_tunnel_adapters, setup_tunnel_provider, tunnel_login
 registerVoiceBillingTools: list_voice_providers, setup_voice_provider
 registerVoiceBillingTools > registerVoiceTranscribeTool: voice_transcribe
+registerVoiceBillingTools > registerVoiceSpeakTool: voice_speak
 registerVoiceBillingTools: list_billing_providers, setup_billing_provider
 registerSentinelAdapterTools: list_sentinel_adapters, setup_sentinel_provider
 registerSentinelTools: sentinel_watch, sentinel_list, sentinel_routes, sentinel_unwatch, sentinel_poll_now

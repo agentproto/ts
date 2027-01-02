@@ -1931,6 +1931,128 @@ describe("CronScheduler — run health", () => {
     s.shutdown()
   })
 
+  it("catch-up after a restart fires once, records the missed slot, and does not fire again after a second restart", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2027-06-15T12:00:00.000Z"))
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const { writeFileSync } = await import("node:fs")
+    const persistPath = join(workspace, "cron-jobs.json")
+    const missedSlot = new Date(Date.now() - 3600 * 1000).toISOString()
+    const deps = makeDeps(workspace)
+    const dispatchTool = vi.fn(async () => ({ content: [] }))
+    writeFileSync(
+      persistPath,
+      JSON.stringify([
+        {
+          id: "cron_tool_late",
+          label: "late-tool",
+          schedule: "*/5 * * * *",
+          recurring: true,
+          active: true,
+          createdAt: new Date(Date.now() - 7200 * 1000).toISOString(),
+          nextRunAt: missedSlot,
+          action: { kind: "tool", tool: "worktree_gc", inputs: {} },
+        },
+      ]),
+    )
+
+    const first = createCronScheduler({ ...deps, workspace, persistPath, persist: true, dispatchTool })
+    try {
+      await vi.advanceTimersByTimeAsync(20_000)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(dispatchTool).toHaveBeenCalledTimes(1)
+      const job = first.get("cron_tool_late")!
+      expect(job.lastScheduledAt).toBe(missedSlot)
+      expect(job.lastTrigger).toBe("schedule")
+      expect(job.lastRunAt).toBeTruthy()
+      expect(Math.abs(Date.parse(job.lastRunAt!) - Date.now())).toBeLessThan(60_000)
+      const run = first.runs({ jobId: "cron_tool_late" }).runs[0]
+      expect(run).toMatchObject({ trigger: "schedule", scheduledAt: missedSlot, ok: true })
+    } finally {
+      first.shutdown()
+    }
+
+    const second = createCronScheduler({ ...deps, workspace, persistPath, persist: true, dispatchTool })
+    try {
+      await vi.advanceTimersByTimeAsync(20_000)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(dispatchTool).toHaveBeenCalledTimes(1)
+      expect(second.get("cron_tool_late")?.lastScheduledAt).toBe(missedSlot)
+      expect(second.runs({ jobId: "cron_tool_late" }).runs).toHaveLength(1)
+    } finally {
+      second.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it("an on-time scheduled fire records lastScheduledAt within 20 seconds of lastRunAt", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2027-06-15T12:00:00.000Z"))
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const deps = makeDeps(workspace)
+    const dispatchTool = vi.fn(async () => ({ content: [] }))
+    const scheduler = createCronScheduler({ ...deps, workspace, dispatchTool })
+    try {
+      const job = await scheduler.create({
+        schedule: "* * * * *",
+        recurring: false,
+        action: { kind: "tool", tool: "worktree_gc", inputs: {} },
+      })
+      // Due just before the next tick: an on-time fire (not a long catch-up).
+      const due = new Date(Date.now() + 19_000).toISOString()
+      job.nextRunAt = due
+
+      await vi.advanceTimersByTimeAsync(20_000)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      const updated = scheduler.get(job.id)!
+      expect(updated.lastScheduledAt).toBe(due)
+      expect(updated.lastTrigger).toBe("schedule")
+      expect(updated.lastRunAt).toBeTruthy()
+      const gap = Math.abs(Date.parse(updated.lastRunAt!) - Date.parse(updated.lastScheduledAt!))
+      expect(gap).toBeLessThan(20_000)
+      const run = scheduler.runs({ jobId: job.id }).runs[0]
+      expect(run?.scheduledAt).toBe(due)
+      expect(run?.trigger).toBe("schedule")
+    } finally {
+      scheduler.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it("a manual run records lastTrigger manual and leaves lastScheduledAt unchanged", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    mkdirSync(join(workspace, ".agentproto"), { recursive: true })
+    writeFileSync(join(workspace, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands: ["echo"] }))
+    const deps = makeDeps(workspace)
+    const scheduler = createCronScheduler({ ...deps, workspace })
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "command", command: "echo", args: ["hi"] },
+      })
+      expect(scheduler.get(job.id)?.lastScheduledAt).toBeUndefined()
+
+      const result = await scheduler.run(job.id)
+      expect(result.fired).toBe(true)
+
+      const updated = scheduler.get(job.id)!
+      expect(updated.lastTrigger).toBe("manual")
+      expect(updated.lastScheduledAt).toBeUndefined()
+      const run = scheduler.runs({ jobId: job.id }).runs[0]
+      expect(run?.trigger).toBe("manual")
+      expect(run?.scheduledAt).toBeUndefined()
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
   it("planMissedFire — a one-shot whose date passed is never re-armed to next year", () => {
     const now = new Date("2026-12-03T00:00:00.000Z")
     const base = {
@@ -1962,6 +2084,8 @@ describe("CronScheduler — run health", () => {
   })
 
   it("load — a persisted one-shot with a past nextRunAt stays due, not a year later", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2027-06-15T12:00:00.000Z"))
     const workspace = makeTmpWorkspace()
     tmpDirs.push(workspace)
     const { writeFileSync } = await import("node:fs")
@@ -1986,7 +2110,7 @@ describe("CronScheduler — run health", () => {
       const recent = s.get("cron_recent")!
       expect(recent.active).toBe(true)
       expect(recent.nextRunAt).toBe(yesterday)
-      expect(new Date(recent.nextRunAt!).getFullYear()).toBe(new Date().getFullYear())
+      expect(new Date(recent.nextRunAt!).getTime()).toBeLessThan(Date.now())
 
       const stale = s.get("cron_stale")!
       expect(stale.active).toBe(false)
@@ -1995,6 +2119,7 @@ describe("CronScheduler — run health", () => {
       expect(stale.pausedReason).toContain("missed one-shot")
     } finally {
       s.shutdown()
+      vi.useRealTimers()
     }
   })
 

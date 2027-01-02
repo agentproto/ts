@@ -131,15 +131,17 @@ describe("computeHostHealth", () => {
     expect(at(99)).toBe("WARN")
   })
 
-  describe("memory-pressure (swap and RAM only go CRIT together)", () => {
-    const mem = (availPct: number, swapPct: number) =>
+  describe("memory-pressure (RAM decides on macOS, swap and RAM together on Linux)", () => {
+    const mem = (availPct: number, swapPct: number, platform: HostLoadReport["platform"] = "darwin") =>
       computeHostHealth(
         withReport({
+          platform,
           memory: { ...HEALTHY.memory, availableBytes: availPct },
           swap: { ...HEALTHY.swap!, percent: swapPct },
         }),
       )
-    const pressure = (availGb: number, swapPct: number) => mem(availGb * GB, swapPct)
+    const pressure = (availGb: number, swapPct: number, platform: HostLoadReport["platform"] = "darwin") =>
+      mem(availGb * GB, swapPct, platform)
 
     it("a host with NO swap reaches CRIT on low RAM alone (swap 0 bytes is no cushion)", () => {
       const h = computeHostHealth(
@@ -155,8 +157,8 @@ describe("computeHostHealth", () => {
       expect(check(ok, "memory-pressure").status).toBe("OK")
     })
 
-    it("swap 91% with 59% RAM available is WARN, not CRIT (the 15:30 UTC false alarm)", () => {
-      const h = pressure(59, 91)
+    it("macOS: swap 91% with 41% RAM free is WARN, not CRIT", () => {
+      const h = pressure(41, 91, "darwin")
       expect(check(h, "swap").status).toBe("WARN")
       expect(check(h, "memory").status).toBe("OK")
       expect(check(h, "memory-pressure").status).toBe("OK")
@@ -164,25 +166,82 @@ describe("computeHostHealth", () => {
       expect(h.exitCode).toBe(1)
     })
 
-    it("RAM 3% available with swap 20% is OK for swap, WARN overall, not CRIT", () => {
-      const h = pressure(3, 20)
+    it("macOS: swap 91% with 59% RAM free is WARN, not CRIT (the 15:30 UTC false alarm)", () => {
+      const h = pressure(59, 91, "darwin")
+      expect(check(h, "swap").status).toBe("WARN")
+      expect(check(h, "memory").status).toBe("OK")
+      expect(check(h, "memory-pressure").status).toBe("OK")
+      expect(h.verdict).toBe("WARN")
+      expect(h.exitCode).toBe(1)
+    })
+
+    it("macOS: low free memory reaches CRIT without high swap", () => {
+      const h = pressure(3, 20, "darwin")
+      expect(check(h, "memory").status).toBe("WARN")
+      expect(check(h, "memory-pressure").status).toBe("CRIT")
+      expect(check(h, "memory-pressure").detail).toContain("RAM 3.0% available")
+      expect(check(h, "memory-pressure").detail).toContain("swap 20% reported only")
+      expect(h.verdict).toBe("CRIT")
+      expect(h.exitCode).toBe(2)
+    })
+
+    it("macOS: memory-pressure checks low RAM even without a swap probe", () => {
+      const { swap: _s, ...noSwap } = HEALTHY
+      const h = computeHostHealth(
+        input({ report: { ...noSwap, memory: { ...HEALTHY.memory, availableBytes: 3 * GB } } }),
+      )
+      expect(check(h, "memory-pressure").status).toBe("CRIT")
+      expect(check(h, "memory-pressure").detail).toContain("swap unavailable (reported only)")
+    })
+
+    it("macOS: grades the memory_pressure free percentage over vm_stat available", () => {
+      const h = computeHostHealth(
+        withReport({
+          platform: "darwin",
+          memory: { ...HEALTHY.memory, availableBytes: 10 * GB },
+          memoryPressureFreePercent: 3,
+          swap: { ...HEALTHY.swap!, percent: 20 },
+        }),
+      )
+      const mp = check(h, "memory-pressure")
+      expect(mp.status).toBe("CRIT")
+      expect(mp.detail).toContain("memory_pressure free 3.0%")
+      const ok = computeHostHealth(
+        withReport({
+          platform: "darwin",
+          memory: { ...HEALTHY.memory, availableBytes: 3 * GB },
+          memoryPressureFreePercent: 40,
+        }),
+      )
+      expect(check(ok, "memory-pressure").status).toBe("OK")
+    })
+
+    it("Linux: RAM 3% available with swap 20% is OK for swap, WARN overall, not CRIT", () => {
+      const h = pressure(3, 20, "linux")
       expect(check(h, "memory").status).toBe("WARN")
       expect(check(h, "memory-pressure").status).toBe("OK")
       expect(h.verdict).toBe("WARN")
     })
 
-    it("swap 96% and 4% RAM available together is CRIT", () => {
-      const h = pressure(4, 96)
+    it("Linux: swap 96% and 4% RAM available together is CRIT", () => {
+      const h = pressure(4, 96, "linux")
       expect(check(h, "memory-pressure").status).toBe("CRIT")
       expect(h.verdict).toBe("CRIT")
       expect(h.exitCode).toBe(2)
       expect(h.reasons[0]).toContain("at the same time")
     })
 
-    it("boundaries are inclusive: swap >= 95 and available <= 5", () => {
-      expect(pressure(5, 95).verdict).toBe("CRIT")
-      expect(pressure(5.01, 95).verdict).toBe("WARN")
-      expect(pressure(5, 94.9).verdict).toBe("WARN")
+    it("Linux boundaries are inclusive: swap >= 95 and available <= 5", () => {
+      expect(pressure(5, 95, "linux").verdict).toBe("CRIT")
+      expect(pressure(5.01, 95, "linux").verdict).toBe("WARN")
+      expect(pressure(5, 94.9, "linux").verdict).toBe("WARN")
+    })
+
+    it("macOS boundary is inclusive: available <= 5 regardless of swap", () => {
+      expect(pressure(5, 0, "darwin").verdict).toBe("CRIT")
+      expect(pressure(5.01, 0, "darwin").verdict).not.toBe("CRIT")
+      expect(pressure(5, 100, "darwin").verdict).toBe("CRIT")
+      expect(pressure(5.01, 100, "darwin").verdict).not.toBe("CRIT")
     })
 
     it("load above the CRIT limit stays CRIT on its own", () => {
@@ -191,9 +250,11 @@ describe("computeHostHealth", () => {
       expect(h.verdict).toBe("CRIT")
     })
 
-    it("is SKIP without a swap probe", () => {
+    it("is SKIP without a swap probe on Linux", () => {
       const { swap: _s, ...noSwap } = HEALTHY
-      expect(check(computeHostHealth(input({ report: noSwap })), "memory-pressure").status).toBe("SKIP")
+      expect(
+        check(computeHostHealth(input({ report: { ...noSwap, platform: "linux" } })), "memory-pressure").status,
+      ).toBe("SKIP")
     })
   })
 
@@ -271,11 +332,12 @@ describe("computeHostHealth", () => {
     expect(h.verdict).toBe("CRIT")
   })
 
-  it("combined memory critical alone => CRIT", () => {
+  it("Linux combined memory critical alone => CRIT", () => {
     const h = computeHostHealth(
       input({
         report: {
           ...HEALTHY,
+          platform: "linux",
           memory: { totalBytes: 100, freeBytes: 2, availableBytes: 2, usedBytes: 98 },
           swap: { totalBytes: 100, usedBytes: 96, freeBytes: 4, percent: 96 },
         },

@@ -2,6 +2,7 @@
 
 ```text
 agentproto approvals panel   [--print]
+agentproto approvals propose <rules.json> [--reason <text>]
 agentproto approvals confirm <id>
 agentproto approvals routing ls      [--json] [--principal <p>]
 agentproto approvals routing get     <target> [--principal <p>] [--json]
@@ -11,7 +12,7 @@ agentproto approvals routing unset   <target> [--principal <p>] [--json]
 agentproto approvals routing explain <target> [--principal <p>] [--action <a>] [--json]
 ```
 
-Three parts: `panel` opens the approvals panel, `confirm` answers an approval request, or a request to change the approval rules, at the terminal, and `routing` reads and writes where an approval is delivered.
+Four parts: `panel` opens the approvals panel, `propose` asks to set the approval rules from a file, `confirm` answers an approval request, or a request to change the approval rules, at the terminal, and `routing` reads and writes where an approval is delivered.
 
 ## `panel`
 
@@ -29,13 +30,39 @@ The address is shown only when the browser could not be opened, or with `--print
 this machine). The panel opens on the machine the daemon runs on only. The command is for the operator: it is refused inside an agent session, and by the daemon for any caller that is not the
 operator's own proof. It writes nothing.
 
+## `propose`
+
+```bash
+agentproto approvals propose rules.json --reason "first set of rules"
+agentproto approvals confirm apr_…
+```
+
+Opens a request to set the whole `approvals.rules` block held by the file (`{ "defaults"?, "groups"?, "agents"? }`) and prints its id. It is the way to
+seal a first set of rules without an agent. It writes and seals nothing: only the answer to the request does, through `confirm` (or the owner's own channel).
+
+The first seal changes the answer of every call that no rule names: each is then asked of the owner. Write `"*"` in `defaults` to say otherwise.
+
+A rule may be written as a list of entries that carry `when`, to apply only while a condition on a host fact holds. For an imported MCP tool, the fact
+`server.identity` is the fingerprint of the connection the import resolves to: `mcp_imported_list` and `GET /mcps/imports` give its value for each import,
+and the rule compares it with `eq` or `neq`. The value is `hmac-sha256:`, the id of the key it was made under and 64 lowercase hexadecimal digits, computed
+under a random key of this installation (a `0600` file of the daemon home, never shown, kept across restarts), so it only means something on this machine;
+`contains` and any other shape make the rule one that cannot be read, and the block is then refused whole like any other. What a variable, an argument or a
+header holds enters it under that key and is never shown; a value a `secretRefs` entry fills enters as the reference alone, so rotating a secret changes
+nothing. A rule written on a value of another key, or for an import whose identity is unknown, has no identity to compare: a condition on it is then unknown,
+so a conditional `allow` does not apply and the call is asked.
+
+The command needs a real terminal and is refused inside an agent session. The daemon accepts it (`POST /approvals/rules/request`) only with this machine's
+operator proof and no `Origin`. One proposal made this way waits at a time: answer it before making another. A block that cannot be read in full, or that holds
+a character which does not show on a screen (controls, direction marks, invisible characters, unusual spaces), is refused. After a daemon restart a waiting
+proposal can no longer write anything: refuse it with `confirm` and propose again.
+
 ## `confirm`
 
 ```bash
 agentproto approvals confirm apr_…
 ```
 
-Answers a request to change the approval rules (one an agent proposed, or one the panel sent for confirmation) without the phone. The command reads the request,
+Answers a request to change the approval rules (one an agent proposed, one the panel sent for confirmation, or one made with `propose`) without the phone. The command reads the request,
 shows all of it (the notes the approval page shows first, what it loosens and tightens, whom it replaces, the whole block) and the hash of the request, then asks at the keyboard:
 `yes` approves, `no` refuses, anything else leaves the request waiting. The answer carries the hash it showed, so a request that is not the one on screen is refused.
 The answer goes through the same engine as the phone card, with the same checks on the sealed rules and the configuration copy and the same journal; the first answer wins.

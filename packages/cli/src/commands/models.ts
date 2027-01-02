@@ -18,18 +18,25 @@
 import { parseArgs } from "node:util"
 import { loadProviders, providerEnvVar } from "@agentproto/runtime/providers-store"
 import { LLM_PRICING_CATALOG, effectivePricing, resolveContextWindow, formatTokens } from "@agentproto/model-catalog/llm"
+import { resolveRoutePricingRow } from "@agentproto/model-catalog/route-identity"
 import { listAdaptersWithAcp } from "../registry/resolve.js"
 import { CATALOG } from "../registry/catalog.js"
 
 const USAGE = `agentproto models — list runnable models per adapter
 
 Usage:
-  agentproto models [adapter] [--json]
+  agentproto models [adapter] [--json] [--providers]
 
   agentproto models                 # every installed agent adapter
   agentproto models mastra-agent    # one adapter, detailed
   agentproto models mistral-vibe    # generic-ACP harnesses work too
   agentproto models --json
+  agentproto models --providers     # + the hosting providers of each model
+
+\`--providers\` adds, under each model, the hosting providers the catalog
+publishes for its route, with that host's own price per 1M tokens, and the
+date that panel was last observed to change. A model the catalog carries no
+per-host panel for says so instead of showing nothing.
 
 Each model is marked ✓ (provider key available) or ✗ (no key — set one with
 \`agentproto auth provider set <provider> <key>\`). Prices, when known, come
@@ -80,6 +87,27 @@ function pricingOf(modelId: string): PricingEntry | undefined {
   // resolves to its standard price instead of the stale promo one.
   const hit = cat[modelId] ?? cat[first] ?? cat[last]
   return hit ? effectivePricing(hit) : undefined
+}
+
+/**
+ * Per-hosting-provider rates for a model id, plus the date that panel was last
+ * observed to change — the `endpoints[]` rows the catalog's route tables carry
+ * (`LLMPricing.endpoints`, e.g. OpenRouter's per-model provider panel).
+ *
+ * The id is resolved through route-identity (`resolveRoutePricingRow`) rather
+ * than the bare-id pricing lookup above: an adapter declares a router model as
+ * `openrouter/z-ai/glm-5.2`, whose providers live on the OpenRouter route row,
+ * not on the bare catalog entry. No provider name is special-cased — whatever
+ * an id resolves to is what gets asked for its panel, and a route without one
+ * simply answers `undefined`.
+ */
+function routeProvidersOf(modelId: string): {
+  endpoints: readonly { providerName: string; tag?: string; inputPer1M: number; outputPer1M: number; quantization?: string; available: boolean }[]
+  asOf: string | null
+} | undefined {
+  const pricing = resolveRoutePricingRow(modelId)
+  if (!pricing?.endpoints || pricing.endpoints.length === 0) return undefined
+  return { endpoints: pricing.endpoints, asOf: pricing.endpointsAsOf ?? null }
 }
 
 /** Adapters whose models are reached through the adapter's OWN login (a
@@ -139,7 +167,11 @@ export async function runModels(args: readonly string[]): Promise<number> {
     args: [...args],
     strict: true,
     allowPositionals: true,
-    options: { json: { type: "boolean" }, help: { type: "boolean", short: "h" } },
+    options: {
+      json: { type: "boolean" },
+      providers: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+    },
   })
   if (values.help) {
     process.stdout.write(USAGE)
@@ -203,6 +235,24 @@ export async function runModels(args: readonly string[]): Promise<number> {
                     : {}),
                 contextWindow: formatTokens(ctx?.contextWindow),
                 maxOutput: formatTokens(ctx?.maxOutput),
+                ...(values.providers
+                  ? (() => {
+                      const panel = routeProvidersOf(id)
+                      return {
+                        providers: (panel?.endpoints ?? []).map(endpoint => ({
+                          provider: endpoint.providerName,
+                          ...(endpoint.tag === undefined ? {} : { tag: endpoint.tag }),
+                          inPer1M: endpoint.inputPer1M,
+                          outPer1M: endpoint.outputPer1M,
+                          ...(endpoint.quantization === undefined
+                            ? {}
+                            : { quantization: endpoint.quantization }),
+                          available: endpoint.available,
+                        })),
+                        providersAsOf: panel?.asOf ?? null,
+                      }
+                    })()
+                  : {}),
               }
             }),
           })),
@@ -237,6 +287,25 @@ export async function runModels(args: readonly string[]): Promise<number> {
       process.stdout.write(
         `  ${ok ? "✓" : "✗"} ${id}${" ".repeat(Math.max(1, 36 - id.length))}${provider}${price}${ctxText}\n`,
       )
+      if (values.providers) {
+        const panel = routeProvidersOf(id)
+        if (!panel) {
+          process.stdout.write(`      no per-hosting-provider prices in the catalog for this route\n`)
+          continue
+        }
+        const asOf = panel.asOf ?? "unknown date"
+        process.stdout.write(
+          `      ${panel.endpoints.length} hosting provider${panel.endpoints.length === 1 ? "" : "s"}, as of ${asOf}:\n`,
+        )
+        for (const endpoint of panel.endpoints) {
+          const host = endpoint.tag ?? endpoint.providerName
+          const quant = endpoint.quantization === undefined ? "" : `  ${endpoint.quantization}`
+          const down = endpoint.available ? "" : "  (unavailable)"
+          process.stdout.write(
+            `        ${host}${" ".repeat(Math.max(1, 28 - host.length))}$${endpoint.inputPer1M}/$${endpoint.outputPer1M} per 1M${quant}${down}\n`,
+          )
+        }
+      }
     }
   }
   missing.delete("unknown")

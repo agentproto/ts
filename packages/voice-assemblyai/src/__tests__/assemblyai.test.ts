@@ -478,4 +478,58 @@ describe("STT over recorded HTTP (upload, create, poll)", () => {
     expect(b.readUInt32LE(40)).toBe(10)
     expect(b.byteLength).toBe(54)
   })
+
+  it("streams a >25 MB local file upload to the fake HTTP server without buffering bytes", async () => {
+    const { createHash } = await import("node:crypto")
+    const { createServer } = await import("node:http")
+    const { mkdtemp, rm, writeFile } = await import("node:fs/promises")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+
+    const dir = await mkdtemp(join(tmpdir(), "aai-big-"))
+    const file = join(dir, "big.webm")
+    const payload = Buffer.alloc(26 * 1024 * 1024, 3)
+    await writeFile(file, payload)
+    const expectedSha = createHash("sha256").update(payload).digest("hex")
+
+    let receivedBytes = 0
+    const receivedHash = createHash("sha256")
+    const server = createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/v2/upload") {
+        req.on("data", (chunk: Buffer) => { receivedBytes += chunk.length; receivedHash.update(chunk) })
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ upload_url: "http://local/uploaded" }))
+        })
+        return
+      }
+      if (req.method === "POST" && req.url === "/v2/transcript") {
+        let body = ""
+        req.on("data", (c: Buffer) => { body += c.toString() })
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ id: "t1", status: "queued" }))
+        })
+        return
+      }
+      if (req.method === "GET" && req.url === "/v2/transcript/t1") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ id: "t1", status: "completed", text: "ok", audio_duration: 3600 }))
+        return
+      }
+      res.writeHead(404); res.end()
+    })
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    const port = (server.address() as { port: number }).port
+    try {
+      const stt = makeAssemblyAIStt({ apiKey: KEY, baseUrl: `http://127.0.0.1:${port}`, pollMs: 1 })
+      const r = await stt.transcribe({ filePath: file, mimeType: "audio/webm" })
+      expect(r.text).toBe("ok")
+      expect(receivedBytes).toBe(payload.length)
+      expect(receivedHash.digest("hex")).toBe(expectedSha)
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()))
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

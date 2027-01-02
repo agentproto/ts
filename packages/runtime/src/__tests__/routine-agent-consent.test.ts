@@ -5,6 +5,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import { join } from "node:path"
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -97,6 +98,8 @@ function setup(routines: unknown[] = [{ inline: routine("daily") }]) {
 
 const NAME = "agent:coach/daily"
 const labels = (cron: CronScheduler): string[] => cron.list().map(j => j.label ?? "").sort()
+
+preloadModules(() => import("../orchestration/orchestration-tools.js"))
 
 describe("agent routine consent and cron", () => {
   it("gives a switched-on routine a cron created as the owning agent, and keeps it across a reconcile and a restart", async () => {

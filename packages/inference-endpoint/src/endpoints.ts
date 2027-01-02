@@ -10,6 +10,7 @@
  * (src/index.ts) and the CLI (`agentproto llm endpoints …`), which must NOT
  * pull in an HTTP server just to read/validate the config file.
  */
+import { redactUrl } from './url-redact.js';
 
 import { readFileSync } from 'fs';
 import { homedir } from 'os';
@@ -101,11 +102,11 @@ function validateEndpointConfig(raw: unknown, where: string, errors: string[]): 
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
         validUrl = true;
       } else {
-        errors.push(`${where}.baseUrl: must use http:// or https:// (got "${baseUrl}")`);
+        errors.push(`${where}.baseUrl: must use http:// or https:// (got "${redactUrl(baseUrl)}")`);
         ok = false;
       }
     } catch {
-      errors.push(`${where}.baseUrl: "${baseUrl}" is not a valid URL`);
+      errors.push(`${where}.baseUrl: "${redactUrl(baseUrl)}" is not a valid URL`);
       ok = false;
     }
   }

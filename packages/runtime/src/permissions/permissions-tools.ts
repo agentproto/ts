@@ -19,13 +19,17 @@ import { loadConfig } from "../config/config.js"
 import { defaultApprovalsHomeDir } from "../approvals/store.js"
 import { agentChainOf, describePolicy, explainPolicy } from "../approvals/rules/explain.js"
 import { resolveLoaded } from "../approvals/call-gate/gate.js"
-import { operatorOfAgentName, previewForAgent, rulesView } from "../approvals/rules/view.js"
+import { conditionReadings, operatorOfAgentName, previewForAgent, rulesView } from "../approvals/rules/view.js"
 import { readRulesSeal } from "../approvals/rules/seal.js"
 import { readRulesNow, readRulesSnapshot, type RulesSnapshot } from "../approvals/call-gate/rules-read.js"
 import { CONFIG_FILE_PATH } from "../config/config.js"
 import { attestedIdentityOf } from "../sessions/attested-identity.js"
 import { isAnswerTool } from "../approvals/call-gate/exempt.js"
 import type { RulesInput } from "../approvals/rules/types.js"
+import type { Facts } from "../approvals/rules/conditions.js"
+import { importIdentity } from "../mcp/server-identity.js"
+import { localFileActionFor } from "../mcp/local-file-transfer.js"
+import { loadImportedMcps } from "../mcp/imports.js"
 import type { SealRead } from "../approvals/rules/seal.js"
 import { isSessionPrincipal } from "../config/principal.js"
 import { callerProfileSet } from "../accounts/profile-gate.js"
@@ -81,6 +85,24 @@ export interface RegisterPermissionsToolsOptions extends PermissionsCallerOption
 }
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean }
+
+/**
+ * The facts an explanation can read for a target: the `server.identity` of an imported tool's connection, when the
+ * target names an import the daemon can name. Nothing else is read here, and nothing is decided on it. A tool a
+ * local-file entry handles reads none: it runs a companion program, not the server, so the call is decided without
+ * the connection and the explanation says the same.
+ */
+async function identityFactsOf(target: string | undefined): Promise<Facts> {
+  const slash = target?.indexOf("/") ?? -1
+  if (target === undefined || slash <= 0) return {}
+  const alias = target.slice(0, slash)
+  const imports = await loadImportedMcps().catch(() => undefined)
+  const entry = imports?.imports.find(candidate => candidate.alias === alias || candidate.id === alias)
+  if (entry === undefined) return {}
+  if (localFileActionFor(entry.localFiles, target.slice(slash + 1)) !== undefined) return {}
+  const identity = await importIdentity(entry).catch(() => undefined)
+  return identity === undefined ? {} : { "server.identity": identity }
+}
 
 const text = (body: Record<string, unknown>, isError = false): ToolResult => ({
   content: [{ type: "text", text: JSON.stringify(body) }],
@@ -263,15 +285,20 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
           ...(input.toolInput !== undefined ? { input: input.toolInput } : {}),
         }
         const loaded = await loadedNow()
-        const settled = resolveLoaded(loaded, () => chain, callOf)
+        // The identity of this target's connection, so the explanation can say whether a condition holds.
+        const facts = await identityFactsOf(input.target)
+        const settled = resolveLoaded(loaded, () => chain, callOf, undefined, facts)
         const explained = settled.resolution !== undefined
           ? describePolicy(settled.resolution)
           : explainPolicy({ agent: chain.agent, launchers: chain.launchers, rules: (loaded as Exclude<typeof loaded, "unreadable">).input, call: callOf })
         const who = attestedIdentityOf(selfId, selfId === undefined ? undefined : registry.get(selfId))
+        // A rule whose condition this explanation cannot read is not a rule that was never written: say so, and say why.
+        const conditions = loaded === "unreadable" ? [] : conditionReadings(loaded.input, callOf, facts)
         return text({
           ok: true,
           target: input.target,
           ...explained,
+          ...(conditions.length > 0 ? { conditions } : {}),
           ...(settled.reports.length > 0 ? { reports: settled.reports } : {}),
           // Who the rules take this session for: the operator it was launched with, and whether that launch proved it.
           identity: !who.identified

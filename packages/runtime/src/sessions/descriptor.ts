@@ -29,10 +29,11 @@ import type { SessionWaitRef } from "./status.js"; import type { CostCapFields }
 import type { SessionMessage } from "../messaging/session-message.js"
 import type { OutcomeDetail, SessionOutcome } from "../lifecycle/outcome.js"
 import type { ResolvedSessionSkill } from "../skill-imports.js"
+import type { InboxQueueFields } from "./descriptor-queues.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { CommandSandboxEcho, HostGrantSessionFields, OpenedPullRequest, PendingPromptView, QueuedPrompt, RestartPolicy, SandboxReattachRecord, SessionAccessProfileEcho, SessionAuthEcho, SessionCurrentPhase, SessionHandoff, SessionKind, SessionProvisioning, SessionStatus, SessionWatcherInfo } from "./types.js"
 
-export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSandboxEcho, CostCapFields, HostGrantSessionFields, Pick<import("./types.js").AgentSessionLike, "program"> {
+export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSandboxEcho, CostCapFields, HostGrantSessionFields, InboxQueueFields, Pick<import("./types.js").AgentSessionLike, "program"> {
   id: string
   kind: SessionKind
   workspaceSlug: string
@@ -396,6 +397,14 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
    *  turn end (normal or abnormal); absent when the turn ended with no
    *  reason to report. */
   lastTurnReason?: string
+  /** The prompt that started the LAST plain-prompt turn (not a typed-message
+   *  turn): the caller's own ask, trimmed to the index cap, with `ts` as a
+   *  stable identity for it. Stamped by `runAgentTurn`, PERSISTED. The
+   *  turn-retry controller replays THIS when it re-prompts a session whose
+   *  turn died mid-flight, instead of a generic "continue": the instruction
+   *  the caller paid for is what has to run, and `ts` is what keeps a replay
+   *  from reaching the session twice. Absent until a plain prompt ran. */
+  lastPrompt?: { ts: string; text: string }
   /** ISO 8601 instant of the LAST turn that reached a turn-end (normal,
    *  error, aborted, or autonomous). Unlike `lastActivityAt` (which pulses
    *  on every adapter/protocol event and during a long in-flight turn), this
@@ -1283,14 +1292,6 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
    *  invariant (`MESSAGE_PREAMBLE`) — sent as a `system-prompt` slice ahead
    *  of the FIRST message turn it receives, never again. */
   messagePreambleSent?: boolean
-  /** Durable, bounded inbox of typed messages NOT yet consumed (AIP-46
-   *  §Session messages): every accepted message lands here until it's
-   *  delivered into a turn (auto-acked), returned by `inbox_wait` with
-   *  `ack`, or acked via `inbox_ack`. `fyi` messages only ever live here
-   *  (surfaced as a digest). Capped at `INBOX_CAP`, oldest dropped first
-   *  (`[inbox] dropped`). Full history lives in the transcript, not here.
-   *  New array on every mutation, like `promptQueue`. */
-  inbox?: SessionMessage[]
   /** What the live agent session can do, read from its driver at attach
    *  time (spawn / resume) — shown in `session_list` so a sender can predict
    *  a message's delivery tier. `steering`: the agent accepts ACP steering
@@ -1304,37 +1305,6 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
    *  the steering extension. Read by `session_capabilities` to derive its
    *  `arm`/`commandsSupported` fields without re-deriving the signal. */
   capabilities?: { steering: boolean; commandsSupported: boolean }
-  /** FIFO of prompts that arrived while this session was mid-turn and
-   *  requested queuing or arrived during compaction. Stale operator and
-   *  parent instructions move ahead of child wakes. Index 0 is next to
-   *  dispatch. A plain queued item is appended to the back; a
-   *  `force`-queued one is inserted at the front, jumping everything
-   *  already waiting WITHOUT cancelling the live turn (that's `interrupt`).
-   *  Drained in this order by `dispatchQueuedPrompt` at the end of every
-   *  `runAgentTurn`, never by the queued caller: a same-source run of plain
-   *  prompts is ONE turn (`planDrainBatch`), an envelope with its run. Always
-   *  replaced with a NEW array reference on every mutation (push, drain,
-   *  removal), never mutated in place — the VS Code webview's
-   *  `sessionDescriptorsEqual` diff is a shallow `!==` per field, so an
-   *  in-place `.shift()` here would silently stop propagating queue
-   *  changes to the transcript panel. `[]` (not absent) once anything
-   *  has ever been queued. */
-  promptQueue?: QueuedPrompt[]
-  /** Bounded window of ACCEPTED `enqueuePrompt` `dedupeKey`s, newest last
-   *  (`{ key, at }`, ISO `at`), so a retried prompt (an MCP client that
-   *  timed out and calls again, or a replayed durable reaction) is delivered
-   *  at most once inside `PROMPT_DEDUPE_TTL_MS` (24 hours). Recording first
-   *  drops entries older than the TTL, then appends, then evicts the oldest
-   *  while the length exceeds `PROMPT_DEDUPE_MAX` (128); a lookup ignores an
-   *  entry older than the TTL. Always replaced with a NEW array on every
-   *  change, like `promptQueue`, and persisted with the descriptor through
-   *  `schedulePersist()`. Removing a waiting item with
-   *  `removeQueuedPrompt` does NOT free its key: dropping is an explicit
-   *  cancel, and a retry must not resurrect it. Residual: a daemon crash
-   *  between recording an idle session's key and its turn actually starting
-   *  loses that prompt (same as today without a key); a queued item is
-   *  persisted with its key in one step, so it is not lost. */
-  promptDedupe?: Array<{ key: string; at: string }>
   /** Best-effort context-handoff digest (Fix D), stashed on a descriptor
    *  whose resume degraded to a BLANK spawn — the adapter's own
    *  conversation store was missing, or the adapter declared `resumable:
@@ -1639,4 +1609,5 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
   sandboxAlive?: boolean
   /** ISO instant `sandboxAlive` was computed (see its doc). */
   sandboxCheckedAt?: string
+  toolFailureStreak?: import("./tool-failure-notice.js").SessionToolFailureStreak
 }

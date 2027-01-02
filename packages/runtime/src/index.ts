@@ -16,7 +16,7 @@
  */
 import { startGatewayGithubGrants } from "./sandbox/github/gateway-wiring.js"
 import { ensureGithubDeliveryRulesRegistered } from "./git/github-delivery-wiring.js"
-import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
+import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { loadFramedSetting, announceFramed } from "./apps/framed/settings.js"; import { framedReport } from "./apps/framed/serve.js"; import { cardPageRefusal, installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { createHostGrantLauncher, deviceSpawnHttpOptions, type HostGrantGatewayHandle, type HostGrantGatewayOptions } from "./devices/host-grant-gateway.js"
@@ -64,6 +64,7 @@ import {
   type BrowserAdapterLister,
 } from "./browser/tools.js"
 import { resolveBrowserBuiltin } from "./browser/proxy.js"
+import { registerPageRenderFromConfig } from "./render/registration.js"
 import { registerAuthProfileTools } from "./accounts/profile-tools.js"
 import { registerConfigTools, type ConfigToolsDeps } from "./config/config-tools.js"
 import { modelRoles, registerModelRolesTools } from "./model-roles-tools.js"
@@ -189,7 +190,7 @@ import {
   parseSandboxGcInterval,
   startSandboxGcTimer,
   type SandboxGcSessionLineage,
-} from "./sandbox/gc.js"
+} from "./sandbox/gc.js"; import { startSandboxKeepAliveTimer } from "./sandbox/keepalive.js"
 import { runCrashDetectPass } from "./automation/crash-reaper.js"
 import { runStallWatchdogPass } from "./automation/stall-watchdog.js"
 import { createRestartScheduler, runRestartSweepPass } from "./automation/restart-scheduler.js"
@@ -207,7 +208,7 @@ import { createCheckpointSources } from "./lifecycle/checkpoint-extract.js"
 import { sweepAppRuns } from "./apps/run-liveness.js"
 import { deliverToFeedWatchers, wireDeliverySupervision } from "./messaging/delivery-supervision-wiring.js"
 import { allowAutomaticAccess, classifyAutomaticAccess } from "./lifecycle/automatic-access.js"
-import { defaultApprovalsHomeDir } from "./approvals/store.js"
+import { defaultApprovalsHomeDir } from "./approvals/store.js"; import { filePermissionCardStore } from "./reach/permission-cards.js"; import { maySendOutside } from "./approvals/gateway-outbound.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./messaging/session-message.js"; import { startMemoryGuard } from "./host/memory-guard-wiring.js"; import { startOsDenials } from "./host/os-denials/start.js"
@@ -265,6 +266,7 @@ import { createSentinelRuntime, getSharedFeedRegistry } from "@agentproto/sentin
 import { resolveSentinelProvider, configureSessionSentinelProvider } from "@agentproto/sentinel"
 import { makePublicUrlResolver, setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
 import { bindIngressRefresh, createIngressGuard, createProbeResponder, loadIngressIdentity } from "./ingress-guard.js"
+import { revokeParentRelayGrantsForUnprovenAddress } from "./orchestration/parent-relay.js"
 import { builtinProviderCapabilities } from "./remote-providers/registry.js"
 import { LOCAL_GH_SLUG } from "@agentproto/sentinel"
 import { sentinelRoutesConfigFrom, type SentinelRoutingDeps } from "@agentproto/sentinel"
@@ -306,7 +308,7 @@ import { makeTelegramBotCredsStore, registerTelegramBotTools } from "./messaging
 import type { InboundMessage, InboundRouteMode } from "./messaging/inbound-router.js"
 import { langfuseSessionTracer } from "./langfuse-session-tracer.js"
 import { makeEvalReporterCredsStore } from "@agentproto/eval-reporters"
-import { McpProxyRegistry } from "./mcp/proxy.js"
+import { McpProxyRegistry } from "./mcp/proxy.js"; import { installDriveShareRelay } from "./mcp/drive-share-wiring.js"
 import { McpClientPool } from "./mcp/client-pool.js"
 import { McpAppsHostService } from "./mcp/apps-host.js"
 import { resolveMcpServer } from "./mcp/app-resolve.js"
@@ -542,7 +544,7 @@ export {
   signPublicBase,
 } from "./public-origins.js"
 export type { PublicBase, PublicBaseSource } from "./public-origins.js"
-export { startHttpServer } from "./http/http-server.js"
+export { startHttpServer, isLoopbackBindAddress, nonLoopbackBindAuthError } from "./http/http-server.js"
 export { createSessionsRegistry } from "./sessions/sessions.js"
 export {
   answerTerminalQuery,
@@ -2740,6 +2742,7 @@ export async function createGateway(
             line: `[ingress] ${status.state}${status.origin ? ` ${status.origin}` : ""}${status.reason ? ` — ${status.reason}` : ""}`,
           })
           void continuityEvaluate?.()
+          revokeParentRelayGrantsForUnprovenAddress()
           if (status.state !== "proven") return
           void resolveSentinelProviderResolved("webhook")
             .then(provider => (provider as { repointAll?: () => Promise<unknown> } | null)?.repointAll?.())
@@ -2749,12 +2752,12 @@ export async function createGateway(
     : undefined
   if (ingressGuard) {
     setSentinelIngress(() => ingressGuard)
-    bindIngressRefresh({
-      tunnels,
-      events,
-      refresh: () => readIngressConfig().then(() => ingressGuard.refresh()),
-    })
-    void readIngressConfig().then(() => ingressGuard.refresh()).catch(() => {})
+    const refreshIngress = (): Promise<unknown> =>
+      readIngressConfig()
+        .then(() => ingressGuard.refresh())
+        .then(status => (revokeParentRelayGrantsForUnprovenAddress(), status))
+    bindIngressRefresh({ tunnels, events, refresh: refreshIngress })
+    void refreshIngress().catch(() => {})
     ingressGuard.start()
   }
 
@@ -2819,7 +2822,6 @@ export async function createGateway(
         await llmEndpoint.start()
       }
     : undefined
-
   // Build a server once eagerly so we can capture `registered` for
   // `/health`. The server is NOT used for serving — every `/mcp`
   // request gets its own freshly-constructed pair, mirroring the
@@ -2831,7 +2833,6 @@ export async function createGateway(
     name: opts.name ?? "agentproto-runtime",
     version: opts.version ?? "0.1.0-alpha",
   })
-
   // Event bus + ring for orchestration tools (session_events_poll / session_monitor).
   // Declared before the sessions registry so we can pass the bus into it.
   const sessionEvents = createSessionEventBus()
@@ -2842,7 +2843,7 @@ export async function createGateway(
   // Buffer every session:* event for session_events_poll; mirror lifecycle onto `/events`.
   eventRing.wire(sessionEvents); bridgeSessionEvents(sessionEvents, events)
   // Webhook notifier: per-session and global URLs on turn-end / awaiting-input / exited.
-  const webhookNotifier = createWebhookNotifier()
+  const webhookNotifier = createWebhookNotifier({ useOperatorUrl: persist })
   sessionEvents.onAny(ev => webhookNotifier.onSessionEvent(ev))
   // Unregister per-session URLs on exit so the notifier map doesn't
   // leak memory across sessions.
@@ -2870,7 +2871,7 @@ export async function createGateway(
   // via the workspace_brain_* MCP tools. Same wiring discipline as the
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
-  const daemonConfig = await loadConfig(); await readLinkPolicy(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); appDoors.configure(readDoorSetting(daemonConfig.apps), daemonMcpUrl); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
+  const daemonConfig = await loadConfig(); await readLinkPolicy(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); const framedSetting = await loadFramedSetting(); appDoors.configure(readDoorSetting(daemonConfig.apps), daemonMcpUrl); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
   const sudoService = createSudoService(daemonConfig.sudo, opts.hostRegistry)
   const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH(), [telegramApprovalSurfaces])
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
@@ -3231,7 +3232,7 @@ export async function createGateway(
   }
   let prTextLinker: PrTextLinker | undefined // set once the task ledger exists
   const sessions = createSessionsRegistry({
-    sessionEvents,
+    sessionEvents, ...(daemonConfig.sessions?.toolFailureNotice ? { toolFailureNotice: daemonConfig.sessions.toolFailureNotice } : {}),
     persist,
     holdsTask: desc => taskWake.holds(desc),
     holdsApproval: id => sessionHoldsApproval(approvalsEngine, id),
@@ -3854,7 +3855,7 @@ export async function createGateway(
   const appRegistry = createAppRegistry({
     persist, ...hostReleaseOf(opts),
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
-  }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting }); const restoreIsolation = installIsolation(isolationInput)
+  }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting }); const restoreIsolation = installIsolation(isolationInput); announceFramed(framedSetting, appRegistry)
   appRegistryBox.registry = appRegistry; installAppSessionRefusals(sessions, appRegistry, () => appDoors.isOn()); const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
 
   // AIP-53 forbidden locations, config-load half: re-check the effective
@@ -4137,8 +4138,8 @@ export async function createGateway(
   // `~/.agentproto/approvals` is NEVER touched by a `persist:false`
   // gateway — the same hermetic-tests guarantee `taskLedger` gets from its
   // own `persist` switch, expressed here as a homeDir choice instead of an
-  // internal no-op flag (this module has no in-memory-only mode).
-  const approvalsHomeDir = persist ? undefined : gatewayTmp.make("agentproto-approvals-")
+  // internal no-op flag (this module has no in-memory-only mode). A throwaway home also means no Telegram card (see below).
+  const approvalsHomeDir = persist ? undefined : gatewayTmp.make("agentproto-approvals-"); const sendsOutside = maySendOutside(approvalsHomeDir) // cards, reminders, transmissions: only from a gateway whose state outlives it
   const permissionTelegramCfg = daemonConfig.approvals
   const { telegramCardsOn: telegramApprovalCardsOn, humanTelegramIds: approvalsHumanTelegramIds } =
     telegramApprovalFacts(approvalWiring.facts)
@@ -4165,7 +4166,7 @@ export async function createGateway(
 
   // Supervisor crash-notification: opt-in per child (`notifyParentOnCrash`), a `[child-crashed]` notice into
   // the live parent that never interrupts a busy one. Full contract: supervisor-notify.ts.
-  wireSupervisorNotify({ registry: sessions, sessionEvents }); const stopOsDenials = startOsDenials({ registry: sessions }); const stopMemoryGuard = startMemoryGuard({ registry: sessions }) // opt-in, off unless AGENTPROTO_MEMORY_GUARD_* (host/memory-guard.ts)
+  wireSupervisorNotify({ registry: sessions, sessionEvents }); const stopOsDenials = startOsDenials({ registry: sessions, approvals: approvalsEngine, sessionEvents }); const stopMemoryGuard = startMemoryGuard({ registry: sessions }) // opt-in, off unless AGENTPROTO_MEMORY_GUARD_* (host/memory-guard.ts)
   wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id), getLateWake: id => approvalsEngine.getLateWake(id), isOwner: (channel, actorId) => approvalsEngine.isOwnerDecision(channel, actorId), revive: { sessions, resolveAgentAdapter: opts.resolveAgentAdapter, get daemonMcpUrl() { return daemonMcpUrl } }, resumption: { engine: approvalsEngine } })
   wireRefusalFeedback({ sessionEvents, approvals: approvalsEngine, sessions }) // a refusal that says why becomes a memory proposal (`memory.captureRefusals`)
   // Follow-up ledger (followups/): durable commitments and waits owned by an
@@ -4250,7 +4251,7 @@ export async function createGateway(
   // to every imported MCP server. The per-request mcpServerFactory
   // captures it so each /mcp request reuses the same upstream
   // sessions instead of re-spawning stdio children.
-  const mcpProxy = new McpProxyRegistry()
+  const mcpProxy = new McpProxyRegistry(); mcpProxy.setAllowedRootsResolver((ctx) => [ctx?.callerSessionId ? sessions.get(ctx.callerSessionId)?.cwd : undefined, workspace].filter((v): v is string => typeof v === "string"))
   // AIP-59 section 8: imports that opt in with `subsession: "aip-59"` get a
   // per-session token minted from the device credential they already carry,
   // instead of the spoofable `x-agentproto-caller-session` header. Built once
@@ -4330,7 +4331,7 @@ export async function createGateway(
   // Action decision shared by the native, imported and app tool sites: `observe` (default) journals what `enforce` would refuse, nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
   installActionGate(daemonActionGate); const daemonCallGate = installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) })
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: daemonCallGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: daemonCallGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) })); installDriveShareRelay({ proxy: mcpProxy, approvals: approvalsEngine, approvalFacts: approvalWiring.facts, workspace, registry: sessions, actionGate: daemonActionGate, callGate: daemonCallGate, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool) })
   void mcpProxy.connectAppImports().catch(() => {}) // after the guards: nothing starts before them
   // Bureau's W3 result opens an approval. Its decision is relayed to W2.
   // The sessions registry attests the origin operator for designated approvals.
@@ -4941,7 +4942,7 @@ export async function createGateway(
       turnStallAfterMs,
       warnings: () => [...sessions.wakeWarnings(), ...approvalWebhookWarnings(inboundEndpointStore)],
       appRegistryIssues: () => appRegistry.listIssues(),
-      appRegistryRepairs: () => appRegistry.listRepairs(), appIsolation: () => isolationSetting.state === "ok" ? { setting: "ok", ids: isolatedIdsOf(isolationInput) } : { setting: "invalid", reason: isolationSetting.reason, ids: isolatedIdsOf(isolationInput) },
+      appRegistryRepairs: () => appRegistry.listRepairs(), appFramed: () => framedReport(framedSetting, appRegistry, isolatedIdsOf(isolationInput)), appIsolation: () => isolationSetting.state === "ok" ? { setting: "ok", ids: isolatedIdsOf(isolationInput) } : { setting: "invalid", reason: isolationSetting.reason, ids: isolatedIdsOf(isolationInput) },
       ingressHealth: () => deliverySupervision.health(),
       appBackup: () => appBackupStatus(),
       modelCooldowns: () => modelCooldowns.list(),
@@ -5049,7 +5050,7 @@ export async function createGateway(
       appRegistry,
       machineName: hostname(),
       confirmationAvailable: telegramApprovalCardsOn || (daemonConfig.approvals?.webOrigins?.length ?? 0) > 0,
-      ...(telegramApprovalCardsOn
+      ...(telegramApprovalCardsOn && sendsOutside
         ? {
             telegram: createTelegramLinkSender({
               readToken: async () => (await telegramBotCreds.read(permissionTelegramCfg?.permissionTelegramAlias ?? "default"))?.token ?? null,
@@ -5274,13 +5275,12 @@ export async function createGateway(
     registerWebSearchTools(server)
     registerBrowserTools(server, {
       mcpProxy,
-      // `defaults.browser.builtin` decides the registered surface. Read once
-      // per `/mcp` session (registration fixes the tool list): a config
-      // change applies on the next MCP session, no daemon restart. Every
-      // browser tool forwards to Bureau; a legacy "on" is read as "proxy".
+      // `defaults.browser.builtin` decides the registered surface, read once per `/mcp`
+      // session: a change applies on the next one. A legacy "on" reads as "proxy".
       builtin: resolveBrowserBuiltin((await loadConfig()).defaults?.browser),
       ...(callerSessionId ? { callerSessionId } : {}),
     })
+    await registerPageRenderFromConfig(server, { workspace, sessions, callerScope, ...(callerSessionId ? { callerSessionId } : {}) })
     // MCP Apps host verbs — same root-/mcp-only exposure as mcp_imported_*.
     registerMcpAppHostTools(server, { service: mcpAppsHost, sessions, grants: messagingDefaults.grants, ...(callerSessionId ? { callerSessionId } : {}), ...(credentialSessionId ? { credentialSessionId } : {}) })
     registerOrchestrationTools(server, {
@@ -5617,7 +5617,7 @@ export async function createGateway(
     // Voice and billing provider families (list_voice_providers,
     // setup_voice_provider, list_billing_providers, setup_billing_provider),
     // built by the families' own registries on the same kit factory.
-    await registerVoiceBillingTools(server)
+    await registerVoiceBillingTools(server, { ...(callerSessionId ? { callerSessionId } : {}), getAllowedRoots: () => [callerSessionId ? sessions.get(callerSessionId)?.cwd : undefined, workspace].filter((v): v is string => typeof v === "string"), workspace })
     // Sentinel adapter introspection/setup, riding on @agentproto/provider-kit
     // (list_sentinel_adapters + setup_sentinel_provider) — same resolver
     // `sentinelRuntime` above resolves slugs through.
@@ -5818,7 +5818,7 @@ export async function createGateway(
     console.warn("reach: @agentproto/reach-chat-sdk is not installed; chat-sdk route entries are skipped")
   }
   const followupRepresent = resolveRepresentConfig(daemonConfig.followups?.represent)
-  const followupRepresentCfg = followupRepresent?.config
+  const followupRepresentCfg = sendsOutside ? followupRepresent?.config : undefined
   for (const warning of followupRepresent?.warnings ?? []) console.warn(warning)
   // A tap on "later" / "drop it": applied like any adapter answer, to the
   // judge of the subject (followups/host-wiring.ts).
@@ -5830,7 +5830,7 @@ export async function createGateway(
     timezone: () => followupRepresentCfg?.quietHours?.timezone ?? "UTC",
   })
   const permissionTelegramOn =
-    !!permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
+    maySendOutside(approvalsHomeDir) && !!permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
   const permissionTelegramTools = permissionTelegramCfg?.permissionTelegramTools ?? DEFAULT_BRIDGED_TOOLS
   const reachPlan = planReachRoute(reachOwnerEntries, {
     telegramBridge: () => approvalTelegram,
@@ -5843,13 +5843,13 @@ export async function createGateway(
     },
   })
   for (const warning of reachPlan.warnings) console.warn(warning)
-  const reachOn = reachPlan.on
+  const reachOn = reachPlan.on && sendsOutside
   // Telegram tap-to-approve for pending permissions. Off unless a chat id and
   // at least one allowed user id are configured. With a REACH route on, the
   // router announces each parked permission as an ask and this bridge only
   // renders it and collects the tap.
   const permissionTelegram =
-    permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
+    sendsOutside && permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
       ? createPermissionTelegramBridge({
           events: sessionEvents,
           registry: sessions,
@@ -5874,11 +5874,11 @@ export async function createGateway(
             )
             return { ok: result.ok }
           },
-          ...(reachOn ? { announceOnRequested: false } : {}),
+          ...(reachOn ? { announceOnRequested: false } : {}), ...(persist ? { cards: filePermissionCardStore() } : {}),
         })
       : undefined
-  permissionTelegram?.start()
-  const approvalTelegram = telegramApprovalCardsOn
+  if (sendsOutside) permissionTelegram?.start()
+  const approvalTelegram = telegramApprovalCardsOn && maySendOutside(approvalsHomeDir) // a card outlives the process posting it: a throwaway home posts none
     ? createApprovalTelegramBridge({
         events: sessionEvents,
         engine: approvalsEngine,
@@ -5888,9 +5888,9 @@ export async function createGateway(
         allowedUserIds: permissionTelegramCfg!.permissionTelegramUserIds!,
         // Same list, same digits-only filter as the approval page route below.
         ownerUserIds: approvalsHumanTelegramIds,
-        sendAttachments: permissionTelegramCfg?.telegramAttachments === true,
+        sendAttachments: permissionTelegramCfg?.telegramAttachments === true, pageDecides: daemonConfig.approvals?.pageDecides === true,
         pageUrl: async (approvalId: string) => {
-          const refusal = await legacyApprovalLinkRefusal()
+          const refusal = (await legacyApprovalLinkRefusal()) ?? (daemonConfig.approvals?.pageDecides === true ? undefined : cardPageRefusal(daemonConfig.approvals?.uiBaseUrl))
           return refusal ? { refusal } : buildApprovalUrl(daemonConfig.approvals?.uiBaseUrl, approvalId)
         },
         // `preview.attachments` is only resolved for an approval opened by an
@@ -6163,10 +6163,10 @@ export async function createGateway(
     approvalsWebOrigins: approvalWiring.webOrigins,
     approvalsAdapterSurfaces: approvalWiring.adapterRoutes,
     approvalsHumanTelegramIds,
-    ...(approvalWiring.linkChannel ? { approvalsLinkChannel: approvalWiring.linkChannel } : {}),
+    ...(approvalWiring.linkChannel ? { approvalsLinkChannel: approvalWiring.linkChannel } : {}), ...(daemonConfig.approvals?.pageDecides === true ? { approvalsPageDecides: true } : {}),
     approvalsAttachmentDir: approvalFolder,
     ...(workflowRunner ? { workflowRunner } : {}),
-    appRegistry, appIsolation: isolationInput, pageCalls, ...(deviceGrants.service ? { deviceGrants: deviceGrants.service } : {}),
+    appRegistry, appIsolation: isolationInput, appFramed: framedSetting, pageCalls, ...(deviceGrants.service ? { deviceGrants: deviceGrants.service } : {}),
     ...(persist ? { ownerOpening: { proofBindingsPath: join(agentprotoHome(), "owner-opening", "proof-bindings.sqlite") } } : {}),
     performAppInstall: performInstall,
     listRegisteredToolIds,
@@ -6422,7 +6422,7 @@ export async function createGateway(
     DEFAULT_SESSION_RETENTION_INTERVAL_MS,
   )
   let retentionBootTimer: ReturnType<typeof setTimeout> | null = null
-  let retentionTimer: ReturnType<typeof setInterval> | null = null
+  let retentionTimer: ReturnType<typeof setInterval> | null = null; const sandboxKeepAlive = startSandboxKeepAliveTimer({ resolveSandboxProvider: resolveSandboxProviderResolved, sessions, events: sessionEvents })
   if (retentionIntervalMs > 0) {
     let retentionRunning = false
     const runRetention = (): void => {
@@ -6796,7 +6796,7 @@ export async function createGateway(
       // Stop the idle-reaper sweep before sessions shut down (PR-6).
       if (idleReapTimer) clearInterval(idleReapTimer)
       // Stop the automatic dead-session-box gc sweep (no-lost-work plan).
-      sandboxGcTimer?.stop()
+      sandboxGcTimer?.stop(); sandboxKeepAlive.stop()
       usageBackfill?.stop()
       if (retentionBootTimer) clearTimeout(retentionBootTimer)
       if (retentionTimer) clearInterval(retentionTimer)

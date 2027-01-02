@@ -14,7 +14,7 @@ import {
   toSandboxInfo,
   type SandboxAdapterInfo,
 } from "../adapters.js"
-import { resolveSandboxProvider } from "../providers/registry.js"
+import { describeSandboxLifecycle, resolveSandboxProvider } from "../providers/registry.js"
 import { localSandboxProvider } from "../providers/local.js"
 
 // ── fake McpServer that captures registered tools ──────────────────────────
@@ -75,13 +75,14 @@ afterEach(() => {
 // ── catalog ──────────────────────────────────────────────────────────────
 
 describe("sandbox catalog", () => {
-  it("exposes local, e2b, computer, box, instabox, modal, daytona in order", () => {
+  it("exposes local, e2b, computer, box, instabox, gaara, modal, daytona in order", () => {
     expect(SANDBOX_CATALOG.map((c) => c.slug)).toEqual([
       "local",
       "e2b",
       "computer",
       "box",
       "instabox",
+      "gaara",
       "modal",
       "daytona",
     ])
@@ -167,7 +168,12 @@ describe("resolveSandboxProvider", () => {
       expect(handle?.slug).toBe("daytona")
       expect(handle?.requiresSetup).toBe(true)
       expect(handle?.setupFields?.map((f) => f.name)).toEqual(["apiKey"])
-      expect(handle?.capabilities).toMatchObject({ lifecyclePause: true, exec: true })
+      expect(handle?.capabilities).toMatchObject({
+        lifecyclePause: true,
+        exec: true,
+        wake: "api-call",
+        timeoutAction: "pause",
+      })
       expect(process.env.DAYTONA_API_KEY).toBe("dtn_test_key")
     } finally {
       if (saved === undefined) delete process.env.DAYTONA_API_KEY
@@ -231,7 +237,7 @@ describe("resolveSandboxProvider", () => {
 // ── lister: status classification ───────────────────────────────────────
 
 describe("sandbox lister", () => {
-  it("classifies local as ready, e2b/computer/box/instabox/modal/daytona as supported when none are importable", async () => {
+  it("classifies local as ready, e2b/computer/box/instabox/gaara/modal/daytona as supported when none are importable", async () => {
     const credsStore = makeSandboxCredsStore(home)
     const ledger = makeSetupLedger({ home })
     const resolver = makeSandboxResolver(credsStore, {
@@ -248,6 +254,7 @@ describe("sandbox lister", () => {
       "computer",
       "box",
       "instabox",
+      "gaara",
       "modal",
       "daytona",
     ])
@@ -256,7 +263,7 @@ describe("sandbox lister", () => {
     expect(local.status).toBe("ready")
     expect(local.info?.capabilities.networkEgress).toBe(true)
 
-    for (const slug of ["e2b", "computer", "box", "instabox", "modal", "daytona"]) {
+    for (const slug of ["e2b", "computer", "box", "instabox", "gaara", "modal", "daytona"]) {
       const entry = entries.find((e) => e.slug === slug)!
       expect(entry.status).toBe("supported")
       expect(entry.version).toBe("not installed")
@@ -306,6 +313,22 @@ describe("sandbox lister", () => {
     expect(blob).not.toContain(E2B_CREDS.apiKey)
   })
 
+  it("describes the declared lifecycle per slug, and nothing for an unknown one", () => {
+    expect(describeSandboxLifecycle("e2b")).toBe(
+      "wake: http-inbound, timeoutAction: pause, maxSessionMs: 3600000",
+    )
+    expect(describeSandboxLifecycle("local")).toBe(
+      "wake: none, timeoutAction: none declared, maxSessionMs: none declared",
+    )
+    expect(describeSandboxLifecycle("nope")).toBeNull()
+  })
+
+  it("every provider the registry knows declares how it wakes", () => {
+    for (const { slug } of SANDBOX_CATALOG) {
+      expect(describeSandboxLifecycle(slug), slug).not.toContain("wake: none declared")
+    }
+  })
+
   it("toSandboxInfo carries only the capability set", async () => {
     const handle = await resolveSandboxProvider("local")
     const info = toSandboxInfo(handle!)
@@ -334,12 +357,13 @@ describe("list_sandbox_providers tool", () => {
     const entries = JSON.parse(
       res.content[0]!.text,
     ) as AdapterEntry<SandboxAdapterInfo>[]
-    expect(entries).toHaveLength(7)
+    expect(entries).toHaveLength(8)
     expect(entries.map((e) => e.slug).sort()).toEqual([
       "box",
       "computer",
       "daytona",
       "e2b",
+      "gaara",
       "instabox",
       "local",
       "modal",

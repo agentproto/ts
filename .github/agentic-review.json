@@ -23,12 +23,7 @@
           "no-output-stall",
           "usage-limit"
         ],
-        "maxRetries": 6,
-        "fallback": [
-          {
-            "model": "opencode-go/deepseek-v4.1-flash"
-          }
-        ]
+        "maxRetries": 6
       }
     },
     "claude-cloud": {
@@ -52,31 +47,13 @@
           "no-output-stall",
           "usage-limit"
         ],
-        "maxRetries": 6,
-        "rotate": [
-          {
-            "model": "opencode/deepseek-v4.1-flash-free"
-          },
-          {
-            "model": "opencode-go/glm-5.3-flash"
-          }
-        ],
-        "rotateOn": [
-          "rate-limit",
-          "upstream-5xx",
-          "no-output-stall"
-        ],
-        "fallback": [
-          {
-            "model": "opencode-go/deepseek-v4.1-flash"
-          }
-        ]
+        "maxRetries": 6
       }
     },
     "opencode-go-step5-free": {
       "reviewerAdapter": "opencode",
       "reviewerAuthMode": "api-key",
-      "reviewerModel": "opencode-go/beam-free",
+      "reviewerModel": "opencode-go/iceman-contributor-free",
       "reviewerSandboxEnv": [
         "OPENCODE_API_KEY",
         "GITHUB_TOKEN"
@@ -88,12 +65,7 @@
           "no-output-stall",
           "usage-limit"
         ],
-        "maxRetries": 6,
-        "fallback": [
-          {
-            "model": "opencode-go/deepseek-v4.1-flash"
-          }
-        ]
+        "maxRetries": 6
       }
     },
     "opencode-go-deepseek-flash": {
@@ -111,25 +83,7 @@
           "no-output-stall",
           "usage-limit"
         ],
-        "maxRetries": 6,
-        "rotate": [
-          {
-            "model": "opencode/deepseek-v4.1-flash-free"
-          },
-          {
-            "model": "opencode-go/glm-5.3-flash"
-          }
-        ],
-        "rotateOn": [
-          "rate-limit",
-          "upstream-5xx",
-          "no-output-stall"
-        ],
-        "fallback": [
-          {
-            "model": "opencode-go/deepseek-v4.1-flash"
-          }
-        ]
+        "maxRetries": 6
       }
     }
   },
@@ -207,36 +161,6 @@
           "model-answers"
         ],
         "agentStartTimeoutMs": 120000
-      },
-      {
-        "sandbox": {
-          "provider": "computer",
-          "config": {
-            "template": "agentproto-workstation",
-            "cpus": 2,
-            "memoryMiB": 4096,
-            "fleetCapacityWaitMs": 240000,
-            "egressIp": "auto",
-            "egress": [
-              "github.com",
-              "api.github.com",
-              "codeload.github.com",
-              "objects.githubusercontent.com",
-              "raw.githubusercontent.com",
-              "registry.npmjs.org",
-              "api.anthropic.com",
-              "opencode.ai",
-              "models.opencode.ai",
-              "models.dev",
-              "rdv.agentproto.sh"
-            ]
-          },
-          "lifecycle": {
-            "destroy_on": "workspace-close"
-          }
-        },
-        "model": "opencode-go/deepseek-v4.1-flash",
-        "agentStartTimeoutMs": 120000
       }
     ]
   },
@@ -309,5 +233,14 @@
     "explain": {
       "skills": []
     }
+  },
+  "reviewLanes": {
+    "list": [
+      "opencode/deepseek-v4.1-flash-free@OPENCODE_API_KEY_WS001",
+      "opencode/deepseek-v4.1-flash-free@OPENCODE_API_KEY_WS03",
+      "opencode/deepseek-v4.1-flash-free@OPENCODE_API_KEY",
+      "opencode-go/iceman-contributor-free@OPENCODE_GO_API_KEY",
+      "opencode-go/iceman-contributor-free@OPENCODE_GO_API_KEY_WS01"
+    ]
   }
 }

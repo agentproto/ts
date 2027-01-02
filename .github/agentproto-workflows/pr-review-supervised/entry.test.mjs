@@ -300,10 +300,24 @@ test('the stage diagram names the fix + re-review loop and its bound', () => {
 // agent steps declare no `turnRetry`.
 
 const FLASH = 'opencode-go/deepseek-v4.1-flash'
+const FREE_GO = 'opencode-go/iceman-contributor-free'
 const rawReviewConfig = JSON.parse(readFileSync(new URL('../../agentic-review.json', import.meta.url), 'utf8'))
 // The CI review lane resolves the primary OpenCode preset over the top-level
 // subscription lane; use that resolved config for the host-step policy tests.
-const reviewConfig = { ...rawReviewConfig, ...rawReviewConfig.agentPresets['opencode-deepseek-free'] }
+const shippedConfig = { ...rawReviewConfig, ...rawReviewConfig.agentPresets['opencode-deepseek-free'] }
+const TRANSIENT = ['rate-limit', 'upstream-5xx', 'no-output-stall']
+// The shipped policy has no rotation and no fallback. The library still supports
+// both (gated on the metered allowlist), so the tests of that machinery run on a
+// fixture that adds them.
+const reviewConfig = {
+  ...shippedConfig,
+  reviewerTurnRetry: {
+    ...shippedConfig.reviewerTurnRetry,
+    rotate: [{ model: 'opencode/deepseek-v4.1-flash-free' }, { model: 'opencode-go/glm-5.3-flash' }],
+    rotateOn: TRANSIENT,
+    fallback: [{ model: FREE_GO }, { model: FLASH }],
+  },
+}
 const ENV_KEYS = ['OPENCODE_GO_API_KEY', 'AGENT_ALLOWED_METERED_MODELS', 'OPENCODE_CONFIG_CONTENT', 'COMPUTER_CONTROLLER_URL']
 const withEnv = (vars, fn) => {
   const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]))
@@ -319,7 +333,6 @@ const withEnv = (vars, fn) => {
   }
 }
 const GO_ENV = { OPENCODE_GO_API_KEY: 'go-key', AGENT_ALLOWED_METERED_MODELS: FLASH }
-const TRANSIENT = ['rate-limit', 'upstream-5xx', 'no-output-stall']
 const hostSteps = [
   ['review', loop.steps.find((s) => s.id === 'review')],
   ['fix', loop.steps.find((s) => s.id === 'fix')],
@@ -331,14 +344,25 @@ test('every agent step of the supervised workflow declares a turnRetry selector'
   for (const [name, st] of hostSteps) assert.equal(typeof st.turnRetry, 'function', name)
 })
 
-test('host steps get the one policy from agentic-review.json, via the shared helper', () => {
+test('host steps get no fallback from the shipped agentic-review.json, even with the Go key and allowlist', () => {
+  withEnv(GO_ENV, () => {
+    for (const [name, st] of hostSteps) {
+      const policy = st.turnRetry(bindings({ reviewConfig: shippedConfig }))
+      assert.deepEqual(policy, shippedConfig.reviewerTurnRetry, name)
+      assert.equal(policy.fallback, undefined, name)
+      assert.equal(policy.rotate, undefined, name)
+    }
+  })
+})
+
+test('host steps get the one policy from the config, via the shared helper', () => {
   withEnv(GO_ENV, () => {
     const b = bindings({ reviewConfig })
     for (const [name, st] of hostSteps) {
       const policy = st.turnRetry(b)
       assert.deepEqual(policy, reviewerTurnRetryFor(reviewConfig, name === 'fix' ? 'fix' : 'review'), name)
       assert.deepEqual(policy, reviewConfig.reviewerTurnRetry, name)
-      assert.deepEqual(policy.fallback, [{ model: FLASH }], name)
+      assert.deepEqual(policy.fallback, [{ model: FREE_GO }, { model: FLASH }], name)
       assert.equal(policy.on.includes('usage-limit'), true, name)
     }
   })
@@ -354,12 +378,20 @@ test('the policy is a superset of the box default: transient classes, maxRetries
   })
 })
 
-test('without the allowlist entry or the Go key the paid fallback is dropped, the rest stays', () => {
-  for (const env of [{ OPENCODE_GO_API_KEY: 'go-key' }, { AGENT_ALLOWED_METERED_MODELS: FLASH }, {}]) {
+test('without the metered allowlist entry, the paid fallback is dropped and only the free Go one stays', () => {
+  withEnv({ OPENCODE_GO_API_KEY: 'go-key' }, () => {
+    const policy = loop.steps.find((s) => s.id === 'fix').turnRetry(bindings({ reviewConfig }))
+    assert.deepEqual(policy.fallback, [{ model: FREE_GO }])
+    for (const cls of TRANSIENT) assert.equal(policy.on.includes(cls), true, cls)
+  })
+})
+
+test('without OPENCODE_GO_API_KEY, both Go fallbacks are dropped', () => {
+  for (const env of [{ AGENT_ALLOWED_METERED_MODELS: FLASH }, {}]) {
     withEnv(env, () => {
       const policy = loop.steps.find((s) => s.id === 'fix').turnRetry(bindings({ reviewConfig }))
       assert.equal(policy.fallback, undefined, JSON.stringify(env))
-      for (const cls of TRANSIENT) assert.equal(policy.on.includes(cls), true)
+      for (const cls of TRANSIENT) assert.equal(policy.on.includes(cls), true, cls)
     })
   }
 })
@@ -455,4 +487,11 @@ test('the single review keeps the changeset on its first pass and says no fixer 
   assert.match(text, /no fixer runs and there is no re-review/)
   const loopText = reviewPrompt({ input: { prNumber: 42, autofix: true } })
   assert.match(loopText, /pass 1 of a supervised review\/fix loop/)
+})
+
+test("with the commit to read, the host review is posted under that commit", () => {
+  const sha = "a".repeat(40)
+  const text = reviewPrompt({ input: { prNumber: 42, repo: "o/r", headSha: sha } })
+  assert.match(text, new RegExp(`gh api repos/o/r/pulls/42/reviews -f commit_id=${sha} `))
+  assert.doesNotMatch(text, /gh pr review 42/)
 })

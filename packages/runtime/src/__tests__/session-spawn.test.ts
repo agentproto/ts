@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
@@ -15,6 +16,7 @@ import { dirname, join, resolve } from "node:path"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { createMemoryGuard, installMemoryGuard, MEMORY_GUARD_DEFAULTS } from "../host/memory-guard.js"
 import { spawnFailureStatus } from "../http/http-spawn-args.js"
+import { buildSpawnSessionHttpArgs } from "../http/http-server.js"
 
 // Control the providers.json api-key lookup deterministically (the resolver's
 // api-key store source), so these tests never read the real ~/.agentproto file.
@@ -231,6 +233,8 @@ function baseDeps(overrides: Partial<SpawnAgentSessionDeps> = {}): {
   }
   return { registry, deps }
 }
+
+preloadModules(() => import("../http/http-server.js"))
 
 describe("spawnAgentSession", () => {
   // The per-worktree session env file (`<git-dir>/agentproto/session.env`):

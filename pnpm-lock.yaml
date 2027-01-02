@@ -1855,6 +1855,9 @@ importers:
       '@agentproto/sandbox-e2b':
         specifier: workspace:*
         version: link:../sandbox-e2b
+      '@agentproto/sandbox-gaara':
+        specifier: workspace:*
+        version: link:../sandbox-gaara
       '@agentproto/sandbox-instabox':
         specifier: workspace:*
         version: link:../sandbox-instabox
@@ -1867,6 +1870,9 @@ importers:
       '@agentproto/usage-presets':
         specifier: workspace:*
         version: link:../usage-presets
+      '@agentproto/voice':
+        specifier: workspace:*
+        version: link:../voice
       '@agentproto/workflow-loader':
         specifier: workspace:*
         version: link:../workflow-loader
@@ -4521,6 +4527,9 @@ importers:
       '@agentproto/command-sandbox':
         specifier: workspace:*
         version: link:../command-sandbox
+      '@agentproto/connector':
+        specifier: workspace:*
+        version: link:../connector
       '@agentproto/conversation':
         specifier: workspace:*
         version: link:../conversation
@@ -4662,6 +4671,9 @@ importers:
       '@agentproto/workspace-brain':
         specifier: workspace:*
         version: link:../workspace-brain
+      '@modelcontextprotocol/client':
+        specifier: '>=2.2.0 <3'
+        version: 2.6.0
       '@modelcontextprotocol/ext-apps':
         specifier: 1.7.5
         version: 1.7.5(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
@@ -4878,6 +4890,28 @@ importers:
       e2b:
         specifier: ^2.68.0
         version: 2.68.0
+    devDependencies:
+      '@agentproto/tooling':
+        specifier: workspace:*
+        version: link:../tooling
+      '@types/node':
+        specifier: ^25.9.12
+        version: 25.9.12
+      tsup:
+        specifier: ^8.5.1
+        version: 8.5.1(patch_hash=eaa17720371a90f4627c5f8e72793b470a5d37dec6a5d2223380601a945aa843)(jiti@2.7.0)(postcss@8.5.34)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: '>=3.2.6 <4'
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.12)(happy-dom@21.0.4(bufferutil@4.2.0))(jiti@2.7.0)(jsdom@29.1.1)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/sandbox-gaara:
+    dependencies:
+      '@agentproto/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
     devDependencies:
       '@agentproto/tooling':
         specifier: workspace:*
@@ -7764,8 +7798,8 @@ packages:
   '@mixmark-io/domino@2.3.0':
     resolution: {integrity: sha512-O6F8Yv5+hw4yegCsSNg52Jc7r3JSL1S5ZnO6uY5AHtEMz0ujWQOwpT43l0TAzW/HoK3HokTsZD32fPqnDl0l7w==}
 
-  '@modelcontextprotocol/client@2.5.0':
-    resolution: {integrity: sha512-timRBD/kfCcYsLoo8IVonaNJmMx5HHBe74gpdCqShZwykkW9XyhUXbvO6M6Fq1KYrs3bOnJ8VKw36hji8lSscQ==}
+  '@modelcontextprotocol/client@2.6.0':
+    resolution: {integrity: sha512-I7lOxh0EitQQ8NkzuA7uQ5iF2adnJerxi0TVoLm5ARl7SnlrzpxeO6oH5QjedITWgndGT/j1gJJeUDLbqPOY3A==}
     engines: {node: '>=20'}
 
   '@modelcontextprotocol/core@2.3.1':
@@ -7776,8 +7810,8 @@ packages:
     resolution: {integrity: sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q==}
     engines: {node: '>=20'}
 
-  '@modelcontextprotocol/core@2.5.0':
-    resolution: {integrity: sha512-rnEcZtyZm/TLb0jmeeHpq4vRGFqUWjwx/6Jrlp3Bd41xAIDD6V27h8E+551bI6NjRIBybN74dUA5rWdKlKeD4A==}
+  '@modelcontextprotocol/core@2.6.0':
+    resolution: {integrity: sha512-FQ6rdYfD52Nn+wQCUYi+QpHNvFfiBobEcWyUYsWCo4gbmwHoaDwaTTjRQccRW7d4MtfQgdG1JlNlkGh5OzR5bA==}
     engines: {node: '>=20'}
 
   '@modelcontextprotocol/ext-apps@1.7.5':
@@ -13428,9 +13462,9 @@ snapshots:
     dependencies:
       '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       '@mastra/schema-compat': 1.4.4(zod@4.6.7)
-      '@modelcontextprotocol/client': 2.5.0
+      '@modelcontextprotocol/client': 2.6.0
       '@modelcontextprotocol/core': 2.4.0
-      '@modelcontextprotocol/ext-apps': 2.0.4(@modelcontextprotocol/client@2.5.0)(@modelcontextprotocol/core@2.4.0)(@modelcontextprotocol/server@2.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
+      '@modelcontextprotocol/ext-apps': 2.0.4(@modelcontextprotocol/client@2.6.0)(@modelcontextprotocol/core@2.4.0)(@modelcontextprotocol/server@2.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
       '@modelcontextprotocol/node': 2.1.2(@modelcontextprotocol/server@2.3.1)
       '@modelcontextprotocol/server': 2.3.1
       fast-deep-equal: 3.1.3
@@ -13568,9 +13602,9 @@ snapshots:
   '@mixmark-io/domino@2.3.0':
     optional: true
 
-  '@modelcontextprotocol/client@2.5.0':
+  '@modelcontextprotocol/client@2.6.0':
     dependencies:
-      '@modelcontextprotocol/core': 2.5.0
+      '@modelcontextprotocol/core': 2.6.0
       '@opentelemetry/api': 1.9.1
       cross-spawn: 7.1.2
       eventsource: 3.0.7
@@ -13587,7 +13621,7 @@ snapshots:
     dependencies:
       zod: 4.6.7
 
-  '@modelcontextprotocol/core@2.5.0':
+  '@modelcontextprotocol/core@2.6.0':
     dependencies:
       zod: 4.6.7
 
@@ -13600,9 +13634,9 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@modelcontextprotocol/ext-apps@2.0.4(@modelcontextprotocol/client@2.5.0)(@modelcontextprotocol/core@2.4.0)(@modelcontextprotocol/server@2.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)':
+  '@modelcontextprotocol/ext-apps@2.0.4(@modelcontextprotocol/client@2.6.0)(@modelcontextprotocol/core@2.4.0)(@modelcontextprotocol/server@2.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)':
     dependencies:
-      '@modelcontextprotocol/client': 2.5.0
+      '@modelcontextprotocol/client': 2.6.0
       '@modelcontextprotocol/core': 2.4.0
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7

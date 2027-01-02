@@ -12,11 +12,18 @@ import { handleModuleRoleCall } from "./module-role-call.js"
 import type { WorkflowRunner } from "../../orchestration/workflow-runner.js"
 import { errorResult } from "../../apps/install/tool-result.js"
 import { authorizeAppLink, type AuthorizeAppLinkInput } from "../../apps/link-auth.js"
+import { verifyAppLinkToken } from "../../apps/link-token.js"
+import { pageSessionBinding } from "../../approvals/page-session-binding.js"
+import { linkCapabilities, type LinkApprovalFacts } from "../../apps/owner-opening/capabilities.js"
+import { currentApprovalPageApp } from "../../apps/link-gate.js"
+import { verifyAppLinkSessionToken } from "../../apps/link-token.js"
+import { TELEGRAM_PROVIDER } from "../../messaging/telegram-channel-adapter.js"
 import type { TelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
 import type { AgentAdapterResolver } from "../http-adapter-types.js"
 import { requestHttpBaseUrl } from "../http-app-ui.js"
 import { readJsonBody } from "../http-request-body.js"
+import { handleAppPageAuth, type AppPageAuthDeps } from "./app-page-auth.js"
 import { namesNoSession } from "../../apps/page-only/index.js"
 import { operatorProofMissing } from "../edge.js"
 import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
@@ -237,6 +244,15 @@ export async function handleAppLinkAuth(
   keyPath?: string,
   useProof?: AuthorizeAppLinkInput["useProof"],
   registry?: AppRegistry,
+  approvals?: Omit<LinkApprovalFacts, "pageApp">,
+  /** Set only when the host says the approval page decides: the exchange is then bound to the request and the act the
+   *  page displayed, before a session token is minted. Absent: this exchange is exactly what it was. */
+  pageDecides?: {
+    /** The request as the daemon holds it, or undefined when it does not. */
+    read: (approvalId: string) => { id: string; payloadHash?: string } | undefined
+    /** The page's own door, when the host opens it: the body of a card's page, with no link token. */
+    pageAuth?: AppPageAuthDeps
+  },
 ): Promise<void> {
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
@@ -246,11 +262,40 @@ export async function handleAppLinkAuth(
     json(501, { ok: false, error: "link-auth is not enabled on this daemon (no Telegram bot credential store wired)." })
     return
   }
-  const body = (await readJsonBody(req)) as { linkToken?: unknown; initData?: unknown } | null
+  const body = (await readJsonBody(req)) as
+    | { linkToken?: unknown; initData?: unknown; approvalId?: unknown; viewedPayloadHash?: unknown }
+    | null
   if (operatorProofMissing(req)) return refuseNoProof(res)
+  // Two forms, one door: a page opened from a card has no link token, only its own proof and the request it names. Which form a
+  // body is, is all this route decides; what happens then lives in `app-page-auth.ts`.
+  const pageShaped = body !== null && typeof body === "object" && ("approvalId" in body || "viewedPayloadHash" in body)
+  if (pageDecides?.pageAuth !== undefined && pageShaped) return handleAppPageAuth(res, body, appId, pageDecides.pageAuth)
   if (!body || typeof body.linkToken !== "string" || typeof body.initData !== "string") {
     json(400, { ok: false, error: 'body must be `{ "linkToken": string, "initData": string }`.' })
     return
+  }
+  // A page decides what it displayed: the request its link names, and the act it showed. Asked before a token exists, so a
+  // refusal leaves no session behind.
+  let extraClaims: Record<string, string> | undefined
+  if (pageDecides) {
+    const verifiedLink = verifyAppLinkToken(body.linkToken, keyPath)
+    if (!verifiedLink.ok) {
+      json(401, { ok: false, error: `invalid link token: ${verifiedLink.error}` })
+      return
+    }
+    const claimed = verifiedLink.payload.claims.approvalId
+    // A link about something else than an approval is none of this page's business.
+    const binding = claimed === undefined ? undefined : pageSessionBinding({
+      claimedApprovalId: claimed,
+      askedApprovalId: typeof body.approvalId === "string" ? body.approvalId : undefined,
+      viewedPayloadHash: typeof body.viewedPayloadHash === "string" ? body.viewedPayloadHash : undefined,
+      approval: claimed === undefined ? undefined : pageDecides.read(claimed),
+    })
+    if (binding && !binding.ok) {
+      json(403, { ok: false, error: binding.reason })
+      return
+    }
+    extraClaims = binding?.ok ? binding.claims : undefined
   }
   const result = await authorizeAppLink({
     linkToken: body.linkToken,
@@ -260,6 +305,7 @@ export async function handleAppLinkAuth(
     ...(registry ? { registry } : {}),
     ...(keyPath ? { keyPath } : {}),
     ...(useProof ? { useProof } : {}),
+    ...(extraClaims ? { extraClaims } : {}),
     ...(req.socket.remoteAddress ? { ip: req.socket.remoteAddress } : {}),
     ...(typeof req.headers["user-agent"] === "string" ? { userAgent: req.headers["user-agent"] } : {}),
   })
@@ -267,7 +313,16 @@ export async function handleAppLinkAuth(
     json(result.status, { ok: false, error: result.error })
     return
   }
+  // Display information for the page: an answer that carries a token never fails for it.
+  const verifiedSession = verifyAppLinkSessionToken(result.sessionToken, keyPath)
+  const capabilities = verifiedSession.ok
+    ? await (async () => linkCapabilities({
+        app: registry?.getApp(appId), appId, tokenAppId: result.appId, channel: TELEGRAM_PROVIDER, claims: verifiedSession.payload.claims,
+        ...(approvals ? { approvals: { ...approvals, pageApp: await currentApprovalPageApp() } } : {}),
+      }))().catch(() => undefined)
+    : undefined
   json(200, {
+    ...(capabilities ? { capabilities } : {}),
     ok: true,
     token: result.sessionToken,
     exp: result.exp,

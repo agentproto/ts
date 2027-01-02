@@ -114,6 +114,11 @@ function isExistingInstall(home: string, now: number): boolean {
   return false
 }
 
+/** True when `AGENTPROTO_AGENT_ENV_FILTER` names a valid mode and overrides the marker. */
+export function isAgentEnvFilterForced(env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseMode(env[AGENT_ENV_FILTER_ENV]) !== undefined
+}
+
 /**
  * The mode for this daemon: `AGENTPROTO_AGENT_ENV_FILTER`, else the operator's
  * `<home>/agent-env-filter.json`, else decided once (`on` fresh, `observe`
@@ -146,6 +151,33 @@ export function resolveAgentEnvFilterMode(
     // Read-only home: the decision just is not remembered.
   }
   return mode
+}
+
+/**
+ * Resolves the mode, filters, and logs the NAMES (never values) that are or
+ * would be removed. The one call every launch point makes with its ambient env.
+ *
+ * The filter mode is resolved from `opts.processEnv ?? process.env` (not from
+ * `ambient`), so callers filtering a non-process env must pass the matching
+ * `processEnv` explicitly.
+ */
+export function applyAgentEnvFilter(
+  ambient: Readonly<Record<string, string | undefined>>,
+  opts: { label: string; keep?: Iterable<string>; processEnv?: NodeJS.ProcessEnv },
+): AgentEnvFilterResult {
+  const strings: Record<string, string> = {}
+  for (const [k, v] of Object.entries(ambient)) if (typeof v === "string") strings[k] = v
+  const result = filterAgentEnv(strings, {
+    mode: resolveAgentEnvFilterMode(opts.processEnv ?? process.env),
+    ...(opts.keep ? { keep: opts.keep } : {}),
+  })
+  if (result.flagged.length > 0) {
+    console.warn(
+      `[agent-env] ${opts.label}: filter ${result.mode}: ` +
+        `${result.mode === "on" ? "removed" : "would remove"} ${result.flagged.length} variable(s): ${result.flagged.join(", ")}`,
+    )
+  }
+  return result
 }
 
 /**

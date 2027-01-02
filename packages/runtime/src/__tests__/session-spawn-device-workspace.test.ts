@@ -22,6 +22,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -76,6 +77,8 @@ function makeResolver(startSession: (...args: any[]) => Promise<AgentSessionLike
     commandPreview: "mock-adapter",
   })
 }
+
+preloadModules(() => import("../http/http-server.js"))
 
 describe("gatewayAsHarnessHint (issue #1647 — actionable adapter_not_found)", () => {
   it("names the route + the corrective model/route usage for opencode-go", () => {

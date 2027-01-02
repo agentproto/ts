@@ -93,7 +93,7 @@ export function makeFakeStt(opts: FakeSttOptions = {}): FakeStt {
       } as SttStream
     },
     async transcribe(input) {
-      transcribed.push({ bytes: input.bytes.byteLength, sampleRate: input.sampleRate })
+      transcribed.push({ bytes: input.bytes?.byteLength ?? 0, sampleRate: input.sampleRate })
       return { text: nextText() }
     },
   }

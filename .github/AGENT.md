@@ -2,10 +2,34 @@
 
 The repo ships an AI agent that reviews PRs, fixes review comments, opens PRs,
 and answers questions. Driven by GitHub Actions + agentproto's agent lanes.
-The automatic review and auto-fix run on the free OpenCode Zen routes
-(`opencode/deepseek-v4.1-flash-free`, then a free-to-free preset chain, with
-`opencode-go/deepseek-v4.1-flash` only as the turn-retry usage-limit fallback):
-free by default, with no Anthropic key. Two entry surfaces share one core.
+The automatic review, the auto-fix and the manual review run on **free models
+only**, from one ordered list (see "Review lanes"). The on-demand comment
+commands and the other agent workflows are not covered by that list.
+
+## Review lanes
+
+An ordered list of `<provider>/<model>@<SECRET_NAME>`; the first entry that
+posts a review wins, and an empty or capped key moves to the next one. When every
+entry is empty the PR waits: these lanes never move to a billed model.
+
+1. The repo variable `AGENT_REVIEW_LANES` (entries separated by spaces, commas or new lines).
+2. When it is unset, `reviewLanes.list` of `.github/agentic-review.json`, read from the base branch.
+
+```bash
+gh variable set AGENT_REVIEW_LANES -R agentproto/ts --body \
+  "opencode/deepseek-v4.1-flash-free@OPENCODE_API_KEY_WS001 opencode-go/iceman-contributor-free@OPENCODE_GO_API_KEY"
+gh variable delete AGENT_REVIEW_LANES -R agentproto/ts   # back to the file
+```
+
+A billed or malformed entry fails the step and names the entry
+(`scripts/review-lanes.mjs`), and so does a billed model in the review presets,
+the sandbox placement or a `commands.*.reviewerModel` override, and a harness other than
+OpenCode on a review preset or a `commands.*` override (`reviewerAdapter`, `cloud`). The footer of an
+automatic review shows the model, the secret name and `free`; the manual review
+does not stamp a footer, and its `claude-cloud` backend is a separate opt-in
+smoke test outside this list. Until the base branch has `reviewLanes`, the
+checkout's list is read (with a warning). `AGENT_REVIEW_MODEL` and
+`AGENT_ALLOWED_METERED_MODELS` are not read by these lanes.
 
 ## Surfaces
 
@@ -159,23 +183,12 @@ a capability by adding a tool in `tools.mjs` and referencing it (or a `@group`)
 from a flow.
 
 ## Secrets / vars (configure these)
-- `secrets.OPENCODE_API_KEY_HODL`, `secrets.OPENCODE_API_KEY_WS03`,
-  `secrets.OPENCODE_API_KEY`: Zen keys for the review and auto-fix lanes. The
-  auto-fix lane takes the first key set: HODL, then WS03, then the base key. The
-  review lanes rotate through a credential ladder that starts on the Go key
-  (`OPENCODE_GO_API_KEY`, see below) and only then tries these Zen keys (primary
-  lane: HODL, WS03, base; fallback lane: WS03, HODL, base). `OPENCODE_API_KEY_WS02` is no longer read. To change keys, update these
-  secrets; no code change.
-- `secrets.OPENCODE_GO_API_KEY_HODL` (optional): Go workspace key. In the
-  review ladders it comes after `OPENCODE_GO_API_KEY` and the Zen keys; on the
-  single-key `api-key` input of an `opencode-go/*` lane it is still read before
-  `OPENCODE_GO_API_KEY`.
-- `secrets.OPENCODE_GO_API_KEY`: Go subscription key (DeveloperWs003 workspace, its allowance ran out on 2026-12-11, so it is the last Go key read: `OPENCODE_GO_API_KEY_HODL`, then `OPENCODE_GO_API_KEY_WS01`, then this one). The Go keys form the FIRST rung of
-  the review credential ladders (`credential-ladder` in ci.yml and
-  agentic-review-manual.yml, as `OPENCODE_GO_API_KEY_DEFAULT`), ahead of the Zen
-  keys, because the free Zen ids answer FreeUsageLimitError on every Zen key
-  (2026-11-26). Also used by the other agent workflows (release notes, docs
-  check). Not read by pr-fix.
+- The secrets named by the review lane list: `OPENCODE_API_KEY_WS001`,
+  `OPENCODE_API_KEY_WS03`, `OPENCODE_API_KEY`, `OPENCODE_API_KEY_HODL`,
+  `OPENCODE_GO_API_KEY`, `OPENCODE_GO_API_KEY_WS01`, `OPENCODE_GO_API_KEY_HODL`.
+  An unset one is skipped. Go keys run only free `opencode-go/*` ids in these
+  lanes. Other agent workflows (release notes, docs check, conformance) still
+  read some of these keys for their own models.
 - `secrets.ANTHROPIC_API_KEY`: legacy; no longer used by pr-review / pr-fix.
 - `vars.BOT_APP_ID` + `secrets.BOT_APP_PRIVATE_KEY` — GitHub App; mints a token
   so the bot acts under its own identity with `contents`/`pull-requests` write.

@@ -19,6 +19,7 @@ import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import { useTempHome, type TempHome } from "./helpers/temp-home.js"
 
 type Json = Record<string, any>
 
@@ -111,7 +112,9 @@ let baseUrl = ""
 let port = 0
 let stop: () => Promise<void> = async () => {}
 
+let suiteHome: TempHome | undefined
 beforeAll(async () => {
+  suiteHome = await useTempHome()
   port = await freePort()
   const http = await startHttpServer({
     port,
@@ -127,6 +130,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await suiteHome?.restore()
   await stop()
 })
 

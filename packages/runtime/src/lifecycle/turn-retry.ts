@@ -121,21 +121,20 @@ import {
   type TurnRetryRotateTarget,
 } from "./turn-retry-policy.js"
 
+import { buildContinuationPrompt, echo, emptyTurnWarningLine, turnRetryGaveUpNotice, turnRetryGaveUpSenderNotice, turnRetryReplayTarget } from "./turn-retry-prompts.js"
+import { computeTurnRetryDelayMs, isSandboxSession, NON_CLEAN_REASONS, rotationTargetRejection, type RotationTargetCheck, type TurnRetryActionDecision, type TurnRetryActionRule } from "./turn-retry-rules.js"
+export { buildContinuationPrompt, emptyTurnWarningLine, turnRetryGaveUpNotice, turnRetryGaveUpSenderNotice, turnRetryReplayTarget } from "./turn-retry-prompts.js"
+export { computeTurnRetryDelayMs, isSandboxSession, NON_CLEAN_REASONS, rotationTargetRejection, type RotationTargetCheck, type TurnRetryActionDecision, type TurnRetryActionRule } from "./turn-retry-rules.js"
+
 /** Transcript provenance of the continuation prompt. */
 export const TURN_RETRY_PROMPT_SOURCE = "daemon:turn-retry"
 
-const MAX_ERROR_ECHO = 300
-
-/** Backoff for the `attempt`-th retry (0-indexed), raised to the provider's
- *  retry-after hint when one is given, and capped at `maxDelayMs`. */
-export function computeTurnRetryDelayMs(
-  policy: TurnRetryPolicy,
-  attempt: number,
-  retryAfterMs?: number,
-): number {
-  const backoff = policy.baseDelayMs * policy.factor ** attempt
-  return Math.min(Math.max(backoff, retryAfterMs ?? 0), policy.maxDelayMs)
-}
+/** Caller label this module puts on the interrupts IT performs (the cut before
+ *  a continuation, a rotate, a migration). It rides the turn-end as
+ *  `interruptedBy`, which is the only way to tell our own deliberate cut from
+ *  an operator's Stop or an agent's redirect: the first must not stop the
+ *  retry, the others always do. */
+export const TURN_RETRY_INTERRUPT_BY = "turn-retry"
 
 /** Which recorded tool calls count as read-only for the side-effect gate:
  *  bare harness read tools and shell command lines made only of read-only
@@ -149,6 +148,10 @@ export type TurnRetryTrigger =
       reason?: string
       error?: string; errorDetail?: import("./error-detail.js").SessionErrorDetail
       interrupted?: boolean
+      /** Caller label of the interrupt that cut this turn (see
+       *  `SessionTurnEndEvent.interruptedBy`). Our own label means the cut was
+       *  part of this retry and must not count as "someone stopped it". */
+      interruptedBy?: string
       toolCalls?: readonly string[]
     }
   | { kind: "stall" }
@@ -170,11 +173,6 @@ export type TurnRetryDecision =
   /** A failure that no same-config retry can fix (`usage-limit`): skip the
    *  backoff and move straight to migrate / rotate / fallback. */
   | { action: "divert"; errorClass: TurnRetryClass; attempt: number; error?: string }
-
-function echo(message: string | undefined): string | undefined {
-  if (!message) return undefined
-  return message.length > MAX_ERROR_ECHO ? `${message.slice(0, MAX_ERROR_ECHO)}…` : message
-}
 
 /**
  * Pure retry decision for one trigger on one row. `ignore` = not a failure
@@ -204,7 +202,12 @@ export function decideTurnRetry(
   const skip = (skipReason: string): TurnRetryDecision => ({ action: "skip", errorClass, skipReason, error })
 
   if (desc.status !== "running") return skip(desc.lastError?.trim() ? `session ${desc.status}: ${echo(desc.lastError!.trim())}` : `session ${desc.status}`)
-  if (trigger.kind === "turn-end" && trigger.interrupted) return skip("turn was interrupted")
+  // An interruption the RETRY itself performed (its pre-continuation cut) is
+  // not a reason to stop retrying — that is the whole point of the retry. A
+  // person's Stop or an agent's redirect still is.
+  if (trigger.kind === "turn-end" && trigger.interrupted && trigger.interruptedBy !== TURN_RETRY_INTERRUPT_BY) {
+    return skip("turn was interrupted")
+  }
   if (opts.halted) return skip("a governance policy failed for this session")
   if (errorClass === "auth") return skip("auth error (rejected key or credential), retrying cannot fix it")
   if (errorClass === "usage-limit" && !policy.on.includes("usage-limit")) {
@@ -243,71 +246,6 @@ export function decideTurnRetry(
     error,
   }
 }
-
-/** The continuation prompt sent to the session. */
-export function buildContinuationPrompt(error: string | undefined): string {
-  return `Continue where you stopped; the previous turn failed with: ${error ?? "an unknown provider error"}`
-}
-
-/** The `[warning] empty turn` line the registry writes when a turn produced
- *  no assistant text and no tool call. The model-id hint only fits a turn
- *  that ended with no error: when the provider failed the turn, the line
- *  names that error instead (and says so when it is a transient one). */
-export function emptyTurnWarningLine(opts: { costUsd?: number; errorMessage?: string }): string {
-  const cost = opts.costUsd !== undefined ? `$${opts.costUsd}` : "unknown"
-  let cause: string
-  if (opts.errorMessage === undefined) {
-    cause =
-      `Likely an invalid model id or a provider that returned nothing; ` +
-      `verify the model slug (agentproto models <adapter>).`
-  } else {
-    const errorClass = classifyTurnError(opts.errorMessage)
-    const transient = errorClass === "rate-limit" || errorClass === "upstream-5xx" || errorClass === "no-output-stall"
-    cause = transient
-      ? `The provider refused the turn with a transient error (${errorClass}): ${echo(opts.errorMessage)}`
-      : `The provider failed the turn: ${echo(opts.errorMessage)}`
-  }
-  return `\x1b[33m[warning] empty turn — no assistant output, no tool call, cost ${cost}. ${cause}\x1b[0m`
-}
-
-/** The `[turn-retry]` give-up notice, shared by every path that stops for
- *  good. `migrations` is passed when the `migrate` action was in play — the
- *  plain `exhausted` decision (retry budget spent, no migration involved)
- *  leaves it out, so its wording is unchanged. */
-export function turnRetryGaveUpNotice(opts: {
-  attempts: number
-  errorClass: string
-  migrations?: number
-}): string {
-  const migrations =
-    opts.migrations === undefined ? "" : ` and ${opts.migrations} migration${opts.migrations === 1 ? "" : "s"}`
-  return (
-    `[turn-retry] gave up after ${opts.attempts} consecutive retries${migrations}` +
-    ` (${opts.errorClass}) — leaving the session idle`
-  )
-}
-
-/** Does this row run in a sandbox box (rather than as a local subprocess)?
- *  A `device:` box also says `remote`, but the deep pre-flight (work branch,
- *  workspace remote, checkpoint) is `assessMigration`'s job — this is only
- *  the "CAN it be a box migration at all" gate, matching the class of
- *  session `turnRetry.action: "migrate"` is written for. */
-export function isSandboxSession(desc: Pick<SessionDescriptor, "kind" | "remote">): boolean {
-  return desc.kind === "agent-cli" && desc.remote === true
-}
-
-/** The parts of a `turnRetry` rule that steer the action decision. */
-export type TurnRetryActionRule = Pick<TurnRetryPolicy, "action" | "maxRetries" | "maxMigrations">
-
-/** What a retry-eligible failure becomes once the action is applied. */
-export type TurnRetryActionDecision =
-  /** Re-prompt the same live session after backoff (the default action, or a
-   *  migrate-action fallback — `note` then explains the downgrade). */
-  | { action: "retry"; errorClass: TurnRetryClass; attempt: number; delayMs: number; error?: string; note?: string }
-  /** Move the sandbox session to a fresh box and re-prompt it there. */
-  | { action: "migrate"; errorClass: TurnRetryClass; attempt: number; error?: string }
-  /** Stop: no migration left AND no retry budget left. */
-  | { action: "give-up"; errorClass: TurnRetryClass; attempts: number; migrations: number; error?: string }
 
 /**
  * Pure decision for a retry-ELIGIBLE failure (one `decideTurnRetry` already
@@ -358,11 +296,6 @@ export function decideTurnRetryAction(
   return { action: "migrate", errorClass: base.errorClass, attempt: counters.migrations + 1, error: base.error }
 }
 
-/** Turn-end reasons that are NOT a clean completion — they never reset the
- *  retry counter (our own stall interrupt ends a turn as `cancelled`/
- *  `aborted`, and must not wipe the count it is incrementing). */
-export const NON_CLEAN_REASONS = new Set(["error", "aborted", "cancelled", "watchdog-timeout"])
-
 /** Registry slice the controller needs — structural, so tests can stub it. */
 export interface TurnRetryRegistry {
   get(id: string): SessionDescriptor | undefined
@@ -370,7 +303,13 @@ export interface TurnRetryRegistry {
   enqueuePrompt(
     id: string,
     message: unknown,
-    opts?: { interrupt?: boolean; source?: string; origin?: string },
+    opts?: {
+      interrupt?: boolean
+      interruptBy?: string
+      source?: string
+      origin?: string
+      dedupeKey?: string
+    },
   ): Promise<unknown>
   recordNotice(id: string, text: string): boolean
   patchTurnRetry(
@@ -386,8 +325,14 @@ export interface TurnRetryRegistry {
   ): boolean
   /** Live model switch (`agent_set_model`). Absent ⇒ rotation is unavailable. */
   setModel?(id: string, modelId: string): Promise<{ applied: boolean; reason?: string }>
-  /** Cut the in-flight turn before a switch on a stalled session. */
-  interruptSession?(id: string): Promise<unknown>
+  /** Cut the in-flight turn before a switch on a stalled session. `by` names
+   *  this module on the resulting turn-end (see `TURN_RETRY_INTERRUPT_BY`). */
+  interruptSession?(id: string, opts?: { by?: string }): Promise<unknown>
+  /** Tell the instruction's sender that the retries are over — a typed
+   *  `notice` into its inbox when the session has a sender to notify, so a
+   *  console that was told `delivered` is never left with silence. Absent ⇒
+   *  the transcript notice stays the only record. */
+  notifyPromptSender?(id: string, text: string): Promise<unknown> | void
 }
 
 /** Config axes a fallback overlay resolves to, merged over the base config. */
@@ -414,34 +359,6 @@ export type FallbackHandoffFn = (
   recheckAccess?: RecheckAutomaticAccess,
   accessSlot?: string,
 ) => Promise<SessionDescriptor>
-
-/** Async eligibility verdict for a rotation target: `undefined` = eligible,
- *  otherwise a short reason it is not. Runs the same checks a spawn would
- *  (adapter/route match, the profile's model allow-list). */
-export type RotationTargetCheck = (
-  desc: SessionDescriptor,
-  target: TurnRetryRotateTarget,
-) => Promise<string | undefined>
-
-/** Pure part of rotation eligibility: same model, daemon-wide cooldown, the
- *  session's model policy, and the v1 same-profile limit. `undefined` = passes. */
-export function rotationTargetRejection(
-  desc: SessionDescriptor,
-  target: TurnRetryRotateTarget,
-  cooldowns: ModelCooldowns,
-  now: number,
-): string | undefined {
-  if (target.model === desc.model) return "already the current model"
-  const until = cooldowns.until(target.model)
-  if (until !== undefined) return `cooling down for ${Math.max(1, Math.round((until - now) / 1000))}s more`
-  const verdict = checkModelPolicy(target.model, desc.modelPolicy, getModelListSource())
-  if (!verdict.ok) return `policy: ${verdict.reason}`
-  const current = desc.accessProfile?.profileRef
-  if (target.profileRef !== undefined && target.profileRef !== current) {
-    return `needs profile "${target.profileRef}" (session runs ${current ? `"${current}"` : "the host default"}) — profile switching is not supported live`
-  }
-  return undefined
-}
 
 interface PendingRetry {
   /** Set once the retry/migration timer is armed; a fallback step that runs
@@ -538,6 +455,11 @@ export function createTurnRetryController(opts: {
   const log = opts.log ?? ((line: string) => console.warn(line))
   const pending = new Map<string, PendingRetry>()
   const halted = new Set<string>()
+  /** `turnsCompleted` at the last turn-end this module cut ITSELF (see
+   *  `TURN_RETRY_INTERRUPT_BY`). A stall pending on that turn is not stale: the
+   *  turn did not recover, the retry stopped it on purpose and still has an
+   *  instruction to put back. */
+  const selfCuts = new Map<string, number>()
   /** In-flight health writes by session, so a step that reads the health file
    *  right after a failure (the slot advance) sees the mark. */
   const healthWrites = new Map<string, Promise<void>>()
@@ -630,7 +552,7 @@ export function createTurnRetryController(opts: {
       const bound = !starting || (identity === selectedIdentity && authMode !== undefined &&
         (selectedKind === "unknown" || (selectedKind === "subscription") === (authMode === "subscription")))
       if (bound && profileRef === actualProfile && await allowed() && change.to.kind === selectedKind && targetIdentity === selectedIdentity) {
-        if (starting && p.kind === "stall") await registry.interruptSession?.(desc.id)
+        if (starting && p.kind === "stall") await registry.interruptSession?.(desc.id, { by: TURN_RETRY_INTERRUPT_BY })
         return
       }
       reportPending()
@@ -682,7 +604,7 @@ export function createTurnRetryController(opts: {
         // A stalled turn is still running — cut it before changing the model.
         if (p.kind === "stall" && !interrupted && !desc.turnRetry?.protectAutomaticAccess) {
           interrupted = true
-          await registry.interruptSession?.(id)
+          await registry.interruptSession?.(id, { by: TURN_RETRY_INTERRUPT_BY })
         }
         const res = await registry.setModel(id, target.model)
         if (!res.applied) {
@@ -830,12 +752,20 @@ export function createTurnRetryController(opts: {
     }
   }
 
-  const sendFallbackPrompt = (targetId: string, p: PendingRetry): void => {
+  const sendFallbackPrompt = (targetId: string, failedOnId: string, p: PendingRetry): void => {
+    const target = registry.get(targetId)
+    // A target that is a NEW session (restart / handoff) starts with an empty
+    // context: it has to be handed the instruction itself. A live transition
+    // keeps the conversation, so only a stall — a turn that produced nothing —
+    // replays the instruction there.
+    const replay =
+      target && (targetId !== failedOnId || p.kind === "stall") ? turnRetryReplayTarget(target) : undefined
     registry
-      .enqueuePrompt(targetId, buildContinuationPrompt(p.error), {
+      .enqueuePrompt(targetId, replay?.text ?? buildContinuationPrompt(p.error), {
         source: TURN_RETRY_PROMPT_SOURCE,
         origin: "daemon",
-        ...(p.kind === "stall" ? { interrupt: true } : {}),
+        ...(p.kind === "stall" ? { interrupt: true, interruptBy: TURN_RETRY_INTERRUPT_BY } : {}),
+        ...(replay ? { dedupeKey: replay.dedupeKey } : {}),
       })
       .catch(err => {
         const msg = err instanceof Error ? err.message : String(err)
@@ -911,7 +841,7 @@ export function createTurnRetryController(opts: {
     if (recheckAccess === false) return true
     let targetDesc: SessionDescriptor
     try {
-      if (p.kind === "stall" && !recheckAccess) await registry.interruptSession?.(id)
+      if (p.kind === "stall" && !recheckAccess) await registry.interruptSession?.(id, { by: TURN_RETRY_INTERRUPT_BY })
       targetDesc = await opts.restartSession!(desc, { access: { profileRef: desc.turnRetry?.protectAutomaticAccess ? next.profileRef : slotRef(slot) } }, recheckAccess, slot)
     } catch (err) {
       if (err instanceof AutomaticAccessPending) return true
@@ -946,7 +876,7 @@ export function createTurnRetryController(opts: {
       id,
       `[turn-retry] slot "${slot}": account "${current}" is exhausted, continuing on "${next.profileRef}" (same model ${desc.model ?? "?"})`,
     )
-    sendFallbackPrompt(targetId, p)
+    sendFallbackPrompt(targetId, id, p)
     return true
   }
 
@@ -1028,7 +958,7 @@ export function createTurnRetryController(opts: {
       let transition: SessionFallbackEvent["transition"] = "live"
       let targetDesc: SessionDescriptor | undefined
       try {
-        if (p.kind === "stall" && !recheckAccess) await registry.interruptSession?.(id)
+        if (p.kind === "stall" && !recheckAccess) await registry.interruptSession?.(id, { by: TURN_RETRY_INTERRUPT_BY })
 
         if (harnessChanged) {
           if (!opts.handoffSession) {
@@ -1119,7 +1049,7 @@ export function createTurnRetryController(opts: {
         } to ${target.model ?? "the next config"}` + (rejected.length ? `; skipped ${rejected.join("; ")}` : ""),
       )
       if (transition !== "handoff") {
-        sendFallbackPrompt(targetId, p)
+        sendFallbackPrompt(targetId, id, p)
       }
       return true
     }
@@ -1142,47 +1072,74 @@ export function createTurnRetryController(opts: {
     attempt: number,
     opts: { rollback: () => void; extra?: string },
   ): void => {
-    registry
-      .enqueuePrompt(id, buildContinuationPrompt(p.error), {
+    const deliver = (text: string, dedupeKey?: string): Promise<unknown> =>
+      registry.enqueuePrompt(id, text, {
         source: TURN_RETRY_PROMPT_SOURCE,
         origin: "daemon",
-        ...(p.kind === "stall" ? { interrupt: true } : {}),
+        ...(p.kind === "stall" ? { interrupt: true, interruptBy: TURN_RETRY_INTERRUPT_BY } : {}),
+        ...(dedupeKey !== undefined ? { dedupeKey } : {}),
       })
-      .then(
-        () => {
-          // Admission succeeded — only NOW is the retry actually "sent" (and
-          // only now does the attempt it booked stick).
-          const fresh = registry.get(id) ?? desc
-          emit(fresh, {
-            phase: "sent",
-            errorClass: p.errorClass,
-            attempt,
-            ...(p.error ? { error: p.error } : {}),
-          })
+    const rejected = (err: unknown): void => {
+      // Admission REJECTED (concurrent prompt, kill, failed resume): the
+      // retry never happened — roll the booking back so it costs nothing
+      // against `maxRetries`, and report it as a cancellation, never `sent`.
+      const msg = err instanceof Error ? err.message : String(err)
+      log(`[turn-retry] ${id}: continuation prompt rejected: ${msg}`)
+      opts.rollback()
+      registry.recordNotice(id, `[turn-retry] cancelled retry ${attempt}: continuation prompt rejected: ${msg}`)
+      const fresh = registry.get(id) ?? desc
+      emit(fresh, {
+        phase: "cancelled",
+        errorClass: p.errorClass,
+        attempt,
+        skipReason: `continuation prompt rejected: ${msg}`,
+        ...(p.error ? { error: p.error } : {}),
+      })
+    }
+    const sent = (): void => {
+      // Admission succeeded — only NOW is the retry actually "sent" (and only
+      // now does the attempt it booked stick).
+      const fresh = registry.get(id) ?? desc
+      emit(fresh, {
+        phase: "sent",
+        errorClass: p.errorClass,
+        attempt,
+        ...(p.error ? { error: p.error } : {}),
+      })
+      registry.recordNotice(
+        id,
+        `[turn-retry] retry ${attempt}/${fresh.turnRetry?.maxRetries ?? "?"} (${p.errorClass}) — ` +
+          (replayed ? "re-sending the instruction that produced nothing" : "sending continuation prompt") +
+          (opts.extra ? ` (${opts.extra})` : ""),
+      )
+    }
+    // A STALL is a turn that produced NOTHING: the model may never have taken
+    // the instruction in, so the retry puts it back — once, under the prompt's
+    // own identity (`dedupeKey`), which is what keeps a second attempt from
+    // delivering the same instruction twice. A turn that errored did work: it
+    // gets a continuation, not the instruction again.
+    let replayed = false
+    const replay = p.kind === "stall" ? turnRetryReplayTarget(desc) : undefined
+    void (async () => {
+      if (replay) {
+        const result = (await deliver(replay.text, replay.dedupeKey)) as { duplicate?: boolean } | undefined
+        if (result?.duplicate === true) {
+          // Already replayed once in this episode: continue rather than hand
+          // the session a third copy of the same instruction.
           registry.recordNotice(
             id,
-            `[turn-retry] retry ${attempt}/${fresh.turnRetry?.maxRetries ?? "?"} (${p.errorClass}) — sending continuation prompt` +
-              (opts.extra ? ` (${opts.extra})` : ""),
+            `[turn-retry] retry ${attempt}: the instruction is already in this session, continuing instead of re-sending it`,
           )
-        },
-        err => {
-          // Admission REJECTED (concurrent prompt, kill, failed resume): the
-          // retry never happened — roll the booking back so it costs nothing
-          // against `maxRetries`, and report it as a cancellation, never `sent`.
-          const msg = err instanceof Error ? err.message : String(err)
-          log(`[turn-retry] ${id}: continuation prompt rejected: ${msg}`)
-          opts.rollback()
-          registry.recordNotice(id, `[turn-retry] cancelled retry ${attempt}: continuation prompt rejected: ${msg}`)
-          const fresh = registry.get(id) ?? desc
-          emit(fresh, {
-            phase: "cancelled",
-            errorClass: p.errorClass,
-            attempt,
-            skipReason: `continuation prompt rejected: ${msg}`,
-            ...(p.error ? { error: p.error } : {}),
-          })
-        },
-      )
+          await deliver(buildContinuationPrompt(p.error))
+        } else {
+          replayed = true
+        }
+        sent()
+        return
+      }
+      await deliver(buildContinuationPrompt(p.error))
+      sent()
+    })().catch(rejected)
   }
 
   /**
@@ -1377,12 +1334,18 @@ export function createTurnRetryController(opts: {
     })
     registry.recordNotice(
       id,
-      `[turn-retry] migrated ${p.attempt}/${cap} (${p.errorClass}) — the session moved to ${migratedTo}; sending continuation prompt`,
+      `[turn-retry] migrated ${p.attempt}/${cap} (${p.errorClass}) — the session moved to ${migratedTo}; re-prompting it`,
     )
+    // A fresh box is a NEW conversation: it has to be handed the instruction
+    // itself, never a "continue" nothing there was ever started for. Same rule
+    // as `sendFallbackPrompt`'s new-session case, and the prompt's own identity
+    // travels with it so the box cannot end up with two copies.
+    const replay = turnRetryReplayTarget(desc)
     try {
-      await registry.enqueuePrompt(migratedTo, buildContinuationPrompt(p.error), {
+      await registry.enqueuePrompt(migratedTo, replay?.text ?? buildContinuationPrompt(p.error), {
         source: TURN_RETRY_PROMPT_SOURCE,
         origin: "daemon",
+        ...(replay ? { dedupeKey: replay.dedupeKey } : {}),
       })
       registry.recordNotice(
         migratedTo,
@@ -1410,9 +1373,13 @@ export function createTurnRetryController(opts: {
           ? desc.busy === true || (desc.turnsCompleted ?? 0) !== p.turnsCompleted
             ? "the session moved on (new turn) before the retry landed"
             : undefined
-          : desc.stalledSinceMs !== p.stalledSinceMs || desc.busy !== true
-            ? "the stalled turn recovered or ended before the retry landed"
-            : undefined
+          : selfCuts.get(id) === (desc.turnsCompleted ?? 0) && desc.busy !== true
+            // The turn is over because THIS retry cut it: the instruction still
+            // has to go back in front of the model.
+            ? undefined
+            : desc.stalledSinceMs !== p.stalledSinceMs || desc.busy !== true
+              ? "the stalled turn recovered or ended before the retry landed"
+              : undefined
     if (stale) {
       emit(desc, { phase: "cancelled", errorClass: p.errorClass, attempt: p.attempt, skipReason: stale })
       registry.recordNotice(
@@ -1627,17 +1594,30 @@ export function createTurnRetryController(opts: {
             attempt: plan.attempts,
             ...(plan.error ? { error: plan.error } : {}),
           })
-          registry.recordNotice(
-            id,
-            turnRetryGaveUpNotice({
-              attempts: plan.attempts,
-              errorClass: plan.errorClass,
-              // A `give-up` (both caps spent) names the migrations too; a plain
-              // `exhausted` (retry budget spent, nothing migrated) keeps the
-              // wording it always had.
-              ...(plan.action === "give-up" ? { migrations: plan.migrations } : {}),
-            }),
-          )
+          const notice = turnRetryGaveUpNotice({
+            attempts: plan.attempts,
+            errorClass: plan.errorClass,
+            // A `give-up` (both caps spent) names the migrations too; a plain
+            // `exhausted` (retry budget spent, nothing migrated) keeps the
+            // wording it always had.
+            ...(plan.action === "give-up" ? { migrations: plan.migrations } : {}),
+          })
+          registry.recordNotice(id, notice)
+          // The instruction is now UNANSWERED, and whoever sent it was told
+          // `delivered` when it landed. Tell them it stopped, and what to do.
+          try {
+            void registry.notifyPromptSender?.(
+              id,
+              turnRetryGaveUpSenderNotice({
+                sessionId: id,
+                attempts: plan.attempts,
+                errorClass: plan.errorClass,
+                ...(desc.lastPrompt ? { instruction: desc.lastPrompt.text } : {}),
+              }),
+            )
+          } catch (err) {
+            log(`[turn-retry] ${id}: could not notify the instruction's sender: ${err instanceof Error ? err.message : String(err)}`)
+          }
         }
         if (
           plan.action === "exhausted" &&
@@ -1728,6 +1708,9 @@ export function createTurnRetryController(opts: {
   const unsubs = [
     sessionEvents.on("session:turn-end", ev => {
       const desc = registry.get(ev.sessionId)
+      if (desc && ev.interruptedBy === TURN_RETRY_INTERRUPT_BY) {
+        selfCuts.set(ev.sessionId, desc.turnsCompleted ?? 0)
+      }
       if (desc && ev.reason === "error") {
         noteAccountHealth(desc, {
           kind: "turn-end",
@@ -1763,6 +1746,7 @@ export function createTurnRetryController(opts: {
           reason: ev.reason,
           ...(ev.error !== undefined ? { error: ev.error } : {}), ...(ev.errorDetail !== undefined ? { errorDetail: ev.errorDetail } : {}),
           ...(ev.interrupted ? { interrupted: true } : {}),
+          ...(ev.interruptedBy !== undefined ? { interruptedBy: ev.interruptedBy } : {}),
           ...(ev.toolCalls ? { toolCalls: ev.toolCalls } : {}),
         })
         return

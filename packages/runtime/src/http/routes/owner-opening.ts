@@ -3,10 +3,13 @@
  * one place a session key is read, `POST /apps/:appId/tool-call`.
  *
  *   GET  /apps/<appId>/open/telegram[/<page>]   the entry page. Public: it carries no secret and does not expire.
+ *   GET  /apps/<appId>/open/telegram/window.js  the shared chat-window brick (fullscreen, safe areas, back button). Public, the same bytes for
+ *                                               every app, and no credential is read for it.
  *   POST /apps/<appId>/open/telegram/exchange   { initData, button? } -> { code }
  *   POST /apps/<appId>/open/telegram/key        { code }     -> { key }
  *   POST /apps/<appId>/open/telegram/handover   {}           -> { code }   (header: the session key; same app, never past its end)
  *   POST /apps/@agentproto/session-chat/open/telegram/session-link   { sessionId } -> { token, exp }   (header: the session key; see `sessionLinkRoute`)
+ *   POST /apps/<appId>/open/telegram/capabilities   {}   -> { capabilities }   (header: the session key; what it may do, for display)
  *   POST /owner-opening/button-value   { appId, accountId, botId, ttlSeconds } -> { value }   (operator proof only; see `mintRoute`)
  *
  * These are the only routes this feature adds to the tunnel gate's public exemptions (`ownerOpeningTunnelAllowed`). A request that
@@ -34,10 +37,13 @@ import { readBoundedJson } from "../http-request-body.js"
 import { isSameOriginRequest, registerOwnerKeyRefCheck } from "../../apps/link-gate.js"
 import type { AppRegistry } from "../../apps/registry.js"
 import type { AppToolCallDeps } from "../../apps/tools.js"
-import { runOwnerCall } from "./owner-call.js"
+import { ownerKeyCapabilities, ownerRefusalFields, runOwnerCall } from "./owner-call.js"
+import { linkCapabilities, type CapabilityList } from "../../apps/owner-opening/capabilities.js"
+import { verifyAppLinkSessionToken } from "../../apps/link-token.js"
 import { namesNoSession } from "../../apps/page-only/index.js"
 import { ownerCallMessage } from "../../apps/owner-opening/bridge-script.js"
-import { ownerPageClosedTool, type OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
+import { WINDOW_SCRIPT_ANSWER } from "./owner-window-script.js"
+import type { OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
 import { ownerInnerName } from "../../apps/owner-opening/page-decision.js"
 
 /** Largest body read on the two POSTs, and on a call made with a key. */
@@ -151,9 +157,11 @@ export async function handleOwnerOpening(host: OwnerOpeningHost, req: IncomingMe
   const route = svc ? matchOwnerOpenRoute(req.method ?? "GET", path) : undefined
   if (!svc || !route) return false
   if (route.kind === "page") return pageRoute(svc, req, res, route.appId, route.rest, req.method === "HEAD", host.appRegistry)
-  if (route.kind === "session-link") return sessionLinkRoute(svc, req, res, route.appId)
+  if (route.kind === "window") return windowScriptRoute(svc, req, res, route.appId, req.method === "HEAD")
+  if (route.kind === "session-link") return sessionLinkRoute(host, svc, req, res, route.appId)
+  if (route.kind === "capabilities") return capabilitiesRoute(host, svc, req, res, route.appId)
   if (route.kind === "handover") return handoverRoute(svc, req, res, route.appId)
-  return route.kind === "exchange" ? exchangeRoute(svc, req, res, route.appId) : keyRoute(svc, req, res, route.appId)
+  return route.kind === "exchange" ? exchangeRoute(svc, req, res, route.appId) : keyRoute(host, svc, req, res, route.appId)
 }
 
 /**
@@ -198,6 +206,22 @@ function pageRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse,
       `frame-ancestors ${TELEGRAM_FRAME_ANCESTORS}`,
   })
   res.end(head ? undefined : entryPage(nonce, config))
+  return true
+}
+
+/**
+ * `GET /apps/<appId>/open/telegram/window.js`: the shared chat-window brick (`apps/owner-opening/window-brick.ts`) as one file. Public, like
+ * the entry page: it reads no credential of any kind (a request that carries one is answered the same), it names no app, account, key, token
+ * or address of the host, and including it grants nothing — it asks the client for fullscreen and the safe areas, which the page could ask
+ * for itself, and holds a back button whose presses the page's own handler only receives when there is no step back left.
+ */
+function windowScriptRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string, head: boolean): true {
+  if (!svc.pageLimiter.take(clientOf(req), svc.now())) {
+    svc.audit({ ok: false, route: "window", appId, reason: "rate_limited", ip: ipOf(req) })
+    return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
+  }
+  res.writeHead(WINDOW_SCRIPT_ANSWER.status, WINDOW_SCRIPT_ANSWER.headers)
+  res.end(head ? undefined : WINDOW_SCRIPT_ANSWER.body)
   return true
 }
 
@@ -347,7 +371,48 @@ async function handoverRoute(svc: OwnerOpening, req: IncomingMessage, res: Serve
   return json(res, 200, { ok: true, code: out.code, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
 }
 
-async function keyRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
+/** The list of what a key may do, or undefined when it cannot be built: an answer that carries a credential never fails for it. */
+async function keyCapabilities(host: OwnerOpeningHost, svc: OwnerOpening, key: string, appId: string): Promise<CapabilityList | undefined> {
+  if (!host.appRegistry) return undefined
+  try {
+    const out = await ownerKeyCapabilities({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId, key, channel: svc.channel })
+    return out.ok ? out.capabilities : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * `POST /apps/<appId>/open/telegram/capabilities`: a live key of this app, in its own header, for the list of what it may do now. Same origin, JSON
+ * and rate limit as the other POSTs; nothing of the body is read. A key that a call would be refused with gets the same refusal, never a list.
+ */
+async function capabilitiesRoute(host: OwnerOpeningHost, svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
+  const gate = await postGate(svc, req, res, "capabilities", appId, svc.capabilitiesClientLimiter)
+  if (!gate.ok) return true
+  const key = req.headers[OWNER_KEY_HEADER]
+  if (typeof key !== "string" || !host.appRegistry) {
+    svc.audit({ ok: false, route: "capabilities", appId, reason: "owner_key_expired", ip: ipOf(req) })
+    return refused(svc, req, res, 401, { ok: false, error: "owner_key_expired" }, appId)
+  }
+  const out = await ownerKeyCapabilities({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId, key, channel: svc.channel }).catch(() => undefined)
+  if (out === undefined) return json(res, 503, { ok: false, error: "capabilities_unavailable" })
+  if (!out.ok) {
+    svc.audit({ ok: false, route: "capabilities", appId, reason: out.error, ip: ipOf(req), ...out.access })
+    return refused(svc, req, res, out.status, { ok: false, error: out.error, ...sentence(out) }, appId)
+  }
+  return json(res, 200, { ok: true, capabilities: out.capabilities })
+}
+
+/** What the session-link answer says of its two credentials: the key's list, and the list of the token just made. */
+async function sessionLinkCapabilities(host: OwnerOpeningHost, svc: OwnerOpening, key: string, appId: string, token: string): Promise<{ capabilities?: CapabilityList; tokenCapabilities?: CapabilityList }> {
+  const capabilities = await keyCapabilities(host, svc, key, appId)
+  const verified = verifyAppLinkSessionToken(token, host.appLinkKeyPath)
+  if (capabilities === undefined || !verified.ok) return {}
+  const tokenCapabilities = await linkCapabilities({ app: host.appRegistry?.getApp(capabilities.appId), appId: capabilities.appId, tokenAppId: verified.payload.appId, channel: svc.channel, claims: verified.payload.claims })
+  return { capabilities, tokenCapabilities }
+}
+
+async function keyRoute(host: OwnerOpeningHost, svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
   const gate = await postGate(svc, req, res, "key", appId)
   if (!gate.ok) return true
   if (typeof gate.body.code !== "string") {
@@ -356,7 +421,8 @@ async function keyRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResp
   }
   const out = await svc.redeem(gate.body.code, appId, ipOf(req))
   if (!out.ok) return refused(svc, req, res, out.error === "code_invalid" ? 401 : 403, { ok: false, error: out.error, ...sentence(out) }, appId)
-  return json(res, 200, { ok: true, key: out.key, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
+  const capabilities = await keyCapabilities(host, svc, out.key, out.appId)
+  return json(res, 200, { ok: true, key: out.key, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId, ...(capabilities ? { capabilities } : {}) })
 }
 
 /**
@@ -389,7 +455,7 @@ const SESSION_LINK_STATUS = new Set([401, 403, 404, 429, 503])
  * else is read from it (app, account and duration come from the host). Never the key of another app. The answer carries the token and its
  * expiry; the key is never echoed. A refusal, the 429 included, is charged to the same budget as the other refusals. Its per-client count is its own (not the exchange and key budget), and so is the per-account limit.
  */
-async function sessionLinkRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
+async function sessionLinkRoute(host: OwnerOpeningHost, svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
   const gate = await postGate(svc, req, res, "session_link", appId, svc.sessionLinkClientLimiter)
   if (!gate.ok) return true
   const key = req.headers[OWNER_KEY_HEADER]
@@ -406,7 +472,8 @@ async function sessionLinkRoute(svc: OwnerOpening, req: IncomingMessage, res: Se
     }
     return refused(svc, req, res, status, { ok: false, error: out.error, ...sentence(out) }, appId)
   }
-  return json(res, 200, { ok: true, token: out.token, exp: out.exp, sessionId: out.sessionId })
+  const lists = await sessionLinkCapabilities(host, svc, key, appId, out.token)
+  return json(res, 200, { ok: true, token: out.token, exp: out.exp, sessionId: out.sessionId, ...lists })
 }
 
 /**
@@ -454,8 +521,7 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   const outcome = await runOwnerCall({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId: checked.appId, telegramUserId: checked.telegramUserId, fromButton: checked.fromButton === true, toolAccess: checked.toolAccess, namesSession: !namesNoSession(req) || (checked.toolAccess === "owner" && /[?&]asSessionId=/i.test(req.url ?? "")), french, tool, args, crossApp, key: raw })
   if (outcome.kind === "busy") return json(res, 429, { ok: false, error: "too_many_calls", ...(checked.toolAccess === "owner" ? { message: ownerCallMessage("too_many_calls", undefined, french) } : {}) }, { "retry-after": "1" })
   if (outcome.kind === "closed") {
-    const error = outcome.reason === "button_required" ? "owner_button_required" : "host_only"
-    const where = checked.toolAccess !== "owner" ? undefined : outcome.where ?? ownerPageClosedTool(outcome.tool)?.where ?? "paired-browser"
+    const { error, where } = ownerRefusalFields(outcome, checked.toolAccess)
     return refuse(403, error, checked.appId, { telegramUserId: checked.telegramUserId, reason: `${error}:${outcome.reason}`, tool: outcome.tool, ...outcome.access }, where ? ownerCallMessage(error, where, french) : undefined, where)
   }
   return json(res, outcome.status, outcome.body)

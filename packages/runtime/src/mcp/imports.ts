@@ -31,6 +31,8 @@
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
+import { hiddenCharIn } from "../approvals/rules-change/hidden-chars.js"
+import { LOCAL_FILE_RESERVED_ARGS } from "./local-file-args.js"
 import { withConfigLock } from "../config/config-lock.js"
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
@@ -38,6 +40,9 @@ import { dirname, resolve as resolvePath } from "node:path"
 import { removeMcpOAuthItemsBestEffort } from "./oauth.js"
 import type { DiscoveredMcp } from "./discovery.js"
 import type { SessionDescriptor } from "../sessions/types.js"
+
+export { redactUrl } from "./discovery/redact.js"
+export { SECRET_NAME, SECRET_SHAPE, isSecretParam, isSecretPlaceholder, urlHoldsSecret } from "./secret-detection.js"
 
 export const IMPORTED_MCPS_PATH = (): string =>
   resolvePath(agentprotoHome(), "imported-mcps.json")
@@ -100,6 +105,31 @@ export interface ImportedMcpEntry {
    *  SDK default (60 s). Clamped to [`MIN_CALL_TIMEOUT_MS`, `MAX_CALL_TIMEOUT_MS`]
    *  on read and on write. */
   callTimeoutMs?: number
+  /** Local-file actions handled by a companion program instead of the network call. */
+  localFiles?: ImportedMcpLocalFileAction[]
+  /** stdio: the program gets a basic environment plus what the entry declares. Set on every new import.
+   *  Absent on an import accepted before: its program gets the daemon's environment. */
+  programEnv?: "declared"
+}
+
+export interface ImportedMcpLocalFileAction {
+  /** MCP tool name this applies to. */
+  action: string
+  /** Tool argument that carries the local file path. */
+  pathArgument: string
+  /** `send` (default) reads a local file; `receive` downloads to the local path. */
+  mode?: "send" | "receive"
+  /** Companion program to run (resolved path or command name). It gets `--sourcePath`,
+   *  `--expectSize` and `--expectSha256` (`send`), or `--destinationPath` (`receive`). */
+  program: string
+  /** Environment variable that receives the fresh access token. */
+  accessEnv?: string
+  /** Extra arguments passed to the program before the file path arguments.
+   *  Shown on the agreement card: no secret belongs here (see `accessEnv`). */
+  args?: string[]
+  /** Human-readable destination shown on the agreement card. Display only: it
+   *  has no effect on where the program writes. */
+  destination?: string
 }
 
 export const MIN_CALL_TIMEOUT_MS = 1_000
@@ -338,6 +368,10 @@ export async function saveImportedMcps(
   }
 }
 
+/** Do these two start the same program? Their variables are not compared. */
+export const sameProgram = (a: DiscoveredMcp, b: DiscoveredMcp): boolean =>
+  JSON.stringify([a.type, a.command, a.args ?? [], a.cwd]) === JSON.stringify([b.type, b.command, b.args ?? [], b.cwd])
+
 /**
  * Add (or replace) an import. Snapshots the discovered MCP at
  * import time so the entry stays usable when the source config
@@ -345,7 +379,7 @@ export async function saveImportedMcps(
  */
 export function addImport(
   config: ImportedMcpsConfig,
-  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string }
+  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string; localFiles?: ImportedMcpLocalFileAction[] | null }
 ): ImportedMcpsConfig {
   const alias = (input.alias ?? input.snapshot.name).trim()
   if (!alias) {
@@ -378,6 +412,18 @@ export function addImport(
       ? undefined
       : clampCallTimeoutMs(input.callTimeoutMs ?? config.imports.find(e => e.id === input.snapshot.id)?.callTimeoutMs)
   if (callTimeoutMs !== undefined) next.callTimeoutMs = callTimeoutMs
+  const rawLocalFiles =
+    input.localFiles === null
+      ? undefined
+      : input.localFiles ?? config.imports.find(e => e.id === input.snapshot.id)?.localFiles
+  if (rawLocalFiles !== undefined) {
+    const parsedLocal = parseLocalFiles(rawLocalFiles)
+    if (!parsedLocal.ok) throw new Error(`addImport: ${parsedLocal.reason}`)
+    if (parsedLocal.value) next.localFiles = parsedLocal.value.map(f => ({ ...f, ...(f.args ? { args: [...f.args] } : {}) }))
+  }
+  // The same program imported again keeps what it had; a new or changed one gets the declared environment.
+  const prior = config.imports.find(e => e.id === input.snapshot.id)
+  if (!prior || prior.programEnv === "declared" || !sameProgram(prior.snapshot, input.snapshot)) next.programEnv = "declared"
   const others = config.imports.filter(e => e.id !== input.snapshot.id)
   return { ...config, imports: [...others, next] }
 }
@@ -394,7 +440,7 @@ export function importPreview(snapshot: DiscoveredMcp, alias?: string): Imported
  */
 export async function addImportWithSecrets(
   config: ImportedMcpsConfig,
-  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string },
+  input: { snapshot: DiscoveredMcp; alias?: string; allowTools?: string[]; callTimeoutMs?: number | null; appId?: string; localFiles?: ImportedMcpLocalFileAction[] | null },
   hooks: {
     storeMcpSecret?: (ref: string, value: string) => Promise<void>
     resolveMcpSecret?: (ref: string) => Promise<string | undefined>
@@ -473,6 +519,7 @@ function normalize(parsed: unknown): ImportedMcpsConfig {
       const auth = parseAuth(e.auth)
       if (auth) extra.auth = auth
       if (e.forwardCaller === true) extra.forwardCaller = true
+      if (e.programEnv === "declared") extra.programEnv = "declared"
       if (typeof e.appId === "string" && e.appId.trim() !== "") extra.appId = e.appId
       // An allow-list that is present but malformed must fail CLOSED (no
       // tool), never open: a non-array is treated as an empty list.
@@ -492,6 +539,12 @@ function normalize(parsed: unknown): ImportedMcpsConfig {
           )
         }
       }
+      const localFiles = parseLocalFiles(e.localFiles)
+      if (!localFiles.ok) {
+        console.warn(`agentproto: import "${alias}" has invalid localFiles; refusing the import: ${localFiles.reason}`)
+        continue
+      }
+      if (localFiles.value) extra.localFiles = localFiles.value
       imports.push({ id, alias, addedAt, snapshot, ...extra })
     }
   }
@@ -538,6 +591,55 @@ function parseSecretRefs(v: unknown): ImportedMcpSecretRefs | undefined {
   const env = parseStringMap(o.env)
   if (!headers && !env) return undefined
   return { ...(headers ? { headers } : {}), ...(env ? { env } : {}) }
+}
+
+const MAX_DESTINATION_CHARS = 200
+
+/** Why a declared destination cannot be shown as it reads, or undefined. */
+function unreadableDestination(text: string): string | undefined {
+  if (text.length > MAX_DESTINATION_CHARS) return `must be at most ${MAX_DESTINATION_CHARS} characters`
+  if (hiddenCharIn(text) !== undefined) return "must not hold a newline, an invisible or a bidirectional character"
+  if (/ {2}/.test(text)) return "must not hold a run of spaces"
+  if (/\p{Script=Latin}/u.test(text) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(text)) {
+    return "must not mix Latin with Cyrillic or Greek letters"
+  }
+  return undefined
+}
+
+type ParsedLocalFiles = { ok: true; value: ImportedMcpLocalFileAction[] | undefined } | { ok: false; reason: string }
+
+function parseLocalFiles(v: unknown): ParsedLocalFiles {
+  if (v === undefined) return { ok: true, value: undefined }
+  if (!Array.isArray(v)) return { ok: false, reason: "localFiles must be an array" }
+  const out: ImportedMcpLocalFileAction[] = []
+  for (const item of v) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return { ok: false, reason: "localFiles entry must be an object" }
+    const o = item as Record<string, unknown>
+    if (typeof o.action !== "string" || o.action.trim() === "") return { ok: false, reason: "localFiles entry.action must be a non-empty string" }
+    if (typeof o.pathArgument !== "string" || o.pathArgument.trim() === "") return { ok: false, reason: "localFiles entry.pathArgument must be a non-empty string" }
+    if (typeof o.program !== "string" || o.program.trim() === "") return { ok: false, reason: "localFiles entry.program must be a non-empty string" }
+    const mode = o.mode === "receive" ? "receive" : o.mode === "send" ? "send" : undefined
+    if (o.mode !== undefined && mode === undefined) return { ok: false, reason: "localFiles entry.mode must be 'send' or 'receive'" }
+    const accessEnv = typeof o.accessEnv === "string" && o.accessEnv.trim() !== "" ? o.accessEnv : undefined
+    if (o.accessEnv !== undefined && (typeof o.accessEnv !== "string" || o.accessEnv.trim() === "")) return { ok: false, reason: "localFiles entry.accessEnv must be a non-empty string" }
+    const args = Array.isArray(o.args) ? o.args.filter((a): a is string => typeof a === "string") : undefined
+    if (o.args !== undefined && (!Array.isArray(o.args) || args?.length !== o.args.length)) return { ok: false, reason: "localFiles entry.args must be an array of strings" }
+    const destination = typeof o.destination === "string" && o.destination.trim() !== "" ? o.destination : undefined
+    if (o.destination !== undefined && destination === undefined) return { ok: false, reason: "localFiles entry.destination must be a non-empty string" }
+    const unreadable = destination === undefined ? undefined : unreadableDestination(destination)
+    if (unreadable !== undefined) return { ok: false, reason: `localFiles entry.destination ${unreadable}` }
+    if (LOCAL_FILE_RESERVED_ARGS.has(o.pathArgument)) return { ok: false, reason: "localFiles entry.pathArgument is a name the daemon computes" }
+    out.push({
+      action: o.action,
+      pathArgument: o.pathArgument,
+      ...(mode ? { mode } : {}),
+      program: o.program,
+      ...(accessEnv ? { accessEnv } : {}),
+      ...(args && args.length > 0 ? { args } : {}),
+      ...(destination ? { destination } : {}),
+    })
+  }
+  return { ok: true, value: out.length > 0 ? out : undefined }
 }
 
 /** KEY names only (never refs' targets or values) — for status surfaces. */

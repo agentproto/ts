@@ -5,9 +5,10 @@
  * Moved verbatim out of `sessions.ts`, which re-exports the public names.
  */
 import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
 import type { ClaudeSocketWakeOutcome } from "../claude-socket-wake.js"
 import type { CodexDesktopWakeOutcome } from "../codex-desktop-wake.js"
-import type { MessageDeliveryVia, MessageUrgency, SessionMessage } from "../messaging/session-message.js"
+import { createSessionMessage, matchesMessageFilter, type MessageDeliveryVia, type MessageFilter, type MessageUrgency, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionDescriptor } from "./types.js"
 import { PromptRefusedError } from "./errors.js"
 
@@ -97,14 +98,17 @@ export interface QueuedPrompt {
   /** Opt-in (`enqueuePrompt` `opts.steer`): this item may be injected into
    *  the target's RUNNING turn at the next safe point instead of waiting for
    *  the turn to end — only when the agent advertises steering. Plain
-   *  (non-envelope), non-child prompts only. */
+   *  (non-envelope), non-child prompts only, and never into a turn a human
+   *  opened (a session's item then waits for the next turn). */
   steer?: boolean
   /** ISO 8601 deadline (`deliverWithin`): past it, the pending-prompt sweep
    *  force-delivers this item per {@link deliverVia}. */
   deliverBy?: string
   /** How the sweep forces delivery at {@link deliverBy}: `steer` (inject,
    *  else stay queued), `interrupt` (cancel the turn and run it now), or
-   *  `auto` (steer when the agent can, else interrupt). Default `auto`. */
+   *  `auto` (steer when the agent can, else interrupt). Default `auto`.
+   *  A session's `auto` or `steer` item never forces a turn a human opened:
+   *  it stays queued until that turn ends. */
   deliverVia?: "auto" | "steer" | "interrupt"
   /** ISO 8601 — when the staleness notice for this item was sent (once). */
   staleNotifiedAt?: string
@@ -692,5 +696,95 @@ export class BlockingPrompts {
       this.waiting.delete(id)
       waiter.reject(new Error(`sendPrompt: session "${sessionId}" exited before delivery completed`))
     }
+  }
+}
+
+/** Stamp the instruction a plain-prompt turn ran, so a retry can put it back in
+ *  front of the model (`SessionDescriptor.lastPrompt`). An unchanged text keeps
+ *  its original `ts`: that pair IS the prompt's identity, which is what makes a
+ *  replay recognisable as the same instruction rather than a new one. Returns
+ *  whether the row changed — the caller persists. */
+export function stampLastPrompt(desc: SessionDescriptor, text: string, at: string): boolean {
+  if (desc.lastPrompt?.text === text) return false
+  desc.lastPrompt = { ts: at, text }
+  return true
+}
+
+/** The messages still parked in a row's inbox, oldest first, filtered by a
+ *  waiter's own filter. `null` when the row is gone. */
+export function listInboxMessages(
+  desc: SessionDescriptor | undefined,
+  filter?: MessageFilter & { limit?: number },
+): SessionMessage[] | null {
+  if (!desc) return null
+  const matched = (desc.inbox ?? []).filter(m => !filter || matchesMessageFilter(m, filter))
+  return filter?.limit !== undefined ? matched.slice(-filter.limit) : matched
+}
+
+/** A message by id: the inbox first, then the daemon-lifetime
+ *  `recentlyReceived` ring (consumed since the turn started, so its transcript
+ *  record may still sit in the append stream's buffer), then the persisted
+ *  transcript of the row's own event log. */
+export function readReceivedMessage(
+  desc: SessionDescriptor,
+  recentlyReceived: readonly SessionMessage[] | undefined,
+  messageId: string,
+  eventsPath: string,
+): SessionMessage | undefined {
+  const inInbox = desc.inbox?.find(m => m.id === messageId)
+  if (inInbox) return inInbox
+  const recent = recentlyReceived?.find(m => m.id === messageId)
+  if (recent) return recent
+  let raw: string
+  try {
+    raw = readFileSync(eventsPath, "utf8")
+  } catch {
+    return undefined
+  }
+  // Cheap pre-filter before parsing: only lines naming the id.
+  for (const line of raw.split("\n")) {
+    if (!line.includes(messageId) || !line.includes('"session-message"')) continue
+    try {
+      const rec = JSON.parse(line) as { kind?: string; message?: SessionMessage }
+      if (rec.kind === "session-message" && rec.message?.id === messageId) return rec.message
+    } catch {
+      // torn line — skip
+    }
+  }
+  return undefined
+}
+
+/** Tell the session that SENT an instruction that nothing will run it: a typed
+ *  `notice` into its inbox (urgency `steer`, so a parent busy on its own turn
+ *  reads it there). No-op when the row has no live parent — a human sender has
+ *  no inbox, and the transcript line stays the record for it. */
+export async function deliverSenderNotice(
+  deps: {
+    parentOf(id: string): string | undefined
+    has(id: string): boolean
+    send(message: SessionMessage): Promise<unknown>
+  },
+  id: string,
+  text: string,
+): Promise<void> {
+  const recipientId = deps.parentOf(id)
+  if (!recipientId || recipientId === id || !deps.has(recipientId)) return
+  try {
+    await deps.send(
+      createSessionMessage({
+        to: recipientId,
+        from: { relation: "system" },
+        kind: "notice",
+        urgency: "steer",
+        text,
+        data: { kind: "turn-retry-gave-up", sessionId: id },
+      }),
+    )
+  } catch (err) {
+    // Best-effort by contract: a sender that disappeared between `has()` and
+    // the send (or an inbox at its cap) must not turn a give-up into an
+    // unhandled rejection at the controller's fire-and-forget call site. The
+    // transcript notice the caller already wrote is the record.
+    console.warn(`[notify-prompt-sender] notice to ${recipientId} not delivered: ${err instanceof Error ? err.message : String(err)}`)
   }
 }

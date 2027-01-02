@@ -12,6 +12,7 @@
  *   SHA            the reviewed commit (review.commit_id must match — fallback)
  *   AUTH_MODE      "subscription" | "api-key"  (from ci.yml)
  *   RUN_ID         the workflow run id
+ *   LANE_JOURNAL   the action's `lanes` output: every lane tried, and its outcome
  *   SERVER_URL     ${{ github.server_url }} (for the run link)
  *   PROVENANCE     JSON array from the agentproto-run action's `provenance`
  *                  output — [] / unset when the legacy fallback posted.
@@ -26,8 +27,14 @@
  * `::warning::` annotation so a silently-unstamped review is visible.
  */
 
-import { MARKER, buildFooter } from "./lib/provenance-footer.mjs"
 import { parseArtifacts, pickArtifact } from "./lib/artifact-ledger.mjs"
+
+// The footer renderer: the small core package the gate job builds (its build of
+// the whole runtime would take minutes), else the runtime's dist for the lanes
+// that built the CLI. Without this the gate job found no dist and stamped nothing.
+const { MARKER, buildFooter } = await import("../packages/pr-provenance-core/dist/pr-provenance.mjs").catch(
+  () => import("./lib/provenance-footer.mjs"),
+)
 
 const env = (k) => (process.env[k] ?? "").trim()
 const warn = (msg) => console.log(`::warning::stamp-review-footer: ${msg}`)
@@ -57,7 +64,7 @@ const findReview = async (repo, pr, sha) => {
     if (json.length < 100) break
   }
   return reviews
-    .filter((r) => r?.commit_id === sha && r?.user?.type === "Bot")
+    .filter((r) => r?.commit_id === sha && r?.user?.type === "Bot" && !String(r.body ?? "").trimEnd().endsWith("<!-- read-head -->"))
     .sort((a, b) => Date.parse(b.submitted_at ?? 0) - Date.parse(a.submitted_at ?? 0))[0]
 }
 
@@ -76,18 +83,27 @@ const resolveProv = () => {
 
 /** PUT the footer onto a resolved review object. Returns true when it stamped. */
 const stampReview = async (repo, pr, review, sha) => {
+  // A footer appended after the set-aside mark would undo it.
+  if (String(review?.body ?? "").trimEnd().endsWith("<!-- read-head -->")) return true
   if (typeof review?.body === "string" && review.body.includes(MARKER)) {
     console.log(`stamp-review-footer: review ${review.id} already carries the marker — idempotent skip.`)
     return true
   }
-  const footer = buildFooter({
-    prov: resolveProv(),
+  // The entry of the lane list that ran. Its model beats the session record's,
+  // which can name a model from the config; the key is the secret's NAME.
+  const prov = resolveProv()
+  const laneModel = env("LANE_MODEL")
+  let footer = buildFooter({
+    prov: laneModel ? { ...prov, model: laneModel } : prov,
     authMode: env("AUTH_MODE"),
     runId: env("RUN_ID"),
     runUrl: `${env("SERVER_URL") || "https://github.com"}/${repo}/actions/runs/${env("RUN_ID")}`,
     sha: sha || review?.commit_id,
     kind: "review",
   })
+  // These lanes only run free models (scripts/review-lanes.mjs refuses the rest).
+  if (laneModel) footer = footer.replace(/<\/sub>$/, ` · key \`${env("LANE_KEY")}\` · free</sub>`)
+  if (env("LANE_JOURNAL")) footer += `\n<sub>lanes: ${env("LANE_JOURNAL")}</sub>`
   const { ok, status, json } = await api(
     "PUT",
     `repos/${repo}/pulls/${pr}/reviews/${review.id}`,

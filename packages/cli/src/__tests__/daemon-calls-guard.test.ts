@@ -45,6 +45,7 @@ const EXCEPTIONS: Record<string, { count: number; reason: string }> = {
   "commands/sessions.ts": { count: 2, reason: "GET of the events stream (a read) and a /health probe" },
   "commands/sessions/attach.ts": { count: 4, reason: "three terminal WebSockets sign through daemonWsHeaders; the fourth is a GET stream (a read)" },
   "commands/skill-install/fetch-pack.ts": { count: 2, reason: "downloads a skill pack" },
+  "commands/voice.ts": { count: 1, reason: "bounded provider access-check call to the provider's own API (not the daemon) to verify a credential before storing it" },
   "commands/workspace-remote-local.ts": { count: 2, reason: "git and GitHub remotes, not the daemon" },
   "onboarding/context.ts": { count: 2, reason: "onboarding probes and a pairing socket, injected fetch" },
   "onboarding/steps/llm-gateway.ts": { count: 1, reason: "GET of the LLM endpoint status: a read" },

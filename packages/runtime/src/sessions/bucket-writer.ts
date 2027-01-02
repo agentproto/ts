@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto"
 import { stat } from "node:fs/promises"
+import { dirname } from "node:path"
 
 import { bucketSessionsFile, writeBucketText } from "../workspace-buckets.js"
+import { sealKeyFingerprint, sealRow } from "./sessions-at-rest.js"
 
 /** Idle time after a bucket's last write before its cold text is released. */
 export const BUCKET_COLD_TEXT_IDLE_MS = 30_000
 /** Byte ceiling of all cold text kept off-heap at once; older buckets go first. */
-export const BUCKET_COLD_TEXT_MAX_BYTES = 32 * 1024 * 1024
+export const BUCKET_COLD_TEXT_MAX_BYTES = 128 * 1024 * 1024
 
 /** What the last successful write of a bucket left on disk. */
 interface Written {
@@ -21,7 +23,9 @@ interface Written {
 
 interface ColdText {
   cold: readonly object[]
+  /** Sealed text of those rows, under the key named by `keyId`. */
   text: Buffer
+  keyId: string
 }
 
 export interface BucketWriteStats {
@@ -30,19 +34,52 @@ export interface BucketWriteStats {
 }
 
 /** `JSON.stringify(row, null, 2)` as it appears inside `sessions` of a bucket file. */
-const rowText = (row: unknown): string => "    " + JSON.stringify(row, null, 2).replaceAll("\n", "\n    ")
+const rowText = (row: unknown, home: string): string =>
+  "    " + JSON.stringify(sealRow(row, home), null, 2).replaceAll("\n", "\n    ")
+
+/** What a change to a row is judged on: the row's own text, before sealing.
+ *  Sealing uses a fresh random IV on every write, so the sealed text differs
+ *  even when the row did not — it cannot answer "unchanged". */
+const changeText = (row: unknown): string => JSON.stringify(row, null, 2)
+
+const SEPARATOR = Buffer.from(",\n", "utf8")
+
+/** The rows' sealed text, comma-joined, as UTF-8. Each row string is turned
+ *  into bytes (off the heap) as soon as it exists, so the heap never holds more
+ *  than one row of the file, whatever the size of the registry. */
+const rowsBytes = (rows: readonly unknown[], home: string): Buffer => {
+  const parts: Buffer[] = []
+  for (const row of rows) {
+    if (parts.length > 0) parts.push(SEPARATOR)
+    parts.push(Buffer.from(rowText(row, home), "utf8"))
+  }
+  return Buffer.concat(parts)
+}
+
+/** Digest of the rows' unsealed text, fed row by row for the same reason. */
+const rowsDigestOf = (rows: readonly unknown[]): string => {
+  const hash = createHash("sha1")
+  rows.forEach((row, i) => {
+    if (i > 0) hash.update(SEPARATOR)
+    hash.update(changeText(row))
+  })
+  return hash.digest("hex")
+}
 
 /**
  * Writes the per-workspace registry files, byte for byte what
  * `writeBucketSnapshot` writes, without redoing work that did not change.
  *
- * - A bucket is skipped only when its hot rows serialize to the same digest, its
- *   cold rows are the same objects in the same order, AND the file on disk still
- *   has the size, mtime and inode of our last write. A missing or touched file
- *   takes the full write.
+ * - A bucket is skipped only when its hot rows are unchanged (a digest of their
+ *   text, which is stable across sealings), its cold rows are the same objects in
+ *   the same order, AND the file on disk still has the size, mtime and inode of
+ *   our last write. A missing or touched file takes the full write.
  * - The cold rows of a bucket are serialized once into a Buffer (off the heap),
  *   reused while they are unchanged, evicted oldest first past a byte ceiling and
  *   released after an idle delay. Only the digest and the row references stay.
+ *   The ceiling has to exceed the largest bucket: below it, that bucket is
+ *   serialized again from scratch on every write.
+ * - No string of the whole file, or of all its rows, is ever built.
  *
  * `savedAt` of a skipped bucket keeps its old value; nothing reads it back.
  */
@@ -98,12 +135,17 @@ export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: numbe
       const contiguous = !rows.slice(0, firstCold).some(isCold)
       const hotRows = contiguous ? rows.slice(0, firstCold) : rows
       const cold = (contiguous ? rows.slice(firstCold) : []) as object[]
-      const hot = hotRows.map(rowText)
-      const hotDigest = createHash("sha1").update(hot.join(",\n")).digest("hex")
+      const home = dirname(root)
+      // The key is part of what changed: the same rows sealed under a rotated
+      // key are different bytes, and skipping that write would leave the old
+      // ciphertext on disk while this process holds the plaintext.
+      const rowsDigest = rowsDigestOf(hotRows)
+      const digestFor = (keyId: string): string =>
+        createHash("sha1").update(`${keyId}\n${rowsDigest}`).digest("hex")
 
       const target = bucketSessionsFile(root, slug)
       const last = written.get(slug)
-      if (last && last.hotDigest === hotDigest && same(last.cold, cold)) {
+      if (last && last.hotDigest === digestFor(sealKeyFingerprint(home)) && same(last.cold, cold)) {
         const now = await stat(target).catch(() => undefined)
         if (now && now.size === last.size && now.mtimeMs === last.mtimeMs && now.ino === last.ino) {
           stats.skipped++
@@ -111,18 +153,24 @@ export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: numbe
         }
       }
 
+      const hot = rowsBytes(hotRows, home)
+      // Read after sealing: the first write of a home is what creates the key,
+      // and the digest recorded for it has to name the key it was sealed under.
+      const keyId = sealKeyFingerprint(home)
+      const hotDigest = digestFor(keyId)
+
       let coldPart: Buffer | undefined
       if (cold.length > 0) {
         const cached = coldText.get(slug)
-        if (cached && same(cached.cold, cold)) {
+        if (cached && cached.keyId === keyId && same(cached.cold, cold)) {
           coldPart = cached.text
         } else {
-          coldPart = Buffer.from(cold.map(rowText).join(",\n"), "utf8")
+          coldPart = rowsBytes(cold, home)
           coldText.delete(slug)
           // Only a bucket that is being rewritten is worth keeping text for:
           // the first write of every bucket after boot would otherwise fill it.
           if (last) {
-            coldText.set(slug, { cold, text: coldPart })
+            coldText.set(slug, { cold, text: coldPart, keyId })
             const max = opts.maxColdBytes ?? BUCKET_COLD_TEXT_MAX_BYTES
             for (const key of [...coldText.keys()]) {
               if (coldBytes() <= max) break
@@ -134,13 +182,14 @@ export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: numbe
         coldText.delete(slug)
       }
 
-      const body = [hot.join(",\n"), coldPart && hot.length > 0 ? ",\n" : ""]
       const head = `{\n  "savedAt": ${JSON.stringify(savedAt)},\n  "sessions": `
       const buf =
-        hot.length === 0 && !coldPart
+        hotRows.length === 0 && !coldPart
           ? Buffer.from(`${head}[]\n}\n`, "utf8")
           : Buffer.concat([
-              Buffer.from(`${head}[\n${body.join("")}`, "utf8"),
+              Buffer.from(`${head}[\n`, "utf8"),
+              hot,
+              ...(coldPart && hotRows.length > 0 ? [SEPARATOR] : []),
               coldPart ?? Buffer.alloc(0),
               Buffer.from("\n  ]\n}\n", "utf8"),
             ])

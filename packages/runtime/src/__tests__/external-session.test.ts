@@ -685,6 +685,29 @@ describe("/mcp gateway registration", () => {
     })
   })
 
+  it("refuses to register a row under a name the daemon reserves for itself", async () => {
+    await withGateway(async (base, registry) => {
+      // The daemon derives `owner-opening:<account>` and `app-link:<account>`
+      // itself: a row bearing one of those names would dress a caller's session
+      // in the owner's identity, so the id never becomes a session.
+      const owner = await post(`${base}/sessions/${encodeURIComponent("owner-opening:1")}/touch`, { host: "laptop" })
+      expect(owner.status).toBe(403)
+      expect(await owner.json()).toMatchObject({ error: "identity_reserved" })
+      expect(registry.get("owner-opening:1")).toBeUndefined()
+
+      const link = await post(`${base}/sessions/${encodeURIComponent("app-link:42")}/touch`, { host: "laptop" })
+      expect(link.status).toBe(403)
+      expect(registry.get("app-link:42")).toBeUndefined()
+
+      // Same refusal for the second route that names a row: it never enriches one either.
+      expect((await post(`${base}/sessions/${encodeURIComponent("app-link:42")}/opened-prs`, {})).status).toBe(403)
+
+      // An ordinary external id still registers, so the refusal is about the name only.
+      expect((await post(`${base}/sessions/desk-1/touch`, { host: "laptop" })).status).toBe(200)
+      expect(registry.get("desk-1")).toMatchObject({ kind: "external", externalHost: "laptop" })
+    })
+  })
+
   it("registers cc:<id> from the identity header on a host-carrying /mcp request", async () => {
     await withGateway(async (base, registry) => {
       await initialize(`${base}/mcp?host=claude-desktop`, { "x-agentproto-caller-session-id": "cc:header-1" })

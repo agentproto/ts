@@ -9,12 +9,15 @@
  */
 
 /**
- * Memory-pressure limits: the host is out of memory when swap is at least
- * `swapPercent` used AND available RAM is at most `memAvailablePercent` of the
- * total, at the same moment. Swap alone is not enough: macOS keeps swap
- * allocated long after a spike. `agentproto host health` grades its
- * `mem pressure` check CRIT on these, and the command guard counts the host
- * as saturated on them.
+ * Memory-pressure limits. On Linux the host is out of memory when swap is at
+ * least `swapPercent` used AND available RAM is at most `memAvailablePercent`
+ * of the total, at the same moment.
+ *
+ * On macOS swap grows on demand and stays high long after a spike, so swap is
+ * only reported there: low free memory (`memory_pressure` free percentage at
+ * most `memAvailablePercent`) decides, alongside the load average.
+ * `agentproto host health` grades its `mem pressure` check CRIT on these, and
+ * the command guard counts the host as saturated on them.
  */
 export const HOST_MEM_PRESSURE_LIMITS = {
   swapPercent: 95,
@@ -28,12 +31,19 @@ export interface HostMemoryParsers {
   swapUsage(text: string): { totalBytes: number; usedBytes: number } | undefined
   /** macOS `vm_stat`: free + inactive + speculative + purgeable, in bytes. */
   vmStatAvailable(text: string): number | undefined
+  /** macOS `memory_pressure`: `System-wide memory free percentage: 41%`. */
+  memoryPressureFreePercent(text: string): number | undefined
   /** Linux `/proc/meminfo`. `availableBytes` falls back to free + cached. */
   meminfo(text: string):
     | { totalBytes: number; freeBytes: number; cachedBytes: number; availableBytes: number; swapTotalBytes?: number; swapUsedBytes?: number }
     | undefined
-  /** True when both memory-pressure limits are met at once. */
-  memoryExhausted(swapPercent: number, memAvailablePercent: number, limits: { swapPercent: number; memAvailablePercent: number }): boolean
+  /** True when the platform's memory-pressure limits are met. On darwin swap is ignored (may be null); elsewhere both swap and available RAM must trip. */
+  memoryExhausted(
+    swapPercent: number | null,
+    memAvailablePercent: number,
+    limits: { swapPercent: number; memAvailablePercent: number },
+    platform?: string,
+  ): boolean
 }
 
 export function hostMemoryParsers(): HostMemoryParsers {
@@ -62,6 +72,12 @@ export function hostMemoryParsers(): HostMemoryParsers {
     }
     return (pages("free") + pages("inactive") + pages("speculative") + pages("purgeable")) * Number(size[1])
   }
+  function memoryPressureFreePercent(text: string): number | undefined {
+    const m = /System-wide memory free percentage:\s*([\d.]+)\s*%/i.exec(text)
+    if (!m) return undefined
+    const n = Number(m[1])
+    return Number.isFinite(n) ? n : undefined
+  }
   function meminfo(text: string): ReturnType<HostMemoryParsers["meminfo"]> {
     const kb = (k: string): number | undefined => {
       const m = new RegExp(`^${k}:\\s+(\\d+)\\s*kB`, "m").exec(text)
@@ -84,11 +100,13 @@ export function hostMemoryParsers(): HostMemoryParsers {
     }
   }
   function memoryExhausted(
-    swapPercent: number,
+    swapPercent: number | null,
     memAvailablePercent: number,
     limits: { swapPercent: number; memAvailablePercent: number },
+    platform?: string,
   ): boolean {
-    return swapPercent >= limits.swapPercent && memAvailablePercent <= limits.memAvailablePercent
+    if (platform === "darwin") return memAvailablePercent <= limits.memAvailablePercent
+    return swapPercent !== null && swapPercent >= limits.swapPercent && memAvailablePercent <= limits.memAvailablePercent
   }
-  return { sizeToBytes, swapUsage, vmStatAvailable, meminfo, memoryExhausted }
+  return { sizeToBytes, swapUsage, vmStatAvailable, memoryPressureFreePercent, meminfo, memoryExhausted }
 }

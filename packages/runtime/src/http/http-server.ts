@@ -23,6 +23,7 @@
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { readActionReport, resolveActionGateMode } from "../permissions/action-gate.js"
 import { agentprotoHome } from "../agentproto-home.js"
+import { catalogModelsQuery } from "./catalog-query.js"
 import "../sentinel-platform.js"
 
 import { buildLabeledStatsReport } from "../host/process-stats.js"
@@ -77,8 +78,9 @@ import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "../
 import type { BackgroundJobProgress } from "../automation/background-jobs.js"
 import { resolveCodexThreadClaim } from "../codex-caller-claim.js"
 import { promptRefusal } from "./prompt-refusal.js"
-import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "../sessions/sessions.js"
+import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire } from "../sessions/sessions.js"
 import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
+import { parseCallerSessionIdHeader, parseCallerSessionIdQuery, reservedCallerClaim } from "./caller-claims.js"
 import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
 import { createSessionLiveRelay } from "../sessions/live-relay.js"
 import { createSessionBrowsersReader, handleSessionBrowsersRoute, preferredLiveTab } from "../browser/session-browsers.js"
@@ -162,8 +164,8 @@ import {
 import { configGet, configSet } from "../config/config-tools.js"
 import type { ConfigKeySection } from "../config/config-schema.js"
 import { discoverMcps } from "../mcp/discovery.js"
-import { redactDiscoveredMcps, redactImportedMcp, redactImportedMcps } from "../mcp/discovery/redact.js"
-
+import { redactDiscoveredMcps, redactImportedMcp } from "../mcp/discovery/redact.js"
+import { listedImports } from "../mcp/server-identity.js"
 import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
 
 import { INGRESS_PROBE_PATH } from "../ingress-guard.js"
@@ -222,7 +224,7 @@ import {
   type ActivityListFilter,
 } from "../orchestration/activity-projection.js"
 
-import { writeNeedsOriginCheck } from "./write-origin-exemptions.js"; import { APP_CALL_PROOF_PATH, handleApprovals } from "../approvals/http.js"; import { inboxAuthOf } from "../approvals/inbox/route.js"
+import { writeNeedsOriginCheck } from "./write-origin-exemptions.js"; import { APP_CALL_PROOF_PATH, handleApprovals } from "../approvals/http.js"; import { inboxAuthOf } from "../approvals/inbox/route.js"; import { handleImportPropose } from "../mcp/consent/propose.js"
 
 import {
   HANDOFF_DRY_RUN_NOTE,
@@ -472,8 +474,8 @@ function messageOutcome(result: { queued: boolean; delivered?: { via: string } |
   return result.delivered?.via === "inbox" ? "inbox" : "delivered"
 }
 
-import { bearerFromHeader, bearerTokenMatches, type AuthOptions, type AuthSource } from "./http-auth.js"
-export { bearerFromHeader, bearerTokenMatches, type AuthOptions, type AuthSource } from "./http-auth.js"
+import { bearerFromHeader, bearerTokenMatches, guardedAuthReader, type AuthOptions } from "./http-auth.js"
+export { bearerFromHeader, bearerTokenMatches, isLoopbackBindAddress, nonLoopbackBindAuthError, type AuthOptions, type AuthSource } from "./http-auth.js"
 
 import type { RuntimeHttpServerOptions } from "./http-server-options.js"
 export type { RuntimeHttpServerOptions } from "./http-server-options.js"
@@ -485,6 +487,7 @@ export interface RuntimeHttpServerHandle {
 export async function startHttpServer(
   opts: RuntimeHttpServerOptions,
 ): Promise<RuntimeHttpServerHandle> {
+  const readAuth = guardedAuthReader(opts.bind, opts.auth)
   const launcher = await prepareOwnerLauncher(opts, req => isLoopback(req) && validateHost(req))
   const startedAt = opts.meta.startedAt ?? Date.now()
   const requestTiming = createRequestTiming({ slowRequests: true })
@@ -493,9 +496,6 @@ export async function startHttpServer(
     port: opts.port,
     ...(opts.bind ? { bind: opts.bind } : {}),
   })
-  const authSource: AuthSource = opts.auth ?? { mode: "none" }
-  const readAuth = (): AuthOptions =>
-    typeof authSource === "function" ? authSource() : authSource
 
   /**
    * Loopback bypass — requests originating from 127.0.0.1 / ::1 with
@@ -1195,38 +1195,6 @@ export async function startHttpServer(
     if (!raw) return undefined
     const names = raw.split(",").map(s => s.trim()).filter(Boolean)
     return names.length > 0 ? names : undefined
-  }
-
-  /** Mirrors `parseToolListQuery` for the `callerSessionId` query param
-   *  (PR 7 / Gap 7) — see `mcpServerFactory`'s doc for the wire contract. */
-  function parseCallerSessionIdQuery(url: string): string | undefined {
-    const qIdx = url.indexOf("?")
-    if (qIdx === -1) return undefined
-    const raw = new URLSearchParams(url.slice(qIdx + 1)).get("callerSessionId")
-    return raw && raw.length > 0 ? raw : undefined
-  }
-
-  /** The header twin of `parseCallerSessionIdQuery`; see
-   *  `CALLER_SESSION_ID_HEADER` (sessions.ts).
-   *
-   *  The query is the historical carrier of the caller's identity, but a URL
-   *  query is fragile: a client (or an intermediary) that rebuilds the mount
-   *  URL drops it, and the session goes anonymous to the gateway: no
-   *  `message_parent` (it cannot identify its caller), and no auto-parent
-   *  for the spawns it makes (they land as depth-0 orphans). The header
-   *  travels with the request whatever the client does to the URL, so the
-   *  identity is read from whichever carrier survived. The QUERY WINS when
-   *  both are present (it is the form the trust checks already read), and
-   *  the header is honoured on the same trust footing as a query claim
-   *  (loopback socket or a valid daemon bearer; see `externalClaimTrusted`).
-   */
-  function parseCallerSessionIdHeader(req: IncomingMessage): string | undefined {
-    const raw = req.headers[CALLER_SESSION_ID_HEADER]
-    const value = Array.isArray(raw) ? raw[0] : raw
-    if (!value) return undefined
-    const trimmed = value.trim()
-    if (!trimmed || !/^[A-Za-z0-9._:-]{1,128}$/.test(trimmed)) return undefined
-    return trimmed
   }
 
   /** `x-agentproto-claude-session`: the real Claude Code session id, set by the
@@ -2306,6 +2274,17 @@ export async function startHttpServer(
         if (serveEdge(req, res, mcpSandbox, opts.appIsolation) || refuseUnusableDeviceToken(req, res)) return
 
         applyCors(req, res)
+        // The single gate for a name the daemon reserves for itself
+        // (`caller-claims.ts`): refused here, before any route reads the claim
+        // and whatever the identity mode, because what those names stand for is
+        // the owner and the daemon is the only one that mints them. A caller
+        // that claims nothing, or an ordinary id, passes through untouched.
+        const reservedClaim = reservedCallerClaim(req)
+        if (reservedClaim) {
+          res.writeHead(403, { "content-type": "application/json" })
+          res.end(JSON.stringify({ error: "identity_reserved", message: "this caller name is reserved to the daemon" }))
+          return
+        }
         // The events origin is not a browser surface: its OPTIONS is routed on (405, Allow: POST), not answered by CORS.
         if (req.method === "OPTIONS" && !(opts.eventsMcp && path.startsWith("/mcp/events/"))) {
           res.writeHead(204)
@@ -2536,6 +2515,7 @@ export async function startHttpServer(
               // Content-addressed (the filename IS the sha256) — safe to
               // cache forever, unlike the session's own mutable state.
               "cache-control": "public, max-age=31536000, immutable",
+              ...attachmentHeaders(contentType),
             })
             res.end(bytes)
           } catch {
@@ -2584,21 +2564,7 @@ export async function startHttpServer(
             const contentType = version.isDirectory
               ? appUiContentType(extname(target))
               : (version.contentType ?? mimeTypeForExtension(extname(target).slice(1).toLowerCase()))
-            res.writeHead(200, {
-              "content-type": contentType,
-              "content-length": String(bytes.length),
-              "cache-control": "public, max-age=31536000, immutable",
-              // Sandboxed rendering: scripts/styles may run (an html/site
-              // artifact needs them to render at all) but the page can reach
-              // nowhere — no fetch/XHR/WS back to the daemon or anywhere
-              // else, no form submission, no framing by a third party.
-              "content-security-policy":
-                "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; " +
-                "style-src 'unsafe-inline'; img-src data: 'self'; font-src data: 'self'; " +
-                "connect-src 'none'; form-action 'none'; frame-ancestors 'self'",
-              "x-content-type-options": "nosniff",
-            })
-            res.end(bytes)
+            sendArtifact(req, res, contentType, bytes)
           } catch {
             res.writeHead(404, { "content-type": "application/json" })
             res.end(JSON.stringify({ error: "artifact_not_found" }))
@@ -4131,11 +4097,11 @@ export async function startHttpServer(
           })
         )
           return
-
+        if (path === "/mcps/imports/propose" && req.method === "POST") { const gate = checkSessionsToken(req); return gate !== "ok" ? rejectUnauthorizedSession(req, res, gate) : void (await handleImportPropose(req, res, opts.approvals)) }
         if (path === "/mcps/imports" && req.method === "GET") {
           const config = await loadImportedMcps()
           res.writeHead(200, { "content-type": "application/json" })
-          res.end(JSON.stringify({ ...config, imports: redactImportedMcps(config.imports) }))
+          res.end(JSON.stringify({ ...config, imports: await listedImports(config.imports) }))
           return
         }
         if (path === "/mcps/imports" && req.method === "POST") {
@@ -4445,7 +4411,7 @@ export async function startHttpServer(
 
         // Read-only catalog/vendor endpoint (SPEC §5) — no session, no auth
         // gate (same policy as /adapters and /presets). Query params:
-        // adapter, vendor, route, runnableOnly.
+        // adapter, vendor, route, runnableOnly, providers.
         if (path === "/catalog/models" && req.method === "GET") {
           if (!opts.listCatalogModels) {
             res.writeHead(501, { "content-type": "application/json" })
@@ -4463,14 +4429,7 @@ export async function startHttpServer(
             const qs = new URLSearchParams(
               url.includes("?") ? url.slice(url.indexOf("?") + 1) : "",
             )
-            const runnableOnlyParam = qs.get("runnableOnly")
-            const catalog = await opts.listCatalogModels({
-              // `?harness=` is canonical, `?adapter=` its deprecated alias.
-              ...((qs.get("harness") || qs.get("adapter")) ? { adapter: (qs.get("harness") || qs.get("adapter"))! } : {}),
-              ...(qs.get("vendor") ? { vendor: qs.get("vendor")! } : {}),
-              ...(qs.get("route") ? { route: qs.get("route")! } : {}),
-              ...(runnableOnlyParam === "true" ? { runnableOnly: true } : {}),
-            })
+            const catalog = await opts.listCatalogModels(catalogModelsQuery(qs))
             res.writeHead(200, { "content-type": "application/json" })
             res.end(JSON.stringify(catalog))
           } catch (err) {
@@ -5026,7 +4985,7 @@ export async function startHttpServer(
               ? { link: approvalLink, ...(opts.approvalsLinkChannel ? { linkChannel: opts.approvalsLinkChannel } : {}) }
               : {}),
             linkActorIds: opts.approvalsHumanTelegramIds ?? [], linkBots: opts.appToolCallDeps?.linkOwner?.botAliases, ...inboxAuthOf(opts.sessions),
-            ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}),
+            ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}), ...(opts.approvalsPageDecides ? { requireActShown: true } : {}), pageDecidesNow: opts.approvalsPageDecidesNow ?? (async () => (await loadConfig().catch(() => undefined))?.approvals?.pageDecides === true),
             ...(opts.sessions
               ? { sessionExists: (id: string) => opts.sessions?.get(id) !== undefined }
               : {}),
@@ -5218,7 +5177,7 @@ export async function startHttpServer(
           if (assetMatch && req.method === "GET") {
             const assetAppId = servedAppId(decodeURIComponent(assetMatch[1]!))
             if (appUiShellBlocked(assetAppId)) return
-            await handleAppUiAsset(req, res, assetAppId, assetMatch[2]!, opts.appRegistry)
+            await handleAppUiAsset(req, res, assetAppId, assetMatch[2]!, opts.appRegistry, opts.appFramed)
             return
           }
           // Installable UI (AIP-53): the derived web app manifest and its
@@ -5254,7 +5213,7 @@ export async function startHttpServer(
               uiAppId,
               opts.appRegistry,
               frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]),
-            )
+              { framed: opts.appFramed, detailed: isLoopback(req) || ((auth) => auth.mode === "none" || bearerTokenMatches(auth, bearerFromHeader(req.headers.authorization)))(readAuth()) })
             return
           }
           const sessionRunning = (id: string) => opts.sessions?.get(id)?.status === "running"
@@ -5339,7 +5298,7 @@ export async function startHttpServer(
           const linkAuthMatch = path.match(/^\/apps\/(.+)\/link-auth$/)
           if (linkAuthMatch && req.method === "POST") {
             if (!isSameOriginRequest(req) && guardBrowserOrigin(req, res)) return
-            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry)
+            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry, { actorIds: opts.approvalsHumanTelegramIds ?? [], botAliases: opts.appToolCallDeps?.linkOwner?.botAliases ?? ["default"], channelWired: opts.approvals !== undefined && opts.approvalsLinkChannel !== undefined }, opts.approvalsPageDecides && opts.approvals ? { read: (id: string) => opts.approvals?.get(id), pageAuth: { decidesNow: opts.approvalsPageDecidesNow ?? (async () => (await loadConfig().catch(() => undefined))?.approvals?.pageDecides === true), read: (id: string) => opts.approvals?.get(id), receiptOf: (id: string) => cardReceiptOf(opts.approvals?.getAdapterState(id, "telegram")), ...(opts.appLinkKeyPath ? { keyPath: opts.appLinkKeyPath } : {}), ...(linkProofUseFor(opts) ? { useProof: linkProofUseFor(opts)! } : {}), botTokenOf: async (alias: string) => (await opts.telegramCreds?.read(alias))?.token, ownerIds: opts.approvalsHumanTelegramIds ?? [] } } : undefined)
             return
           }
           // Binary sibling of the app_external_read MCP tool — streams a
@@ -5351,7 +5310,7 @@ export async function startHttpServer(
           if (blobMatch && req.method === "GET") {
             if (guardBrowserOrigin(req, res)) return
             if (!authorize(req, res)) return
-            await handleAppExternalBlob(req, res, decodeURIComponent(blobMatch[1]!), opts.appRegistry)
+            await handleAppExternalBlob(req, res, decodeURIComponent(blobMatch[1]!), opts.appRegistry, opts.appFramed)
             return
           }
         }
@@ -8831,12 +8790,13 @@ function identityRouteClass(path: string): string {
 }
 
 import { handleNativeInbound, handleProviderInbound, journaledInbound } from "../messaging/http-inbound.js"
+import { attachmentHeaders } from "./session-file-headers.js"; import { sendArtifact } from "./session-artifact-send.js"
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"
 import { prepareOwnerLauncher } from "./routes/owner-launcher.js"; import { appLinkChatOwnerRefusal, currentApprovalPageApp, guardBoundSessionRead, settleOwnerBoundToken } from "../apps/link-gate.js"
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { linkProofUseFor, disposeOwnerOpening, handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
-import { parseOperatorKillReason } from "./routes/request-helpers.js"
+import { cardReceiptOf } from "./routes/app-page-auth.js"; import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
 import { handleQueueDeliver } from "./routes/queue-deliver.js"
 import { noteMcpRequest, observeMcpRequest } from "./mcp-request-timing.js"

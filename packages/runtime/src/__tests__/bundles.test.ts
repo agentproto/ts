@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import {
@@ -310,5 +310,66 @@ describe("bundle provides (capability + access level)", () => {
     expect(bundlesProviding([read, unlabelled], "")).toEqual([])
     expect(providedAccess(read, "mail")).toBe("read")
     expect(providedAccess(unlabelled, "mail")).toBeUndefined()
+  })
+})
+
+describe("bundle store with content it cannot read", () => {
+  const good = { id: "good", label: "Good", mcpImports: [], skills: [], addedLater: 1 }
+  const broken = { id: "broken", label: 7, mcpImports: [], skills: ["do-not-print-me"] }
+  const next = { id: "next", label: "Next", mcpImports: [], skills: [] }
+  let warn: ReturnType<typeof vi.spyOn>
+
+  beforeEach(async () => {
+    await mkdir(dirname(BUNDLES_PATH()), { recursive: true })
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  })
+  afterEach(() => warn.mockRestore())
+
+  const seed = (body: unknown) =>
+    writeFile(BUNDLES_PATH(), typeof body === "string" ? body : JSON.stringify(body))
+  const onDisk = async () => JSON.parse(await readFile(BUNDLES_PATH(), "utf8"))
+
+  it("skips only the invalid bundle and warns with its id, not its content", async () => {
+    await seed({ version: 1, bundles: [good, broken] })
+    expect((await listBundles()).map(b => b.id)).toEqual(["good"])
+    const said = warn.mock.calls.flat().join("\n")
+    expect(said).toContain('"broken"')
+    expect(said).toContain("label")
+    expect(said).not.toContain("do-not-print-me")
+  })
+
+  it("keeps the invalid bundle and untouched fields across writes", async () => {
+    await seed({ version: 1, note: "kept", bundles: [good, broken] })
+    await createBundle(next)
+    await updateBundle("next", { label: "Renamed" })
+    await deleteBundle("next")
+    const disk = await onDisk()
+    expect(disk.note).toBe("kept")
+    expect(disk.bundles).toEqual([good, broken])
+  })
+
+  it("neither creates over nor updates an invalid bundle, but deletes it by id", async () => {
+    await seed({ version: 1, bundles: [broken] })
+    await expect(createBundle({ ...next, id: "broken" })).rejects.toThrow("already exists")
+    await expect(updateBundle("broken", { label: "x" })).rejects.toThrow("cannot be read")
+    expect((await onDisk()).bundles).toEqual([broken])
+    await expect(deleteBundle("broken")).resolves.toBe(true)
+    expect((await onDisk()).bundles).toEqual([])
+  })
+
+  it.each([
+    ["not JSON", "{ nope"],
+    ["a newer version", JSON.stringify({ version: 2, bundles: [good] })],
+  ])("never rewrites a file that is %s, and copies it aside", async (_label, body) => {
+    await seed(body)
+    await expect(listBundles()).resolves.toEqual([])
+    await expect(createBundle(next)).rejects.toThrow("left untouched")
+    await expect(deleteBundle("good")).rejects.toBeInstanceOf(BundleValidationError)
+    expect(await readFile(BUNDLES_PATH(), "utf8")).toBe(body)
+    const copies = (await readdir(dirname(BUNDLES_PATH()))).filter(n => n.includes(".unreadable-"))
+    expect(copies).toHaveLength(1)
+    const copy = join(dirname(BUNDLES_PATH()), copies[0]!)
+    expect(await readFile(copy, "utf8")).toBe(body)
+    expect((await stat(copy)).mode & 0o777).toBe(0o600)
   })
 })

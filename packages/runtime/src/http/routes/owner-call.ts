@@ -15,13 +15,14 @@ import { cardSaysRead, decideOwnerCrossAppTool, decideOwnerTool, type OwnerAppFa
 import { importAliasOwner, ownerAppFacts } from "../../apps/owner-opening/facts.js"
 import { projectOwnerPageResult, projectOwnerResult, scrubUrlsIn } from "../../apps/owner-opening/project.js"
 import { redactOwnerResult } from "../../apps/owner-opening/redact.js"
-import { OWNER_DATA_PLANE_TOOLS, OWNER_PAGE_APP_ID_TOOLS, type OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
+import { OWNER_DATA_PLANE_TOOLS, OWNER_PAGE_APP_ID_TOOLS, ownerPageClosedTool, type OwnerRefusalWhere } from "../../apps/owner-opening/closed-set.js"
 import { installPlanSummary } from "../../apps/install/plan-tools.js"
 import { ownAppProblem } from "../../apps/owner-opening/own-app.js"
 import { AGENT_ONLY_RESTART_REFUSAL, runAgentSessionsOnly } from "../../lifecycle/agent-only-restart.js"
 import { authorizeOwnerPageHostTool, ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
 import { decideOwnerPageTool, ownerInnerName, type OwnerPageDecision } from "../../apps/owner-opening/page-decision.js"
-import type { OwnerOpening } from "../../apps/owner-opening/service.js"
+import type { KeyCheck, OwnerOpening } from "../../apps/owner-opening/service.js"
+import { buildCapabilities, type CapabilityList } from "../../apps/owner-opening/capabilities.js"
 import type { AppRegistry } from "../../apps/registry.js"
 import { appRunProblem, performAppToolCall, type AppToolCallDeps } from "../../apps/tools.js"
 import type { DoorAudit } from "../../apps/owner-opening/access-door.js"
@@ -62,6 +63,8 @@ export interface OwnerCall {
   timeoutMs?: number
   /** Test seam: the host's imports file. Default: the real one. */
   loadImports?: () => Promise<ImportedMcpsConfig>
+  /** How the app's facts are read. The capability list, which judges many calls at once, reads each app once. */
+  facts?: typeof ownerAppFacts
 }
 
 type PageDecision = Extract<OwnerPageDecision, { open: true }>
@@ -88,7 +91,7 @@ async function decidePage(call: OwnerCall): Promise<PageRun | Extract<OwnerCallO
   const app = call.appRegistry.getApp(targetId)
   if (app === undefined) return refuse("app_unknown")
   const decision = decideOwnerPageTool({
-    registry: call.appRegistry, originId: call.appId, facts: await ownerAppFacts(app), cross, tool: call.tool, args: call.args,
+    registry: call.appRegistry, originId: call.appId, facts: await (call.facts ?? ownerAppFacts)(app), cross, tool: call.tool, args: call.args,
     fromButton: call.fromButton, canKeepApproval: call.deps?.approvals !== undefined,
   })
   if (!decision.open) {
@@ -246,7 +249,7 @@ async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targe
   const origin = call.appRegistry.getApp(call.appId)
   if (origin === undefined) return { closed: "app_unknown" }
   if (call.crossApp === null || call.crossApp === "") {
-    const facts = await ownerAppFacts(origin)
+    const facts = await (call.facts ?? ownerAppFacts)(origin)
     // The owner's agreement is read afresh at every call; the manifest takes no part in it. Without it the imports file is not even read.
     // It counts only for a key opened from the host's own button.
     const grant = call.fromButton && call.toolAccess !== "screen" ? await call.svc.importedOpenGrant(call.appId) : undefined
@@ -284,23 +287,92 @@ async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targe
   return { decision: decideOwnerCrossAppTool(await ownerAppFacts(target), call.tool, call.args), targetId: access.appId }
 }
 
-/** Decides and, when the call is open, runs it. */
-export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
+type Closed = Extract<OwnerCallOutcome, { kind: "closed" }>
+type Admitted = { kind: "open"; page: PageRun | undefined; decision: Extract<OwnerDecision | OwnerPageDecision, { open: true }>; targetId: string; tool: string }
+
+/**
+ * Whether the owner's door lets this call through, and who runs it. Runs nothing. Every call made with a key is judged here, and so is every
+ * entry of the capability list (`ownerKeyCapabilities`): the list cannot say something the door does not.
+ * The host's own rules (action gate, approval rules) and approval cards come after, when the call runs.
+ */
+export async function decideOwnerDoor(call: OwnerCall): Promise<Admitted | Closed> {
   const page = await decidePage(call)
   if (page && "kind" in page) return page
   const decided = page ?? await decide(call)
-  const toolForAudit = call.toolAccess === undefined ? call.tool : ownerInnerName(call.tool, call.args)
-  if ("closed" in decided) return { kind: "closed", reason: decided.closed, tool: toolForAudit, ...(decided.access ? { access: decided.access } : {}) }
+  const tool = call.toolAccess === undefined ? call.tool : ownerInnerName(call.tool, call.args)
+  if ("closed" in decided) return { kind: "closed", reason: decided.closed, tool, ...(decided.access ? { access: decided.access } : {}) }
   const { decision, targetId } = decided
-  if (!decision.open) return { kind: "closed", reason: `closed_${decision.reason}`, tool: toolForAudit }
+  if (!decision.open) return { kind: "closed", reason: `closed_${decision.reason}`, tool }
+  // A read of one run or one session is open only when the host's own record ties it to the route's app.
+  if (!page && decision.runner === "host") {
+    const notOwn = ownAppProblem(decision.tool, decision.args, call.appId)
+    if (notOwn !== undefined) return { kind: "closed", reason: notOwn, tool }
+  }
+  return { kind: "open", page, decision, targetId, tool }
+}
+
+/** What a refusal of the door tells the page: the stable code, and for a registry owner the place where the gesture is done. */
+export function ownerRefusalFields(closed: Closed, toolAccess: OwnerCall["toolAccess"]): { error: string; where?: OwnerRefusalWhere } {
+  const error = closed.reason === "button_required" ? "owner_button_required" : "host_only"
+  const where = toolAccess !== "owner" ? undefined : closed.where ?? ownerPageClosedTool(closed.tool)?.where ?? "paired-browser"
+  return { error, ...(where ? { where } : {}) }
+}
+
+/**
+ * What this key may do, for the page to display. Each entry is the answer of `decideOwnerDoor` to the witness call of that name, with the key's
+ * access re-read now. A refused key gives the key check's own refusal, never a list.
+ */
+export async function ownerKeyCapabilities(input: {
+  appRegistry: AppRegistry
+  deps: AppToolCallDeps | undefined
+  svc: OwnerOpening
+  appId: string
+  key: string
+  channel: string
+  loadImports?: () => Promise<ImportedMcpsConfig>
+}): Promise<{ ok: true; capabilities: CapabilityList } | Extract<KeyCheck, { ok: false }>> {
+  const { svc, key } = input
+  const checked = await svc.checkKey(key, input.appId, true)
+  if (!checked.ok) return checked
+  const facts = new Map<string, ReturnType<typeof ownerAppFacts>>()
+  const grants = new Map<string, ReturnType<OwnerOpening["importedOpenGrant"]>>()
+  const once = <T>(cache: Map<string, T>, id: string, read: () => T): T => cache.get(id) ?? cache.set(id, read()).get(id)!
+  const fromButton = checked.fromButton === true
+  const base: Omit<OwnerCall, "tool" | "args"> = {
+    appRegistry: input.appRegistry,
+    deps: input.deps,
+    svc: { ...svc, importedOpenGrant: id => once(grants, id, () => svc.importedOpenGrant(id)) },
+    appId: checked.appId,
+    telegramUserId: checked.telegramUserId,
+    fromButton,
+    toolAccess: checked.toolAccess,
+    key,
+    crossApp: null,
+    facts: app => once(facts, app.appId, () => ownerAppFacts(app)),
+    ...(input.loadImports ? { loadImports: input.loadImports } : {}),
+  }
+  const list = await buildCapabilities(
+    { access: checked.toolAccess === "screen" ? "guest" : "owner", channel: input.channel, fromButton, appId: checked.appId },
+    undefined,
+    async (tool, args) => {
+      const judged = await decideOwnerDoor({ ...base, tool, args })
+      if (judged.kind === "open") return { can: true }
+      return { can: false, where: ownerRefusalFields(judged, checked.toolAccess).where }
+    },
+  )
+  return { ok: true, capabilities: list }
+}
+
+/** Decides and, when the call is open, runs it. */
+export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
+  const judged = await decideOwnerDoor(call)
+  if (judged.kind === "closed") return judged
+  const { page, decision, targetId, tool: toolForAudit } = judged
   const cross = targetId !== call.appId
   // A host tool is judged for this caller before it runs: deny rules and the action gate apply, and a call that would ask for a yes is refused.
   // An imported tool the owner agreed to is judged by the imported call guard (deny rules, hooks, `tools.modes`) for `owner-opening:<account>`: it is told who
   // calls (`ownerOpening` rides on the call) and refuses what would ask a human.
   if (!page && decision.runner === "host") {
-    // A read of one run or one session is open only when the host's own record ties it to the route's app.
-    const notOwn = ownAppProblem(decision.tool, decision.args, call.appId)
-    if (notOwn !== undefined) return { kind: "closed", reason: notOwn, tool: toolForAudit }
     const refusal = await ownerHostToolRefusal(decision.tool, decision.args, `owner-opening:${call.telegramUserId}`)
     if (refusal !== undefined) return { kind: "closed", reason: refusal, tool: toolForAudit }
   }

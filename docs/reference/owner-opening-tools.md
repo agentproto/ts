@@ -139,7 +139,7 @@ The data plane of the app itself (`app_data_list`, `app_data_read`, `app_state_g
 | `user_preset_list` | none | |
 | `usage_rollup` | `window`, `groupBy` (required, without `profile`) | never `probe`, `githubEgress` or `profileRef` |
 | `app_data_list`, `app_data_read`, `app_state_get`, `app_state_list` | `appId` (forced to the route's app), `dir` / `path` / `tail` / `stage`, `item`, `kinds`, `since`, `limit` | |
-| `adapter_list`, `harness_list`, `adapter_models`, `harness_models`, `catalog_models`, `harness_capabilities`, `harness_preset_list` | the filters and page parameters of each tool (`harness`, `adapter`, `vendor`, `route`, `runnableOnly`, `harnessSlug`, `limit`, `cursor`, `fields` where it takes it) | |
+| `adapter_list`, `harness_list`, `adapter_models`, `harness_models`, `catalog_models`, `harness_capabilities`, `harness_preset_list` | the filters and page parameters of each tool (`harness`, `adapter`, `vendor`, `route`, `runnableOnly`, `providers`, `harnessSlug`, `limit`, `cursor`, `fields` where it takes it) | |
 | `app_status` (`appRunId`, `full`), `workflow_status` (`runId`, `full`), `workflow_artifact_get` (`runId`, `key`), `agent_output` (`sessionId`, `lastN`, `clean`), `app_session_events` (`sessionId`, `since`, `limit`), `session_artifact_list` (`sessionId`) | only for the route's own app (see below) | `command`, `argv`, `ptyResumeEnv`, `env` on `app_status` |
 | `daemon_health`, `host_load`, `tool_help` | `appPageCalls`; `detail` (only `summary`); `name`, `topic` | `fresh` and `budgetMs` of `host_load` are refused (they make the host sample again) |
 
@@ -170,6 +170,18 @@ An app opened from a chat can move to another page of the SAME app in the same t
 The new key never outlives the old one: the old key's own end is carried in the code and is a ceiling for the new key, so a chain of moves ends at the same moment as the first key. The old key stays valid until its own end (the back button, and another tab of the same app).
 
 In the bridge, with an owner key, `navigate(url)` asks for a handover code and assigns the target with the code and the Telegram facts in the fragment (the app's own fragment is kept), exactly as the opening does. Without an owner key (paired browser, computer) it is a plain `location.assign`. If the handover fails, the page does not navigate and shows the existing notice. When the browser has `window.navigation`, a cancelable cross-document `navigate` event to this app's own pages (a reload included; not a download, a posted form or a step back by the browser) is prevented and handled the same way; a navigation that already carries a code is let through. The fragment also carries `ownerTrail`, the pages of this app just left (at most 8, path and query only): the Telegram back button is shown on such a page, and a press opens the previous one again with a fresh code, in place of the current one. The key itself never goes in a URL, in storage, in `history.state` or in a log.
+
+## The chat window's own header
+
+A page shown inside a chat window gets one shared brick for the parts of the window it does not own, instead of writing them itself. `window.AgentprotoWindow` is that brick; it is spliced into the page bridge (`/apps/<appId>/ui`) and also served as its own file, `GET /apps/<appId>/open/telegram/window.js`, so a page the host does not rewrite (one opened by a link) may include it with `<script src>`.
+
+- `fullscreen`: on a client of 8.0 and up the brick asks for fullscreen once the page has announced itself (`web_app_request_fullscreen`), and on an older client it asks for nothing. `fullscreen_changed` and `fullscreen_failed` are followed into `AgentprotoWindow.fullscreen` (`on`, `off`, `failed`, or `pending` while the answer is out) and into a `data-tg-fullscreen` attribute on `<html>`.
+- `safe areas`: on the same clients it asks for the safe area and the content safe area (`web_app_request_safe_area`, `web_app_request_content_safe_area`) and turns `safe_area_changed` and `content_safe_area_changed` into the `--tg-safe-area-inset-top|bottom|left|right` and `--tg-content-safe-area-inset-top|bottom|left|right` variables on `<html>`; a page reads them in its CSS and moves nothing itself.
+- `back button`: `AgentprotoWindow.backButton = { show(), hide(), onPress(fn) }`, on a client of 6.1 and up. `show()` asks for the button even on the first page; `onPress(fn)` takes one handler at a time (the newest wins, and the returned function removes it). The bridge keeps the press while there is a step back to take, so `fn` runs only when none is left.
+
+The client version it judges is the page's own word: the launch key of its own address (`tgWebAppVersion`, or `tgVersion` as the opening writes it) or the query of its own `<script src>`. It is read for display only — no origin, version or start parameter is ever an authorization here, and nothing in the brick adds, widens or carries a right.
+
+The served file is public in the same way as the entry page: the answer is a constant built from no request, so the same bytes answer every app and every caller, and a key, a token, a cookie or a query changes nothing. It names no app, no account, no key, no token and no address of the host; the only hosts in it are the public web client origins a frame may post to. Including it grants nothing, and it holds no credential a page could spend.
 
 ## The install and update plans
 
@@ -230,3 +242,52 @@ Telegram exchanges, key redemption and checks, and signed-link exchanges read th
 Edit `apps.linkPolicy` in `config.json` by hand. A malformed policy or a duplicate key in a file that mentions the policy closes the affected link routes and prevents daemon configuration writes until the file is corrected. While the daemon runs, an enabled policy ends only with a readable file that no longer enables it: a missing or unreadable file keeps the affected links closed.
 
 With the policy enabled, a new manifest declaration of `ui.linkRoute: telegram-allowed` is reported as `linkRouteAdded` in install, provision, and resync results, apply results that install an app, and install plans that can read the local manifest. The daemon warns when a startup reinstall or re-point finds the same change.
+
+## The capability list
+
+A page must not guess what its caller may do. The daemon says it, computed by the functions that judge real calls, never copied by hand. It is
+**information for display and never an authorization**: every call is judged again when it is made.
+
+| Answer | Field | What it describes |
+|---|---|---|
+| `POST …/open/telegram/key` | `capabilities` | the key |
+| `POST …/open/telegram/capabilities` (header `x-agentproto-owner-key`, body `{}`) | `capabilities` | the key, read again: a withdrawal is refused like a call |
+| `POST …/open/telegram/session-link` | `capabilities`, `tokenCapabilities` | the key, and the session token just made |
+| `POST /apps/:appId/link-auth` | `capabilities` | the link-session token: never anything of the owner's |
+
+In an owner window the page never holds the key: it reads the list with `window.McpApp.capabilities()`, and `window.McpApp.openSession(id)` also
+resolves `capabilities` and `tokenCapabilities`. An absent field means an older host.
+
+```json
+{
+  "access": "owner",
+  "channel": "telegram",
+  "fromButton": true,
+  "appId": "@agentproto/session-chat",
+  "can": {
+    "listSessions": true, "readConversation": false, "createSession": true,
+    "prompt": true, "message": false, "interrupt": true, "stop": true, "markDone": true,
+    "restart": true, "continueFresh": true, "rename": true, "archive": true, "pin": true, "compact": true,
+    "setModel": true, "setEffort": true, "setPosture": true,
+    "queue": { "read": true, "deliver": true, "promote": true, "drop": true },
+    "permissions": { "read": true, "answer": false },
+    "usage": true, "sessionUsage": false, "artifacts": false, "activity": true, "settings": false,
+    "tasks": { "read": true, "create": false, "update": false },
+    "presets": { "read": true, "save": true, "delete": true },
+    "accounts": { "read": true, "write": false },
+    "schedule": { "read": true, "create": false, "update": false, "delete": true, "run": true },
+    "approvals": false, "pair": false, "accessSettings": false, "tunnels": false
+  },
+  "where": { "permissions.answer": "approval-card", "schedule.create": "paired-browser" }
+}
+```
+
+The values above are an example: they follow the app's `ui.tools` or `ui.toolScope` and the caller.
+
+- `access`: `owner`, `guest` (screen only) or `link` (a link-session token). `channel` comes from the credential the daemon verified.
+- `fromButton`: key lists only. `sessionId`: set when the list holds for that one session.
+- `can`: a fixed vocabulary. The tool behind each name is `CAPABILITY_WITNESSES` (`apps/owner-opening/capabilities.ts`).
+- `where`: for some refused entries of a registry owner's key, the word the refused call would carry.
+
+A `true` entry says the door lets the call through. A host approval rule, the action gate or an approval card can still stop or hold it. A read tied
+to the app's own sessions is `false` for an arbitrary session.

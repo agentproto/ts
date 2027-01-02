@@ -78,7 +78,12 @@ export interface RuntimeHttpServerOptions {
   bind?: string
   auth?: AuthSource
   /** Names-only comparison of current daemon configuration and process environment. */
-  daemonEnvStatus?: () => Promise<{ applied: string[]; stale: string[] }>
+  daemonEnvStatus?: () => Promise<{
+    applied: string[]
+    stale: string[]
+    /** The secret-looking variables of the daemon's own environment, by name (never values), and the agent env filter's mode. */
+    agentEnv?: { mode: "on" | "observe" | "off"; forced: boolean; count: number; names: string[] }
+  }>
   /**
    * Heap diagnostics (E99), behind the operator-only `GET /debug/heap` and
    * `POST /debug/heap-snapshot`. Absent ⇒ both routes 404.
@@ -573,6 +578,12 @@ export interface RuntimeHttpServerOptions {
    *  Empty/absent ⇒ approval links are off: `GET /approvals/:id` and the
    *  link channel's decision route refuse every link token. */
   approvalsHumanTelegramIds?: readonly string[]
+  /** The approval page decides (approvals.pageDecides): a link decision must then carry the hash of the act it showed.
+   *  Off unless a host sets it, so today's console pages keep deciding as they do. */
+  approvalsPageDecides?: boolean
+  /** Whether the page decides, read at each decision instead of at boot: a page session already handed out stops deciding the
+   *  moment the setting is turned off. Absent ⇒ read from the daemon's own configuration at the decision. */
+  approvalsPageDecidesNow?: () => Promise<boolean>
   /** The channel an approval link decides as (`approvals/approval-link`
    *  wiring): the adapter channel id whose link tokens this daemon mints.
    *  Absent ⇒ a link still reads (and reads files) but its decides always
@@ -642,6 +653,8 @@ export interface RuntimeHttpServerOptions {
   appRegistry?: AppRegistry
   /** Apps served on an origin of their own (`apps.isolated`, read strictly by the host) and the built-in ones that must be. Absent: none. */
   appIsolation?: import("./edge.js").IsolationInput
+  /** Installed apps whose screen runs in a sandboxed frame (`apps.framed`). Absent: none. */
+  appFramed?: import("../apps/framed/settings.js").FramedSetting
   /** Owner opening's durable binding path and optional test overrides for the clock, settings, audit, limits and Telegram key. */
   ownerOpening?: import("./routes/owner-opening.js").OwnerOpeningHost["ownerOpening"]
   /** Device grants of apps served on their own origin (`POST /apps/<id>/device-grant/*`). Absent: those routes answer 503. */

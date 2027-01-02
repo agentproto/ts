@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   addAuthProfile,
   authProfilesPath,
@@ -9,6 +9,7 @@ import {
   listAuthProfiles,
   loadAuthProfiles,
   removeAuthProfile,
+  unreadableSlotUsers,
 } from "../profile-store.js"
 import { registerSubaccountProvider, unregisterSubaccountProvider } from "../subaccounts.js"
 
@@ -273,5 +274,95 @@ describe("codexHome on disk", () => {
     const got = await getAuthProfile("codex-solo")
     expect(got?.codexHome).toBe("~/.codex-solo")
     expect(got?.subaccount?.kind).toBe("workspace")
+  })
+})
+
+describe("auth profile store with content it cannot read", () => {
+  const SECRET = "sk-do-not-print-me"
+  const good = { id: "good", vendor: "anthropic", method: "api-key", credentialRef: "slot-good", addedLater: 1 }
+  const broken = { id: "broken", vendor: "anthropic", method: SECRET, credentialRef: "slot-shared" }
+  let prevAgentprotoHome: string | undefined
+  let warn: ReturnType<typeof vi.spyOn>
+
+  beforeEach(async () => {
+    prevAgentprotoHome = process.env.AGENTPROTO_HOME
+    delete process.env.AGENTPROTO_HOME
+    await mkdir(dirname(authProfilesPath()), { recursive: true })
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    if (prevAgentprotoHome !== undefined) process.env.AGENTPROTO_HOME = prevAgentprotoHome
+    warn.mockRestore()
+  })
+
+  const seed = (body: unknown) =>
+    writeFile(authProfilesPath(), typeof body === "string" ? body : JSON.stringify(body), { mode: 0o600 })
+  const onDisk = async () => JSON.parse(await readFile(authProfilesPath(), "utf8"))
+  const next = { id: "new", endpoint: "moonshot", method: "api-key" as const, credentialRef: "slot-new" }
+
+  it("skips only the invalid entry and warns with its name, not its content", async () => {
+    await seed({ version: 1, profiles: { good, broken } })
+    expect((await listAuthProfiles()).map(p => p.id)).toEqual(["good"])
+    const said = warn.mock.calls.flat().join("\n")
+    expect(said).toContain('"broken"')
+    expect(said).toContain("method")
+    expect(said).not.toContain(SECRET)
+    expect(said).not.toContain("slot-shared")
+  })
+
+  it("keeps the invalid entry and untouched fields as they were across writes", async () => {
+    await seed({ version: 1, note: "kept", profiles: { good, broken } })
+    await addAuthProfile(next)
+    await removeAuthProfile("new")
+    await addAuthProfile(next)
+    const disk = await onDisk()
+    expect(disk.note).toBe("kept")
+    expect(disk.profiles.broken).toEqual(broken)
+    expect(disk.profiles.good).toEqual(good)
+    expect(disk.profiles.new).toMatchObject({ vendor: "moonshot" })
+  })
+
+  it("does not overwrite an invalid entry with a profile of the same id, but removes it by id", async () => {
+    await seed({ version: 1, profiles: { broken } })
+    await expect(addAuthProfile({ ...next, id: "broken" })).rejects.toThrow('"broken"')
+    expect((await onDisk()).profiles.broken).toEqual(broken)
+    await expect(removeAuthProfile("broken")).resolves.toBe(true)
+    expect((await onDisk()).profiles).toEqual({})
+  })
+
+  it("reports the credential slots invalid entries still point at", async () => {
+    await seed({ version: 1, profiles: { good, broken } })
+    await expect(unreadableSlotUsers()).resolves.toEqual([{ id: "broken", credentialRef: "slot-shared" }])
+  })
+
+  it.each([
+    ["not JSON", `{"version":1,"profiles":{"a":"${SECRET}"`],
+    ["a newer version", JSON.stringify({ version: 2, profiles: { good } })],
+    ["no profile map", JSON.stringify({ version: 1, profiles: [good] })],
+  ])("never rewrites a file that is %s, and copies it aside", async (_label, body) => {
+    await seed(body)
+    await expect(listAuthProfiles()).resolves.toEqual([])
+    const refusal = await addAuthProfile(next).then(() => "", (err: Error) => err.message)
+    expect(refusal).toContain("left untouched")
+    expect(refusal).not.toContain(SECRET)
+    await expect(removeAuthProfile("good")).rejects.toThrow("left untouched")
+    expect(await readFile(authProfilesPath(), "utf8")).toBe(body)
+    const copies = (await readdir(dirname(authProfilesPath()))).filter(n => n.includes(".unreadable-"))
+    expect(copies).toHaveLength(1)
+    const copy = join(dirname(authProfilesPath()), copies[0]!)
+    expect(await readFile(copy, "utf8")).toBe(body)
+    expect((await stat(copy)).mode & 0o777).toBe(0o600)
+    expect(warn.mock.calls.flat().join("\n")).not.toContain(SECRET)
+  })
+
+  it("replaces the file by rename, keeping mode 0600", async () => {
+    await addAuthProfile(next)
+    const before = await stat(authProfilesPath())
+    await addAuthProfile({ ...next, id: "other" })
+    const after = await stat(authProfilesPath())
+    expect(after.ino).not.toBe(before.ino)
+    expect(after.mode & 0o777).toBe(0o600)
+    expect((await readdir(dirname(authProfilesPath()))).filter(n => n.endsWith(".tmp"))).toEqual([])
   })
 })

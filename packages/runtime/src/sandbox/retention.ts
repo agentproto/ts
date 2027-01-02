@@ -43,10 +43,12 @@ export async function observeSandboxState(
   }
 }
 
+/** False when the teardown failed: the box may still run, and the ledger keeps
+ *  saying so. */
 export async function releaseSandboxAfterFailure(
   host: { sandboxId: string; pause?(): Promise<void>; stop(opts?: { force?: boolean }): Promise<void> },
   pauseOnReuse = false,
-): Promise<void> {
+): Promise<boolean> {
   const retained = isSandboxRetained(host.sandboxId)
   if (retained) {
     if (!host.pause) {
@@ -55,24 +57,30 @@ export async function releaseSandboxAfterFailure(
         await host.stop({ force: true })
         recordSandboxState(host.sandboxId, "stopped")
         releaseSandboxRetention(host.sandboxId)
+        return true
       } catch (err) {
         console.warn(`[sandbox] could not stop retained sandbox "${host.sandboxId}"; keeping its marker: ${err}`)
+        return false
       }
-      return
     }
     try {
       await host.pause()
       recordSandboxState(host.sandboxId, "paused")
     } catch (err) {
       console.warn(`[sandbox] could not pause retained sandbox "${host.sandboxId}": ${err}`)
+      return false
     }
-  } else if (pauseOnReuse && host.pause) {
-    await host.pause().catch(() => undefined)
-    recordSandboxState(host.sandboxId, "paused")
-  } else {
-    await host.stop().catch(() => undefined)
-    recordSandboxState(host.sandboxId, "stopped")
+    return true
   }
+  const pause = pauseOnReuse && host.pause !== undefined
+  try {
+    await (pause ? host.pause!() : host.stop())
+  } catch (err) {
+    console.warn(`[sandbox] could not ${pause ? "pause" : "stop"} sandbox "${host.sandboxId}": ${err}`)
+    return false
+  }
+  recordSandboxState(host.sandboxId, pause ? "paused" : "stopped")
+  return true
 }
 
 /**

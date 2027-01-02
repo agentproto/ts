@@ -10,8 +10,11 @@
  */
 
 import { existsSync } from "node:fs"
+import { readFile, rm } from "node:fs/promises"
+import { createInterface } from "node:readline"
 import { basename, isAbsolute, resolve as resolvePath } from "node:path"
 import { KeychainStore } from "@agentproto/auth"
+import { insideDaemonSession, startedByDaemon } from "@agentproto/runtime/operator-credential"
 import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
 import {
   IMPORTED_MCPS_PATH,
@@ -20,11 +23,19 @@ import {
   saveImportedMcps,
   sessionsUsingMcpImport,
   withImportsLock,
+  SECRET_NAME,
+  SECRET_SHAPE,
+  isSecretPlaceholder,
+  urlHoldsSecret,
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
+import { readOnlyAllowTools } from "@agentproto/runtime/mcp-library"
 import { mcpOAuthClientRef, mcpOAuthRef } from "@agentproto/runtime/mcp-oauth"
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
+
+export { urlHoldsSecret }
 
 const HIDDEN = "<hidden>"
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -33,15 +44,10 @@ const HEADER = /^([A-Za-z0-9!#$%&'*+.^_`|~-]+)\s*:\s*(.+)$/
 
 // ── Secret detection ─────────────────────────────────────────────
 
-const SECRET_NAME = /token|secret|passw(or)?d|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|bearer/i
 /** `--token-file`, `--api-key-env`, `--max-tokens`… name where a secret is, or are not one. */
 const NOT_THE_VALUE = /(file|path|dir|env|url|uri|name|type|mode|limit|timeout|tokens)$/i
-const SECRET_SHAPE =
-  /^(sk[-_][\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|glpat-[\w-]{8,}|xox[abposr]-[\w-]{8,}|AKIA[0-9A-Z]{16}|AIza[\w-]{20,}|r8_\w{8,}|hf_\w{8,}|npm_\w{8,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)|^bearer\s+[^$\s]/i
 const URL_PASSWORD = /:\/\/[^/\s:@]*:[^/\s@$]+@/
 const AUTH_HEADER = /^\s*(authorization|x-api-key|cookie)\s*:\s*(?!.*\$\{)\S/i
-
-const isPlaceholder = (v: string): boolean => v.includes("${")
 
 /** Indexes of the arguments that hold a secret. */
 function secretArgIndexes(args: readonly string[]): number[] {
@@ -51,16 +57,16 @@ function secretArgIndexes(args: readonly string[]): number[] {
     const pair = /^-{0,2}([\w.-]+)=(.*)$/s.exec(a)
     const value = pair ? pair[2]! : a
     if (SECRET_SHAPE.test(value) || URL_PASSWORD.test(a) || AUTH_HEADER.test(a)) found.add(i)
-    else if (pair && SECRET_NAME.test(pair[1]!) && !NOT_THE_VALUE.test(pair[1]!) && value && !isPlaceholder(value)) found.add(i)
+    else if (pair && SECRET_NAME.test(pair[1]!) && !NOT_THE_VALUE.test(pair[1]!) && value && !isSecretPlaceholder(value)) found.add(i)
     if (!pair && a.startsWith("-") && SECRET_NAME.test(a) && !NOT_THE_VALUE.test(a)) {
       const next = args[i + 1]
-      if (next !== undefined && !next.startsWith("-") && !isPlaceholder(next)) found.add(i + 1)
+      if (next !== undefined && !next.startsWith("-") && !isSecretPlaceholder(next)) found.add(i + 1)
     }
   }
   return [...found]
 }
 
-function hideArgs(args: readonly string[]): string[] {
+export function hideArgs(args: readonly string[]): string[] {
   const hidden = new Set(secretArgIndexes(args))
   return args.map((a, i) => {
     if (!hidden.has(i)) return a
@@ -69,14 +75,7 @@ function hideArgs(args: readonly string[]): string[] {
   })
 }
 
-const isSecretParam = (k: string): boolean => SECRET_NAME.test(k) || /^(key|sig|signature|auth)$/i.test(k)
-
-function urlHoldsSecret(url: URL): boolean {
-  if (url.password || url.username) return true
-  return [...url.searchParams].some(([k, v]) => !isPlaceholder(v) && v !== "" && (isSecretParam(k) || SECRET_SHAPE.test(v)))
-}
-
-function hideUrl(raw: string): string {
+export function hideUrl(raw: string): string {
   try {
     const u = new URL(raw)
     if (!urlHoldsSecret(u)) return raw
@@ -97,7 +96,7 @@ function redact(text: string, secrets: ReadonlySet<string>): string {
 }
 
 /** A server chooses its own names: no control characters reach the terminal. */
-const printable = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?")
+export const printable = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")
 
 const shellQuote = (s: string): string => (/^[A-Za-z0-9_@%+=:,./<>-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
 const commandLine = (command: string, args: readonly string[]): string => [command, ...args].map(shellQuote).join(" ")
@@ -137,6 +136,10 @@ export interface AddArgs {
   /** `undefined` value = take it from the caller's environment. */
   env: Array<[string, string | undefined]>
   headers: Array<[string, string]>
+  /** Only the actions the server declares read-only, as listed now, may be called. */
+  readOnly: boolean
+  /** In an interactive terminal, do not ask before saving a read-only list. */
+  yes: boolean
 }
 
 /** Errors never repeat what was typed beyond an option's name: it may be a secret. */
@@ -144,11 +147,13 @@ export function parseAddArgs(argv: readonly string[]): AddArgs | { error: string
   const dashes = argv.indexOf("--")
   const own = dashes < 0 ? argv : argv.slice(0, dashes)
   const server = dashes < 0 ? [] : argv.slice(dashes + 1)
-  const out: AddArgs = { name: "", sse: false, args: server.slice(1), env: [], headers: [] }
+  const out: AddArgs = { name: "", sse: false, args: server.slice(1), env: [], headers: [], readOnly: false, yes: false }
   if (server[0] !== undefined) out.command = server[0]
   for (let i = 0; i < own.length; i++) {
     const a = own[i]!
     if (a === "--sse") out.sse = true
+    else if (a === "--read-only") out.readOnly = true
+    else if (a === "--yes" || a === "-y") out.yes = true
     else if (a === "--url" || a === "--env" || a === "--header") {
       const v = own[++i]
       if (!v) return { error: `${a} needs a value` }
@@ -187,10 +192,32 @@ export function parseAddArgs(argv: readonly string[]): AddArgs | { error: string
 export interface ServerProbe {
   /** `name version` as the server reports itself. */
   server?: string
-  tools: string[]
+  tools: { name: string; readOnlyHint?: boolean }[]
 }
 
-export interface McpAddDeps {
+/** What tells whether a person is here. A terminal alone does not. */
+export interface PersonFacts {
+  /** stdin and stdout are a terminal. */
+  interactive?: boolean
+  /** This process runs inside a daemon session. */
+  insideDaemonSession?: boolean
+  /** This process was started by the daemon. */
+  startedByDaemon?: boolean
+}
+
+export const personPresent = (f: PersonFacts): boolean =>
+  Boolean(f.interactive) && !f.insideDaemonSession && !f.startedByDaemon
+
+/** The facts about this process, for the CLI wiring. */
+export function cliPersonFacts(): PersonFacts {
+  return {
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    insideDaemonSession: insideDaemonSession(),
+    startedByDaemon: startedByDaemon(),
+  }
+}
+
+export interface McpAddDeps extends PersonFacts {
   load: () => Promise<ImportedMcpsConfig>
   save: (c: ImportedMcpsConfig) => Promise<void>
   /** The imports file's lock: held across duplicate check, keychain writes and save. */
@@ -206,6 +233,8 @@ export interface McpAddDeps {
   /** Path of the imports file, for messages. */
   file: string
   connect?: (entry: ImportedMcpEntry) => Promise<ServerProbe>
+  /** Asked before a read-only list is saved, with the actions kept. */
+  confirm?: (allowed: string[], all: string[]) => Promise<boolean>
   /** Overall bound on the start + tool listing. */
   timeoutMs?: number
 }
@@ -227,14 +256,14 @@ async function probeServer(entry: ImportedMcpEntry): Promise<ServerProbe> {
   const { type, command, args, cwd, env, url, headers } = entry.snapshot
   const client = await openMcpClient(
     { type, command, args, cwd, env, url, headers },
-    { label: `"${entry.alias}"`, expandHeaders: true },
+    { label: `"${entry.alias}"`, expandHeaders: true, programEnv: "declared" },
   )
   try {
-    const tools: string[] = []
+    const tools: ServerProbe["tools"] = []
     let cursor: string | undefined
     do {
       const page = await client.listTools(cursor ? { cursor } : undefined)
-      tools.push(...page.tools.map(t => t.name))
+      tools.push(...page.tools.map(t => ({ name: t.name, readOnlyHint: t.annotations?.readOnlyHint })))
       cursor = page.nextCursor
     } while (cursor)
     const v = client.getServerVersion()
@@ -255,7 +284,98 @@ export interface McpAddReport {
   tools: string[]
 }
 
+/** Values that must never be shown: what --env and --header carry, and secret-named variables. */
+function knownSecrets(input: Pick<AddArgs, "env" | "headers">, env: McpAddDeps["env"]): Set<string> {
+  const secrets = new Set<string>()
+  const expand = (v: string): string => v.replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (_, k: string, d?: string) => env[k] ?? d ?? "")
+  const given = [...input.env.map(([k, v]) => v ?? env[k] ?? ""), ...input.headers.map(([, v]) => v)]
+  for (const v of given) {
+    for (const s of [v, expand(v), v.replace(/^\w+\s+/, "")]) if (s.length >= 4) secrets.add(s)
+  }
+  for (const [k, v] of Object.entries(env)) if (v && v.length >= 4 && SECRET_NAME.test(k)) secrets.add(v)
+  return secrets
+}
+
+/** A word of a command to paste into a shell, with the known and secret-shaped parts hidden. */
+function pasteWord(secrets: ReadonlySet<string>): (s: string) => string {
+  const scrub = (word: string): string =>
+    redact(word, secrets)
+      .split(/([/\\?&#=:;,\s]+)/)
+      .map(part => (SECRET_SHAPE.test(part) ? HIDDEN : part))
+      .join("")
+  // Stricter than `shellQuote`, which is for display: this line gets pasted into a shell.
+  return s => quoteWord(scrub(s))
+}
+
+const quoteWord = (s: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
+
+function refusedByHand(line: string, notes: string[] = [], what = "adding an MCP server"): string {
+  const all = [
+    ...notes,
+    ...(line.includes("<value>") || line.includes(HIDDEN) ? [`replace each <value> or ${HIDDEN} with the real one`] : []),
+  ]
+  return (
+    `${what} needs a person at an interactive terminal, so nothing was saved. ` +
+    `Run this by hand in a terminal${all.length ? ` (${all.join("; ")})` : ""}:\n  ${line}`
+  )
+}
+
+/** A word safe to show on a terminal: quoted as for a shell, with secret-looking parts hidden. */
+export function shownWord(env: McpAddDeps["env"] = process.env): (s: string) => string {
+  const word = pasteWord(knownSecrets({ env: [], headers: [] }, env))
+  return s => printable(word(s))
+}
+
+/** The same refusal for the other ways in: `argv` is what follows `base` on the command line. */
+export function byHandArgv(
+  argv: readonly string[],
+  { what, base = ["agentproto", "mcp"] }: { what?: string; base?: string[] } = {},
+): string {
+  const word = pasteWord(knownSecrets({ env: [], headers: [] }, process.env))
+  let fragment = false
+  const safe = hideArgs(argv).map((a, i) => {
+    if (argv[i - 1] !== "--url" || a === HIDDEN) return a
+    const [url = "", ...rest] = a.split("#")
+    fragment ||= rest.length > 0
+    return hideUrl(url)
+  })
+  const line = printable([...base, ...safe.map(word)].join(" "))
+  return refusedByHand(line, fragment ? ["the URL fragment, after #, was removed"] : [], what)
+}
+
+/** The refusal of an add made without a person: why, and the same add to type in a terminal, with no secret in it. */
+function byHand(input: AddArgs, deps: Pick<McpAddDeps, "env" | "cwd">): string {
+  const word = pasteWord(knownSecrets(input, deps.env))
+  const quote = quoteWord
+
+  const words = ["agentproto", "mcp", "add", word(input.name)]
+  // A fragment is never sent to a server, so leaving it out does not change what is added.
+  const [url, ...fragment] = input.url?.split("#") ?? []
+  if (url !== undefined) words.push("--url", word(hideUrl(url)))
+  if (input.sse) words.push("--sse")
+  if (input.readOnly) words.push("--read-only")
+  for (const [key] of input.env) words.push("--env", quote(key))
+  for (const [key, value] of input.headers) {
+    words.push("--header", quote(`${key}: ${/^((Bearer|Basic|Token) )?\$\{\w+\}$/.test(value) ? value : "<value>"}`))
+  }
+  let cd = ""
+  if (input.command !== undefined) {
+    // What is glued to a short option may be its value, so it is not shown.
+    const args = hideArgs(input.args).map(a => (/^-[A-Za-z0-9]./.test(a) ? `${a.slice(0, 2)}${HIDDEN}` : a))
+    words.push("--", word(input.command), ...args.map(word))
+    const cwd = neededCwd(input.command, input.args, deps.cwd)
+    if (cwd) cd = `cd ${word(cwd)} && `
+  }
+  const line = printable(cd + words.join(" "))
+  return refusedByHand(line, [
+    ...(input.env.length ? ["set each --env variable there first"] : []),
+    ...(fragment.length ? ["the URL fragment, after #, was removed"] : []),
+  ])
+}
+
 export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddReport> {
+  // First, before anything is started or contacted. `--yes` cannot stand in for the person.
+  if (!personPresent(deps)) throw new Error(byHand(input, deps))
   const { name, command, args } = input
   const duplicate = (c: ImportedMcpsConfig): boolean => c.imports.some(e => e.alias === name || e.id === `manual:cli:${name}`)
   const taken = `'${name}' is already imported; run \`agentproto mcp remove ${name}\` first, or pick another name`
@@ -291,12 +411,7 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
   }
   const headers = Object.fromEntries(input.headers)
 
-  const secrets = new Set<string>()
-  const expand = (v: string): string => v.replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (_, k: string, d?: string) => deps.env[k] ?? d ?? "")
-  for (const v of [...Object.values(env), ...Object.values(headers)]) {
-    for (const s of [v, expand(v), v.replace(/^\w+\s+/, "")]) if (s.length >= 4) secrets.add(s)
-  }
-  for (const [k, v] of Object.entries(deps.env)) if (v && v.length >= 4 && SECRET_NAME.test(k)) secrets.add(v)
+  const secrets = knownSecrets(input, deps.env)
 
   if (duplicate(await deps.load())) throw new Error(taken)
 
@@ -345,17 +460,29 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
     probe = await within(deps.timeoutMs ?? PROBE_TIMEOUT_MS, (deps.connect ?? probeServer)(entry))
   } catch (err) {
     const why = redact(err instanceof Error ? err.message : String(err), secrets)
-    const oauth =
-      command === undefined && /401|unauthorized/i.test(why)
-        ? `\nIf this server signs in with OAuth: agentproto mcp login ${name} --url ${input.url}`
-        : ""
+    const needsLogin = command === undefined && /401|unauthorized/i.test(why)
+    // `mcp login` imports every action, writes included: it must not be suggested for a read-only add.
+    const oauth = needsLogin
+      ? input.readOnly
+        ? "\nThis server needs an account and cannot be added read-only yet; nothing was added."
+        : `\nIf this server signs in with OAuth: agentproto mcp login ${name} --url ${shellQuote(input.url!)}`
+      : ""
     // No `cause`: it would carry the unredacted text.
     const message = `'${name}' did not start, nothing was saved: ${why}${oauth}`
     throw err instanceof ProbeTimeoutError ? new ProbeTimeoutError(message) : new Error(message)
   }
+  // The list is the tools seen now: one the server adds later is not in it. A name made of pattern characters refuses the whole add.
+  const allowTools = input.readOnly ? readOnlyAllowTools(probe.tools) : undefined
+  const toolNames = probe.tools.map(t => t.name)
   const server = probe.server ? printable(redact(probe.server, secrets)) : "(no name)"
-  deps.print(`Server answered: ${server}, ${probe.tools.length} tool(s)`)
-  if (probe.tools.length) deps.print(`  ${printable(redact(probe.tools.join(", "), secrets))}`)
+  deps.print(`Server answered: ${server}, ${toolNames.length} tool(s)`)
+  if (toolNames.length) deps.print(`  ${printable(redact(toolNames.join(", "), secrets))}`)
+  if (allowTools) {
+    deps.print(`Read-only: ${allowTools.length} of ${toolNames.length} tool(s) allowed, the ones the server declares read-only. Actions it adds later stay blocked.`)
+    if (allowTools.length) deps.print(`  allowed: ${printable(redact(allowTools.join(", "), secrets))}`)
+    if (!input.yes && !(await deps.confirm?.(allowTools, toolNames))) throw new Error("not confirmed, so nothing was saved")
+    deps.print("  A read still sends what it asks to the server, and the declaration is the server's own word.")
+  }
 
   const saved = await deps.lock(async () => {
     const config = await deps.load()
@@ -374,8 +501,9 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
         const keys = refs.map(r => r.slice(r.lastIndexOf("#") + 1)).join(", ")
         throw new Error(`could not store a value in the OS keychain (tried ${keys}); nothing was saved`)
       }
-      await deps.save({ ...config, imports: [...config.imports, moved.entry] })
-      return moved.entry
+      const withList = allowTools ? { ...moved.entry, allowTools } : moved.entry
+      await deps.save({ ...config, imports: [...config.imports, withList] })
+      return withList
     } catch (err) {
       for (const ref of refs) await deps.secrets.remove(ref).catch(() => {})
       throw err
@@ -386,7 +514,7 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
   const stored = [...Object.values(saved.secretRefs?.env ?? {}), ...Object.values(saved.secretRefs?.headers ?? {})]
   for (const ref of stored) deps.print(`  secret stored in the OS keychain: ${ref}`)
   if (saved.snapshot.type === "stdio") deps.print("The daemon asks the owner once before it first starts this command (if its environment changes what runs, only the owner's own start asks).")
-  return { entry: saved, tools: probe.tools }
+  return { entry: saved, tools: toolNames }
 }
 
 export async function mcpList(deps: Pick<McpAddDeps, "load" | "print">): Promise<void> {
@@ -408,6 +536,43 @@ export async function mcpList(deps: Pick<McpAddDeps, "load" | "print">): Promise
 export interface McpRemoveDeps extends Pick<McpAddDeps, "load" | "save" | "lock" | "secrets" | "print"> {
   /** Ids of running sessions that mount the import. */
   sessionsUsing: (id: string) => Promise<string[]>
+  /** Agentproto home (tests). Defaults to agentprotoHome(). */
+  home?: string
+}
+
+async function localCredentialRefPath(entry: ImportedMcpEntry, home = agentprotoHome()): Promise<string | undefined> {
+  // Only clean up credentials created by `mcp add-local`: snapshot http, loopback,
+  // resolve snapshot, aip-59, and a host-file ref for the entry's own alias.
+  if (entry.snapshot.type !== "http" || entry.resolve === "live" || entry.subsession !== "aip-59") return undefined
+  let target: URL
+  try {
+    target = new URL(entry.snapshot.url ?? "")
+    if (!["http:", "https:"].includes(target.protocol) || !["127.0.0.1", "[::1]"].includes(target.hostname) || target.username || target.password) return undefined
+  } catch {
+    return undefined
+  }
+  const refs = entry.secretRefs?.headers ?? {}
+  for (const [key, ref] of Object.entries(refs)) {
+    if (key.toLowerCase() !== "authorization" || typeof ref !== "string" || !ref.startsWith("host-file:")) continue
+    const alias = ref.slice("host-file:".length)
+    if (alias !== entry.alias || !/^[a-z0-9][a-z0-9_-]{0,80}$/.test(alias)) continue
+    const path = resolvePath(home, "mcp-credentials", `${alias}.json`)
+    // Alias is already constrained to [a-z0-9_-]; join/resolve cannot escape dir.
+    // Only delete files that were created by `mcp add-local` (marked) for this exact URL.
+    try {
+      const raw = await readFile(path, "utf8")
+      const parsed = JSON.parse(raw) as { url?: unknown; value?: unknown; managedBy?: unknown }
+      if (parsed.managedBy !== "mcp-add-local") return undefined
+      if (parsed.url !== target.href) return undefined
+      if (typeof parsed.value !== "string" || !parsed.value.startsWith("Bearer ")) return undefined
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === "ENOENT") return undefined
+      return undefined // unknown/unreadable file: do not delete
+    }
+    return path
+  }
+  return undefined
 }
 
 export async function mcpRemove(key: string, opts: { force: boolean }, deps: McpRemoveDeps): Promise<void> {
@@ -433,7 +598,6 @@ export async function mcpRemove(key: string, opts: { force: boolean }, deps: Mcp
   })
   deps.print(`Removed '${removed.alias}' (${removed.id}).`)
   const refs = [...Object.values(removed.secretRefs?.env ?? {}), ...Object.values(removed.secretRefs?.headers ?? {})]
-    // A `host-file:` reference is the operator's own file, never ours to delete.
     .filter(ref => ref.startsWith("agentproto/mcp-import/"))
   if (removed.auth?.type === "oauth") refs.push(mcpOAuthRef(removed.id), mcpOAuthClientRef(removed.id))
   for (const ref of refs) {
@@ -444,9 +608,36 @@ export async function mcpRemove(key: string, opts: { force: boolean }, deps: Mcp
       deps.print(`  warning: could not remove this OS keychain entry: ${ref}`)
     }
   }
+  const localCred = await localCredentialRefPath(removed, deps.home)
+  if (localCred) {
+    try {
+      await rm(localCred, { force: false })
+      deps.print(`  removed local credential file: ${localCred}`)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === "ENOENT") deps.print(`  local credential file already absent: ${localCred}`)
+      else deps.print(`  warning: could not remove local credential file: ${localCred}`)
+    }
+  }
 }
 
 // ── CLI wiring ───────────────────────────────────────────────────
+
+async function askToConfirm(allowed: string[]): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    return await new Promise<boolean>(resolve => {
+      const onClose = () => resolve(false)
+      rl.once("close", onClose)
+      rl.question(`Save with only these ${allowed.length} action(s) allowed? [y/N] `, answer => {
+        rl.off("close", onClose)
+        resolve(/^y(es)?$/i.test(answer.trim()))
+      })
+    })
+  } finally {
+    rl.close()
+  }
+}
 
 function realDeps(): McpAddDeps {
   const store = new KeychainStore()
@@ -471,6 +662,8 @@ function realDeps(): McpAddDeps {
     env: process.env,
     cwd: process.cwd(),
     file: IMPORTED_MCPS_PATH(),
+    ...cliPersonFacts(),
+    confirm: askToConfirm,
   }
 }
 

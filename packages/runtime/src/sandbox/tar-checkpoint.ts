@@ -44,6 +44,16 @@ export const DEFAULT_TAR_EXCLUDES: readonly string[] = [
   ".venv",
   "venv",
   ".DS_Store",
+  // Access to an app served from the box, wherever the app sits.
+  "app-serve.token",
+]
+/** The box daemon's own files: left out at the root of the box's home only, so
+ *  that a project's `.agentproto` folder is still packed. */
+const HOME_TAR_EXCLUDES: readonly string[] = [
+  ".agentproto",
+  ".agentproto-daemon.*",
+  ".agentproto-supervisor",
+  ".agentproto-bootstrap",
 ]
 
 const BOX_TAR_PATH = "/tmp/agentproto-workspace-checkpoint.tar"
@@ -100,9 +110,17 @@ export function buildTarPackCommand(
   const gitignore =
     `[ ! -f .gitignore ] || sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*!/d' -e '/^[[:space:]]*$/d' ` +
     `-e '/^[*\\/]*$/d' -e 's#^/##' -e 's#/*$##' .gitignore >> "$ex"`
+  // Only when the home is the packed dir or inside it. The patterns are
+  // anchored at the archive root: GNU tar does that for a `./` one, bsdtar
+  // needs `^./`.
+  const home =
+    `h=$([ -n "$HOME" ] && cd "$HOME" 2>/dev/null && pwd -P); d=$(pwd -P); d=\${d%/}; ` +
+    `a=.; if tar --version 2>/dev/null | grep -q bsdtar; then a='^.'; fi; ` +
+    `case "$h/" in "$d"/*) [ -z "$(tail -c 1 "$ex")" ] || echo >> "$ex"; for n in ${HOME_TAR_EXCLUDES.map(shellQuote).join(" ")}; ` +
+    `do printf '%s%s/%s\\n' "$a" "\${h#"$d"}" "$n" >> "$ex"; done;; esac`
   return (
     `cd ${shellQuote(dir)} || { echo "working dir does not exist in the box" >&2; exit 3; }; ` +
-    `ex=$(mktemp) || exit 3; printf '%s\\n' ${patterns} > "$ex"; { ${gitignore}; }; ` +
+    `ex=$(mktemp) || exit 3; printf '%s\\n' ${patterns} > "$ex"; { ${gitignore}; }; ${home}; ` +
     `rm -f ${tarFile} ${out}; ` +
     `tar --sort=name --exclude-from="$ex" -cf ${tarFile} . 2>/dev/null; rc=$?; ` +
     `if [ $rc -gt 1 ] || [ ! -s ${tarFile} ]; then rm -f ${tarFile}; tar --exclude-from="$ex" -cf ${tarFile} .; rc=$?; fi; ` +

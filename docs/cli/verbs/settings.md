@@ -114,7 +114,7 @@ import.
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--dry-run` | `false` | Compute and print the plan; write nothing. |
-| `--yes` | `false` | Apply without an interactive confirmation. Required when not running in a TTY. |
+| `--yes` | `false` | Apply without an interactive confirmation. Required when not running in a TTY. A bundle that adds an MCP server, or that sets what sessions run or mount or who approves, also needs a person at a terminal: `--yes` does not replace one. |
 | `--unseal-passphrase-env <VAR>` | — | Env var holding the passphrase to restore any sealed secrets the bundle carries. Omitted ⇒ those profiles land disabled, with no credential. |
 | `--json` | `false` | Emit the full apply report instead of the human summary. |
 

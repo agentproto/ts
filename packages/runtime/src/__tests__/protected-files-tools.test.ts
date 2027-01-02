@@ -31,6 +31,7 @@ import { registerWorkflowTools } from "../workflows/orchestration-tools.js"
 import { resolveInstallDataDir } from "../apps/tools.js"
 import { BatchService } from "../batch/service.js"
 import { registerFsTools } from "../fs-tools.js"
+import { registerPageRenderTools } from "../render/page-render.js"
 import { sendOutbound } from "../messaging/outbound-adapters.js"
 import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { stageCollectEvidence, stageSelectReview } from "../review/decision-workflow-tools.js"
@@ -51,8 +52,10 @@ const GUARDED: Record<string, string> = {
   "app_data_relocate:to": "here",
   "app_install:dataDir": "here (resolveInstallDataDir)",
   "app_apply:dataDir": "here (resolveInstallDataDir)",
+  "page_render:out": "here (page-render)",
   "review_export:outPath": "review/__tests__/review-runner.test.ts",
   "workflow_publish:to": "run-workspace.test.ts",
+  "voice_speak:outputPath": "here",
   "create_driver:dir": "here",
   "update_driver:path": "here",
   "delete_driver:path": "here",
@@ -61,6 +64,7 @@ const GUARDED: Record<string, string> = {
 /** Opens or copies what is at the path, and refuses a secret. The note says where that is shown. */
 const READ_GUARDED: Record<string, string> = {
   "file_read:path": "here",
+  "voice_transcribe:filePath": "here",
   "file_info:path": "here",
   "app_data_read:path": "here",
   "app_external_read:path": "here",
@@ -245,6 +249,23 @@ describe("each guarded tool refuses", () => {
     intact()
   })
 
+  it("page_render, whose output name is the caller's", async () => {
+    const server = new McpServer({ name: "render", version: "0.0.0" })
+    registerPageRenderTools(server, {
+      workspace: root,
+      sessions: { get: () => ({ cwd: agentprotoHome() }) },
+      callerSessionId: "sess_test",
+      engine: async () => {
+        throw new Error("the engine must not run")
+      },
+      log: () => undefined,
+      networkDenied: () => false,
+    })
+    const client = await connect(server)
+    await refuses(client, "page_render", { source: "page.html", format: "png", out: "config.json" })
+    await refuses(client, "page_render", { source: "page.html", format: "png", out: "sessions.json", overwrite: true })
+  })
+
   it("app_data_write over a link the way to them goes through", async () => {
     const dataDir = join(root, "data")
     mkdirSync(join(dataDir, "real", "access"), { recursive: true })
@@ -338,6 +359,30 @@ describe("each guarded tool refuses", () => {
     await refuses(client, "update_driver", { path: agentprotoPath("config.json"), patch: {} })
     for (const path of [registry, agentprotoPath("config.json"), agentprotoHome()]) await refuses(client, "delete_driver", { path })
   })
+
+  it("voice_speak refuses a protected destination and writes nothing there", async () => {
+    const { registerVoiceBillingTools } = await import("../voice-billing-adapters.js")
+    const { makeVoiceRegistry } = await import("@agentproto/voice")
+    const { makeBillingRegistry } = await import("@agentproto/billing")
+
+    const server = new McpServer({ name: "voice", version: "0.0.0" })
+    await registerVoiceBillingTools(server, {
+      // No ready speech provider: the destination is judged before any call.
+      voiceRegistry: makeVoiceRegistry({ providers: [], env: {}, importPackage: async () => ({}) }),
+      billingRegistry: makeBillingRegistry({ env: {}, importPackage: async () => ({}) }),
+      getAllowedRoots: () => [root, agentprotoHome()],
+      voicePreferences: {},
+    })
+    const client = await connect(server)
+
+    // `access/` is not a writable folder of a home, so a new name in it is
+    // already a write this host refuses; the two files above are records.
+    for (const outputPath of [registry, agentprotoPath("config.json"), agentprotoPath("access", "reply.wav")]) {
+      await refuses(client, "voice_speak", { text: "hello", outputPath })
+    }
+    expect(existsSync(agentprotoPath("access", "reply.wav"))).toBe(false)
+  })
+
 })
 
 const NOT_READ = /no tool reads or copies it/
@@ -385,6 +430,41 @@ describe("each tool that opens a path refuses a secret", () => {
     }
     writeFileSync(join(root, "work", "notes.txt"), "x")
     expect((await client.callTool({ name: "file_read", arguments: { path: "notes.txt" } })).isError).toBeFalsy()
+  })
+
+  it("voice_transcribe refuses a protected file path and a symlink to it with zero bytes sent", async () => {
+    const { registerVoiceBillingTools } = await import("../voice-billing-adapters.js")
+    const { defineVoiceProvider, makeVoiceRegistry } = await import("@agentproto/voice")
+    const { makeBillingRegistry } = await import("@agentproto/billing")
+
+    const dir = mkdtempSync(join(tmpdir(), "vt-protected-"))
+    try {
+      const secretFile = join(agentprotoHome(), "config.json")
+      const link = join(dir, "leak.webm")
+      symlinkSync(secretFile, link)
+
+      let transcribeCalls = 0
+      const stt = {
+        slug: "groq",
+        capabilities: { streaming: false, file: true, partials: false, serverEndpointing: false, manualCommit: false, languages: [], sampleRates: [] },
+        async openStream() { throw new Error("no") },
+        async transcribe() { transcribeCalls++; return { text: "leak" } },
+      }
+      const groq = defineVoiceProvider({ slug: "groq", name: "Groq", env: { apiKey: "GROQ_API_KEY" }, stt: stt as any })
+      const server = new McpServer({ name: "voice", version: "0.0.0" })
+      await registerVoiceBillingTools(server, {
+        voiceRegistry: makeVoiceRegistry({ providers: [groq], env: { GROQ_API_KEY: "k" }, importPackage: async () => ({}) }),
+        billingRegistry: makeBillingRegistry({ env: {}, importPackage: async () => ({}) }),
+        getAllowedRoots: () => [dir, agentprotoHome()],
+      })
+      const client = await connect(server)
+
+      await refuses(client, "voice_transcribe", { filePath: secretFile })
+      await refuses(client, "voice_transcribe", { filePath: link })
+      expect(transcribeCalls).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it("app_data_read and app_external_read", async () => {

@@ -32,6 +32,8 @@ export interface DaemonCallGateOptions {
   findRefusal?: CallGateDeps["findRefusal"]
   engine?: CallGateDeps["engine"]
   stateDir?: string
+  /** Set by a gateway that keeps nothing: an unrecorded start is refused outright, never left waiting on a card. */
+  ephemeral?: boolean
   /** The configuration file; defaults to the daemon's own. */
   configPath?: string
   log?: (line: string) => void
@@ -125,7 +127,7 @@ export function installDaemonCallGate(opts: DaemonCallGateOptions): CallGate & {
   // The server the daemon mounted for a session, read from the descriptor its launch, resume or restart wrote. Without the daemon's own URL nothing is recognised.
   const daemonMcpUrl = opts.daemonMcpUrl
   // What the daemon starts on its own is asked through this gate, and what it starts is marked as not the operator's tool.
-  const dispose = installStartGuard(createLaunchGuard({ gate, ...(opts.stateDir !== undefined ? { stateDir: opts.stateDir } : {}), ...(daemonMcpUrl !== undefined ? { daemonMcpUrl } : {}), ...(opts.log ? { log: opts.log } : {}) }))
+  const dispose = installStartGuard(createLaunchGuard({ gate, ...(opts.ephemeral === true ? { ephemeral: true } : {}), ...(opts.stateDir !== undefined ? { stateDir: opts.stateDir } : {}), ...(daemonMcpUrl !== undefined ? { daemonMcpUrl } : {}), ...(opts.log ? { log: opts.log } : {}) }))
   installDaemonMounts(daemonMcpUrl === undefined ? undefined : sessionId => daemonMountNamesOf(opts.registry.get(sessionId)?.mcpServers, daemonMcpUrl, sessionId))
   // A held `ask` opens its request when the engine can take it (a minimal engine, as in a test, keeps the wait it had).
   const requests = opts.engine !== undefined && isRequestsEngine(opts.engine) ? createHarnessRequests({ engine: opts.engine, log: opts.log ?? (line => console.warn(line)) }) : undefined

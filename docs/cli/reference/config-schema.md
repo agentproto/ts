@@ -270,6 +270,49 @@ written twice in the file refuses every such entry. A misspelt top-level key
 (`acces`, `Access`) cannot be told apart from an unknown setting: check that the
 `owner-opening` line of an opening says `door=registry`.
 
+### `apps.framed: string[]`
+
+Operator-only: hand-edit this file, then restart the daemon. Absent or empty
+(default): nothing changes. For each installed app listed, the page at its usual
+address (`/apps/<id>/ui`) is written by the daemon, and the app's HTML runs
+inside it in a sandboxed frame with an opaque origin, under a
+Content-Security-Policy of its own:
+
+```json
+{ "apps": { "framed": ["@acme/demo"] } }
+```
+
+The app calls its own tools through `window.McpApp.connect()`, the same bridge
+it uses as a `ui://` resource, and the daemon judges each call as it does for
+any screen. A framed screen is one HTML file: the `index.mcp.html` sibling of
+`ui.path` is used when the app ships one, `ui/assets/*` answers 404 and
+`external-blob` answers 403. Of the sources in `ui.csp`, only remote `https:`
+and `wss:` hosts are kept, and nested frames are not loaded. A link the app asks
+to open is shown in full, and opens only on the person's click.
+
+The frame sees the path of the page's address (including a `/d/<id>` prefix over
+pairing), never its query or fragment. The frame limits what the page can do in
+the browser; it is not a guarantee that no data leaves.
+
+Not available to a framed screen yet: browser storage (`localStorage`,
+`IndexedDB`, cookies), service workers, cross-app and module role calls, the
+operator session, signed links and owner openings, and deep links. Try an app in
+this mode before relying on it.
+
+**Before you frame an app that has already been opened**, clear the site data of
+each browser that opened it. The daemon replaces a service worker the app
+registered with one that removes itself, but it cannot reach a copy that a
+browser or the pairing page already holds: on a paired device, the first opening
+can still show the previous page.
+
+An app also listed in `apps.isolated` keeps that mode. Its screen on its own
+host is served as `apps.isolated` says, whatever `apps.framed` holds, a wrong
+value included. `daemon_health` returns
+`appFramed`, and the daemon log names each listed id that is not an installed
+app. The screens of installed apps answer 503 naming the setting when its value
+is not a list of app ids, when the configuration file cannot be read, or when a
+file that names `framed` does not parse. MCP `ui://` resources are not affected.
+
 ### `apps.ownerOpening: object`
 
 Operator-only: hand-edit this file. Applied hot: the daemon reads it again at

@@ -1,5 +1,6 @@
 import { APP_OPERATOR_HEADER, appOperatorUrl } from "./app-operator.js"
 import { OWNER_BRIDGE_SOURCE } from "./owner-opening/bridge-script.js"
+import { WINDOW_BRICK_SOURCE } from "./owner-opening/window-brick.js"
 /**
  * Dynamic MCP-app panels for installed `@agentproto/app` apps that ship
  * a `ui` block (`defineApp({ ui: { html, title?, tools?, csp? } })`,
@@ -326,6 +327,7 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
   if (window.McpApp) return;
   var toolTarget = "./tool-call";
   var operatorEnabled = /* app operator */ false;
+  ${WINDOW_BRICK_SOURCE}
   ${OWNER_BRIDGE_SOURCE}
   var operatorToken = null, operatorTarget = null;
   function operatorHeaders() {
@@ -409,6 +411,10 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
       window.McpApp.displayMode = displayMode;
       return operatorSession.then(function (authenticated) { return {
         operatorSession: authenticated,
+        // Only on an owner opening: what its key may do, for the page to show or grey out. Never an authorization.
+        capabilities: function () {
+          return OW ? OW.capabilities() : Promise.reject(new Error("capabilities: not an owner opening"));
+        },
         // Only on a page opened by the owner from a chat: the link-session token of one agent session (see owner-opening/bridge-script.ts).
         openSession: function (sessionId) {
           return OW ? OW.session(String(sessionId)) : Promise.reject(new Error("openSession: not an owner opening"));

@@ -38,6 +38,10 @@ export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
   { name: "batch_status", access: "read" },
   { name: "batch_submit", access: "write" },
   { name: "memory_recall", access: "read" },
+  // Renders a page the caller may already read (or a public URL) and writes the
+  // PNG/PDF into the caller's working directory: a write, on the caller's own
+  // session paths only (render/page-render.ts).
+  { name: "page_render", access: "write" },
   // Starting hands out an authorization link and opens a loopback listener; the person approves on the service's own page.
   { name: "mcp_login_start", access: "write" },
   { name: "mcp_login_complete", access: "write" },
@@ -57,4 +61,7 @@ export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
   { name: "capability_discover", access: "read" },
   // Reads one skill of the registry under the same caller filter and confined paths as the served `/mcp` skills extension.
   { name: "skill_get", access: "read" },
+  // Spends the owner's provider key on a paid synthesis and writes one audio
+  // file inside the caller's own allowed roots (`voice/speak.ts`).
+  { name: "voice_speak", access: "write" },
 ]

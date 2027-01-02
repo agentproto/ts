@@ -26,7 +26,7 @@ import { appendFileSync } from 'node:fs'
 import {
   loadConfig, resolveCommandConfig, loadSkills, renderSkillsBlock, runAgentLoop, ROOT,
 } from './lib/agent-core.mjs'
-import { buildToolset } from './lib/tools.mjs'
+import { buildToolset, canWrite, pinnedPaths } from './lib/tools.mjs'
 
 const apiKey = process.env.CLAUDE_CODE_OAUTH_TOKEN
 const COMMENT_BODY = process.env.COMMENT_BODY ?? ''
@@ -86,16 +86,12 @@ const flags = new Set(parsed.args.split(/\s+/).filter((t) => t.startsWith('--'))
 const requestText = parsed.freeText.replace(/--\S+/g, '').trim()
 
 if (PARSE_ONLY) {
-  // Sandbox-capable verbs (the ones the agentproto-workflows cover) route to
-  // the sandboxed lane WHEN a sandbox is configured (reviewerSandbox or a
-  // reviewerPlacement ladder in agentic-review.json) and the target fits (review/fix need a PR).
-  // `/fix --pr` forces pr-delivery — surfaced so the workflow can pass it.
-  const SANDBOX_VERBS = new Set(['review', 'fix', 'pr', 'implement'])
+  // `/review` routes to the sandboxed lane when a sandbox is configured
+  // (reviewerSandbox or a reviewerPlacement ladder in agentic-review.json) and it
+  // targets a PR. The verbs that write run here, with this dispatcher's tools.
   const sandboxConfigured =
     Boolean(String(config.reviewerSandbox ?? '').trim()) || Boolean(config.reviewerPlacement?.ladder?.length)
-  const targetOk =
-    parsed.verb === 'pr' || parsed.verb === 'implement' ? true : Boolean(PR_NUMBER)
-  const sandboxable = SANDBOX_VERBS.has(parsed.verb) && sandboxConfigured && targetOk
+  const sandboxable = parsed.verb === 'review' && sandboxConfigured && Boolean(PR_NUMBER)
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(
       process.env.GITHUB_OUTPUT,
@@ -115,6 +111,9 @@ if (PARSE_ONLY) {
   console.log(`parse-only: verb=${parsed.verb} sandboxable=${sandboxable}`)
   process.exit(0)
 }
+
+// The workflow always sets them: without them the tools would run commands and write anywhere.
+if (pinnedPaths().length === 0) { console.error('Error: AGENTFLOW_PINNED_PATHS is required.'); process.exit(1) }
 
 console.log(`\n🤖 agent-command: verb=${parsed.verb} via=${parsed.via} pr=${PR_NUMBER ?? '-'} issue=${ISSUE_NUMBER ?? '-'}`)
 
@@ -141,7 +140,9 @@ async function runFlow({ command, system, toolNames, userPrompt, maxTokens = 819
   const rc = resolveCommandConfig(config, command)
   const skills = loadSkills(rc.skills ?? [], { allowExternal: rc.externalSkills?.allow ?? [] })
   const { defs, impls } = buildToolset(toolNames, {
-    prNumber: PR_NUMBER, dryRun: false, baseRef: 'origin/main',
+    prNumber: PR_NUMBER, number: PR_NUMBER ?? ISSUE_NUMBER, dryRun: false, baseRef: 'origin/main',
+    // `/explain` only reads and comments: it gets the issue it was asked on, whoever opened it.
+    openIssue: command === 'explain' && !PR_NUMBER ? ISSUE_NUMBER : null,
   })
   console.log(`   model=${rc.model}  skills=[${skills.map((s) => s.name).join(', ')}]  tools=[${defs.map((d) => d.name).join(', ')}]`)
   const result = await runAgentLoop({
@@ -179,6 +180,19 @@ Comment any of these (slash-command, or \`${config.botMention} <verb> …\`):
 | \`/help\` | Show this list |
 
 You can also just \`${config.botMention} <free-text request>\` and I'll interpret it.`
+
+// A PR opened here runs in CI with the repository's secrets before anyone reads it.
+const WRITES_CODE = ['pr', 'implement', 'freeform']
+const ISSUE_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(process.env.ISSUE_ASSOCIATION)
+if (ISSUE_NUMBER && !PR_NUMBER && WRITES_CODE.includes(parsed.verb) && !ISSUE_TRUSTED) {
+  postComment('This command does not write code from an issue opened by someone outside the project. A member can open an issue that restates the request.')
+  process.exit(0)
+}
+
+if (ISSUE_NUMBER && !PR_NUMBER && parsed.verb === 'wiki' && !canWrite(process.env.ISSUE_AUTHOR ?? '')) {
+  postComment('`/wiki` needs an issue opened by someone with write access to the repository.')
+  process.exit(0)
+}
 
 switch (parsed.verb) {
   case 'help': {

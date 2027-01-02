@@ -1237,16 +1237,19 @@ describe.skipIf(process.platform === "win32")("runCommand: command guard", () =>
   })
 
   it("a command that never gets a slot is refused with 75 before its own timeout", async () => {
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "active")
+    const guardDir = join(root, "home", "command-guard")
+    mkdirSync(guardDir, { recursive: true })
+    writeFileSync(join(guardDir, "mode"), "active\n")
+    writeFileSync(join(guardDir, "load"), "1,12\n")
+    writeFileSync(join(guardDir, "memory"), "10,60\n")
+    writeFileSync(join(guardDir, "slots"), "1\n")
+    writeFileSync(join(guardDir, "poll-ms"), "50\n")
+    writeFileSync(join(guardDir, "max-wait"), "0\n")
     // Left by a parent command that has ended: it must not skip the queue.
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_ADMITTED", "1")
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_LOAD", "1,12")
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_MEMORY", "10,60")
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_SLOTS", "1")
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_POLL_MS", "50")
     const holder = spawn("/bin/sleep", ["60"])
     try {
-      const slot = join(root, "home", "command-guard", "slot-locks", "slot")
+      const slot = join(guardDir, "slot-locks", "slot")
       mkdirSync(slot, { recursive: true })
       writeFileSync(join(slot, "info.json"), JSON.stringify({ pid: holder.pid, startedAt: new Date().toISOString(), token: "t", command: "pnpm build" }))
       const result = await runCommand({ command: "pnpm", args: ["build"], cwd: root, timeoutMs: 6_000, guardShimDir: shimDir })

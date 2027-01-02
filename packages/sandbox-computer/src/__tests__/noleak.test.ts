@@ -5,7 +5,6 @@ import { ComputerControllerClient } from "../client.js"
 import { FakeController } from "./fake-controller.js"
 
 const SERVICE_TOKEN = "svc-token-n0-leak-please-123456"
-const DAEMON_TOKEN_RE = /--auth-token '([0-9a-f-]{36})'/
 
 function spec(controllerUrl: string, extra: Record<string, unknown> = {}): SandboxSpec {
   return {
@@ -58,8 +57,10 @@ describe("token hygiene", () => {
     const booted = await computerSandboxProvider.boot(spec(controller.url), bootOpts)
     const serveScript = controller.execs.map((e) => e.argv[2] ?? "").find((s) => s.includes("agentproto serve"))
     expect(serveScript).toBeDefined()
-    const daemonToken = DAEMON_TOKEN_RE.exec(serveScript as string)?.[1]
+    const daemonToken = controller.daemonToken
     expect(daemonToken).toBeDefined()
+    // No command sent to the box holds it.
+    expect(JSON.stringify(controller.execs)).not.toContain(daemonToken)
 
     // The host authenticates with it via token/authHeaders; no other handle
     // field (mcpUrl, ports, id, ...) may carry it.

@@ -29,7 +29,7 @@ import type { ApprovalRecord } from "../approvals/types.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
-import { appLinkTunnelBypass, approvalPageAppOf, installApprovalPageApp } from "../apps/link-gate.js"
+import { appLinkTunnelBypass, approvalPageAppOf, cardPageRefusal, installApprovalPageApp } from "../apps/link-gate.js"
 import { openAnswering } from "./helpers/open-answering.js"
 
 function freePort(): Promise<number> {
@@ -543,6 +543,20 @@ describe("approval link: the token must come from the approval page app", () => 
     expect(approvalPageAppOf("https://host.example/d/route1/apps/@acme/browser/ui/")).toBe("@acme/browser")
     expect(approvalPageAppOf("https://host.example/d/route1/apps/@agentproto/session-chat/ui/")).toBe(PAGE_APP)
     expect(approvalPageAppOf("https://host.example/x/y/apps/@acme/browser/ui/")).toBe(PAGE_APP)
+  })
+
+  it("refuses a card's link wherever it would open nothing the person can act on, and leaves the rest alone", () => {
+    // Another app's page knows nothing about approvals; the panel reads one request but is served on this machine only and
+    // does not decide. Either way the card keeps its text and its own buttons, and no link goes nowhere.
+    expect(cardPageRefusal("https://host.example/apps/@acme/browser/ui")).toMatch(/@acme\/browser/)
+    expect(cardPageRefusal("https://host.example/d/route1/apps/%40acme%2Fbrowser/ui/")).toMatch(/@acme\/browser/)
+    expect(cardPageRefusal("https://host.example/apps/@agentproto/approvals/ui")).toMatch(/cannot show this request/)
+    // An app page that shows nothing of a request either: today none of them renders an approval with its act.
+    expect(cardPageRefusal("https://host.example/apps/@agentproto/session-chat/ui/")).toMatch(/cannot show this request/)
+    // A console the operator configured is not an app page: nothing here can judge what it shows.
+    for (const ok of [undefined, "not a url", "https://console.example/approvals", "https://console.example/x/y/apps/@acme/browser/ui/"]) {
+      expect(cardPageRefusal(ok), String(ok)).toBeUndefined()
+    }
   })
 
   it("reads the setting at each use: a change between two calls is followed, both ways, with no restart; a reader that fails leaves the built-in app alone", async () => {

@@ -24,6 +24,8 @@ export const HTTP_RESERVED_ROUTES: readonly HttpReservedRoute[] = [
   { method: "POST", path: /^\/approvals\/[^/]+\/decision\/[^/]+$/, label: "POST /approvals/:id/decision/:channel", act: "approval_card_decision", proven: true },
   // A rules change answered at the terminal. The gate holds the body and hands it to the route whole, and the route judges the operator's proof once it has read it (`approvals/rules-change/confirm-route.ts`).
   { method: "POST", path: /^\/approvals\/rules\/request\/[^/]+\/decision$/, label: "POST /approvals/rules/request/:id/decision", act: "approval_card_decision" },
+  // A rules change proposed at the terminal: it writes nothing, and the route judges the operator's proof itself (`approvals/rules-change/request-route.ts`).
+  { method: "POST", path: /^\/approvals\/rules\/request$/, label: "POST /approvals/rules/request", act: "approval_card_decision" },
   { method: "POST", path: /^\/permissions\/[^/]+$/, label: "POST /permissions/:id", act: "permission_answer", ownerOnly: true },
   { method: "POST", path: /^\/pairings\/confirm$/, label: "POST /pairings/confirm", act: "device_pairing", ownerOnly: true },
   { method: "POST", path: /^\/workflows\/([^/]+)\/escalation\/resolve$/, label: "POST /workflows/:id/escalation/resolve", act: "permission_answer", ownerOnly: true },

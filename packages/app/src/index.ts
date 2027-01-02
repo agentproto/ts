@@ -92,6 +92,14 @@ export {
 export type { AgentAppManifest, BundleFile, AgentAppPackErrorCode, AppPackageRules, PackDenyRules, PackDenyViolation } from "./pack.js"
 export { refKey, stripOwner } from "./refs.js"
 export { isSafeRelativeIconPath } from "./ui-install.js"
+
+export {
+  APP_INSTALL_NOTICE_EN,
+  APP_INSTALL_NOTICE_FR,
+  formatInstallNotice,
+  formatInstallSourceLine,
+} from "./install-notice.js"
+export type { InstallSourceKind } from "./install-notice.js"
 export { boundariesError, HOST_READ_PATH_RE, HOST_READS_MAX } from "./boundaries.js"
 export {
   DEFAULT_DATA_DICTIONARY_PATH,

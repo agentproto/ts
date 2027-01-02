@@ -3226,4 +3226,56 @@ describe("runWorkflow suspend step timeout (AIP-15)", () => {
     const r = await runWorkflow({ workflow: wf, resume: () => SUSPEND_TIMED_OUT })
     expect(r.output).toEqual({ timedOut: true, onTimeout: "continue" })
   })
+  // A tool step's own `timeoutMs` is the host's ceiling for its dispatch (AIP-53
+  // "Call timeout"): the tightest of the contract's, the driver's override and the
+  // host's wins, so a step declaring a WIDER ceiling than its contract must not be
+  // cut at the contract's. The daemon's passthrough contracts bound every
+  // dispatched tool at 30 s, which is how a `maintain` gc plan died mid-flight.
+  it("gives the step's ceiling to the dispatch, over the tool contract's tighter one", async () => {
+    const seen: Array<number | undefined> = []
+    const neverProvider = defineDriver({
+      id: "never-builtin",
+      name: "Never",
+      description: "Records its deadline and never answers.",
+      kind: "builtin",
+      implements: [{ tool: "demo.never", version: "0.1.0" }],
+      // Ignores `signal` on purpose: a provider that cannot stop must still be
+      // answered by the tightest bound, which is what this test reads.
+      execute: { "demo.never": (args) => (seen.push(args.deadlineMs), new Promise(() => {})) },
+    })
+    const neverTool = defineTool({
+      id: "demo.never",
+      description: "Never answers.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      // The tighter ceiling: without the step's own one, this is what cuts the call.
+      timeoutMs: 200,
+    })
+    const wf = (timeoutMs?: number): RuntimeWorkflow => ({
+      id: "never-step",
+      steps: [
+        {
+          kind: "tool",
+          id: "never",
+          tool: neverTool,
+          candidates: [neverProvider],
+          input: () => ({}),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        },
+      ],
+    })
+
+    // With a step ceiling wider than the contract's, the step's is the host ceiling
+    // and the contract's is not: the call outlives it and fails on the STEP's bound.
+    // Before the step's ceiling reached `runTool`, this timed out at 200 ms.
+    await expect(runWorkflow({ workflow: wf(600), input: {} })).rejects.toThrow(/timed out after 600ms/)
+    expect(seen).toEqual([600])
+
+    // The control: same call, no step ceiling. The contract's 200 ms still binds it.
+    seen.length = 0
+    await expect(runWorkflow({ workflow: wf(), input: {} })).rejects.toThrow(
+      /demo\.never.*timed out after 200 ms/,
+    )
+    expect(seen).toEqual([200])
+  }, 20_000)
 })

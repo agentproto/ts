@@ -16,6 +16,14 @@
  * rides along as a read grant, since `~/.agentproto` sits under the denied
  * home subtree in a confined spawn.
  *
+ * The launch itself is refused rather than attempted, by the command guard's
+ * PATH shims: the spawned session carries {@link CHROME_BLOCKED_ENV}, and the
+ * shim of every Chrome name answers with one line naming the tool to call
+ * (`page_render`) instead of starting a process that aborts in the sandbox.
+ * `all` when the adapter confines its own commands (codex): there even the
+ * headless shell dies, so every Chrome driver variable points at the guard's
+ * refusing shim of that name, not at the shell.
+ *
  * The lookup mirrors `@agentproto/plugin-local-browser`'s `findHeadlessShell`
  * (`@puppeteer/browsers` layout:
  * `chrome-headless-shell/<cache>-<build>/chrome-headless-shell-<archive>/chrome-headless-shell[.exe]`).
@@ -39,6 +47,27 @@ export const SANDBOX_CHROME_PATH_ENV_VARS = [
 /** Where `chrome-headless-shell` downloads live (same as the browser plugin). */
 export const DEFAULT_CHROME_HEADLESS_SHELL_DIR = (home: string = homedir()): string =>
   join(home, ".agentproto", "chrome-headless-shell")
+
+/**
+ * Env var the command guard's shims read to refuse Chrome launches instead of
+ * starting a process that aborts in the sandbox (`command-guard-shim.ts` in
+ * `@agentproto/runtime`, which renders the shims and owns the refusal line):
+ *
+ * - `app`: the Chrome app bundles cannot start here, the headless shell can;
+ * - `all`: the adapter confines its own commands, so nothing called Chrome runs;
+ * - empty or absent: the spawn is not sandboxed and the shims pass through.
+ *
+ * A session that clears it gets the launch attempted, as before: this is a
+ * refusal with a message, not a confinement.
+ */
+export const CHROME_BLOCKED_ENV = "AGENTPROTO_CHROME_BLOCKED"
+
+/** Where the command guard writes its PATH shims (`@agentproto/runtime`). */
+export const DEFAULT_GUARD_SHIM_DIR = (home: string = homedir()): string =>
+  join(home, ".agentproto", "shims")
+
+/** The guard's `chrome-headless-shell` shim: the refusing stand-in for the shell. */
+const GUARD_CHROME_SHIM_NAME = "chrome-headless-shell"
 
 export interface FindSandboxChromeHeadlessShellOptions {
   platform?: NodeJS.Platform
@@ -145,6 +174,9 @@ const NO_CHROME: SandboxChromeEnv = { env: {}, readPaths: [] }
  * the spawn is confined, the host's backend is Seatbelt (macOS), and a
  * `chrome-headless-shell` binary is already installed. A var already present
  * in `env` wins, so an explicit operator override is never replaced.
+ *
+ * A sandboxed spawn always carries {@link CHROME_BLOCKED_ENV}, installed shell
+ * or not: what it cannot start does not depend on one being downloaded.
  */
 export function sandboxChromeEnv(opts: SandboxChromeEnvOptions): SandboxChromeEnv {
   const platform = opts.platform ?? process.platform
@@ -152,14 +184,31 @@ export function sandboxChromeEnv(opts: SandboxChromeEnvOptions): SandboxChromeEn
   const viaDaemon =
     opts.confined &&
     (opts.backendId === undefined ? resolveCommandSandbox()?.id : opts.backendId) === "seatbelt"
-  if (!viaDaemon && !opts.ownSandbox) return NO_CHROME
+  if (!viaDaemon && !opts.ownSandbox) {
+    // A daemon started inside a sandboxed session inherits its marker; the
+    // sessions it spawns can start Chrome, so the marker must not follow them.
+    return opts.env?.[CHROME_BLOCKED_ENV]
+      ? { env: { [CHROME_BLOCKED_ENV]: "" }, readPaths: [] }
+      : NO_CHROME
+  }
+  const env: Record<string, string> = { [CHROME_BLOCKED_ENV]: opts.ownSandbox ? "all" : "app" }
+  if (opts.ownSandbox) {
+    // The adapter's own sandbox stops even the headless shell, so every driver
+    // that wants an executable is handed the guard's refusing shim of that
+    // name: the launch stops on the line that says what to call instead.
+    const refusal = join(DEFAULT_GUARD_SHIM_DIR(opts.home ?? homedir()), GUARD_CHROME_SHIM_NAME)
+    if (!(opts.exists ?? existsSync)(refusal)) return { env, readPaths: [] }
+    for (const name of SANDBOX_CHROME_PATH_ENV_VARS) {
+      if (!opts.env?.[name]) env[name] = refusal
+    }
+    return { env, readPaths: [] }
+  }
   const shell = findSandboxChromeHeadlessShell(opts)
-  if (!shell) return NO_CHROME
-  const env: Record<string, string> = {}
+  if (!shell) return { env, readPaths: [] }
   for (const name of SANDBOX_CHROME_PATH_ENV_VARS) {
     if (!opts.env?.[name]) env[name] = shell
   }
-  return { env, readPaths: viaDaemon ? [dirname(shell)] : [] }
+  return { env, readPaths: [dirname(shell)] }
 }
 
 /** Command that installs the shell where {@link findSandboxChromeHeadlessShell} looks. */
@@ -168,9 +217,22 @@ export const CHROME_HEADLESS_SHELL_INSTALL_HINT =
 
 /**
  * Short instruction for a macOS session whose commands run under an OS
- * sandbox. It names the headless shell to use (or says there is none and what
- * to do instead), because a full `/Applications/Google Chrome.app/...` path
- * ignores every env var. `undefined` when the sandbox does not apply.
+ * sandbox. Both branches open with the same ban; what they offer instead
+ * differs, because the two sandboxes differ:
+ *
+ * - the daemon confines the spawn (`confined`): the headless shell it exported
+ *   through {@link SANDBOX_CHROME_PATH_ENV_VARS} runs inside that profile, so
+ *   the text names it with the flags a screenshot or a PDF needs (a full
+ *   `/Applications/Google Chrome.app/...` path ignores every env var);
+ * - the adapter confines its own commands (`ownSandbox`, codex): nothing called
+ *   Chrome runs there, so the only route is the daemon's `page_render`, which
+ *   renders outside the sandbox. That branch names no binary, no path and no
+ *   flag, and it states the tool as a condition the agent checks against its own
+ *   tool list rather than as a capability it is assumed to have — the harness
+ *   cannot see that session's surface, and the command guard refuses the launch
+ *   with the same instruction (`command-guard-shim.ts` in the runtime).
+ *
+ * `undefined` when the sandbox does not apply.
  */
 export function sandboxChromeGuidance(
   opts: Pick<SandboxChromeEnvOptions, "confined" | "ownSandbox" | "platform"> & { shell: string | null },
@@ -178,8 +240,16 @@ export function sandboxChromeGuidance(
   const platform = opts.platform ?? process.platform
   if (platform !== "darwin" || !(opts.confined || opts.ownSandbox)) return undefined
   const head =
-    "Browser rule (macOS sandbox): never launch /Applications/Google Chrome.app or any other Chrome app " +
-    "bundle from a command. It aborts in this sandbox and macOS shows the operator a crash dialog."
+    "Browser rule (macOS sandbox): never launch Chrome or any Chrome app bundle from a command, by name or by " +
+    "path. It aborts in this sandbox and macOS shows the operator a crash dialog."
+  if (opts.ownSandbox) {
+    return (
+      `${head} For a screenshot or a PDF call the daemon tool page_render if it is in your tool list ` +
+      "(source: the page in your working directory, or an http(s) address; format: png or pdf; out: a file " +
+      "name): it renders outside this sandbox and answers the file's path. If page_render is not in your tool " +
+      "list, or it answers render:unavailable, say so and stop."
+    )
+  }
   if (!opts.shell) {
     return (
       `${head} No chrome-headless-shell is installed (${CHROME_HEADLESS_SHELL_INSTALL_HINT}): ` +
@@ -190,12 +260,5 @@ export function sandboxChromeGuidance(
     "Screenshot: --headless --disable-gpu --no-sandbox --hide-scrollbars --window-size=1280,800 " +
     "--user-data-dir=<work dir>/profile --screenshot=<out>.png file://<page>.html. " +
     "PDF: same flags with --no-pdf-header-footer --print-to-pdf=<out>.pdf."
-  if (opts.ownSandbox) {
-    return (
-      `${head} Inside it even the headless shell dies (it cannot register its Mach port), ` +
-      `so run each capture or PDF command OUTSIDE the sandbox (escalated permissions, one command, ` +
-      `with a one-line justification) using ${opts.shell} (also in $AGENTPROTO_CHROME_PATH). ${flags}`
-    )
-  }
   return `${head} For screenshots and PDFs use the headless shell at ${opts.shell} (also in $AGENTPROTO_CHROME_PATH). ${flags}`
 }

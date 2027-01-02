@@ -20,9 +20,13 @@ const STATUS: Readonly<Record<McpLoginErrorCode, number>> = {
  * Connect an imported OAuth MCP server without a terminal. Returns `true`
  * when it handled the request.
  *
- *   POST   /mcps/login                { alias, scope? }              → 202 { login, authorizationUrl, instruction }
+ *   POST   /mcps/login                { alias, url?, scope?, allowTools?, authorizationParams?, client? } → 202 { login, authorizationUrl, instruction }
  *   POST   /mcps/login/:id/complete   { callbackUrl?, waitMs? }      → { login }  (waits for the outcome)
  *   DELETE /mcps/login/:id                                           → { login }  (cancel)
+ *
+ * When `url` is provided, the route creates (or updates) that HTTPS remote
+ * import before starting the login. `allowTools`, `authorizationParams`,
+ * `scope` and `client` can also be provided for an existing import.
  *
  * Same rules as `/auth/logins`: the call needs the daemon token itself (an
  * allowed browser `Origin` is not enough), a session is refused, and every
@@ -56,13 +60,65 @@ export async function handleMcpLoginRoutes(
   const sessions = deps.sessions ?? mcpLoginSessions()
   try {
     if (id === undefined && req.method === "POST") {
-      const body = (await readBoundedJson(req, 16 * 1024).catch(() => null)) as Record<string, unknown> | null
-      const { alias, scope } = body ?? {}
-      if (typeof alias !== "string" || alias === "" || (scope !== undefined && typeof scope !== "string")) {
-        return json(400, { error: "invalid_body", message: "body must be { alias: string, scope?: string }" })
+      const body = (await readBoundedJson(req, 32 * 1024).catch(() => null)) as Record<string, unknown> | null
+      const aliasRaw = body?.alias
+      const scopeRaw = body?.scope
+      const urlRaw = body?.url
+      const allowToolsRaw = body?.allowTools
+      const authorizationParamsRaw = body?.authorizationParams
+      const clientRaw = body?.client
+      if (
+        typeof aliasRaw !== "string" ||
+        aliasRaw === "" ||
+        (scopeRaw !== undefined && typeof scopeRaw !== "string") ||
+        (urlRaw !== undefined && typeof urlRaw !== "string") ||
+        (allowToolsRaw !== undefined && (!Array.isArray(allowToolsRaw) || allowToolsRaw.some(v => typeof v !== "string"))) ||
+        (authorizationParamsRaw !== undefined && (typeof authorizationParamsRaw !== "object" || authorizationParamsRaw === null || Array.isArray(authorizationParamsRaw))) ||
+        (clientRaw !== undefined && (typeof clientRaw !== "object" || clientRaw === null || Array.isArray(clientRaw)))
+      ) {
+        return json(400, {
+          error: "invalid_body",
+          message:
+            "body must be { alias: string, url?: string, scope?: string, allowTools?: string[], authorizationParams?: Record<string,string>, client?: { clientId?: string, clientSecret?: string, clientMetadataUrl?: string } }",
+        })
       }
+      const authorizationParamsObj =
+        authorizationParamsRaw !== undefined && !Array.isArray(authorizationParamsRaw) && typeof authorizationParamsRaw === "object"
+          ? (authorizationParamsRaw as Record<string, unknown>)
+          : undefined
+      if (authorizationParamsObj && Object.values(authorizationParamsObj).some(v => typeof v !== "string")) {
+        return json(400, { error: "invalid_body", message: "authorizationParams values must be strings" })
+      }
+      const clientObj =
+        clientRaw !== undefined && !Array.isArray(clientRaw) && typeof clientRaw === "object"
+          ? (clientRaw as Record<string, unknown>)
+          : undefined
+      if (clientObj) {
+        const ok = ["clientId", "clientSecret", "clientMetadataUrl"].every(k => clientObj[k] === undefined || typeof clientObj[k] === "string")
+        if (!ok) return json(400, { error: "invalid_body", message: "client fields must be strings when present" })
+      }
+      const scope = typeof scopeRaw === "string" ? scopeRaw : undefined
+      const url = typeof urlRaw === "string" ? urlRaw : undefined
+      const allowTools = Array.isArray(allowToolsRaw) ? (allowToolsRaw as string[]) : undefined
+      const authorizationParams = authorizationParamsObj
+        ? Object.fromEntries(Object.entries(authorizationParamsObj).map(([k, v]) => [k, v as string]))
+        : undefined
+      const client = clientObj
+        ? {
+            ...(typeof clientObj.clientId === "string" ? { clientId: clientObj.clientId } : {}),
+            ...(typeof clientObj.clientSecret === "string" ? { clientSecret: clientObj.clientSecret } : {}),
+            ...(typeof clientObj.clientMetadataUrl === "string" ? { clientMetadataUrl: clientObj.clientMetadataUrl } : {}),
+          }
+        : undefined
       const { authorizationUrl, instruction, ...login } = await sessions.start(
-        { alias, ...(scope !== undefined ? { scope } : {}) },
+        {
+          alias: aliasRaw,
+          ...(scope !== undefined ? { scope } : {}),
+          ...(url !== undefined ? { url } : {}),
+          ...(allowTools !== undefined ? { allowTools } : {}),
+          ...(authorizationParams !== undefined ? { authorizationParams } : {}),
+          ...(client !== undefined ? { client } : {}),
+        },
         { ...(deps.proxy ? { proxy: deps.proxy } : {}) },
       )
       return json(202, { login, authorizationUrl, instruction })

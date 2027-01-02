@@ -2057,42 +2057,35 @@
   },
   {
     "name": "agent_start",
-    "description": "Spawn a long-running agent CLI (claude-code, hermes, …) on the host; it stays alive across turns (continue with `agent_prompt`). Returns the id + a compact descriptor (`full:true`: whole; `fields:[...]`: picked). Field docs: tool_help {name:\"agent_start\", topic:\"<field>\"}",
+    "description": "Spawn a long-running agent CLI (claude-code, hermes, …) on the host; it stays alive across turns (continue with `agent_prompt`). Every field is documented in tool_help {name:\"agent_start\", topic:\"<field>\"}. Returns the id + a compact descriptor (`full:true`: whole; `fields:[...]`: picked).",
     "inputSchema": {
       "type": "object",
       "properties": {
         "harness": {
-          "description": "Harness slug. Details: tool_help {name:\"agent_start\", topic:\"harness\"}",
+          "description": "Harness slug.",
           "type": "string",
           "minLength": 1
         },
         "adapter": {
-          "description": "Deprecated alias of `harness`. Details: tool_help {name:\"agent_start\", topic:\"adapter\"}",
+          "description": "Deprecated alias of `harness`.",
           "type": "string",
           "minLength": 1
         },
         "presetId": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"presetId\"}",
           "type": "string",
           "minLength": 1
         },
         "workspaceSlug": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"workspaceSlug\"}",
           "type": "string"
         },
         "cwd": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"cwd\"}",
           "type": "string"
         },
-        "prompt": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"prompt\"}"
-        },
+        "prompt": {},
         "label": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"label\"}",
           "type": "string"
         },
         "labelAddressing": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"labelAddressing\"}",
           "type": "string",
           "enum": [
             "open",
@@ -2101,65 +2094,51 @@
           ]
         },
         "exclusiveLabel": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"exclusiveLabel\"}",
           "type": "boolean"
         },
         "mode": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"mode\"}",
           "type": "string"
         },
         "origin": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"origin\"}",
           "type": "string",
           "minLength": 1
         },
         "parentSessionId": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"parentSessionId\"}",
+          "description": "Leave it out; the daemon knows the caller.",
           "type": "string",
           "minLength": 1
         },
         "parent": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"parent\"}",
           "type": "string",
           "pattern": "^(?:cc:)?[A-Za-z0-9._-]{1,128}$"
         },
         "succeeds": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"succeeds\"}",
           "type": "string",
           "minLength": 1
         },
-        "attach": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"attach\"}"
-        },
+        "attach": {},
         "boardId": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"boardId\"}",
           "type": "string",
           "minLength": 1
         },
         "taskId": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"taskId\"}",
           "type": "string",
           "minLength": 1
         },
         "idempotencyKey": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"idempotencyKey\"}",
           "type": "string",
           "minLength": 1
         },
         "dedupe": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"dedupe\"}",
           "type": "boolean"
         },
         "permissionHold": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"permissionHold\"}",
           "type": "boolean"
         },
         "notifyParentOnCrash": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"notifyParentOnCrash\"}",
           "type": "boolean"
         },
         "notifyParent": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"notifyParent\"}",
           "type": "array",
           "items": {
             "type": "string",
@@ -2171,29 +2150,22 @@
           }
         },
         "sentinel": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"sentinel\"}",
           "type": "boolean"
         },
         "allowSharedCwd": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"allowSharedCwd\"}",
           "type": "boolean"
         },
         "keepAlive": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"keepAlive\"}",
           "type": "boolean"
         },
-        "options": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"options\"}"
-        },
+        "options": {},
         "skills": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"skills\"}",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "bundles": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"bundles\"}",
           "type": "array",
           "items": {
             "type": "string"
@@ -2207,120 +2179,74 @@
           ]
         },
         "daemonMount": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"daemonMount\"}",
           "type": "boolean"
         },
         "model": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"model\"}",
           "type": "string"
         },
         "effort": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"effort\"}",
           "type": "string"
         },
-        "route": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"route\"}"
-        },
-        "inference": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"inference\"}"
-        },
-        "access": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"access\"}"
-        },
+        "route": {},
+        "inference": {},
+        "access": {},
         "posture": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"posture\"}",
           "type": "string"
         },
         "contextProfile": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"contextProfile\"}",
           "type": "string"
         },
-        "auth": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"auth\"}"
-        },
-        "mcpServers": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"mcpServers\"}"
-        },
-        "orchestrator": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"orchestrator\"}"
-        },
-        "remoteParent": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"remoteParent\"}"
-        },
-        "credentialRelay": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"credentialRelay\"}"
-        },
+        "auth": {},
+        "mcpServers": {},
+        "orchestrator": {},
+        "remoteParent": {},
+        "credentialRelay": {},
         "blindSecrets": {},
         "notifyUrl": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"notifyUrl\"}",
           "type": "string",
           "format": "uri"
         },
         "notifySecret": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"notifySecret\"}",
           "type": "string"
         },
         "wait": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"wait\"}",
           "type": "boolean"
         },
         "maxCostUsd": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"maxCostUsd\"}",
           "type": "number",
           "exclusiveMinimum": 0
         },
-        "costBudget": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"costBudget\"}"
-        },
-        "restartPolicy": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"restartPolicy\"}"
-        },
-        "turnRetry": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"turnRetry\"}"
-        },
-        "modelPolicy": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"modelPolicy\"}"
-        },
-        "hooks": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"hooks\"}"
-        },
-        "contextContinuity": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"contextContinuity\"}"
-        },
-        "contextSettings": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"contextSettings\"}"
-        },
+        "costBudget": {},
+        "restartPolicy": {},
+        "turnRetry": {},
+        "modelPolicy": {},
+        "hooks": {},
+        "contextContinuity": {},
+        "contextSettings": {},
         "agent": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"agent\"}",
           "type": "string",
           "minLength": 1
         },
         "agentId": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"agentId\"}",
           "type": "string",
           "minLength": 1
         },
         "agentPath": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"agentPath\"}",
           "type": "string",
           "minLength": 1
         },
         "operator": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"operator\"}",
           "type": "string",
           "minLength": 1
         },
         "operatorDigest": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"operatorDigest\"}",
           "type": "string",
           "minLength": 1
         },
         "role": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"role\"}",
           "type": "string"
         },
         "allowPromptFrom": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"allowPromptFrom\"}",
           "type": "array",
           "items": {
             "type": "string",
@@ -2328,53 +2254,33 @@
           }
         },
         "promptAppend": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"promptAppend\"}",
           "type": "string"
         },
         "deferredTools": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"deferredTools\"}",
           "type": "boolean"
         },
-        "browser": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"browser\"}"
-        },
+        "browser": {},
         "trace": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"trace\"}",
           "type": "boolean"
         },
-        "sandbox": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"sandbox\"}"
-        },
-        "sandboxCheckpoint": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"sandboxCheckpoint\"}"
-        },
+        "sandbox": {},
+        "sandboxCheckpoint": {},
         "preflight": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"preflight\"}",
           "type": "array",
           "items": {
             "type": "string",
             "minLength": 1
           }
         },
-        "placement": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"placement\"}"
-        },
-        "resumeFrom": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"resumeFrom\"}"
-        },
-        "secrets": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"secrets\"}"
-        },
+        "placement": {},
+        "resumeFrom": {},
+        "secrets": {},
         "cloud": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"cloud\"}",
           "type": "string",
           "minLength": 1
         },
-        "appServe": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"appServe\"}"
-        },
+        "appServe": {},
         "commandSandbox": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"commandSandbox\"}",
           "type": "string",
           "enum": [
             "off",
@@ -2383,33 +2289,24 @@
           ]
         },
         "commandSandboxWrites": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"commandSandboxWrites\"}",
           "type": "string",
           "enum": [
             "workspace"
           ]
         },
-        "commandSandboxUnreadable": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"commandSandboxUnreadable\"}"
-        },
-        "worktree": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"worktree\"}"
-        },
+        "commandSandboxUnreadable": {},
+        "worktree": {},
         "deviceBridge": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"deviceBridge\"}",
           "type": "boolean"
         },
         "resumeSessionId": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"resumeSessionId\"}",
           "type": "string",
           "minLength": 1
         },
         "full": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"full\"}",
           "type": "boolean"
         },
         "fields": {
-          "description": "Details: tool_help {name:\"agent_start\", topic:\"fields\"}",
           "type": "array",
           "items": {
             "type": "string"
@@ -2421,7 +2318,7 @@
   },
   {
     "name": "agent_prompt",
-    "description": "Send a follow-up prompt to a live session (multi-turn, no respawn) and return immediately. Mid-turn it steers when supported, else queues; `interrupt` redirects the same session. Details: tool_help {name:\"agent_prompt\"}.",
+    "description": "Send a follow-up prompt to a live session (multi-turn, no respawn) and return immediately. Mid-turn it steers when supported, else queues (a session never steers into a turn a human opened); `interrupt` redirects the same session. Details: tool_help {name:\"agent_prompt\"}.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2445,11 +2342,11 @@
           "type": "boolean"
         },
         "steer": {
-          "description": "Steer into a running turn when supported (default true); false = queue.",
+          "description": "Steer into a running turn when supported (default true); false = queue. Never into a turn a human opened.",
           "type": "boolean"
         },
         "deliverWithin": {
-          "description": "Seconds; force a still-queued prompt through after this long.",
+          "description": "Seconds; force a still-queued prompt through after this long (never into a turn a human opened, unless via interrupt).",
           "type": "number",
           "exclusiveMinimum": 0
         },
@@ -3443,7 +3340,7 @@
   },
   {
     "name": "catalog_models",
-    "description": "Read-only vendor/product/route catalog (SPEC §5) — every model this host can reach, widened beyond any one adapter's model list via OpenRouter/Requesty/HuggingFace routing, with a profile-aware `runnable` flag per route. Use before `agent_start` to see what's actually spawnable given the auth profiles configured on this host. Returns one FLATTENED row per route (vendor/product carried on each), COMPACT BY DEFAULT: vendor/product/route/ref/runnable/curated/multiModel + the eligibleProfiles/adapterModes/adapters ids so a compact-row client can still resolve the billing wallet and serving harnesses — pass `full: true` (or `compact: false`) for the complete per-route record (pricing, contextWindow, maxOutput, eligibleProfiles, adapterModes, adapters, baseUrl).",
+    "description": "Read-only vendor/product/route catalog (SPEC §5) — every model this host can reach, widened beyond any one adapter's model list via OpenRouter/Requesty/HuggingFace routing, with a profile-aware `runnable` flag per route. Use before `agent_start` to see what's actually spawnable given the auth profiles configured on this host. Returns one FLATTENED row per route (vendor/product carried on each), COMPACT BY DEFAULT: vendor/product/route/ref/runnable/curated/multiModel + the eligibleProfiles/adapterModes/adapters ids so a compact-row client can still resolve the billing wallet and serving harnesses — pass `full: true` (or `compact: false`) for the complete per-route record (pricing, contextWindow, maxOutput, eligibleProfiles, adapterModes, adapters, baseUrl). Pass `providers: true` to add, per route, the hosting providers that serve it with their own prices (`endpoints[]`) and `endpointsAsOf`, the date that panel was last observed to change — the answer to \"who serves this model, and at what price\". Generic: every source that publishes per-host rates fills the same rows, and a route with none simply omits them.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3465,6 +3362,10 @@
         },
         "runnableOnly": {
           "description": "Drop every route with runnable:false.",
+          "type": "boolean"
+        },
+        "providers": {
+          "description": "Attach each route's per-hosting-provider rows (`endpoints`) and the date that panel was last observed to change (`endpointsAsOf`). Off by default — a router route can carry a dozen hosts.",
           "type": "boolean"
         },
         "limit": {
@@ -4698,7 +4599,7 @@
   },
   {
     "name": "mcp_imported_list",
-    "description": "Return the user's curated set of MCP servers — the ones they've imported from discovered local tool and workspace configs into the daemon. Use to know which MCPs the operator may freely call vs. ones still showing up in `mcp_discovered_list` waiting on the user's blessing. COMPACT BY DEFAULT: each entry carries id/alias/addedAt plus the snapshot's source/name/type; pass `full: true` for the complete entry including the full snapshot.",
+    "description": "Return the user's curated set of MCP servers — the ones they've imported from discovered local tool and workspace configs into the daemon. Use to know which MCPs the operator may freely call vs. ones still showing up in `mcp_discovered_list` waiting on the user's blessing. COMPACT BY DEFAULT: each entry carries id/alias/addedAt plus the snapshot's source/name/type and the `server.identity` of its connection when it can be named; pass `full: true` for the complete entry including the full snapshot.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -10809,6 +10710,73 @@
     }
   },
   {
+    "name": "page_render",
+    "description": "Render a page to a PNG or a PDF OUTSIDE the agent's sandbox. Give `source` — an HTML file in this session's working directory (relative, or absolute inside it), or an http(s) URL — with `format` and an `out` file name; the daemon runs its own headless browser with a throwaway profile and writes the result into the working directory. Use this for a screenshot or a PDF instead of launching a browser yourself: a browser launched from a sandboxed session aborts and makes the user's machine show a crash dialog. Returns the file's path relative to the working directory. Refusals are named: `render:path_outside_workspace`, `render:path_denied`, `render:url_denied`, `render:not_a_file`, `render:not_html`, `render:too_large`, `render:timeout`, `render:unavailable`, `render:exists`, `render:busy`, `render:rate_limited`, `render:failed`. The page's OWN loads are held to the same policy before they are fetched: an image, a frame, a stylesheet, a script or a request it makes cannot read a file outside this session's working directory, and cannot reach a local or private address, whatever the page asks for; `blocked` in the result counts the ones refused. `data:`, `blob:` and `about:` are not checked. A WebSocket handshake is the one load the browser's interception cannot stop: a page that opens one at a refused address fails the render rather than return a file.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Page to render: a file relative to this session's working directory (or absolute, inside it), or an http(s) URL. A file must start with a doctype or <html."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "png",
+            "pdf"
+          ],
+          "description": "Output format."
+        },
+        "out": {
+          "type": "string",
+          "minLength": 1,
+          "description": "File name to write, in this session's working directory: letters, digits, dot, dash, underscore; no path separator. The format's extension is appended when absent. An existing file is replaced only with `overwrite`."
+        },
+        "width": {
+          "description": "Viewport width. Default 1280.",
+          "type": "integer",
+          "minimum": 320,
+          "maximum": 3840
+        },
+        "height": {
+          "description": "Viewport height. Default 800.",
+          "type": "integer",
+          "minimum": 240,
+          "maximum": 2160
+        },
+        "fullPage": {
+          "description": "PNG: capture the whole document, not just the viewport. Default false.",
+          "type": "boolean"
+        },
+        "landscape": {
+          "description": "PDF: landscape orientation. Default false.",
+          "type": "boolean"
+        },
+        "printBackground": {
+          "description": "PDF: print background graphics. Default true.",
+          "type": "boolean"
+        },
+        "overwrite": {
+          "description": "Replace `out` when it already exists. Default false.",
+          "type": "boolean"
+        },
+        "timeoutMs": {
+          "description": "Render deadline. Default 30000.",
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 60000
+        }
+      },
+      "required": [
+        "source",
+        "format",
+        "out"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "mcp_app_ui_index",
     "description": "MCP Apps host: which tools of one MCP server (as a session's harness names it, e.g. `acme` in `mcp__acme__…`) declare a UI (`_meta.ui.resourceUri`), plus every app-only tool. The server is resolved in the session's scope (session config → project → user → imports). Returns `{ server, status, tools, appOnlyTools, allToolNames, notAppVisibleTools, error?, source?, refused? }`; status is ok | unresolved | unreachable | auth_required | refused (the server answered 403 to this action; it is reachable, not disconnected). Cached; failures are retried at most once a minute. `refused: true` when the calling session may not use the named session.",
     "inputSchema": {
@@ -10950,7 +10918,8 @@
               "pr:settled",
               "mcp:degraded",
               "session:turn-retry",
-              "session:fallback"
+              "session:fallback",
+              "sandbox:unexpected-pause"
             ]
           }
         },
@@ -10961,7 +10930,7 @@
           "maximum": 200
         },
         "full": {
-          "description": "Accepted for compatibility; the compact event shape is always returned.",
+          "description": "Ignored; events are always compact.",
           "type": "boolean"
         }
       },
@@ -11821,7 +11790,7 @@
   },
   {
     "name": "cron_create",
-    "description": "Schedule a recurring or one-shot cron job on the daemon. Accepts a 5-field cron expression (minute hour day-of-month month day-of-week, local time) and a command, agent-spawn, session-reprompt, or daemon-tool action. A session-reprompt action may target a session id OR an agent label ('agent:<label>'), which is resolved to the live session carrying that label when the job fires — so the job survives the agent being relaunched under a new id. Returns the created job id and nextRunAt. WARNING: this installs a persistent host-level job that survives daemon restarts.",
+    "description": "Schedule a recurring or one-shot cron job on the daemon. Accepts a 5-field cron expression (minute hour day-of-month month day-of-week, local time) and a command, agent-spawn, session-reprompt, or daemon-tool action. A session-reprompt action may target a session id OR an agent label ('agent:<label>'), which is resolved to the live session carrying that label when the job fires — so the job survives the agent being relaunched under a new id. PREFER the label over a session id for any reminder or check-in meant for an agent, yourself included; a named agent's id is recorded as its label, and `target` in the answer says what was kept. Returns the created job id and nextRunAt. WARNING: this installs a persistent host-level job that survives daemon restarts.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -11883,37 +11852,30 @@
               "type": "object",
               "properties": {
                 "harness": {
-                  "description": "Harness slug. Details: tool_help {name:\"agent_start\", topic:\"harness\"}",
+                  "description": "Harness slug.",
                   "type": "string",
                   "minLength": 1
                 },
                 "adapter": {
-                  "description": "Deprecated alias of `harness`. Details: tool_help {name:\"agent_start\", topic:\"adapter\"}",
+                  "description": "Deprecated alias of `harness`.",
                   "type": "string",
                   "minLength": 1
                 },
                 "presetId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"presetId\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "workspaceSlug": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"workspaceSlug\"}",
                   "type": "string"
                 },
                 "cwd": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"cwd\"}",
                   "type": "string"
                 },
-                "prompt": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"prompt\"}"
-                },
+                "prompt": {},
                 "label": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"label\"}",
                   "type": "string"
                 },
                 "labelAddressing": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"labelAddressing\"}",
                   "type": "string",
                   "enum": [
                     "open",
@@ -11922,65 +11884,51 @@
                   ]
                 },
                 "exclusiveLabel": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"exclusiveLabel\"}",
                   "type": "boolean"
                 },
                 "mode": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"mode\"}",
                   "type": "string"
                 },
                 "origin": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"origin\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "parentSessionId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"parentSessionId\"}",
+                  "description": "Leave it out; the daemon knows the caller.",
                   "type": "string",
                   "minLength": 1
                 },
                 "parent": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"parent\"}",
                   "type": "string",
                   "pattern": "^(?:cc:)?[A-Za-z0-9._-]{1,128}$"
                 },
                 "succeeds": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"succeeds\"}",
                   "type": "string",
                   "minLength": 1
                 },
-                "attach": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"attach\"}"
-                },
+                "attach": {},
                 "boardId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"boardId\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "taskId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"taskId\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "idempotencyKey": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"idempotencyKey\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "dedupe": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"dedupe\"}",
                   "type": "boolean"
                 },
                 "permissionHold": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"permissionHold\"}",
                   "type": "boolean"
                 },
                 "notifyParentOnCrash": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"notifyParentOnCrash\"}",
                   "type": "boolean"
                 },
                 "notifyParent": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"notifyParent\"}",
                   "type": "array",
                   "items": {
                     "type": "string",
@@ -11992,29 +11940,22 @@
                   }
                 },
                 "sentinel": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"sentinel\"}",
                   "type": "boolean"
                 },
                 "allowSharedCwd": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"allowSharedCwd\"}",
                   "type": "boolean"
                 },
                 "keepAlive": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"keepAlive\"}",
                   "type": "boolean"
                 },
-                "options": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"options\"}"
-                },
+                "options": {},
                 "skills": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"skills\"}",
                   "type": "array",
                   "items": {
                     "type": "string"
                   }
                 },
                 "bundles": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"bundles\"}",
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -12028,109 +11969,68 @@
                   ]
                 },
                 "daemonMount": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"daemonMount\"}",
                   "type": "boolean"
                 },
                 "model": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"model\"}",
                   "type": "string"
                 },
                 "effort": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"effort\"}",
                   "type": "string"
                 },
-                "route": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"route\"}"
-                },
-                "inference": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"inference\"}"
-                },
-                "access": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"access\"}"
-                },
+                "route": {},
+                "inference": {},
+                "access": {},
                 "posture": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"posture\"}",
                   "type": "string"
                 },
                 "contextProfile": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"contextProfile\"}",
                   "type": "string"
                 },
-                "auth": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"auth\"}"
-                },
-                "mcpServers": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"mcpServers\"}"
-                },
-                "orchestrator": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"orchestrator\"}"
-                },
+                "auth": {},
+                "mcpServers": {},
+                "orchestrator": {},
                 "notifyUrl": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"notifyUrl\"}",
                   "type": "string",
                   "format": "uri"
                 },
                 "notifySecret": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"notifySecret\"}",
                   "type": "string"
                 },
                 "maxCostUsd": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"maxCostUsd\"}",
                   "type": "number",
                   "exclusiveMinimum": 0
                 },
-                "costBudget": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"costBudget\"}"
-                },
-                "restartPolicy": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"restartPolicy\"}"
-                },
-                "turnRetry": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"turnRetry\"}"
-                },
-                "modelPolicy": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"modelPolicy\"}"
-                },
-                "hooks": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"hooks\"}"
-                },
-                "contextContinuity": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"contextContinuity\"}"
-                },
-                "contextSettings": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"contextSettings\"}"
-                },
+                "costBudget": {},
+                "restartPolicy": {},
+                "turnRetry": {},
+                "modelPolicy": {},
+                "hooks": {},
+                "contextContinuity": {},
+                "contextSettings": {},
                 "agent": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"agent\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "agentId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"agentId\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "agentPath": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"agentPath\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "operator": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"operator\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "operatorDigest": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"operatorDigest\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "role": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"role\"}",
                   "type": "string"
                 },
                 "allowPromptFrom": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"allowPromptFrom\"}",
                   "type": "array",
                   "items": {
                     "type": "string",
@@ -12138,53 +12038,33 @@
                   }
                 },
                 "promptAppend": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"promptAppend\"}",
                   "type": "string"
                 },
                 "deferredTools": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"deferredTools\"}",
                   "type": "boolean"
                 },
-                "browser": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"browser\"}"
-                },
+                "browser": {},
                 "trace": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"trace\"}",
                   "type": "boolean"
                 },
-                "sandbox": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"sandbox\"}"
-                },
-                "sandboxCheckpoint": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"sandboxCheckpoint\"}"
-                },
+                "sandbox": {},
+                "sandboxCheckpoint": {},
                 "preflight": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"preflight\"}",
                   "type": "array",
                   "items": {
                     "type": "string",
                     "minLength": 1
                   }
                 },
-                "placement": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"placement\"}"
-                },
-                "resumeFrom": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"resumeFrom\"}"
-                },
-                "secrets": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"secrets\"}"
-                },
+                "placement": {},
+                "resumeFrom": {},
+                "secrets": {},
                 "cloud": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"cloud\"}",
                   "type": "string",
                   "minLength": 1
                 },
-                "appServe": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"appServe\"}"
-                },
+                "appServe": {},
                 "commandSandbox": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"commandSandbox\"}",
                   "type": "string",
                   "enum": [
                     "off",
@@ -12193,33 +12073,24 @@
                   ]
                 },
                 "commandSandboxWrites": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"commandSandboxWrites\"}",
                   "type": "string",
                   "enum": [
                     "workspace"
                   ]
                 },
-                "commandSandboxUnreadable": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"commandSandboxUnreadable\"}"
-                },
-                "worktree": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"worktree\"}"
-                },
+                "commandSandboxUnreadable": {},
+                "worktree": {},
                 "deviceBridge": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"deviceBridge\"}",
                   "type": "boolean"
                 },
                 "resumeSessionId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"resumeSessionId\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "full": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"full\"}",
                   "type": "boolean"
                 },
                 "fields": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"fields\"}",
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -12247,7 +12118,12 @@
                   "minLength": 1
                 },
                 "agent": {
-                  "description": "Agent label to re-prompt, resolved at FIRE time to the live session carrying that label (exact, case-insensitive; the newest live one wins). Use this instead of `sessionId` when the target agent gets relaunched under a new id — the label survives the relaunch. Mutually exclusive with `sessionId`.",
+                  "description": "Agent label to re-prompt, resolved at FIRE time to the live session carrying that label (exact, case-insensitive; the newest live one wins). Use this instead of `sessionId` when the target agent gets relaunched under a new id — the label survives the relaunch. Mutually exclusive with `sessionId`. PREFER this to `sessionId` for any reminder or check-in meant for an agent rather than for one session.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fromSessionId": {
+                  "description": "Set by the daemon when it records an agent label in place of a session id. Do not pass it.",
                   "type": "string",
                   "minLength": 1
                 },
@@ -12483,37 +12359,30 @@
               "type": "object",
               "properties": {
                 "harness": {
-                  "description": "Harness slug. Details: tool_help {name:\"agent_start\", topic:\"harness\"}",
+                  "description": "Harness slug.",
                   "type": "string",
                   "minLength": 1
                 },
                 "adapter": {
-                  "description": "Deprecated alias of `harness`. Details: tool_help {name:\"agent_start\", topic:\"adapter\"}",
+                  "description": "Deprecated alias of `harness`.",
                   "type": "string",
                   "minLength": 1
                 },
                 "presetId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"presetId\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "workspaceSlug": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"workspaceSlug\"}",
                   "type": "string"
                 },
                 "cwd": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"cwd\"}",
                   "type": "string"
                 },
-                "prompt": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"prompt\"}"
-                },
+                "prompt": {},
                 "label": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"label\"}",
                   "type": "string"
                 },
                 "labelAddressing": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"labelAddressing\"}",
                   "type": "string",
                   "enum": [
                     "open",
@@ -12522,65 +12391,51 @@
                   ]
                 },
                 "exclusiveLabel": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"exclusiveLabel\"}",
                   "type": "boolean"
                 },
                 "mode": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"mode\"}",
                   "type": "string"
                 },
                 "origin": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"origin\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "parentSessionId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"parentSessionId\"}",
+                  "description": "Leave it out; the daemon knows the caller.",
                   "type": "string",
                   "minLength": 1
                 },
                 "parent": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"parent\"}",
                   "type": "string",
                   "pattern": "^(?:cc:)?[A-Za-z0-9._-]{1,128}$"
                 },
                 "succeeds": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"succeeds\"}",
                   "type": "string",
                   "minLength": 1
                 },
-                "attach": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"attach\"}"
-                },
+                "attach": {},
                 "boardId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"boardId\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "taskId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"taskId\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "idempotencyKey": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"idempotencyKey\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "dedupe": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"dedupe\"}",
                   "type": "boolean"
                 },
                 "permissionHold": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"permissionHold\"}",
                   "type": "boolean"
                 },
                 "notifyParentOnCrash": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"notifyParentOnCrash\"}",
                   "type": "boolean"
                 },
                 "notifyParent": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"notifyParent\"}",
                   "type": "array",
                   "items": {
                     "type": "string",
@@ -12592,29 +12447,22 @@
                   }
                 },
                 "sentinel": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"sentinel\"}",
                   "type": "boolean"
                 },
                 "allowSharedCwd": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"allowSharedCwd\"}",
                   "type": "boolean"
                 },
                 "keepAlive": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"keepAlive\"}",
                   "type": "boolean"
                 },
-                "options": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"options\"}"
-                },
+                "options": {},
                 "skills": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"skills\"}",
                   "type": "array",
                   "items": {
                     "type": "string"
                   }
                 },
                 "bundles": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"bundles\"}",
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -12628,109 +12476,68 @@
                   ]
                 },
                 "daemonMount": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"daemonMount\"}",
                   "type": "boolean"
                 },
                 "model": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"model\"}",
                   "type": "string"
                 },
                 "effort": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"effort\"}",
                   "type": "string"
                 },
-                "route": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"route\"}"
-                },
-                "inference": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"inference\"}"
-                },
-                "access": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"access\"}"
-                },
+                "route": {},
+                "inference": {},
+                "access": {},
                 "posture": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"posture\"}",
                   "type": "string"
                 },
                 "contextProfile": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"contextProfile\"}",
                   "type": "string"
                 },
-                "auth": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"auth\"}"
-                },
-                "mcpServers": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"mcpServers\"}"
-                },
-                "orchestrator": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"orchestrator\"}"
-                },
+                "auth": {},
+                "mcpServers": {},
+                "orchestrator": {},
                 "notifyUrl": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"notifyUrl\"}",
                   "type": "string",
                   "format": "uri"
                 },
                 "notifySecret": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"notifySecret\"}",
                   "type": "string"
                 },
                 "maxCostUsd": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"maxCostUsd\"}",
                   "type": "number",
                   "exclusiveMinimum": 0
                 },
-                "costBudget": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"costBudget\"}"
-                },
-                "restartPolicy": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"restartPolicy\"}"
-                },
-                "turnRetry": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"turnRetry\"}"
-                },
-                "modelPolicy": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"modelPolicy\"}"
-                },
-                "hooks": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"hooks\"}"
-                },
-                "contextContinuity": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"contextContinuity\"}"
-                },
-                "contextSettings": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"contextSettings\"}"
-                },
+                "costBudget": {},
+                "restartPolicy": {},
+                "turnRetry": {},
+                "modelPolicy": {},
+                "hooks": {},
+                "contextContinuity": {},
+                "contextSettings": {},
                 "agent": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"agent\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "agentId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"agentId\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "agentPath": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"agentPath\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "operator": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"operator\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "operatorDigest": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"operatorDigest\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "role": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"role\"}",
                   "type": "string"
                 },
                 "allowPromptFrom": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"allowPromptFrom\"}",
                   "type": "array",
                   "items": {
                     "type": "string",
@@ -12738,53 +12545,33 @@
                   }
                 },
                 "promptAppend": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"promptAppend\"}",
                   "type": "string"
                 },
                 "deferredTools": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"deferredTools\"}",
                   "type": "boolean"
                 },
-                "browser": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"browser\"}"
-                },
+                "browser": {},
                 "trace": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"trace\"}",
                   "type": "boolean"
                 },
-                "sandbox": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"sandbox\"}"
-                },
-                "sandboxCheckpoint": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"sandboxCheckpoint\"}"
-                },
+                "sandbox": {},
+                "sandboxCheckpoint": {},
                 "preflight": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"preflight\"}",
                   "type": "array",
                   "items": {
                     "type": "string",
                     "minLength": 1
                   }
                 },
-                "placement": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"placement\"}"
-                },
-                "resumeFrom": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"resumeFrom\"}"
-                },
-                "secrets": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"secrets\"}"
-                },
+                "placement": {},
+                "resumeFrom": {},
+                "secrets": {},
                 "cloud": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"cloud\"}",
                   "type": "string",
                   "minLength": 1
                 },
-                "appServe": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"appServe\"}"
-                },
+                "appServe": {},
                 "commandSandbox": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"commandSandbox\"}",
                   "type": "string",
                   "enum": [
                     "off",
@@ -12793,33 +12580,24 @@
                   ]
                 },
                 "commandSandboxWrites": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"commandSandboxWrites\"}",
                   "type": "string",
                   "enum": [
                     "workspace"
                   ]
                 },
-                "commandSandboxUnreadable": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"commandSandboxUnreadable\"}"
-                },
-                "worktree": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"worktree\"}"
-                },
+                "commandSandboxUnreadable": {},
+                "worktree": {},
                 "deviceBridge": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"deviceBridge\"}",
                   "type": "boolean"
                 },
                 "resumeSessionId": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"resumeSessionId\"}",
                   "type": "string",
                   "minLength": 1
                 },
                 "full": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"full\"}",
                   "type": "boolean"
                 },
                 "fields": {
-                  "description": "Details: tool_help {name:\"agent_start\", topic:\"fields\"}",
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -15753,7 +15531,7 @@
   },
   {
     "name": "list_voice_providers",
-    "description": "List known voice providers with their status (supported/available/ready), version, the stages each implements (stt, tts, realtime) and the API key variable it reads. Credentials are never returned. Use `setup_voice_provider` for how a provider is configured.",
+    "description": "List known voice providers with their status (supported/available/ready), version, the stages each implements (stt, tts, realtime) and the API key variable it reads. Credentials are never returned. Use `setup_voice_provider` for configuration guidance.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -15762,41 +15540,36 @@
   },
   {
     "name": "setup_voice_provider",
-    "description": "Configure a voice provider. Voice credentials are read from the host environment (`<SLUG>_API_KEY`); when the family's store is read-only this answers ok:false and names what to set on the host. Field values are never echoed back.",
+    "description": "Diagnose voice provider configuration. Returns the owner-side command to configure the provider and its current status. Does not accept or store secrets (credential entry is owner-only: `agentproto voice setup <slug>`).",
     "inputSchema": {
       "type": "object",
       "properties": {
         "slug": {
           "type": "string",
-          "description": "Adapter slug to configure"
-        },
-        "value": {
-          "type": "string",
-          "description": "Credential value (API key, token, …). SENSITIVE — never logged and never echoed back in tool results."
+          "description": "Voice provider slug to diagnose"
         }
       },
       "required": [
-        "slug",
-        "value"
+        "slug"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },
   {
     "name": "voice_transcribe",
-    "description": "Transcribe one audio clip to text with a configured voice provider (file STT). Pass the clip base64-encoded with its MIME type. Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. Credentials come from the host environment.",
+    "description": "Transcribe audio to text with a configured voice provider (file STT). Extract mode (synchronous): pass `audioBase64` and `mimeType`. File mode (tracked job): pass `filePath` to transcribe an authorized local file; returns a job with `jobId` (resume/status). Pass `jobId` to read job status/result, or `jobId` + `action: \"cancel\"` to cancel. Starting the same file again reuses a queued, running or done job and retries a failed or cancelled one. Without `provider`, the first ready one of groq, openai, elevenlabs, assemblyai, mistral is used. Credentials come from the configured voice profile or the host environment (transition fallback).",
     "inputSchema": {
       "type": "object",
       "properties": {
         "audioBase64": {
+          "description": "Extract mode: the audio clip, base64-encoded (no data: prefix).",
           "type": "string",
-          "minLength": 1,
-          "description": "The audio clip, base64-encoded (no data: prefix)."
+          "minLength": 1
         },
         "mimeType": {
+          "description": "Container type, e.g. audio/webm, audio/mp4, audio/wav. Required for extract mode; inferred from file extension in file mode when possible.",
           "type": "string",
-          "minLength": 1,
-          "description": "Container type, e.g. audio/webm, audio/mp4, audio/wav."
+          "minLength": 1
         },
         "language": {
           "description": "BCP-47 or ISO-639 hint, e.g. fr or fr-FR.",
@@ -15805,11 +15578,68 @@
         "provider": {
           "description": "Voice provider slug; default: first ready file-STT provider.",
           "type": "string"
+        },
+        "filePath": {
+          "description": "File mode: absolute path to an authorized local audio file. Creates a tracked transcription job.",
+          "type": "string",
+          "minLength": 1
+        },
+        "jobId": {
+          "description": "Tracked job id returned by file mode. Use to read status/result or to cancel.",
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "description": "Job action. Default: start when filePath is given, status when jobId is given.",
+          "type": "string",
+          "enum": [
+            "start",
+            "status",
+            "cancel"
+          ]
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "voice_speak",
+    "description": "Synthesize speech from text with a configured voice provider (file TTS) and write a playable audio file inside the caller's allowed directories. The text is capped at 4000 characters per call. Pass `voice`, `language` and `provider` to override the machine's voice settings; without `provider`, the owner's `synthesis` preference is used, else the first ready one of openai, elevenlabs, assemblyai, mistral, local. Returns the file path, mime type, byte size, sha256, duration, characters sent and the cost with its status (`measured`, `estimated` or `unknown`). Credentials come from the configured voice profile or the host environment; no key is ever returned.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The text to speak (max 4000 characters)."
+        },
+        "voice": {
+          "description": "Provider voice id or name; default: the machine's default voice, else the provider's own.",
+          "type": "string",
+          "minLength": 1
+        },
+        "language": {
+          "description": "BCP-47 or ISO-639 hint, e.g. fr or fr-FR; default: the machine's preferred language.",
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "description": "Voice provider slug; default: the machine's synthesis provider, else the first ready one.",
+          "type": "string",
+          "minLength": 1
+        },
+        "outputPath": {
+          "description": "Absolute path for the audio file, inside the caller's allowed directories. Default: a generated name under the daemon's voice output directory.",
+          "type": "string",
+          "minLength": 1
+        },
+        "spokenText": {
+          "description": "Strip markdown, links and emoji before synthesis, and rewrite written forms (numbers, dates, money) to spoken words. The rewriting follows the content language and only runs for a known one (fr, en); with no language or another one, digits are left as digits. Default: false, the text is spoken as given.",
+          "type": "boolean"
         }
       },
       "required": [
-        "audioBase64",
-        "mimeType"
+        "text"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
@@ -16200,7 +16030,7 @@
   },
   {
     "name": "list_sandbox_providers",
-    "description": "List known sandbox providers with their status (supported/available/ready), version, and declared capabilities (networkEgress, mounts, lifecyclePause, readOnly). Credentials are never returned. Use `setup_sandbox_provider` to configure a provider that needs creds.",
+    "description": "List known sandbox providers with their status (supported/available/ready), version, and declared capabilities (networkEgress, mounts, lifecyclePause, readOnly, wake, timeoutAction, maxSessionMs). Credentials are never returned. Use `setup_sandbox_provider` to configure a provider that needs creds.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -16209,7 +16039,7 @@
   },
   {
     "name": "setup_sandbox_provider",
-    "description": "Configure a sandbox provider that requires credentials (e.g. e2b). Each field is SENSITIVE — stored 0600 and never echoed back in tool results. Only the fields a given provider declares are stored.",
+    "description": "Configure a sandbox provider that requires credentials (e.g. e2b). Each field is SENSITIVE — stored 0600 and never echoed back in tool results. Only the fields a given provider declares are stored. The returned hint states the provider's wake, timeoutAction and maxSessionMs.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -16275,7 +16105,7 @@
           "additionalProperties": {}
         },
         "keepAlive": {
-          "description": "Keep the sandbox awake indefinitely for an always-on rendezvous, instead of leaving it subject to the provider's default idle/TTL auto-stop (e.g. pins Box's ttlSeconds to null).",
+          "description": "Keep the sandbox awake indefinitely for an always-on rendezvous, instead of leaving it subject to the provider's default idle/TTL auto-stop (e.g. pins Box's ttlSeconds to null). The daemon then renews its lease and resumes it if the provider paused it; false turns that off.",
           "type": "boolean"
         }
       },

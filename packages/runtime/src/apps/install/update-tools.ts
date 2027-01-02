@@ -8,7 +8,7 @@ import { remoteGitSha, stageAgentApp, stageGitApp, type StagedApp } from "../rem
 import type { registerAppInstallTool } from "./app-install-tool.js"
 import type { createRemoteCatalogEntryLoader, RemoteCatalogEntryRef } from "./catalog-entries.js"
 import { stageCatalogEntry } from "./stage-entry.js"
-import { errorResult, insteadOfPayload, textResult } from "./tool-result.js"
+import { errorResult, insteadOfPayload, textResult, whatsNewInUpdate } from "./tool-result.js"
 import { ownerOpensNote } from "./owner-opens.js"
 
 /** What the update tools read from the registration closure of `registerAppTools`. */
@@ -80,6 +80,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
             const importBinding = await bindImportsAfterInstall(updated.record)
             ctx.onAppsChanged?.()
             const nextPin = updated.record.source
+            const whatsNew = whatsNewInUpdate(app, updated.record)
             return textResult({
               appId: updated.record.appId,
               changed: true,
@@ -92,6 +93,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
               ...ownerOpensNote(app, updated.record),
               ...(updated.linkRouteAdded !== undefined ? { linkRouteAdded: updated.linkRouteAdded } : {}),
               ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}), ...(updated.warnings !== undefined && updated.warnings.length > 0 ? { warnings: updated.warnings } : {}),
+              ...(whatsNew.length > 0 ? { whatsNew } : {}),
             })
           }
           // Catalog unreachable/stale or entry gone: fall back to the pinned source below, which only a free app can download again.
@@ -131,6 +133,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
         ctx.onAppsChanged?.()
         const next = result.record.source
         const to = next?.kind === "git" ? next.sha : next?.kind === "agentapp" ? next.sha256 : from
+        const whatsNew = whatsNewInUpdate(app, result.record)
         return textResult({
           appId: result.record.appId,
           changed: true,
@@ -140,6 +143,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
           ...ownerOpensNote(app, result.record),
           ...(result.linkRouteAdded !== undefined ? { linkRouteAdded: result.linkRouteAdded } : {}),
           ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}), ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+          ...(whatsNew.length > 0 ? { whatsNew } : {}),
         })
       } catch (err) {
         if (err instanceof EntitlementRefusedError) return errorResult(`app_resync: ${err.message}`, err.refusal.code, err.details)

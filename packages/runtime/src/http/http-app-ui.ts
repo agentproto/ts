@@ -7,7 +7,7 @@
 import { createReadStream, existsSync } from "node:fs"
 import { readFile, realpath, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { dirname, extname, isAbsolute, join, sep } from "node:path"
+import { basename, dirname, extname, isAbsolute, join, sep } from "node:path"
 import {
   assertExternalPathRealInside,
   isExternalRootGranted,
@@ -17,7 +17,10 @@ import {
 import type { AppRegistry } from "../apps/registry.js"
 import { appOperatorEnabled } from "../apps/app-operator.js"
 import { edgeVetted } from "./edge.js"
-import { injectStandaloneAppBridge } from "../apps/ui-apps.js"
+import { framedModeOf } from "../apps/framed/serve.js"
+import type { FramedSetting } from "../apps/framed/settings.js"
+import { FRAMED_RETIRE_WORKER, FRAMED_SHELL_CSP, buildFramedDocument, buildFramedShell } from "../apps/framed/shell.js"
+import { injectStandaloneAppBridge, mcpUiSibling } from "../apps/ui-apps.js"
 import { resolveAppUiBuildState } from "../apps/ui-build.js"
 import {
   IMMUTABLE_CACHE_CONTROL,
@@ -116,7 +119,9 @@ export async function handleAppUiPage(
   appId: string,
   appRegistry: AppRegistry,
   frameAncestors: readonly string[],
+  opts?: { detailed?: boolean; framed?: FramedSetting },
 ): Promise<void> {
+  const publicView = !opts?.detailed
   const app = appRegistry.getApp(appId)
   // A built page loads `./assets/...`, which a browser resolves against the
   // document's directory: without the closing slash that is `/apps/<id>/assets/`
@@ -150,6 +155,9 @@ export async function handleAppUiPage(
     res.end(JSON.stringify({ error: `app "${appId}" is not installed or has no UI.` }))
     return
   }
+  // An app on its own origin (`apps.isolated`) keeps that mode there.
+  const framedMode = app?.ui && !edgeVetted(req) ? framedModeOf(opts?.framed, appRegistry, appId) : "off"
+  if (framedMode === "invalid") return refuseInvalidFramed(res, opts?.framed)
   // A removed app dir (the install record is stale — see `dirMissing` on
   // `app_list`/`app_status`) is checked before ever touching `ui.path`, both
   // because `stat`ing a path under a gone directory is a redundant ENOENT
@@ -161,6 +169,7 @@ export async function handleAppUiPage(
       message: `The app's directory "${app.dir}" no longer exists.`,
       detailPath: app.dir,
       fix: "Reinstall with `app_install <dir>`, or remove the stale install.",
+      publicView,
     })
     res.writeHead(500, { "content-type": "text/html; charset=utf-8" })
     res.end(html)
@@ -181,6 +190,7 @@ export async function handleAppUiPage(
         appName: app.name ?? appId,
         startedAt: state.startedAt,
         logTail: state.logTail,
+        publicView,
       })
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
       res.end(html)
@@ -192,6 +202,7 @@ export async function handleAppUiPage(
         message: state.message,
         detailPath: state.logPath,
         logTail: state.logTail,
+        publicView,
       })
       res.writeHead(500, { "content-type": "text/html; charset=utf-8" })
       res.end(html)
@@ -214,7 +225,27 @@ export async function handleAppUiPage(
   const bridgeTarget = appUiBridgeTarget(reqPath)
   let rep: EncodedRepresentation
   try {
-    if (app?.ui) {
+    if (app?.ui && framedMode === "framed") {
+      // The single-file build made for sandboxed hosts, when the app ships one: a framed screen loads no sibling file.
+      const sibling = mcpUiSibling(app.ui.path)
+      const source = sibling !== app.ui.path && existsSync(sibling) ? sibling : app.ui.path
+      const st = await stat(source)
+      const appBase = appBasePath(reqPath)
+      const base = appBase ? publicInstallBase(req, appBase) : undefined
+      const { icons, served } = base ? await servedInstallIcons(app) : { icons: [], served: [] }
+      const daemonHosts = [req.headers.host ?? "", new URL(baseUrl).host]
+      const title = app.ui.title ?? app.name ?? app.appId
+      rep = await appUiRepresentations.get(
+        `framed\0${source}\0${baseUrl}\0${daemonHosts.join()}\0${variant ?? ""}\0${base ?? ""}\0${bridgeTarget ?? ""}\0${title}\0${JSON.stringify([app.ui.csp, app.ui.install])}\0${JSON.stringify(icons)}\0${served.join()}`,
+        `${st.mtimeMs}:${st.size}`,
+        async () => {
+          const frameDocument = buildFramedDocument(await readFile(source, "utf8"), { csp: app.ui!.csp, daemonHosts })
+          const headTags = base ? installHeadTags("", app, base, appleIconIndex(icons, served)) : ""
+          const body = Buffer.from(buildFramedShell({ title, headTags, frameDocument, toolTarget: bridgeTarget ?? "./tool-call" }), "utf8")
+          return createEncodedRepresentation(body, { compressible: true, etag: strongEtag(body, variant) })
+        },
+      )
+    } else if (app?.ui) {
       const uiPath = app.ui.path
       // Never on an app's own host (`edge.ts`): an operator session is not offered there, whatever the app's setting.
       const operatorEnabled = appOperatorEnabled(app.appId) && !edgeVetted(req)
@@ -252,6 +283,7 @@ export async function handleAppUiPage(
       message: `Could not read this app's ui html at "${app?.ui?.path}".`,
       detailPath: app?.ui?.path,
       logTail: err instanceof Error ? err.message : String(err),
+      publicView,
     })
     res.writeHead(500, { "content-type": "text/html; charset=utf-8" })
     res.end(html)
@@ -296,7 +328,17 @@ export async function handleAppUiPage(
       )
     }
   }
+  if (framedMode === "framed") {
+    const ancestors = headers["content-security-policy"]
+    headers["content-security-policy"] = ancestors ? `${ancestors}; ${FRAMED_SHELL_CSP}` : FRAMED_SHELL_CSP
+    headers["referrer-policy"] = "no-referrer"
+  }
   sendRepresentation(req, res, rep, headers)
+}
+
+function refuseInvalidFramed(res: ServerResponse, framed: FramedSetting | undefined): void {
+  res.writeHead(503, { "content-type": "application/json", "cache-control": "no-store" })
+  res.end(JSON.stringify({ error: "apps_framed_invalid", message: framed?.state === "invalid" ? framed.reason : "" }))
 }
 
 /** `GET /store`'s redirect target: `/apps/@agentproto/store/ui` (the @ kept
@@ -432,6 +474,7 @@ export async function handleAppUiAsset(
   appId: string,
   file: string,
   appRegistry: AppRegistry,
+  framed?: FramedSetting,
 ): Promise<void> {
   const notFound = (): void => {
     res.writeHead(404, { "content-type": "application/json" })
@@ -439,6 +482,20 @@ export async function handleAppUiAsset(
   }
   const app = appRegistry.getApp(appId)
   if (!app?.ui || !isValidAppUiAssetName(file)) return notFound()
+  // A framed screen is one file: none of the app's files is served next to its shell.
+  const framedMode = edgeVetted(req) ? "off" : framedModeOf(framed, appRegistry, appId)
+  if (framedMode === "invalid") return refuseInvalidFramed(res, framed)
+  if (framedMode === "framed") {
+    if (req.headers["service-worker"] !== "script") return notFound()
+    const rawPath = (req.url ?? "").split("?")[0] ?? ""
+    res.writeHead(200, {
+      "content-type": "text/javascript; charset=utf-8",
+      "cache-control": "no-store",
+      "service-worker-allowed": rawPath.slice(0, -`/assets/${file}`.length),
+    })
+    res.end(FRAMED_RETIRE_WORKER)
+    return
+  }
   const assetsDir = join(dirname(app.ui.path), "assets")
   let target: string
   let st: Awaited<ReturnType<typeof stat>>
@@ -595,6 +652,24 @@ function outboundKindForExt(ext: string): "photo" | "document" | "video" | "audi
   return "document"
 }
 
+/** Types a browser may show in place. Anything else is sent as a download. */
+const INLINE_BLOB_TYPE_RE = /^(image\/(png|jpeg|gif|webp)|video\/|audio\/|application\/(pdf|json)$|text\/(plain|csv)$)/
+
+/** Headers of an `external-blob` file. The type is never sniffed, and the response is sandboxed with no script. PDF is the exception:
+ *  browsers do not run their PDF viewer in a sandboxed response. */
+function externalBlobHeaders(contentType: string, fileName: string): Record<string, string> {
+  const encodedName = encodeURIComponent(fileName).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  return {
+    "content-type": contentType,
+    "content-disposition": INLINE_BLOB_TYPE_RE.test(contentType) ? "inline" : `attachment; filename*=UTF-8''${encodedName}`,
+    "x-content-type-options": "nosniff",
+    "cache-control": "no-store",
+    ...(contentType === "application/pdf"
+      ? {}
+      : { "content-security-policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox" }),
+  }
+}
+
 /** `GET /apps/:appId/external-blob?root=<exact-granted-root>&path=<relative>`
  *  — streams a file's raw bytes from one of an installed app's granted
  *  `InstalledApp.externalReadRoots`, the binary-content sibling of the
@@ -605,12 +680,14 @@ function outboundKindForExt(ext: string): "photo" | "document" | "video" | "audi
  *  `resolveExternalPath` + a symlink-escape recheck, the exact same guard
  *  `app_external_list`/`app_external_read` use, not a re-derived one. GET
  *  only, read-only: this route never writes/deletes, and there is no size
- *  cap — PDFs/images are meant to flow through here unlike the text tool. */
+ *  cap — PDFs/images are meant to flow through here unlike the text tool.
+ *  The bytes are data, never a page of the daemon: see `externalBlobHeaders`. */
 export async function handleAppExternalBlob(
   req: IncomingMessage,
   res: ServerResponse,
   appId: string,
   appRegistry: AppRegistry,
+  framed?: FramedSetting,
 ): Promise<void> {
   const reply = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
@@ -619,6 +696,13 @@ export async function handleAppExternalBlob(
   const app = appRegistry.getApp(appId)
   if (!app) {
     reply(404, { error: `app "${appId}" is not installed.` })
+    return
+  }
+  // A framed screen reads no file through this route (its bridge has no such method).
+  const framedMode = edgeVetted(req) ? "off" : framedModeOf(framed, appRegistry, app.appId)
+  if (framedMode === "invalid") return refuseInvalidFramed(res, framed)
+  if (framedMode === "framed") {
+    reply(403, { error: "apps_framed", message: `app "${app.appId}" is framed (\`apps.framed\`): its files are not served over this route.` })
     return
   }
   const reqUrl = req.url ?? ""
@@ -658,11 +742,7 @@ export async function handleAppExternalBlob(
     return
   }
   const ext = extname(target)
-  res.writeHead(200, {
-    "content-type": mimeTypeFor(ext, outboundKindForExt(ext)),
-    "content-disposition": "inline",
-    "cache-control": "no-store",
-  })
+  res.writeHead(200, externalBlobHeaders(mimeTypeFor(ext, outboundKindForExt(ext)), basename(target)))
   const stream = createReadStream(target)
   stream.on("error", () => res.destroy())
   stream.pipe(res)

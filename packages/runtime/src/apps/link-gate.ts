@@ -46,7 +46,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { verifyAppLinkSessionToken, extractAppLinkBearer, type VerifiedAppLinkToken } from "./link-token.js"
+import { verifyAppLinkSessionToken, extractAppLinkBearer, isPageOnlyClaim, type VerifiedAppLinkToken } from "./link-token.js"
 import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { readLinkPolicySync } from "../links/read-settings.js"
 import { telegramPolicyRefusal } from "../links/settings.js"
@@ -232,7 +232,19 @@ export function watchBoundStream(req: IncomingMessage, res: ServerResponse, keyP
   res.once("close", () => clearInterval(watch))
 }
 
-function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined, policyCheck: "request" | "fresh" | "skip" = "request"): AppLinkSessionAuth | undefined {
+/** What a scoped call may see of a session token's claims: the audit stamps and the key reference removed. */
+export function linkScopeClaims(claims: Readonly<Record<string, string>>): Record<string, string> {
+  const { authIp: _authIp, authUaHash: _authUaHash, ownerKeyRef, ownerKeyBound: _forged, ...rest } = claims
+  return ownerKeyRef === undefined ? rest : { ...rest, ownerKeyBound: "1" } // daemon-owned: this token was obtained with an owner key
+}
+
+function resolveSessionAuth(
+  req: IncomingMessage,
+  keyPath: string | undefined,
+  policyCheck: "request" | "fresh" | "skip" = "request",
+  /** A card's page session is one act's to read and decide: everywhere else it is not a link session at all. */
+  allowPageOnly = false,
+): AppLinkSessionAuth | undefined {
   const token = extractAppLinkBearer(req)
   if (!token) return undefined
   const verified = verifyAppLinkSessionToken(token, keyPath)
@@ -241,8 +253,8 @@ function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined, p
   if (policyCheck !== "skip" && legacyLinkPolicyRefuses(req, keyPath, token, verified.payload, policyCheck === "fresh")) return undefined
   const sessionId = claims.sessionId
   if (claims.ownerKeyRef !== undefined && !ownerKeyRefLive(claims.ownerKeyRef, keyPath)) return undefined
-  const { authIp: _authIp, authUaHash: _authUaHash, ownerKeyRef: _ownerKeyRef, ownerKeyBound: _forged, ...rest } = claims
-  const scopeClaims = _ownerKeyRef === undefined ? rest : { ...rest, ownerKeyBound: "1" } // daemon-owned: this token was obtained with an owner key
+  if (!allowPageOnly && isPageOnlyClaim(claims)) return undefined
+  const scopeClaims = linkScopeClaims(claims)
   return {
     appId,
     ...(sessionId ? { sessionId } : {}),
@@ -261,7 +273,8 @@ export function appLinkSessionStillValid(req: IncomingMessage, keyPath?: string)
  *  refuses such a request outright: a link proves one human for one
  *  approval's read and decide, never the operator. */
 export function presentsAppLinkSession(req: IncomingMessage, keyPath?: string): boolean {
-  return resolveSessionAuth(req, keyPath, "skip") !== undefined
+  // A page's session counts here too: the answer is used to refuse a credential that is not the operator's, never to grant it.
+  return resolveSessionAuth(req, keyPath, "skip", true) !== undefined
 }
 
 /** A valid link-session token scoped to exactly `appId`'s own tool-call
@@ -392,7 +405,7 @@ export function appLinkApprovalRequest(
     approvalRequestMemo.set(req, null)
     return undefined
   }
-  const auth = resolveSessionAuth(req, keyPath)
+  const auth = resolveSessionAuth(req, keyPath, "request", true)
   const result: AppLinkApprovalRequest | null = auth
     ? {
         action: files ? "files" : method === "GET" ? "read" : "decide",
@@ -410,6 +423,29 @@ export const BUILTIN_APPROVAL_PAGE_APP = "@agentproto/session-chat"
 const APP_PAGE_PATH_RE = /^(?:\/d\/[^/]+)?\/apps\/(@[^/]+\/[^/]+|[^/@][^/]*)\/ui(?:\/|$)/
 
 /** The app that serves the approval page: the one `approvals.uiBaseUrl` names (`/apps/<id>/ui`, or `/d/<route>/apps/<id>/ui`), else the built-in one (also when the setting is absent or unreadable). */
+/**
+ * Why a card must not carry a `?approval=<id>` link: the address does not open the request in a way the person can act on,
+ * so the button would be a button to nowhere while the request waits. Three cases, one rule: no dead link.
+ *
+ * - Any app's page: an app page is served on this machine only unless the app was made for a phone, none of them shows a
+ *   request with its act today, and none decides — a card that sent someone there would leave the request unanswerable.
+ *   The approvals panel reads one request, but it is served on this machine only and does not decide either.
+ * - No app page at all (an external console the operator configured): left alone; that is the operator's own page, and
+ *   nothing here can judge what it shows.
+ *
+ * An unreadable address is not judged here: the caller refuses it on its own terms.
+ */
+export function cardPageRefusal(uiBaseUrl: string | undefined): string | undefined {
+  if (uiBaseUrl === undefined) return undefined
+  try {
+    const id = APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]
+    if (id === undefined || id === "") return undefined
+    return `approvals.uiBaseUrl names the page of ${id}, which cannot show this request: it is sent here in full, and is answered where it was opened`
+  } catch {
+    return undefined
+  }
+}
+
 export function approvalPageAppOf(uiBaseUrl: string | undefined): string {
   try {
     const id = uiBaseUrl === undefined ? undefined : APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]

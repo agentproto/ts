@@ -27,8 +27,10 @@ import { markForwardsCallHeaders, markOwnMount, type McpConnectionConfig } from 
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { parseMcpServerEntry, type DiscoveredMcp } from "./discovery.js"
 import { connectionOf, resolveImportConnection } from "./import-resolve.js"
+import { markProgramEnv } from "./program-env.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./imports.js"
 import { forwardsCallHeaders, importShape } from "./proxy.js"
+import { identityOf } from "./server-identity.js"
 
 export type McpServerConfigSource = "session" | "project" | "user" | "imported"
 
@@ -42,6 +44,8 @@ export interface ResolvedMcpServer {
   importId?: string
   /** `importShape` of that entry, as `config` was built from it. */
   importShape?: string
+  /** `server.identity` of `config`; absent when it cannot be named. */
+  serverIdentity?: string
 }
 
 /** The slice of a session the resolver reads. */
@@ -73,6 +77,7 @@ export async function resolveMcpServer(
   if (own) {
     const config = await fromAcpMcpServer(own, opts)
     markOwnMount(config)
+    markProgramEnv(config, "inherited")
     return { alias, source: "session", origin: `session:${sessionId}`, config }
   }
 
@@ -115,9 +120,16 @@ export async function resolveMcpServer(
   const imports = await loadImportedMcps(importsPath).catch(() => null)
   const imported = imports?.imports.find(e => e.alias === alias)
   if (imported) {
-    const { config } = await resolveImportConnection(imported, getMcpCredentialDeps())
+    const resolved = await resolveImportConnection(imported, getMcpCredentialDeps())
+    const { config } = resolved
     if (forwardsCallHeaders(imported, config)) markForwardsCallHeaders(config)
-    return { alias, source: "imported", origin: importsPath, config, importId: imported.id, importShape: importShape(imported) }
+    // The identity belongs to the config this host connects with, read here so a later re-read of the source cannot
+    // make the decision describe another server than the one the call is sent to.
+    const serverIdentity = identityOf(resolved, imported)
+    return {
+      alias, source: "imported", origin: importsPath, config, importId: imported.id, importShape: importShape(imported),
+      ...(serverIdentity !== undefined ? { serverIdentity } : {}),
+    }
   }
   return null
 }
@@ -146,7 +158,9 @@ function found(
   // irrelevant here — only the connection fields are kept.
   const m = parseMcpServerEntry({ source: "workspace", scope: origin, name: alias, raw })
   if (!m) return null
-  return { alias, source, origin, config: connectionOf(m) }
+  const config = connectionOf(m)
+  markProgramEnv(config, "inherited")
+  return { alias, source, origin, config }
 }
 
 /** A session's `AcpMcpServer` — `ref` is the command (stdio) or the url

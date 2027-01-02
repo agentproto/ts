@@ -2,7 +2,7 @@
 * /^\/apps\/(.+)\/device-grant\/(request|exchange|revoke)$/
 * /^\/apps\/(.+?)\/manifest\.webmanifest$/
 * /^\/apps\/(.+?)\/open\/telegram(?:\/(.+?))?\/?$/
-* /^\/apps\/(.+?)\/open\/telegram\/(exchange|key|session-link|handover)$/
+* /^\/apps\/(.+?)\/open\/telegram\/(exchange|key|session-link|handover|capabilities)$/
 * /^\/apps\/(.+?)\/ui\/assets\/([^/]*)$/
 * /^\/device-pair\/request\/([A-Za-z0-9_]+)$/
 * /^\/icons\/(.+)$/
@@ -189,6 +189,7 @@ POST /^\/approvals\/[^/]+\/cancel$/
 POST /^\/approvals\/[^/]+\/decision$/
 POST /^\/approvals\/[^/]+\/decision\/[^/]+$/
 POST /^\/approvals\/routing\/([^/]+)$/
+POST /^\/approvals\/rules\/request$/
 POST /^\/approvals\/rules\/request\/[^/]+\/decision$/
 POST /^\/apps\/(.+)\/(tool-call|link-auth|external-blob)(\/|$)/
 POST /^\/apps\/(.+)\/link-auth$/
@@ -258,6 +259,7 @@ POST /host/orphans/reap
 POST /inbound
 POST /llm-endpoint/restart
 POST /mcp-app-sandbox/views
+POST /mcps/imports/propose
 POST /mcps/proxy/call
 POST /model/complete
 POST /owner-launcher/exchange

@@ -6,7 +6,15 @@ const { boxApiMock, boxApiCtorMock, configCtorMock } = vi.hoisted(() => {
     create: vi.fn(),
     get: vi.fn(),
     resume: vi.fn(),
-    command: vi.fn(async () => ({})),
+    command: vi.fn(
+      async (_req: { boxId: string; commandRequest: { command: string } }): Promise<{
+        exitCode?: number | null
+        success?: boolean
+        stdout?: string
+        stderr?: string
+      }> => ({ exitCode: 0 }),
+    ),
+    writeFile: vi.fn(async (_req: { boxId: string; fileWriteRequest: { path: string; content: string } }) => ({})),
     remove: vi.fn(async () => ({})),
     stop: vi.fn(async () => ({})),
     update: vi.fn(async () => ({})),
@@ -35,6 +43,20 @@ function fakeBox(overrides: Partial<Record<string, unknown>> = {}) {
   }
 }
 
+const DAEMON_TOKEN = "recovered-token"
+const isTokenRead = (command: string) => command.includes("awk") && command.includes("AGENTPROTO_AUTH_TOKEN")
+
+/** A box whose env file holds the daemon token; every other command prints `stdout`. */
+function answerCommands(stdout = "") {
+  boxApiMock.command.mockImplementation(async req => ({
+    exitCode: 0,
+    stdout: isTokenRead(req.commandRequest.command) ? `"${DAEMON_TOKEN}"\n` : stdout,
+    stderr: "",
+  }))
+}
+
+const ranCommands = () => boxApiMock.command.mock.calls.map(([req]) => req.commandRequest.command)
+
 describe("boxSandboxProvider.connect", () => {
   let fetchMock: ReturnType<typeof vi.fn>
 
@@ -42,7 +64,9 @@ describe("boxSandboxProvider.connect", () => {
     boxApiMock.create.mockReset()
     boxApiMock.get.mockReset().mockResolvedValue({ ok: true, type: "box", box: fakeBox() })
     boxApiMock.resume.mockReset().mockResolvedValue({ ok: true, type: "box.resumed", id: "bx_abc" })
-    boxApiMock.command.mockReset().mockResolvedValue({})
+    boxApiMock.command.mockReset()
+    answerCommands()
+    boxApiMock.writeFile.mockReset().mockResolvedValue({})
     boxApiMock.remove.mockReset().mockResolvedValue({})
     boxApiMock.stop.mockReset().mockResolvedValue({})
     boxApiMock.update.mockReset().mockResolvedValue({})
@@ -63,7 +87,11 @@ describe("boxSandboxProvider.connect", () => {
 
     expect(boxApiMock.resume).toHaveBeenCalledWith({ boxId: "bx_abc", resumeRequest: {} })
     expect(boxApiMock.create).not.toHaveBeenCalled()
-    expect(boxApiMock.command).not.toHaveBeenCalled()
+    // Already healthy: the token read is the only command run on the box.
+    expect(ranCommands()).toHaveLength(1)
+    expect(isTokenRead(ranCommands()[0]!)).toBe(true)
+    expect(booted.token).toBe(DAEMON_TOKEN)
+    expect(booted.authHeaders).toEqual({ Authorization: `Bearer ${DAEMON_TOKEN}` })
     expect(booted.mcpUrl).toBe("https://frazil-pneuma-rallye-18790.on.ascii.dev/mcp")
     expect(booted.sandboxId).toBe("bx_abc")
   })
@@ -78,14 +106,28 @@ describe("boxSandboxProvider.connect", () => {
 
     expect(boxApiMock.command).toHaveBeenCalledWith({
       boxId: "bx_abc",
-      commandRequest: expect.objectContaining({ command: 'sudo npm i -g "@agentproto/cli@latest"' }),
+      commandRequest: expect.objectContaining({
+        command: `sudo env "PATH=$PATH" npm i -g '@agentproto/cli@latest'`,
+      }),
     })
     expect(boxApiMock.command).toHaveBeenCalledWith({
       boxId: "bx_abc",
       commandRequest: expect.objectContaining({
-        command: "sudo systemctl daemon-reload && sudo systemctl enable --now agentproto",
+        command: "sudo systemctl daemon-reload && sudo systemctl enable --now 'agentproto'",
       }),
     })
+  })
+
+  it("refuses to connect to a healthy daemon whose env file has no auth token", async () => {
+    fetchMock.mockResolvedValue({ ok: true })
+    boxApiMock.command.mockResolvedValue({ exitCode: 0, stdout: "" })
+
+    const { boxSandboxProvider } = await import("../provider.js")
+    await expect(boxSandboxProvider.connect!("bx_abc", spec, { env: {} })).rejects.toMatchObject({
+      code: "token_recovery_failed",
+      message: expect.stringMatching(/set no daemon token: recreate it \(nothing is deleted automatically\)/),
+    })
+    expect(boxApiMock.remove).not.toHaveBeenCalled()
   })
 
   it("uses config.port/workspace overrides from the spec, same as boot", async () => {
@@ -120,14 +162,15 @@ describe("boxSandboxProvider.connect", () => {
   })
 
   describe("expose: \"private\" (attachSandbox's token-gated path)", () => {
-    it("defaults to --public and no token when expose is omitted (unchanged behaviour)", async () => {
+    it("leaves the port exposure alone when expose is omitted, returning only the daemon bearer", async () => {
       fetchMock.mockResolvedValue({ ok: true })
 
       const { boxSandboxProvider } = await import("../provider.js")
       const booted = await boxSandboxProvider.connect!("bx_abc", spec, { env: {} })
 
-      expect(boxApiMock.command).not.toHaveBeenCalled()
-      expect(booted.token).toBeUndefined()
+      expect(ranCommands().filter(c => c.startsWith("box host"))).toEqual([])
+      expect(booted.token).toBe(DAEMON_TOKEN)
+      expect(booted.authHeaders).toEqual({ Authorization: `Bearer ${DAEMON_TOKEN}` })
     })
 
     // `box host --private` emits a JSON object whose `url` carries the token
@@ -142,9 +185,9 @@ describe("boxSandboxProvider.connect", () => {
         url: `https://frazil-pneuma-rallye-18790.on.ascii.dev?_token=${token}`,
       }) + "\n"
 
-    it("runs `box host --private`, parses the `_token`, and returns the Cookie auth header even when the daemon is already healthy", async () => {
+    it("runs `box host --private`, parses the `_token`, and returns the Cookie and bearer headers even when the daemon is already healthy", async () => {
       fetchMock.mockResolvedValue({ ok: true })
-      boxApiMock.command.mockResolvedValue({ stdout: privateHostStdout("tok_secret_abc"), stderr: "" })
+      answerCommands(privateHostStdout("tok_secret_abc"))
 
       const { boxSandboxProvider } = await import("../provider.js")
       const booted = await boxSandboxProvider.connect!("bx_abc", spec, { env: {}, expose: "private" })
@@ -153,14 +196,17 @@ describe("boxSandboxProvider.connect", () => {
         boxId: "bx_abc",
         commandRequest: expect.objectContaining({ command: "box host bx_abc 18790 --private" }),
       })
-      expect(booted.token).toBe("tok_secret_abc")
-      expect(booted.authHeaders).toEqual({ Cookie: "_port_auth=tok_secret_abc" })
+      expect(booted.token).toBe(DAEMON_TOKEN)
+      expect(booted.authHeaders).toEqual({
+        Cookie: "_port_auth=tok_secret_abc",
+        Authorization: `Bearer ${DAEMON_TOKEN}`,
+      })
     })
 
     it("uses --private instead of --public during first-time provisioning when expose is private", async () => {
       fetchMock.mockRejectedValueOnce(new Error("connect refused"))
       fetchMock.mockResolvedValue({ ok: true })
-      boxApiMock.command.mockResolvedValue({ stdout: privateHostStdout("tok_fresh"), stderr: "" })
+      answerCommands(privateHostStdout("tok_fresh"))
 
       const { boxSandboxProvider } = await import("../provider.js")
       const reconnectSpec: SandboxSpec = { provider: "box", config: { healthProbeTimeoutMs: 0 } }
@@ -178,12 +224,20 @@ describe("boxSandboxProvider.connect", () => {
           commandRequest: expect.objectContaining({ command: expect.stringContaining("--public") }),
         }),
       )
-      expect(booted.token).toBe("tok_fresh")
+      // First-time provisioning generates the daemon token and stores it on the box.
+      const envFile = boxApiMock.writeFile.mock.calls
+        .map(([req]) => req.fileWriteRequest)
+        .find(file => file.path.endsWith("agentproto.env"))
+      expect(booted.token).toBeTruthy()
+      expect(envFile?.content).toContain(`AGENTPROTO_AUTH_TOKEN="${booted.token}"`)
+      expect(booted.authHeaders).toEqual({
+        Cookie: "_port_auth=tok_fresh",
+        Authorization: `Bearer ${booted.token}`,
+      })
     })
 
     it("throws when `box host --private` produces no `_token` in its output", async () => {
       fetchMock.mockResolvedValue({ ok: true })
-      boxApiMock.command.mockResolvedValue({ stdout: "", stderr: "" })
 
       const { boxSandboxProvider } = await import("../provider.js")
       await expect(

@@ -64,6 +64,20 @@ This stops a caller that proves nothing, not a program running under your own
 system account. See `defaults.identity.anonymousOperator` in the
 [config schema](../reference/config-schema.md).
 
+## Telegram cards
+
+A card is answerable only while its request is. Answering it elsewhere, a
+cancellation with its session, an expiry, or a request that ended while the
+daemon was down all close the message: the buttons are removed and one line is
+left in their place (`Expired or cancelled: nothing was launched.` on a known
+cancellation, `No longer pending.` when how it ended is not known). A tap on a
+card that is no longer answerable answers the same fact and decides nothing. The
+open cards are kept in `permission-telegram-cards.json` under the daemon home,
+so a restart can still close them, and they are checked against the inbox every
+30 seconds as well as on each event. An approval card follows the same rule, one
+line saying whether the request expired, was cancelled or was answered
+elsewhere.
+
 A permission answer never signs an engine approval (AIP-7: agents never
 decide). The MCP tools `permissions_respond` and
 `workflow_escalation_resolve` (approval form) are refused with `not_delegated`

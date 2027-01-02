@@ -405,19 +405,6 @@ function headHtml(record: BridgeApprovalRecord): string {
   return `<b>Approval needed: ${escapeHtml(title)}</b>\nKind: ${escapeHtml(clipLabel(labelText(record.kind), MAX_KIND_CHARS))}`
 }
 
-/** The card for a request that MUST be reviewed on the approval page when no
- *  page address is configured: no decision is offered in the chat, only the
- *  instruction to open the page. Carries no content that could be mistaken for
- *  a reviewable request. */
-export function pageRequiredNoticeHtml(record: BridgeApprovalRecord, refusal?: string): string {
-  return [
-    headHtml(record),
-    refusal
-      ? `<b>Cannot be decided from Telegram.</b>\n${escapeHtml(refusal)}`
-      : "<b>Cannot be decided from Telegram.</b>\nThis request has to be reviewed in full on the approval page, and no page address is configured (approvals.uiBaseUrl). Configure approvals.uiBaseUrl, or decide it on another channel.",
-  ].join("\n\n") + `\n${cardTailHtml(record)}`
-}
-
 function conventionHtml(
   record: BridgeApprovalRecord,
   conv: ConventionPreview,

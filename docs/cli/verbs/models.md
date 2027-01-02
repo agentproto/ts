@@ -29,6 +29,7 @@ front so you pick a model your environment is ready for.
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--json` | `false` | Emit structured JSON instead of a table. |
+| `--providers` | `false` | Under each model, list the hosting providers its route publishes, with that host's price and the date the panel was last observed to change. |
 | `--help`, `-h` | — | Print usage. |
 
 ## Output
@@ -84,6 +85,36 @@ the live-synced CONTEXT_WINDOWS table knows them):
   ]
 }
 ```
+
+## Hosting providers per model (`--providers`)
+
+A model can be served by many hosting providers at different prices — the same
+OpenRouter route is often offered by a dozen of them, several times apart. The
+catalog already carries those rows (`LLMPricing.endpoints`: provider name,
+routing tag, input/output price, cache multipliers, quantization, availability);
+`--providers` prints them under each model:
+
+```text
+  ✓ openrouter/z-ai/glm-5.2                 openrouter $0/$0 per 1M
+      4 hosting providers, as of 2027-01-01:
+        deepinfra/fp4                $0.30/$1.20 per 1M  fp8
+        fireworks                    $0.35/$1.40 per 1M  fp8
+        together/fp8                 $1.50/$6.00 per 1M  fp8  (unavailable)
+```
+
+The date is the last time those rows were observed to CHANGE, not the date of
+the last sync run: a panel that has not moved keeps its committed date, so an
+old date is a real warning about age. `unknown date` means the source publishes
+no date for that route. In `--json`, the same data rides on each model as
+`providers[]` (`provider`, `tag`?, `inPer1M`, `outPer1M`, `quantization`?,
+`available`) plus `providersAsOf`.
+
+`tag` is the **host key**: OpenRouter's routing tag (`deepinfra/fp4`) or, on
+Hugging Face, the pin slug (`cerebras`) — the same string the router accepts
+after a colon and the one a per-host data-policy entry matches on. `provider`
+is its display name, and the fallback when a source publishes no tag. It is provider-agnostic: whichever source
+fills `endpoints[]` for a route shows up here, and a route with none prints
+`no per-hosting-provider prices in the catalog for this route`.
 
 ## Provider key sources
 

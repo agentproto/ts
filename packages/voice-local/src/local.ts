@@ -157,7 +157,9 @@ export function makeLocalTts(cfg: LocalTtsConfig): LocalTts {
           { cause: err },
         )
       }
-      return { bytes, mimeType: "audio/wav" }
+      // On-device synthesis: the run costs nothing, so the cost is a measured
+      // zero, not an unknown price.
+      return { bytes, mimeType: "audio/wav", costUsd: 0 }
     },
 
     checkInstall,

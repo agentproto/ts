@@ -354,7 +354,7 @@ describe("request timing server wiring", () => {
 })
 
 describe("emitForwardedRequestDiagnostic", () => {
-  it("keeps the forwarded-request diagnostic and redacts its query string", () => {
+  it("keeps the forwarded-request diagnostic as a route label without ids or query", () => {
     const events: Array<{ type: string; at: string; line: string }> = []
     emitForwardedRequestDiagnostic(
       {
@@ -370,8 +370,10 @@ describe("emitForwardedRequestDiagnostic", () => {
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({ type: "remote-log" })
     expect(events[0]?.line).toBe(
-      "[http-in] GET /sessions/s1?<redacted> host=example.com xff=203.0.113.7",
+      "[http-in] GET /sessions/:id host=example.com xff=203.0.113.7",
     )
+    expect(events[0]?.line).not.toContain("s1")
+    expect(events[0]?.line).not.toContain("secret")
   })
 
   it("stays quiet for loopback requests without XFF", () => {

@@ -26,7 +26,7 @@
  */
 
 import { promises as fs } from "node:fs"
-import { hashConfigContent } from "./hash.js"
+import { hashConfigContent } from "./hash.js"; import type { ApprovalPageConfig } from "./approval-page-config.js"
 import type { SpawnDefaultsConfig } from "./spawn-defaults.js"
 import { adapterDeprecation } from "../harness-alias.js"
 import type { ModelRolesConfig } from "../model-roles.js"
@@ -39,6 +39,7 @@ import type { SentinelRoute, SentinelRoutingMode } from "@agentproto/sentinel"
 import { validateConfig } from "./config-schema.js"
 import type { DaemonServiceConfig } from "./daemon-service-keys.js"
 import type { UsageConfig } from "./usage-journal-config.js"
+import type { ToolFailureNoticeConfig } from "./tool-failure-notice-config.js"
 
 import { CONFIG_FILE_PATH } from "./save-config.js"
 export { CONFIG_FILE_PATH, CONFIG_VERSION, saveConfig } from "./save-config.js"
@@ -639,7 +640,7 @@ export interface ProvenanceConfig {
  * the `web_click` human decision channel. See AIP-7
  * (https://agentproto.dev/docs/aip-7) for the full channel design.
  */
-export interface ApprovalsConfig {
+export interface ApprovalsConfig extends ApprovalPageConfig {
   /** Installed packages contributing approval decision surfaces. The daemon
    * owner installs these trusted packages beside config.json or the runtime. */
   decisionAdapters?: Array<{ package: string; secret: string }>
@@ -719,7 +720,7 @@ export interface ApprovalsConfig {
    * without one get the same lifetime. 0 = none (pending until decided or
    * cancelled). Default 7 days (`DEFAULT_APPROVAL_TTL_MS`). Read at boot.
    */
-  defaultTtlMs?: number
+  defaultTtlMs?: number; /** `POST /mcps/imports/propose` is accepted. Default off. */ mcpImportProposals?: boolean
 }
 
 /**
@@ -736,7 +737,7 @@ export interface ReachConfig { routes?: Record<string, ReachRouteEntry[]>; tells
  * MCP gateway policy (top-level `mcp`). Distinct from `defaults.mcp`, which
  * configures the MCP servers a SPAWN mounts.
  */
-export interface McpConfig {
+export interface McpConfig { /** Admin binding for the Drive share relay. */ driveShare?: { importId: string; endpoint: "https://drivemcp.googleapis.com/mcp/v1" }
   /** How a tool call that reaches the gateway WITHOUT a caller identity
    *  (Claude Code / Claude Desktop talking to the MCP server directly, no
    *  `?session=` / bearer caller) is handled. `block` (default) refuses with
@@ -951,6 +952,8 @@ export interface SessionsConfig {
    * `AGENTPROTO_PTY_TERMINAL_NAME` > this field > `agentproto`.
    */
   terminalName?: string
+  /** Repeated same-tool failure notice: on/off and threshold (default 3). Notify only. */
+  toolFailureNotice?: ToolFailureNoticeConfig
 }
 
 import type { MemoryStoreConfig } from "./memory-config.js"
@@ -1139,7 +1142,7 @@ export interface AppsConfig {
     frequency: string | number
     maxAge: string | number
   }
-  isolated?: unknown; ownerOpening?: unknown; [unknown: string]: unknown // `isolated`, `ownerOpening`: validated by their own readers (`readIsolationSetting`, `readOwnerOpeningSetting`), never here
+  isolated?: unknown; framed?: unknown; ownerOpening?: unknown; [unknown: string]: unknown // each validated by its own reader (`readIsolationSetting`, `readFramedSetting`, `readOwnerOpeningSetting`), never here
 }
 
 /** The daemon's public push entry (webhooks are pointed at it). */

@@ -20,7 +20,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -63,6 +64,7 @@ import { bootSandboxAgentSession } from "../spawn/session-spawn.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import {
+  attachParentRelayStore,
   clearParentRelayGrants,
   deliverParentRelayMessage,
   mintParentRelayGrant,
@@ -71,6 +73,8 @@ import {
   PARENT_RELAY_TOKEN_HEADER,
   pruneExpiredParentRelayGrants,
   resolveParentRelayGrant,
+  revokeParentRelayGrantsForUnprovenAddress,
+  sweepParentRelayGrants,
   type ParentRelayRegistry,
 } from "../orchestration/parent-relay.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
@@ -849,5 +853,324 @@ describe("parent relay: expired grants are pruned and a used grant slides", () =
     const slid = resolveParentRelayGrant(remote.token, now + 1200)
     expect(slid).toBeDefined()
     expect(slid?.expiresAt).toBe(now + 500 + 1000)
+  })
+})
+
+
+describe("parent relay: public-origin grants are revoked when the address is no longer proven", () => {
+  const savedEnv = {
+    relay: process.env.AGENTPROTO_PARENT_RELAY_URL,
+    publicUrl: process.env.AGENTPROTO_PUBLIC_URL,
+    publicHttp: process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN,
+  }
+
+  beforeEach(() => {
+    clearParentRelayGrants()
+    delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    delete process.env.AGENTPROTO_PUBLIC_URL
+    delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
+    setSentinelPublicUrlSource(undefined)
+    setSentinelIngress(undefined)
+  })
+
+  afterEach(() => {
+    clearParentRelayGrants()
+    setSentinelPublicUrlSource(undefined)
+    setSentinelIngress(undefined)
+    if (savedEnv.relay === undefined) delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    else process.env.AGENTPROTO_PARENT_RELAY_URL = savedEnv.relay
+    if (savedEnv.publicUrl === undefined) delete process.env.AGENTPROTO_PUBLIC_URL
+    else process.env.AGENTPROTO_PUBLIC_URL = savedEnv.publicUrl
+    if (savedEnv.publicHttp === undefined) delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
+    else process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN = savedEnv.publicHttp
+  })
+
+  it("keeps a grant valid while the same public origin stays proven", async () => {
+    process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+    proveOrigin("https://hooks.example.com")
+    const remote = mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" })
+    expect(remote).toBeDefined()
+    expect(resolveParentRelayGrant(remote!.token)?.publicOrigin).toBe("https://hooks.example.com")
+    const fakeRegistry: ParentRelayRegistry = {
+      get: (id: string) => ({ id, status: "running" }),
+      sendMessage: async envelope => ({ messageId: envelope.id, queued: false, urgencyApplied: envelope.urgency }),
+    }
+    const result = await deliverParentRelayMessage({
+      token: remote!.token,
+      payload: { message: "still here", kind: "report", urgency: "next-turn" },
+      registry: fakeRegistry,
+    })
+    expect(result.ok).toBe(true)
+  })
+
+  it.each(["unproven", "conflict"] as const)(
+    "revokes the grant and refuses delivery when the address proof becomes %s (definitive negative)",
+    async state => {
+      process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+      proveOrigin("https://hooks.example.com")
+      const remote = mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" })!
+      proveOrigin("https://hooks.example.com", state)
+      expect(resolveParentRelayGrant(remote.token)).toBeUndefined()
+      // A re-proved but DIFFERENT address is not the one this grant was minted for.
+      proveOrigin("https://hooks.example.com", "proven", "https://other.example.com")
+      const registry: ParentRelayRegistry = {
+        get: () => ({ id: "sess_parent", status: "running" }),
+        sendMessage: async () => {
+          throw new Error("must not be called")
+        },
+      }
+      const result = await deliverParentRelayMessage({
+        token: remote.token,
+        payload: { message: "report", kind: "report", urgency: "next-turn" },
+        registry,
+      })
+      expect(result.ok).toBe(false)
+      if (result.ok) throw new Error("expected a refusal")
+      expect(result.code).toBe("relay_token_unknown")
+    },
+  )
+
+  it("keeps the grant during an unready proof (fail closed on delivery, no revocation), then delivers after re-prove", async () => {
+    process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+    proveOrigin("https://hooks.example.com")
+    const remote = mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" })!
+    const token = remote.token
+
+    // Proof becomes unready (e.g. daemon restart before refresh): delivery
+    // must fail closed, but the grant must NOT be destroyed.
+    proveOrigin("https://hooks.example.com", "unready")
+    expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+    const registry: ParentRelayRegistry = {
+      get: () => ({ id: "sess_parent", status: "running" }),
+      sendMessage: async envelope => ({ messageId: envelope.id, queued: false, urgencyApplied: envelope.urgency }),
+    }
+    const refused = await deliverParentRelayMessage({
+      token,
+      payload: { message: "report", kind: "report", urgency: "next-turn" },
+      registry,
+    })
+    expect(refused.ok).toBe(false)
+    if (refused.ok) throw new Error("expected a refusal")
+    expect(refused.code).toBe("relay_token_unknown")
+
+    // Once the same origin is re-proven, the kept grant works again.
+    proveOrigin("https://hooks.example.com", "proven")
+    expect(resolveParentRelayGrant(token)?.publicOrigin).toBe("https://hooks.example.com")
+    const delivered = await deliverParentRelayMessage({
+      token,
+      payload: { message: "back", kind: "report", urgency: "next-turn" },
+      registry,
+    })
+    expect(delivered.ok).toBe(true)
+  })
+
+  it("revokes the grant when the address changes to another proven origin", () => {
+    process.env.AGENTPROTO_PUBLIC_URL = "https://old.example.com"
+    proveOrigin("https://old.example.com")
+    const remote = mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" })!
+    proveOrigin("https://new.example.com")
+    expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(1)
+    expect(resolveParentRelayGrant(remote.token)).toBeUndefined()
+  })
+
+  it("the sweep revokes an unproven-address grant instead of renewing it, even with live sessions", () => {
+    const dir = mkdtempSync(join(tmpdir(), "parent-relay-address-sweep-"))
+    try {
+      attachParentRelayStore({ dir, liveness: () => "live" })
+      const now = 1_000_000
+      process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+      proveOrigin("https://hooks.example.com")
+      const short = mintParentRelayGrant({
+        parentSessionId: "sess_p",
+        boxSessionId: "sess_b",
+        url: "https://hooks.example.com",
+        publicOrigin: "https://hooks.example.com",
+        ttlMs: 1000,
+        nowMs: now,
+      })
+      // The address proof is gone before the grant's renewal window.
+      proveOrigin("https://hooks.example.com", "unproven")
+      expect(sweepParentRelayGrants(now + 600)).toEqual({ pruned: 0, revoked: 1, renewed: 0 })
+      expect(resolveParentRelayGrant(short.token, now + 600)).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("the sweep keeps (but does not renew) a grant while the proof is unready, and prunes it once it expires", () => {
+    const dir = mkdtempSync(join(tmpdir(), "parent-relay-address-unready-sweep-"))
+    try {
+      attachParentRelayStore({ dir, liveness: () => "live" })
+      const now = 1_000_000
+      process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+      proveOrigin("https://hooks.example.com")
+      const short = mintParentRelayGrant({
+        parentSessionId: "sess_p",
+        boxSessionId: "sess_b",
+        url: "https://hooks.example.com",
+        publicOrigin: "https://hooks.example.com",
+        ttlMs: 1000,
+        nowMs: now,
+      })
+      // Unready: fail closed (no renewal) but keep the grant.
+      proveOrigin("https://hooks.example.com", "unready")
+      expect(sweepParentRelayGrants(now + 600)).toEqual({ pruned: 0, revoked: 0, renewed: 0 })
+      // Grant is still there (kept) but delivery fails closed while unready.
+      proveOrigin("https://hooks.example.com", "unready")
+      expect(resolveParentRelayGrant(short.token, now + 600)).toBeUndefined()
+      // Re-prove before expiry: the kept grant works again (and can be renewed).
+      proveOrigin("https://hooks.example.com", "proven")
+      expect(resolveParentRelayGrant(short.token, now + 600)?.publicOrigin).toBe("https://hooks.example.com")
+
+      // If it stays unready past its expiry, normal expiry pruning applies.
+      proveOrigin("https://hooks.example.com", "unready")
+      expect(sweepParentRelayGrants(now + 2001)).toEqual({ pruned: 1, revoked: 0, renewed: 0 })
+      proveOrigin("https://hooks.example.com", "proven")
+      expect(resolveParentRelayGrant(short.token, now + 2002)).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("a persisted public-origin grant survives an unready restart window and delivers after re-prove", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "parent-relay-address-restart-"))
+    try {
+      process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+      proveOrigin("https://hooks.example.com")
+      attachParentRelayStore({ dir })
+      const remote = mintRemoteParentForBox({ parentSessionId: "sess_p", boxSessionId: "sess_b" })!
+      const token = remote.token
+      clearParentRelayGrants()
+      // Simulate a daemon restart: grants reloaded from disk, ingress guard
+      // starts unready (proof not yet computed).
+      attachParentRelayStore({ dir })
+      proveOrigin("https://hooks.example.com", "unready")
+      // Unready must NOT revoke the persisted grant.
+      expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+      const registry: ParentRelayRegistry = {
+        get: (id: string) => ({ id, status: "running" }),
+        sendMessage: async envelope => ({ messageId: envelope.id, queued: false, urgencyApplied: envelope.urgency }),
+      }
+      // Delivery fails closed while unready (no proof yet)...
+      const refused = await deliverParentRelayMessage({
+        token,
+        payload: { message: "report", kind: "report", urgency: "next-turn" },
+        registry,
+      })
+      expect(refused.ok).toBe(false)
+      // ...but the grant is still there and works once the address is re-proven.
+      proveOrigin("https://hooks.example.com", "proven")
+      expect(resolveParentRelayGrant(token)?.publicOrigin).toBe("https://hooks.example.com")
+      const delivered = await deliverParentRelayMessage({
+        token,
+        payload: { message: "back", kind: "report", urgency: "next-turn" },
+        registry,
+      })
+      expect(delivered.ok).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("an explicit AGENTPROTO_PARENT_RELAY_URL grant does not depend on ingress proof", () => {
+    process.env.AGENTPROTO_PARENT_RELAY_URL = "https://host.example"
+    // Even a definitive negative / unready ingress verdict must not touch an
+    // explicit opt-in grant (it was never bound to a public origin).
+    proveOrigin("https://hooks.example.com", "unready")
+    const remote = mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" })!
+    expect(resolveParentRelayGrant(remote.token)?.publicOrigin).toBeUndefined()
+    expect(resolveParentRelayGrant(remote.token)).toBeDefined()
+    expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+    expect(resolveParentRelayGrant(remote.token)).toBeDefined()
+    proveOrigin("https://hooks.example.com", "conflict")
+    expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+    expect(resolveParentRelayGrant(remote.token)).toBeDefined()
+  })
+
+  it("a persisted explicit AGENTPROTO_PARENT_RELAY_URL grant survives restart and definitive ingress verdicts", () => {
+    const dir = mkdtempSync(join(tmpdir(), "parent-relay-explicit-restart-"))
+    try {
+      process.env.AGENTPROTO_PARENT_RELAY_URL = "https://host.example"
+      attachParentRelayStore({ dir })
+      const remote = mintRemoteParentForBox({ parentSessionId: "sess_p", boxSessionId: "sess_b" })!
+      const token = remote.token
+      // Simulate daemon restart: reload persisted grants from disk.
+      clearParentRelayGrants()
+      attachParentRelayStore({ dir })
+
+      // No ingress view / definitive negative must not revoke an explicit grant.
+      proveOrigin("https://hooks.example.com", "unproven")
+      expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+      expect(resolveParentRelayGrant(token)?.parentSessionId).toBe("sess_p")
+
+      // Proven for some other origin also must not revoke it.
+      proveOrigin("https://other.example.com", "proven", "https://other.example.com")
+      expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+      expect(resolveParentRelayGrant(token)?.parentSessionId).toBe("sess_p")
+
+      // Unready likewise keeps it (and delivery would fail closed, but the
+      // grant itself is not revoked).
+      proveOrigin("https://hooks.example.com", "unready")
+      expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+      // resolve fails closed during unready? No - explicit-env grants have
+      // originBinding "explicit-env" so grantAddressProofState returns proven.
+      expect(resolveParentRelayGrant(token)?.parentSessionId).toBe("sess_p")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("a legacy unbound grant (persisted before publicOrigin binding, ambiguous origin) is revoked at the first definitive verdict but kept during unready", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "parent-relay-legacy-unbound-"))
+    try {
+      // Simulate a pre-#4405 persisted grant: no publicOrigin field at all.
+      // (Could have been a fallback grant OR an explicit opt-in; the stored
+      // data cannot tell them apart, so the fail-closed choice is to revoke on
+      // the first definitive verdict.)
+      const token = "legacy-token-0123456789abcdef0123456789ab"
+      const tokenHash = createHash("sha256").update(token, "utf8").digest("hex")
+      const now = Date.now()
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, "parent-relay-grants.json"),
+        JSON.stringify({
+          version: 1,
+          grants: [
+            {
+              tokenHash,
+              parentSessionId: "sess_p",
+              boxSessionId: "sess_b",
+              expiresAt: now + 60_000,
+              ttlMs: 60_000,
+            },
+          ],
+        }),
+      )
+
+      // Restart window: ingress unready. The legacy grant must NOT be revoked.
+      proveOrigin("https://hooks.example.com", "unready")
+      attachParentRelayStore({ dir })
+      expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(0)
+      const registry: ParentRelayRegistry = {
+        get: (id: string) => ({ id, status: "running" }),
+        sendMessage: async envelope => ({ messageId: envelope.id, queued: false, urgencyApplied: envelope.urgency }),
+      }
+      // Delivery fails closed while unready (cannot prove the grant's origin).
+      const refused = await deliverParentRelayMessage({
+        token,
+        payload: { message: "report", kind: "report", urgency: "next-turn" },
+        registry,
+      })
+      expect(refused.ok).toBe(false)
+
+      // First definitive verdict (proven or unproven) revokes the ambiguous
+      // legacy grant (fail closed - we cannot attribute it to an explicit
+      // opt-in). Here the verdict is "proven" for some origin.
+      proveOrigin("https://hooks.example.com", "proven")
+      expect(revokeParentRelayGrantsForUnprovenAddress()).toBe(1)
+      expect(resolveParentRelayGrant(token)).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

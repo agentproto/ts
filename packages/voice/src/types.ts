@@ -33,6 +33,8 @@ export interface SttCapabilities {
   /** BCP-47; empty means vendor default. */
   languages: readonly string[]
   sampleRates: readonly number[]
+  /** Maximum accepted file size in bytes, when the provider declares one. */
+  maxFileBytes?: number
 }
 
 export interface SttStreamOptions {
@@ -58,7 +60,13 @@ export interface SttStream {
 }
 
 export interface SttFileInput {
-  bytes: Uint8Array
+  /** Audio bytes. Provide `bytes` or `filePath` (or both). */
+  bytes?: Uint8Array
+  /**
+   * Local audio file path to read from. Providers that support it can stream
+   * the file instead of buffering the whole payload in memory.
+   */
+  filePath?: string
   /** A container type, or `audio/pcm` for raw PCM16. */
   mimeType: string
   /** REQUIRED when `mimeType` is `audio/pcm`, ignored otherwise. */
@@ -168,6 +176,12 @@ export interface TtsResult {
   bytes: Uint8Array
   mimeType: string
   durationSeconds?: number
+  /**
+   * Known cost in US dollars; omitted when the vendor does not report it.
+   * `0` is for a run that genuinely costs nothing (on-device synthesis), never
+   * a stand-in for "not known": omit the field when the price is unknown.
+   */
+  costUsd?: number
 }
 
 export interface TtsProvider {

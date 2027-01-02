@@ -6,7 +6,15 @@ const { boxApiMock, boxApiCtorMock, configCtorMock } = vi.hoisted(() => {
     create: vi.fn(),
     get: vi.fn(),
     resume: vi.fn(),
-    command: vi.fn(async (_req: { boxId: string; commandRequest: { command: string } }) => ({})),
+    command: vi.fn(
+      async (_req: { boxId: string; commandRequest: { command: string } }): Promise<{
+        exitCode?: number | null
+        success?: boolean
+        stdout?: string
+        stderr?: string
+      }> => ({ exitCode: 0 }),
+    ),
+    writeFile: vi.fn(async (_req: { boxId: string; fileWriteRequest: { path: string; content: string } }) => ({})),
     remove: vi.fn(async () => ({})),
     stop: vi.fn(async () => ({})),
   }
@@ -38,7 +46,12 @@ function resetBoxApiMock() {
   boxApiMock.create.mockReset()
   boxApiMock.get.mockReset()
   boxApiMock.resume.mockReset()
-  boxApiMock.command.mockReset().mockResolvedValue({})
+  boxApiMock.command.mockReset().mockImplementation(async (req: { boxId: string; commandRequest: { command: string } }) => {
+    const cmd = req.commandRequest?.command ?? ""
+    if (cmd.includes("awk") && cmd.includes("AGENTPROTO_AUTH_TOKEN")) return { exitCode: 0, stdout: "recovered-token\n", stderr: "" }
+    return { exitCode: 0, stdout: "", stderr: "" }
+  })
+  boxApiMock.writeFile.mockReset().mockResolvedValue({})
   boxApiMock.remove.mockReset().mockResolvedValue({})
   boxApiMock.stop.mockReset().mockResolvedValue({})
 }
@@ -76,41 +89,46 @@ describe("boxSandboxProvider.boot", () => {
     expect(boxApiMock.create).toHaveBeenCalledWith({
       createBoxRequest: { ttlSeconds: null, env: { OPENROUTER_API_KEY: "k" } },
     })
-    // updates the CLI before installing the systemd unit
+    // updates the CLI before installing the systemd unit (shared bootstrap helper)
     expect(boxApiMock.command).toHaveBeenCalledWith({
       boxId: "bx_abc",
-      commandRequest: expect.objectContaining({ command: 'sudo npm i -g "@agentproto/cli@latest"' }),
+      commandRequest: expect.objectContaining({
+        command: `sudo env "PATH=$PATH" npm i -g '@agentproto/cli@latest'`,
+      }),
     })
     // exposes the daemon's port on Box's edge — `box host` requires its own <ID>
     expect(boxApiMock.command).toHaveBeenCalledWith({
       boxId: "bx_abc",
       commandRequest: expect.objectContaining({ command: "box host bx_abc 18790 --public" }),
     })
-    // installs the always-on systemd unit, bound to this box's computed public host
-    expect(boxApiMock.command).toHaveBeenCalledWith({
+    // installs the always-on systemd unit via the Box file API, bound to this box's computed public host
+    expect(boxApiMock.writeFile).toHaveBeenCalledWith({
       boxId: "bx_abc",
-      commandRequest: expect.objectContaining({
-        command: expect.stringContaining(
-          'ExecStart=agentproto serve --port 18790 --bind 0.0.0.0 --workspace "/home/user" --allow-origin https://frazil-pneuma-rallye-18790.on.ascii.dev',
+      fileWriteRequest: expect.objectContaining({
+        path: ".agentproto-bootstrap/agentproto.service",
+        content: expect.stringContaining(
+          'ExecStart=env -u AGENTPROTO_AUTH_TOKEN agentproto serve --port 18790 --bind "0.0.0.0" --workspace "/home/user" --allow-origin "https://frazil-pneuma-rallye-18790.on.ascii.dev"',
         ),
       }),
     })
-    expect(boxApiMock.command).toHaveBeenCalledWith({
+    expect(boxApiMock.writeFile).toHaveBeenCalledWith({
       boxId: "bx_abc",
-      commandRequest: expect.objectContaining({ command: expect.stringContaining("Restart=always") }),
+      fileWriteRequest: expect.objectContaining({
+        content: expect.stringContaining("Restart=always"),
+      }),
     })
     // starts the daemon via systemd, handing it to PID 1 (survives resume, unlike a backgrounded shell command)
     expect(boxApiMock.command).toHaveBeenCalledWith({
       boxId: "bx_abc",
       commandRequest: expect.objectContaining({
-        command: "sudo systemctl daemon-reload && sudo systemctl enable --now agentproto",
+        command: "sudo systemctl daemon-reload && sudo systemctl enable --now 'agentproto'",
       }),
     })
     expect(booted.mcpUrl).toBe("https://frazil-pneuma-rallye-18790.on.ascii.dev/mcp")
     expect(booted.sandboxId).toBe("bx_abc")
   })
 
-  it("writes the resolved secrets into the systemd unit's EnvironmentFile (systemd doesn't inherit shell env)", async () => {
+  it("writes the resolved secrets into the EnvironmentFile via the Box file API (never an exec command)", async () => {
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
     fetchMock.mockResolvedValue({ ok: true })
 
@@ -118,21 +136,25 @@ describe("boxSandboxProvider.boot", () => {
     const bootSpec: SandboxSpec = { provider: "box", config: { healthProbeTimeoutMs: 0 } }
     await boxSandboxProvider.boot(bootSpec, { env: { OPENROUTER_API_KEY: "sekret" } })
 
-    expect(boxApiMock.command).toHaveBeenCalledWith({
+    expect(boxApiMock.writeFile).toHaveBeenCalledWith({
       boxId: "bx_abc",
-      commandRequest: expect.objectContaining({
-        command: expect.stringContaining("OPENROUTER_API_KEY=sekret"),
+      fileWriteRequest: expect.objectContaining({
+        path: ".agentproto-bootstrap/agentproto.env",
+        content: expect.stringContaining('OPENROUTER_API_KEY="sekret"'),
       }),
     })
-    expect(boxApiMock.command).toHaveBeenCalledWith({
+    expect(boxApiMock.writeFile).toHaveBeenCalledWith({
       boxId: "bx_abc",
-      commandRequest: expect.objectContaining({
-        command: expect.stringContaining("EnvironmentFile=-/etc/agentproto/agentproto.env"),
+      fileWriteRequest: expect.objectContaining({
+        content: expect.stringContaining("EnvironmentFile=-/etc/agentproto/agentproto.env"),
       }),
     })
+    for (const [req] of boxApiMock.command.mock.calls) {
+      expect(req.commandRequest.command).not.toContain("sekret")
+    }
   })
 
-  it("keeps every heredoc terminator alone on its own line (regression: `&&`-joining ate the systemd unit write)", async () => {
+  it("writes bootstrap files through the Box file API and installs them at root-owned paths", async () => {
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
     fetchMock.mockResolvedValue({ ok: true })
 
@@ -140,20 +162,20 @@ describe("boxSandboxProvider.boot", () => {
     const bootSpec: SandboxSpec = { provider: "box", config: { healthProbeTimeoutMs: 0 } }
     await boxSandboxProvider.boot(bootSpec, { env: { OPENROUTER_API_KEY: "k" } })
 
-    const unitCall = boxApiMock.command.mock.calls.find(
-      ([{ commandRequest }]) =>
-        typeof commandRequest.command === "string" && commandRequest.command.includes("agentproto.service"),
+    const writtenPaths = boxApiMock.writeFile.mock.calls.map(
+      ([{ fileWriteRequest }]) => fileWriteRequest.path as string,
     )
-    expect(unitCall).toBeDefined()
-    const command = unitCall![0].commandRequest.command as string
-
-    // A heredoc terminator (AGENTPROTO_ENV / AGENTPROTO_UNIT) must be the
-    // ONLY thing on its line — a trailing `&&`-chained next step (what
-    // `.join(" && ")` used to produce) stops bash from recognizing it as
-    // the closing delimiter, so the rest of the script gets swallowed into
-    // that heredoc's body instead of running.
-    expect(command.split("\n")).toContain("AGENTPROTO_ENV")
-    expect(command.split("\n")).toContain("AGENTPROTO_UNIT")
+    expect(writtenPaths).toEqual([
+      ".agentproto-bootstrap/agentproto.env",
+      ".agentproto-bootstrap/agentproto.service",
+    ])
+    const commands = boxApiMock.command.mock.calls.map(
+      ([{ commandRequest }]) => commandRequest.command as string,
+    )
+    expect(commands.some(c => c.includes("mkdir -p '.agentproto-bootstrap'"))).toBe(true)
+    expect(commands.some(c => c.includes("install -m 600 '.agentproto-bootstrap/agentproto.env' '/etc/agentproto/agentproto.env'"))).toBe(true)
+    expect(commands.some(c => c.includes("install -m 644 '.agentproto-bootstrap/agentproto.service' '/etc/systemd/system/agentproto.service'"))).toBe(true)
+    expect(commands.some(c => c.includes("AGENTPROTO_ENV") || c.includes("AGENTPROTO_UNIT"))).toBe(false)
   })
 
   it("installs config.installPackages alongside the CLI update in ONE npm invocation (adapter survives the update)", async () => {
@@ -174,7 +196,7 @@ describe("boxSandboxProvider.boot", () => {
       boxId: "bx_abc",
       commandRequest: expect.objectContaining({
         command:
-          "sudo npm i -g \"@agentproto/cli@latest\" '@agentproto/adapter-claude-sdk@latest' '@anthropic-ai/claude-code@latest'",
+          "sudo env \"PATH=$PATH\" npm i -g '@agentproto/cli@latest' '@agentproto/adapter-claude-sdk@latest' '@anthropic-ai/claude-code@latest'",
       }),
     })
   })
@@ -189,7 +211,9 @@ describe("boxSandboxProvider.boot", () => {
 
     expect(boxApiMock.command).toHaveBeenCalledWith({
       boxId: "bx_abc",
-      commandRequest: expect.objectContaining({ command: 'sudo npm i -g "@agentproto/cli@0.8.0"' }),
+      commandRequest: expect.objectContaining({
+        command: `sudo env "PATH=$PATH" npm i -g '@agentproto/cli@0.8.0'`,
+      }),
     })
   })
 
@@ -197,7 +221,7 @@ describe("boxSandboxProvider.boot", () => {
     const calls: string[] = []
     boxApiMock.command.mockImplementation(async ({ commandRequest }: { commandRequest: { command: string } }) => {
       calls.push(commandRequest.command)
-      return {}
+      return { exitCode: 0 }
     })
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
     fetchMock.mockResolvedValue({ ok: true })
@@ -209,7 +233,7 @@ describe("boxSandboxProvider.boot", () => {
     }
     await boxSandboxProvider.boot(bootSpec, { env: {} })
 
-    const npmIdx = calls.findIndex(c => c.startsWith("sudo npm i -g"))
+    const npmIdx = calls.findIndex(c => c.includes("npm i -g"))
     const hostIdx = calls.findIndex(c => c.startsWith("box host"))
     const unitIdx = calls.findIndex(c => c.includes("agentproto.service"))
     const aIdx = calls.indexOf("install-hook-a")
@@ -224,7 +248,7 @@ describe("boxSandboxProvider.boot", () => {
     expect(bIdx).toBeLessThan(startIdx)
   })
 
-  it("runs exactly 4 commands (npm, host, unit, start) when config.setupCommands is absent", async () => {
+  it("runs exactly 6 commands (npm, host, stage dir, install env, install unit, start) when config.setupCommands is absent", async () => {
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
     fetchMock.mockResolvedValue({ ok: true })
 
@@ -232,7 +256,7 @@ describe("boxSandboxProvider.boot", () => {
     const bootSpec: SandboxSpec = { provider: "box", config: { healthProbeTimeoutMs: 0 } }
     await boxSandboxProvider.boot(bootSpec, { env: {} })
 
-    expect(boxApiMock.command).toHaveBeenCalledTimes(4)
+    expect(boxApiMock.command).toHaveBeenCalledTimes(6)
   })
 
   it("defaults ttlSeconds to null (never Box's 1-hour default) — mid-turn reaper risk", async () => {
@@ -280,7 +304,9 @@ describe("boxSandboxProvider.boot", () => {
     const { boxSandboxProvider } = await import("../provider.js")
     await boxSandboxProvider.boot(spec, { env: {} })
 
-    expect(boxApiMock.command).not.toHaveBeenCalled()
+    // Only the token recovery read is allowed on an already-healthy box.
+    const commands = boxApiMock.command.mock.calls.map((c: any) => c[0]?.commandRequest?.command ?? "")
+    expect(commands.every((c: string) => c.includes("awk") && c.includes("AGENTPROTO_AUTH_TOKEN"))).toBe(true)
   })
 
   it("still runs config.setupCommands when the daemon was already up", async () => {
@@ -293,7 +319,8 @@ describe("boxSandboxProvider.boot", () => {
       boxId: "bx_abc",
       commandRequest: expect.objectContaining({ command: "install-hook-a" }),
     })
-    expect(boxApiMock.command).toHaveBeenCalledTimes(1)
+    // Token recovery read + the setup command.
+    expect(boxApiMock.command).toHaveBeenCalledTimes(2)
   })
 
   it("uses config.port/workspace overrides from the spec", async () => {
@@ -338,6 +365,42 @@ describe("boxSandboxProvider.boot", () => {
     }
     await expect(boxSandboxProvider.boot(flakySpec, { env: {} })).rejects.toThrow(/did not become healthy/)
     expect(boxApiMock.remove).toHaveBeenCalledWith({ boxId: "bx_abc" })
+  })
+
+  it("treats a null exitCode (timed out/killed command) as a bootstrap failure", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+    fetchMock.mockResolvedValue({ ok: true })
+    boxApiMock.command.mockImplementation(async ({ commandRequest }: { commandRequest: { command: string } }) => {
+      if (commandRequest.command.includes("npm i -g")) return { exitCode: null, success: false }
+      return { exitCode: 0 }
+    })
+
+    const { boxSandboxProvider } = await import("../provider.js")
+    const bootSpec: SandboxSpec = { provider: "box", config: { healthProbeTimeoutMs: 0 } }
+    await expect(boxSandboxProvider.boot(bootSpec, { env: {} })).rejects.toThrow(/bootstrap command failed/)
+    expect(boxApiMock.writeFile).not.toHaveBeenCalled()
+  })
+
+  it("removes the staged secret file when the sudo install fails", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+    fetchMock.mockResolvedValue({ ok: true })
+    boxApiMock.command.mockImplementation(async ({ commandRequest }: { commandRequest: { command: string } }) => {
+      if (commandRequest.command.includes("install -m 600")) {
+        return { exitCode: 1, stderr: "install exploded" }
+      }
+      return { exitCode: 0 }
+    })
+
+    const { boxSandboxProvider } = await import("../provider.js")
+    const bootSpec: SandboxSpec = { provider: "box", config: { healthProbeTimeoutMs: 0 } }
+    await expect(boxSandboxProvider.boot(bootSpec, { env: { OPENROUTER_API_KEY: "sekret" } })).rejects.toThrow(
+      /daemon bootstrap file \/etc\/agentproto\/agentproto\.env failed.*install exploded/,
+    )
+    const install = boxApiMock.command.mock.calls
+      .map(([{ commandRequest }]) => commandRequest.command as string)
+      .find(c => c.includes("install -m 600"))
+    expect(install).toContain("rm -f '.agentproto-bootstrap/agentproto.env'")
+    expect(install).not.toContain("sekret")
   })
 
   it("stop() stops THEN removes the box — remove alone leaks an idle box that still counts against the cap", async () => {

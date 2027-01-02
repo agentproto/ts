@@ -1586,7 +1586,7 @@ again at delivery).
 |---|---|---|---|---|
 | `fyi` | returned by the wait | inbox only — no wake; a one-line digest opens its next turn | inbox only | inbox only |
 | `next-turn` | returned by the wait | its own turn now | queued; delivered when the turn ends | queued |
-| `steer` | returned by the wait | its own turn now | **injected into the running turn** if the agent supports ACP steering (`steering: true` in `session_list`), at most once per 10 s — else next-turn | next-turn (never steered) |
+| `steer` | returned by the wait | its own turn now | **injected into the running turn** if the agent supports ACP steering (`steering: true` in `session_list`), at most once per 10 s — else next-turn. A session's message never steers into a turn a human opened: it stays queued for the next turn; a human follow-up still steers in | next-turn (never steered) |
 | `interrupt` | returned by the wait | its own turn now | cancels the turn and delivers — only when granted (humans always; sessions only with `defaults.messaging.agentInterrupt: "allow"`), otherwise delivered as `steer` | same |
 
 Default urgency by kind: `blocker`/`question` → `steer`, the rest →
@@ -1638,7 +1638,9 @@ session — same process, same conversation history, no re-spawn.
 A target whose adapter advertises mid-turn steering (`capabilities.steering`,
 e.g. claude-code over ACP) does not wait for turn end: a prompt sent without
 `interrupt` is **steered** into the running turn at its next safe point (FIFO,
-turn undisturbed). `agent_prompt` / the prompt route say exactly what happened:
+turn undisturbed) — except a session's prompt into a turn a human opened,
+which stays queued and runs in its own turn afterwards; a human follow-up
+still steers in. `agent_prompt` / the prompt route say exactly what happened:
 
 | `delivery` | `pending` | Meaning |
 |------------|-----------|---------|
@@ -1652,7 +1654,9 @@ up as `pendingPrompts` (with `ageMs`, `stale` past
 and `session_recap`, and its sender gets a `notice` message once it goes
 stale. `deliverWithin: <seconds>` (with `deliverWithinVia: auto | steer |
 interrupt`, default `auto` = steer, else interrupt) makes the daemon force
-delivery if the prompt is still queued after that long.
+delivery if the prompt is still queued after that long. A session's `auto` or
+`steer` deadline does not force a turn a human opened: the prompt stays queued
+until that turn ends; an explicit `interrupt` deadline still cancels it.
 
 This is deliberately narrower than `restart` or `stop`:
 

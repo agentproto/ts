@@ -42,6 +42,7 @@ import {
 } from "@agentproto/provider-kit"
 
 import {
+  describeSandboxLifecycle,
   resolveSandboxProvider,
   type SandboxCreds,
 } from "./providers/registry.js"
@@ -114,6 +115,14 @@ export const SANDBOX_CATALOG: AdapterCatalog = [
       "Runs the agentproto daemon inside an InstaBox VM, behind an always-on systemd unit on the account's public edge.",
     packageName: "@agentproto/sandbox-instabox",
     hint: "instabox · cloud",
+  },
+  {
+    slug: "gaara",
+    name: "Gaara",
+    description:
+      "Runs the agentproto daemon inside a Gaara VM, reached through a public port address (pause/resume, exec, files, exposed ports).",
+    packageName: "@agentproto/sandbox-gaara",
+    hint: "gaara · cloud",
   },
   {
     slug: "modal",
@@ -247,7 +256,10 @@ function makeSandboxFamily(opts: {
     credsStore: opts.credsStore,
     ledger: opts.ledger,
     legacySetup: true,
-    setupHint: slug => `${slug} configured \u2014 status is now ready`,
+    setupHint: slug => {
+      const lifecycle = describeSandboxLifecycle(slug)
+      return `${slug} configured \u2014 status is now ready${lifecycle ? ` (${lifecycle})` : ""}`
+    },
     // Called for any slug, catalog or not: `auto` is a composite slug that is
     // deliberately not in the catalog.
     load: async (slug, ctx) => {
@@ -338,7 +350,8 @@ export async function registerSandboxAdapterTools(
     description:
       "List known sandbox providers with their status (supported/available/" +
       "ready), version, and declared capabilities (networkEgress, mounts, " +
-      "lifecyclePause, readOnly). Credentials are never returned. Use " +
+      "lifecyclePause, readOnly, wake, timeoutAction, maxSessionMs). " +
+      "Credentials are never returned. Use " +
       "`setup_sandbox_provider` to configure a provider that needs creds.",
   }
   // An injected lister replaces the family's own, so register it directly.
@@ -358,7 +371,8 @@ export async function registerSandboxAdapterTools(
       description:
         "Configure a sandbox provider that requires credentials (e.g. e2b). " +
         "Each field is SENSITIVE \u2014 stored 0600 and never echoed back in tool " +
-        "results. Only the fields a given provider declares are stored.",
+        "results. Only the fields a given provider declares are stored. The " +
+        "returned hint states the provider's wake, timeoutAction and maxSessionMs.",
     },
   })
 }

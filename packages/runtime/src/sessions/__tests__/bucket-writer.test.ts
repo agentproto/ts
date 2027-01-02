@@ -127,6 +127,18 @@ describe("bucket writer", () => {
     expect(await w2.write(r, "b", SAVED, same, isCold)).toBe("skipped")
   })
 
+  it("keeps a registry larger than 32 MB of cold text between two writes", async () => {
+    const r = root()
+    const w = createBucketWriter()
+    const cold = Array.from({ length: 40 }, (_, i) => row(`c${i}`, { note: "x".repeat(1024 * 1024) }))
+    const isCold = (x: unknown) => cold.includes(x as Row)
+    await w.write(r, "w", SAVED, [row("h"), ...cold], isCold)
+    await w.write(r, "w", SAVED, [row("h2"), ...cold], isCold)
+    expect(w.coldTextBytes()).toBeGreaterThan(32 * 1024 * 1024)
+    expect(readFileSync(bucketSessionsFile(r, "w"), "utf8")).toBe(await reference([row("h2"), ...cold]))
+    w.reset()
+  })
+
   it("does not remember a write that failed", async () => {
     const r = root()
     const w = createBucketWriter()

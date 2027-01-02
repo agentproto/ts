@@ -5,7 +5,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { createServer } from "node:http"
+import { createServer, request as httpRequest } from "node:http"
+import { runInNewContext } from "node:vm"
 import { AddressInfo } from "node:net"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -13,6 +14,7 @@ import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http/http-server.js"
+import { buildArtifactWrapper } from "../http/session-artifact-send.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
 import { createRuntimeEvents } from "../events.js"
@@ -186,11 +188,169 @@ describe("/sessions/:id/artifacts*", () => {
       expect(rawRes.status).toBe(200)
       expect(rawRes.headers.get("content-type")).toContain("text/html")
       expect(rawRes.headers.get("content-security-policy")).toContain("connect-src 'none'")
+      expect(rawRes.headers.get("content-security-policy")).toContain("; sandbox allow-scripts")
+      expect(rawRes.headers.get("content-security-policy")).not.toContain("allow-same-origin")
+      expect(rawRes.headers.get("x-content-type-options")).toBe("nosniff")
       const text = await rawRes.text()
       expect(text).toBe("<h1>hi</h1>")
     } finally {
       await stop()
     }
+  })
+
+  it.each([
+    ["application/pdf", "application/pdf", false],
+    ["text/plain; charset=utf-8", "text/plain; charset=utf-8", true],
+    ["application/pdf;,text/html", "application/octet-stream", true],
+    ["application/pdf; a=b, text/html", "application/octet-stream", true],
+  ])("declared type %j is served as %j (sandboxed: %s)", async (declared, served, sandboxed) => {
+    const { port, sessionId, stop } = await startServer()
+    try {
+      const addRes = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ key: "doc", mimeType: declared, bytes: Buffer.from("x").toString("base64") }),
+      })
+      expect(addRes.status).toBe(201)
+      const rawRes = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts/doc/raw`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      expect(rawRes.status).toBe(200)
+      expect(rawRes.headers.get("content-type")).toBe(served)
+      expect(rawRes.headers.get("content-security-policy")?.includes("; sandbox ")).toBe(sandboxed)
+    } finally {
+      await stop()
+    }
+  })
+
+  /** `fetch` sets `sec-fetch-*` itself, so the headers of a browser load are sent with `node:http`. */
+  const load = (url: string, headers: Record<string, string>): Promise<{ headers: Record<string, unknown>; text: string }> =>
+    new Promise((resolve, reject) => {
+      httpRequest(url, { headers }, (res) => {
+        let text = ""
+        res.setEncoding("utf8")
+        res.on("data", (chunk: string) => (text += chunk))
+        res.on("end", () => resolve({ headers: res.headers, text }))
+      })
+        .on("error", reject)
+        .end()
+    })
+
+  it("wraps a document load whose address carries a credential", async () => {
+    const { port, sessionId, stop } = await startServer()
+    const markup = "<script>/* artifact */</script>"
+    try {
+      for (const [key, mimeType] of [["page", "text/html"], ["note", "text/plain"]]) {
+        await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+          body: JSON.stringify({ key, mimeType, bytes: Buffer.from(markup).toString("base64") }),
+        })
+      }
+      const raw = (key: string, query: string) => `http://127.0.0.1:${port}/sessions/${sessionId}/artifacts/${key}/raw${query}`
+      const navigation = { accept: "text/html,*/*;q=0.8" }
+
+      for (const headers of [navigation, { "sec-fetch-dest": "document" }, { "sec-fetch-dest": "iframe" }]) {
+        for (const query of [`?token=${TOKEN}`, "?et=anything"]) {
+          const res = await load(raw("page", query), { ...headers, authorization: `Bearer ${TOKEN}` })
+          expect(res.headers["content-type"]).toBe("text/html; charset=utf-8")
+          expect(res.headers["referrer-policy"]).toBe("no-referrer")
+          expect(res.headers["cache-control"]).toBe("no-store")
+          expect(res.headers["content-security-policy"]).toContain("; sandbox allow-scripts")
+          expect(res.text).not.toContain(markup)
+          expect(res.text).not.toContain(TOKEN)
+        }
+      }
+      // A read by a script or an element, no credential in the address, or a type that runs nothing: the file itself.
+      for (const [url, headers] of [
+        [raw("page", `?token=${TOKEN}`), { accept: "*/*" }],
+        [raw("page", `?token=${TOKEN}`), { accept: "text/html", "sec-fetch-dest": "empty" }],
+        [raw("page", ""), { ...navigation, authorization: `Bearer ${TOKEN}` }],
+        [raw("note", `?token=${TOKEN}`), navigation],
+      ] as Array<[string, Record<string, string>]>) {
+        const res = await load(url, headers)
+        expect(res.text).toBe(markup)
+        // Only an address with no credential is kept by the browser.
+        expect(res.headers["cache-control"]).toBe(url.includes("token=") ? "no-store" : "public, max-age=31536000, immutable")
+      }
+    } finally {
+      await stop()
+    }
+  })
+
+  it.each(["image/svg+xml", "text/xml", "application/xml"])("wraps a %s document load like an HTML one", async (mimeType) => {
+    const { port, sessionId, stop } = await startServer()
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg"><title>artifact</title></svg>`
+    try {
+      await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ key: "drawing", mimeType, bytes: Buffer.from(markup).toString("base64") }),
+      })
+      const url = `http://127.0.0.1:${port}/sessions/${sessionId}/artifacts/drawing/raw?token=${TOKEN}`
+      const wrapped = await load(url, { "sec-fetch-dest": "document" })
+      expect(wrapped.headers["content-type"]).toBe("text/html; charset=utf-8")
+      expect(wrapped.text).not.toContain(markup)
+      const read = await load(url, { accept: "image/*" })
+      expect(read.headers["content-type"]).toBe(mimeType)
+      expect(read.text).toBe(markup)
+    } finally {
+      await stop()
+    }
+  })
+
+  it.each([
+    ["text/html; charset=windows-1252", "latin1"],
+    ["text/html; charset=utf-8", "utf8"],
+    ["text/html", "utf8"],
+    ["text/html; charset=no-such-encoding", "utf8"],
+  ] as const)("wraps a %s document with its characters intact", async (mimeType, encoding) => {
+    const { port, sessionId, stop } = await startServer()
+    try {
+      await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ key: "page", mimeType, bytes: Buffer.from("<p>café</p>", encoding).toString("base64") }),
+      })
+      const res = await load(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts/page/raw?token=${TOKEN}`, { "sec-fetch-dest": "document" })
+      expect(res.text).toContain("café")
+    } finally {
+      await stop()
+    }
+  })
+
+  it("takes the credential out of the address before it creates the frame", () => {
+    const document = `<p></p><script>x("</scr" + "ipt>")</script>`
+    const page = buildArtifactWrapper(document)
+    const script = page.slice(page.lastIndexOf("<script>") + "<script>".length, page.lastIndexOf("</script>"))
+    const data = page.match(/<script type="application\/json" id="doc">(.*?)<\/script>/s)![1]!
+    const done: string[] = []
+    const frame = { srcdoc: "", setAttribute: (name: string, value: string) => done.push(`${name}=${value}`) }
+    const context = {
+      URL,
+      JSON,
+      location: { href: "http://daemon/sessions/s/artifacts/k/raw?version=2&token=secret&et=other" },
+      history: { replaceState: (_: unknown, __: string, url: string) => done.push(`address ${url}`) },
+      document: { createElement: () => (done.push("frame"), frame), getElementById: () => ({ textContent: data }), body: { appendChild: () => {} } },
+    }
+    runInNewContext(script, context)
+    expect(done.slice(0, 2)).toEqual(["address /sessions/s/artifacts/k/raw?version=2", "frame"])
+    expect(done[2]).not.toContain("allow-same-origin")
+    expect(frame.srcdoc).toBe(document)
+    // The fragment stays in the address, unless it is itself a credential.
+    for (const [fragment, kept] of [["#section-2", "#section-2"], ["#token=secret", ""], ["#a=1&et=secret", ""], ["#link=secret", ""]]) {
+      done.length = 0
+      context.location.href = `http://daemon/k/raw?token=secret${fragment}`
+      runInNewContext(script, context)
+      expect(done[0]).toBe(`address /k/raw${kept}`)
+    }
+    // When the address cannot be rewritten, nothing of the artifact is shown.
+    done.length = 0
+    context.history.replaceState = () => {
+      throw new Error("refused")
+    }
+    expect(() => runInNewContext(script, context)).toThrow("refused")
+    expect(done).toEqual([])
   })
 
   it("serves a site directory's index.html by default and a nested asset by subpath", async () => {

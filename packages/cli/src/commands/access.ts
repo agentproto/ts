@@ -2,9 +2,10 @@
  * `agentproto access`: the local administration of the access registry (who is a
  * person of this host, through which identities, and what is bound to them).
  *
- * Every command that writes needs the operator at this machine: a real terminal,
- * not an agent session, the operator credential, and "yes" typed after the change
- * is shown. No option answers for them. `show` and `explain` only read.
+ * Every command that writes asks for the same four things before it asks anything
+ * else: no session id, not a process a daemon started, a real terminal, this
+ * machine's operator credential. It then shows the change and writes only what was
+ * typed as "yes". No option answers for them. `show`, `explain` and `ask` only read.
  *
  * The rules of what may be written are the writer's (`@agentproto/runtime/access`),
  * not this command's. Everything printed is escaped.
@@ -20,6 +21,7 @@ import {
   EMPTY_REGISTRY,
   MACHINE_SUBJECT,
   OWNER_ROLE,
+  SPEAK_ACTS,
   accessDrift,
   accessJournalPath,
   accessRegistryDigest,
@@ -28,6 +30,8 @@ import {
   inspectAccessDrift,
   inspectAccessRepair,
   keepsAnOwner,
+  notTheOperator,
+  ownerConsent,
   ownsHostForGood,
   planAccessChange,
   previewTelegramDoor,
@@ -35,8 +39,11 @@ import {
   readAccessRegistry,
   readOwnerOpeningSetting,
   readTelegramDoorSwitch,
+  speak,
+  speakCard,
   telegramDoorSwitch,
   withAccessLock,
+  writeSpeak,
   type AcceptedDrift,
   type AccessRegistry,
   type AccessRepairState,
@@ -49,9 +56,12 @@ import {
   type Person,
   type RegistryChange,
   type RegistryRead,
+  type SpeakAct,
+  type SpeakCard,
+  type TerminalProof,
 } from "@agentproto/runtime/access"
 import { CONFIG_FILE_PATH, ConfigChangedError, ConfigLockError, ConfigUnreadableError, loadConfigStrict, updateConfig, withConfigLock, type AgentprotoConfig } from "@agentproto/runtime/config"
-import { operatorCredentialState } from "@agentproto/runtime/operator-credential"
+import { insideDaemonSession, operatorCredentialState, startedByDaemon } from "@agentproto/runtime/operator-credential"
 
 import { escapeUnits, plain } from "../util/plain-text.js"
 
@@ -66,6 +76,9 @@ Usage:
   agentproto access deny     --who <principal> --on <resource> (--role <role> | --permissions <a,b>) [options]
   agentproto access remove   <binding id>
   agentproto access identity add|remove|suspend|activate --person <id> --provider <id> --subject <text>
+  agentproto access person   add --name <text> --provider <id> --subject <text>
+  agentproto access speak    grant|revoke --person <id> --agent <id>
+  agentproto access ask      --person <id> --provider <id> --subject <text> --agent <id> [--json]
   agentproto access withdraw --telegram-id <digits>
   agentproto access repair   [--telegram-id <digits>] [--name <text>]
 
@@ -77,13 +90,18 @@ Usage:
   bind      gives a role or permissions on a resource. deny takes them away, and wins.
             Options: --until <timestamp>, --channel <ids> or --not-channel <ids>.
   remove    lifts one binding, any deny included.
+  person    adds a person of this host, held by the account given, and nothing else.
+  speak     lets that person speak to an agent, or takes it away. One line, one agent.
+  ask       the answer the client application gets, for one person and one agent: yes or no,
+            and whether the records could be read at all.
   withdraw  takes a Telegram account out of the registry and out of apps.ownerOpening.telegramIds.
   repair    when the registry is missing or unusable: restores the last copy if the journal
             vouches for it, else offers a new owner record. Files replaced are kept.
             On a registry that reads but gives no owner this machine, gives it back.
 
-Every command but show and explain needs a real terminal outside any agent session and this machine's
-operator credential, shows the change, and waits for "yes" to be typed. No option answers for you.
+Every command but show, explain and ask refuses to ask anything with a session id set, from a process a daemon
+started, without a real terminal, or without this machine's operator credential; it then shows the change and
+writes only what was typed as "yes". No option answers for you.
 `
 
 export interface AccessDeps {
@@ -187,6 +205,7 @@ const OPTIONS = {
   channel: { type: "string" },
   "not-channel": { type: "string" },
   identity: { type: "string" },
+  agent: { type: "string" },
   permission: { type: "string" },
   resource: { type: "string" },
   person: { type: "string" },
@@ -287,10 +306,19 @@ function said(deps: AccessDeps, done: AccessWritten): void {
 
 // ── the operator's proof ───────────────────────────────────────────
 
+/** What the operator acts under here: the four things `notTheOperator` reads. */
+function terminalProof(deps: AccessDeps): TerminalProof {
+  return {
+    session: insideDaemonSession(deps.env),
+    daemon: startedByDaemon(deps.env),
+    interactive: deps.interactive(),
+    credential: operatorCredentialState(),
+  }
+}
+
 function requireOperator(deps: AccessDeps): void {
-  if ((deps.env.AGENTPROTO_SESSION_ID ?? "") !== "") throw new Refused("this command is for the operator and is refused inside an agent session. Run it from your own terminal.")
-  if (!deps.interactive()) throw new Refused("this command needs a real terminal: it asks you at the keyboard, and reads nothing from a pipe or a file.")
-  if (operatorCredentialState() !== "valid") throw new Refused("this machine has no valid operator credential. See `agentproto operator-credential status`.")
+  const why = notTheOperator(terminalProof(deps))
+  if (why !== undefined) throw new Refused(why)
 }
 
 async function confirm(deps: AccessDeps): Promise<void> {
@@ -465,6 +493,66 @@ function identityNotes(verb: IdentityVerb, values: Values): (current: AccessRegi
       ? [`${OLD_LIST}, the list in use now, is not changed: \`agentproto access withdraw --telegram-id <digits>\` takes the account out of it.`]
       : []
   }
+}
+
+// ── persons, and speaking to an agent ──────────────────────────────
+
+/** A new person of this host, held by one account of a channel, and given nothing. */
+function personAdd(values: Values): RegistryChange {
+  const name = required(values, "name")
+  const provider = required(values, "provider")
+  const subject = required(values, "subject")
+  if (!CHANNELS.includes(provider)) throw new Refused(`unknown provider "${provider}" (${CHANNELS.join(", ")})`, 2)
+  const at = new Date().toISOString()
+  return current => {
+    const holding = current.persons.find(p => p.identities.some(i => i.provider === provider && i.subject === subject))
+    if (holding !== undefined) throw new Refused(`that ${provider} account is already held by person "${holding.id}"`)
+    const creator = operator(current)
+    if (creator === undefined) throw new Refused("this machine's identity is on no active person: run `agentproto access repair` first")
+    return {
+      ...current,
+      persons: [...current.persons, { id: newId("per"), name, state: "active", created_by: creator.id, identities: [identityRecord(provider, subject, creator.id, at)] }],
+    }
+  }
+}
+
+/** What the person is told before another person is created. */
+function personNotes(values: Values): (current: AccessRegistry) => string[] {
+  const { name = "", provider = "", subject = "" } = values
+  return () => [
+    oneLine(`Nothing proves that the ${provider} account ${quoted(subject)} belongs to ${quoted(name)}: this records that you said it does.`),
+    "The new person holds nothing until a line says what they may do: `agentproto access speak grant --person <id> --agent <id>`.",
+  ]
+}
+
+/** The act as it is shown: the person, by id and by name, the agent, and the right. */
+const speakLine = (card: SpeakCard): string =>
+  oneLine(
+    `person ${card.person} ${quoted(card.personName)} ${card.act === "grant" ? "may speak to" : "may no longer speak to"} agent ${card.agent}: ` +
+      `${card.act === "grant" ? "allow" : "remove"} ${card.permission} on ${card.path} (binding ${card.bindingIds.join(", ")})`,
+  )
+
+/**
+ * Shows the act as it will be written, asks for a yes on that act, and writes it
+ * with the consent `ownerConsent()` mints for it. `writeSpeak` refuses a consent
+ * given for another card, and a card older than the file.
+ */
+async function actSpeak(deps: AccessDeps, act: SpeakAct, values: Values): Promise<number> {
+  const read = await readRegistry()
+  const current = read.registry
+  const planned = speakCard(current, { act, person: required(values, "person"), agent: required(values, "agent"), givenBy: givenBy(current) })
+  if ("refused" in planned) throw new Refused(planned.refused)
+  const { card, note } = planned
+  const problem = journalProblem()
+  if (problem !== undefined) throw new Refused(`${problem}.`)
+  const accepted = await acceptDrift(deps, read)
+  deps.out(`Change to the access registry (revision ${current.revision}):\n  ${act === "grant" ? "+" : "-"} ${speakLine(card)}\n`)
+  if (note !== undefined) deps.out(`${oneLine(note)}\n`)
+  const typed = await deps.ask('\nType "yes" to write this; anything else changes nothing: ')
+  const answer = ownerConsent(terminalProof(deps), typed, card)
+  if (!("consent" in answer)) throw new Refused(answer.refused)
+  said(deps, await withAccessLock(access => writeSpeak(access, card, answer.consent, { via: VIA, ...(accepted === undefined ? {} : { acceptDrift: accepted }) })))
+  return 0
 }
 
 /** The denies each of which alone keeps `ok` from holding, when it holds without any. */
@@ -1065,6 +1153,44 @@ async function run(deps: AccessDeps, sub: string, rest: readonly string[]): Prom
     const apply = identityChange(verb, values)
     requireOperator(deps)
     return change(deps, `identity-${verb}`, apply, identityNotes(verb, values))
+  }
+  if (sub === "ask") {
+    const { values } = parse(rest, ["person", "provider", "subject", "agent", "json"])
+    const answer = speak({
+      registry: await readAccessRegistry(),
+      person: required(values, "person"),
+      identity: { provider: required(values, "provider"), subject: required(values, "subject") },
+      agent: required(values, "agent"),
+      context: { now: new Date() },
+    })
+    const code = answer.records === "read" ? 0 : 1
+    if (values.json) {
+      deps.out(`${visible(JSON.stringify(answer, null, 2))}\n`)
+      return code
+    }
+    deps.out(`${answer.allow ? "yes" : "no"} (${oneLine(answer.reason)})\n`)
+    if (answer.records !== "read") {
+      deps.out(
+        `the access records are ${answer.records === "missing" ? "missing" : "unusable"}: nothing was answered for ${oneLine(`person ${answer.person}`)}\n`,
+      )
+    } else if (answer.bindingId !== undefined) {
+      deps.out(`  binding ${oneLine(answer.bindingId)}\n`)
+    }
+    return code
+  }
+  if (sub === "person") {
+    const { values, positionals } = parse(rest, ["name", "provider", "subject"], 1)
+    if (positionals[0] !== "add") throw new Refused("usage: agentproto access person add --name <text> --provider <id> --subject <text>", 2)
+    const apply = personAdd(values)
+    requireOperator(deps)
+    return change(deps, "person-add", apply, personNotes(values))
+  }
+  if (sub === "speak") {
+    const { values, positionals } = parse(rest, ["person", "agent"], 1)
+    const act = SPEAK_ACTS.find(verb => verb === positionals[0])
+    if (act === undefined) throw new Refused(`speak takes one of: ${SPEAK_ACTS.join(", ")}`, 2)
+    requireOperator(deps)
+    return actSpeak(deps, act, values)
   }
   if (sub === "withdraw") {
     const account = telegramId(parse(rest, ["telegram-id"]).values)

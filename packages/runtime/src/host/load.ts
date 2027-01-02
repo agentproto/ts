@@ -161,6 +161,8 @@ export interface HostLoadReport {
   loadPerCore: number
   cpu?: HostLoadCpu
   memory: HostLoadMemory
+  /** macOS `memory_pressure` free percentage (the command guard's measure). */
+  memoryPressureFreePercent?: number
   swap?: HostLoadSwap
   disks: DiskLoad[]
   topByCpu: HostProcess[]
@@ -625,6 +627,7 @@ export interface HostProbes {
   platform: NodeJS.Platform
   table: (timeoutMs: number) => Promise<ProcRow[]>
   vmStat?: (timeoutMs: number) => Promise<string>
+  memoryPressure?: (timeoutMs: number) => Promise<string>
   swapUsage?: (timeoutMs: number) => Promise<string>
   iostat?: (timeoutMs: number) => Promise<string>
   top?: (timeoutMs: number) => Promise<string>
@@ -671,6 +674,7 @@ export function createDefaultHostProbes(): HostProbes {
 
   if (platform === "darwin") {
     probes.vmStat = t => run("vm_stat", [], t)
+    probes.memoryPressure = t => run("memory_pressure", [], t)
     probes.swapUsage = t => run("sysctl", ["vm.swapusage"], t)
     probes.iostat = t => run("iostat", ["-c", "2", "-w", "1"], t)
     probes.top = t => run("top", ["-l", "1", "-n", "40", "-o", "mem", "-stats", "pid,mem,cmprs"], t)
@@ -748,6 +752,7 @@ export interface HostSample {
   cpuCount: number
   cpu?: HostLoadCpu
   memory: HostLoadMemory
+  memoryPressureFreePercent?: number
   swap?: HostLoadSwap
   disks: DiskLoad[]
   table: ProcRow[]
@@ -839,12 +844,13 @@ export async function collectHostSample(
     return { cwds, smaps, env }
   })
 
-  const [vmStat, swapText, iostatText, topText, meminfoText, cpuDisk, listenText, follow, rows] = await Promise.all([
+  const [vmStat, swapText, iostatText, topText, meminfoText, memoryPressureText, cpuDisk, listenText, follow, rows] = await Promise.all([
     guarded("vm_stat", probes.vmStat),
     guarded("swap", probes.swapUsage),
     guarded("iostat", probes.iostat),
     guarded("top", probes.top),
     guarded("meminfo", probes.meminfo),
+    guarded("memory_pressure", probes.memoryPressure),
     guarded("cpu/disk", probes.cpuDisk),
     guarded("listeners", probes.listeners),
     followP,
@@ -874,6 +880,7 @@ export async function collectHostSample(
 
   const linuxCpu = cpuDisk ? parseProcStatCpu(cpuDisk.statBefore, cpuDisk.statAfter) : undefined
   const cpu = (io && io.intervals >= 2 ? io.cpu : undefined) ?? linuxCpu ?? top.cpu
+  const pressureFreePercent = memoryPressureText ? MEMORY_PARSERS.memoryPressureFreePercent(memoryPressureText) : undefined
   const swap = (swapText ? parseSwapUsage(swapText) : undefined) ?? mem?.swap
 
   const disks = cpuDisk
@@ -899,6 +906,7 @@ export async function collectHostSample(
     cpuCount: probes.cpuCount?.() ?? cpus().length,
     ...(cpu ? { cpu } : {}),
     memory,
+    ...(pressureFreePercent !== undefined ? { memoryPressureFreePercent: pressureFreePercent } : {}),
     ...(swap ? { swap } : {}),
     disks,
     table: (rows ?? []).filter(r => !ownPids.has(r.pid) && !OWN_PS_RE.test(r.args)),
@@ -1026,6 +1034,7 @@ export function buildHostLoadReport(sample: HostSample, opts: BuildHostLoadOptio
     loadPerCore: cores > 0 ? round1(sample.loadAvg[0] / cores) : 0,
     ...(sample.cpu ? { cpu: sample.cpu } : {}),
     memory: sample.memory,
+    ...(sample.memoryPressureFreePercent !== undefined ? { memoryPressureFreePercent: sample.memoryPressureFreePercent } : {}),
     ...(sample.swap ? { swap: sample.swap } : {}),
     disks: sample.disks,
     topByCpu: byCpu.slice(0, topN),

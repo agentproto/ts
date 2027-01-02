@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { createHash } from "node:crypto"
 import { spawnSync } from "node:child_process"
-import type { SandboxSpec, SandboxBootOpts, BootedSandbox } from "@agentproto/sandbox"
+import type { BootedSandbox } from "@agentproto/sandbox"
 import {
   SandboxBoxGoneError,
   isSandboxBoxGoneError,
@@ -13,508 +13,36 @@ import {
   AUTH_TOKEN_ENV_VAR,
   ENV_FILE_PATH,
   SYSTEMD_UNIT_PATH,
-  buildCliInstallCommand,
   createInstaboxSandboxProvider,
-  environmentFileContents,
   instaboxSandboxProvider,
   normalizeQuotaError,
-  writeDaemonUnitCommand,
 } from "../provider.js"
 import { InstaboxApiError, isInstaboxQuotaFailure } from "../api.js"
+import {
+  FakeApi,
+  makeSpec,
+  makeBootOpts,
+  bootOnce,
+  fakeResponse,
+  fakeErrorBody,
+  bufferOf,
+  decodeBytes,
+  SENTINEL_API_KEY,
+  SENTINEL_SECRET,
+  CRED_ENV_KEY,
+} from "./_helpers.js"
+import type { FakeExec, RecordedRequest } from "./_helpers.js"
 
-/** Sentinel values proving keys/secrets never leak into errors or argv. */
-const SENTINEL_API_KEY = "ibk_sentinel_DO_NOT_ECHO"
-const SENTINEL_SECRET = "sk-openrouter-sentinel-secret-xyz"
-const CRED_ENV_KEY = "OPENROUTER_API_KEY"
-const HEALTH_EDGE_SUFFIX = ".instabox.tech"
-
-interface RecordedRequest {
-  method: string
-  url: URL
-  apiKey: string
-  idempotencyKey?: string
-  body: string
-}
-
-interface RequestInitShape {
-  method?: string
-  body?: string
-  headers?: Record<string, string>
-}
-
-interface FakeExec {
-  cmd: string
-  stdin?: string
-  envs?: Record<string, string>
-  timeoutSeconds?: number
-  stdout: string
-  stderr: string
-  exitCode: number
-  timedOut: boolean
-  truncated: boolean
-}
-
-interface FakeMachine {
-  id: string
-  name: string
-  state: string
-  runtime: { ready: boolean }
-  metadata: Record<string, string>
-  create: Record<string, unknown>
-}
-
-interface FakePort {
-  id: string
-  port: number
-  url: string
-  expiresAt: null
-}
-
-function fakeResponse(status: number, body: unknown): Response {
-  const text = typeof body === "string" ? body : JSON.stringify(body)
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    text: () => Promise.resolve(text),
-    json: () => Promise.resolve(JSON.parse(text)),
-  } as unknown as Response
-}
-
-function fakeErrorBody(status: number, code: string, message: string): Response {
-  return fakeResponse(status, { error: { code, message, requestId: `req_${status}`, retryable: false } })
-}
-
-/** Scripted fake of the InstaBox surface the provider exercises, plus a tiny
- *  in-box bash emulation for the exact exec command shapes it builds. */
-class FakeApi {
-  readonly requests: RecordedRequest[] = []
-  readonly creates: Record<string, unknown>[] = []
-  readonly execBodies: FakeExec[] = []
-  readonly deleted: string[] = []
-  readonly machineVerbs: string[] = []
-  readonly ops: Map<string, Record<string, unknown>> = new Map()
-  readonly ports: Map<string, FakePort> = new Map()
-  readonly boxFiles: Map<string, Uint8Array> = new Map()
-  readonly envFileWrites: string[] = []
-  readonly unitFileWrites: string[] = []
-  envFileChmod = false
-  daemonInstalled = false
-  nextMachineId = 0
-  nextOpId = 0
-  usage: { limits: { maxMachines: number } } = { limits: { maxMachines: 5 } }
-  overrideResponse: ((req: RecordedRequest) => Response | null) | null = null
-  overrideExec: ((exec: FakeExec) => FakeExec) | null = null
-
-  constructor(readonly apiKey: string = SENTINEL_API_KEY) {}
-
-  buildFetch(): (input: unknown, init?: RequestInitShape) => Response {
-    const api = this
-    return (input: unknown, init?: RequestInitShape) => {
-      const url = new URL(String(input))
-      const method = init?.method ?? "GET"
-      const body = typeof init?.body === "string" ? init.body : ""
-      const apiKey = init?.headers?.["X-API-Key"] ?? ""
-      const idempotencyKey = init?.headers?.["Idempotency-Key"]
-      const request: RecordedRequest = {
-        method,
-        url,
-        apiKey,
-        ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
-        body,
-      }
-      // Public edge: the /health probe answers 200 only once the daemon is up.
-      if (url.host.endsWith(HEALTH_EDGE_SUFFIX)) {
-        const healthy = api.daemonInstalled && url.pathname === "/health"
-        if (process.env.DEBUG_INSTABOX) console.log("[fake-edge]", method, url.pathname, healthy)
-        return healthy ? fakeResponse(200, "ok") : fakeResponse(502, "edge")
-      }
-      api.requests.push(request)
-      const customAnswer = api.overrideResponse !== null ? api.overrideResponse(request) : null
-      if (customAnswer !== null) return customAnswer
-      const answer = api.route(method, url)
-      if (process.env.DEBUG_INSTABOX) console.log("[fake]", method, url.pathname, "→", answer.status)
-      return answer
-    }
-  }
-
-  route(method: string, url: URL): Response {
-    const mk = (status: number, body: unknown): Response => fakeResponse(status, body)
-    const notFound = (): Response => fakeErrorBody(404, "not_found", "machine not found")
-    const path = url.pathname
-
-    // Measured live: every mutating call except exec (DELETE, PATCH, POST
-    // create/ports/verbs) answers 400 without an Idempotency-Key header.
-    if (
-      method !== "GET" &&
-      !path.endsWith("/exec") &&
-      (this.requests.at(-1)?.idempotencyKey ?? "") === ""
-    ) {
-      return fakeErrorBody(400, "bad_request", "Idempotency-Key header is required (1-200 printable characters)")
-    }
-
-    if (method === "GET" && path === "/v1/usage") return mk(200, this.usage)
-    if (method === "GET" && path === "/v1/machines") {
-      return mk(200, { machines: [...this.machineStates.values()].map(machineJson) })
-    }
-    if (method === "POST" && path === "/v1/machines") {
-      const body = JSON.parse(this.requests.at(-1)!.body) as Record<string, unknown>
-      this.creates.push(body)
-      this.nextMachineId++
-      const id = `m_fake${this.nextMachineId}`
-      this.machineStates.set(id, {
-        id,
-        name: String(body.name),
-        state: "running",
-        runtime: { ready: true },
-        metadata: (body.metadata as Record<string, string>) ?? {},
-        create: body,
-      })
-      const op = this.spawnOperation(id, "succeeded")
-      this.machinesInstalledSoon.add(id)
-      return op
-    }
-
-    const machineRoute = /^\/v1\/machines\/([^/]+)$/.exec(path)
-    if (machineRoute) {
-      const machine = this.find(decodeURIComponent(machineRoute[1]!))
-      if (!machine) return notFound()
-      if (method === "GET") return mk(200, machineJson(machine))
-      if (method === "PATCH") {
-        const patch = JSON.parse(this.requests.at(-1)!.body) as Record<string, unknown>
-        machine.create.patchLog = [...((machine.create.patchLog as unknown[] | undefined) ?? []), patch]
-        // Measured live: PATCH answers 200 with the MACHINE (operationId null),
-        // not a 202 operation.
-        return mk(200, { ...machineJson(machine), operationId: null })
-      }
-      if (method === "DELETE") {
-        const snapshot = machineJson(machine)
-        this.deleted.push(machine.id)
-        this.machineStates.delete(machine.id)
-        return this.spawnOperation(machine.id, "succeeded", snapshot)
-      }
-    }
-
-    const machineSub = /^\/v1\/machines\/([^/]+)\/(.+)$/.exec(path)
-    if (machineSub) {
-      const key = decodeURIComponent(machineSub[1]!)
-      const verb = machineSub[2]!
-      const machine = this.find(key)
-      if (verb === "exec" && method === "POST") {
-        const body = JSON.parse(this.requests.at(-1)!.body) as FakeExec
-        const answer = this.runExec(body)
-        this.execBodies.push({
-          ...body,
-          stdout: answer.stdout,
-          stderr: answer.stderr,
-          exitCode: answer.exitCode,
-          timedOut: answer.timedOut,
-          truncated: answer.truncated,
-        })
-        return mk(200, {
-          stdout: answer.stdout,
-          stderr: answer.stderr,
-          exitCode: answer.exitCode,
-          timedOut: answer.timedOut,
-          truncated: answer.truncated,
-        })
-      }
-      if (!machine) return notFound()
-      if (verb === "ports" && method === "POST") {
-        const port = (JSON.parse(this.requests.at(-1)!.body) as { port: number }).port
-        const key2 = `${machine.id}:${port}`
-        let entry = this.ports.get(key2)
-        if (!entry) {
-          entry = {
-            id: `p_${machine.id}_${port}`,
-            port,
-            url: `https://${port}-${machine.id.replace(/^m_/, "")}.instabox.tech`,
-            expiresAt: null,
-          }
-          this.ports.set(key2, entry)
-        }
-        return mk(201, entry)
-      }
-      if ((verb === "suspend" || verb === "resume" || verb === "stop" || verb === "start") && method === "POST") {
-        this.machineVerbs.push(verb)
-        if (verb === "start" || verb === "resume") machine.state = "running"
-        if (verb === "suspend") machine.state = "suspended"
-        if (verb === "stop") machine.state = "stopped"
-        return this.spawnOperation(machine.id, "succeeded")
-      }
-      if (verb === "wake" && method === "POST") {
-        this.machineVerbs.push("wake")
-        machine.state = "running"
-        return mk(200, {})
-      }
-    }
-
-    const opsRoute = /^\/v1\/operations\/([^?]+)/.exec(path)
-    if (method === "GET" && opsRoute) {
-      const op = this.ops.get(decodeURIComponent(opsRoute[1]!))
-      if (!op) return fakeErrorBody(404, "not_found", "operation not found")
-      return mk(200, op)
-    }
-    return mk(500, { error: { code: "internal", message: `unrouted ${method} ${path}` } })
-  }
-
-  readonly machinesInstalledSoon = new Set<string>()
-
-  find(idOrName: string): FakeMachine | undefined {
-    return this.machineStates.get(idOrName) ?? [...this.machineStates.values()].find(m => m.name === idOrName)
-  }
-
-  spawnOperation(machineId: string, state: string, machineOverride?: Record<string, unknown>): Response {
-    this.nextOpId++
-    const opId = `op_${this.nextOpId}`
-    const op = {
-      id: opId,
-      machineId,
-      state,
-      error: null,
-      machine: machineOverride ?? machineJson(this.machineStates.get(machineId)!),
-    }
-    this.ops.set(opId, op)
-    return fakeResponse(202, op)
-  }
-
-  seedMachine(fields: Partial<FakeMachine> & { id: string }): FakeMachine {
-    const { id, ...rest } = fields
-    const machine: FakeMachine = {
-      id,
-      name: "agentproto-seeded",
-      state: "running",
-      runtime: { ready: true },
-      metadata: { [AGENTPROTO_METADATA_KEY]: "1" },
-      create: {},
-      ...rest,
-    }
-    this.machineStates.set(machine.id, machine)
-    return machine
-  }
-
-  private readonly machineStates: Map<string, FakeMachine> = new Map()
-
-  runExec(body: FakeExec): FakeExec {
-    const normalized: FakeExec = {
-      ...body,
-      stdout: "",
-      stderr: "",
-      exitCode: 0,
-      timedOut: false,
-      truncated: false,
-    }
-    return this.overrideExec !== null
-      ? this.overrideExec(normalized)
-      : this.defaultExecHandler(normalized)
-  }
-
-  defaultExecHandler(exec: FakeExec): FakeExec {
-    const result = (partial: Partial<FakeExec>): FakeExec => ({ ...exec, ...partial })
-    const cmd = exec.cmd
-    if (cmd.includes("systemctl") || cmd.includes("daemon-reload")) {
-      this.daemonInstalled = true
-      return result({})
-    }
-    if (cmd.includes("<<'AGENTPROTO_ENV'") || cmd.includes("<<'AGENTPROTO_UNIT'")) {
-      // The env file and systemd unit travel INSIDE one multi-line command
-      // (heredoc bodies), so parse every block by its markers.
-      for (const [marker, sink] of [
-        ["AGENTPROTO_ENV", this.envFileWrites],
-        ["AGENTPROTO_UNIT", this.unitFileWrites],
-      ] as const) {
-        const start = cmd.indexOf(`<<'${marker}'\n`)
-        if (start === -1) continue
-        const after = cmd.slice(start + `<<'${marker}'\n`.length)
-        const end = after.indexOf(`\n${marker}\n`) === -1 ? after.length : after.indexOf(`\n${marker}\n`)
-        const body = after.slice(0, end)
-        sink.push(body)
-        if (marker === "AGENTPROTO_ENV") this.boxFiles.set(ENV_FILE_PATH, bufferOf(`${body}\n`))
-        else this.boxFiles.set(SYSTEMD_UNIT_PATH, bufferOf(`${body}\n`))
-      }
-      if (cmd.includes("sudo chmod 600 ")) this.envFileChmod = true
-      return result({})
-    }
-    if (cmd.startsWith("sudo cat ")) {
-      const env = this.boxFiles.get(ENV_FILE_PATH)
-      return result({ stdout: env === undefined ? "" : decodeBytes(env) })
-    }
-    const grep = /^sudo grep '(?:\^)?([A-Z0-9_]+)=' /.exec(cmd)
-    if (grep !== null) {
-      const env = this.boxFiles.get(ENV_FILE_PATH)
-      if (env === undefined) return result({ exitCode: 1, stdout: "" })
-      const prefix = `${grep[1]}=`
-      const lines = decodeBytes(env)
-        .split("\n")
-        .filter(line => line.startsWith(prefix))
-      return lines.length > 0
-        ? result({ stdout: `${lines.join("\n")}\n` })
-        : result({ exitCode: 1, stdout: "" })
-    }
-    if (cmd.includes("npm i -g")) return result({})
-    if (/^mkdir -p '[^']+' && sudo mkdir -p/.test(cmd) && exec.stdin === undefined) return result({})
-    if (/^mkdir -p '[^']+' && base64 -d > '(.+)'/.test(cmd) && exec.stdin !== undefined) {
-      const target = /base64 -d > '(.+)'/.exec(cmd)![1]!
-      this.boxFiles.set(target, new Uint8Array(Buffer.from(exec.stdin, "base64")))
-      return result({})
-    }
-    if (/^base64 -d >> '(.+)'/.test(cmd) && exec.stdin !== undefined) {
-      const target = /base64 -d >> '(.+)'/.exec(cmd)![1]!
-      const previous = this.boxFiles.get(target) ?? new Uint8Array(0)
-      const addition = new Uint8Array(Buffer.from(exec.stdin, "base64"))
-      const merged = new Uint8Array(previous.byteLength + addition.byteLength)
-      merged.set(previous, 0)
-      merged.set(addition, previous.byteLength)
-      this.boxFiles.set(target, merged)
-      return result({})
-    }
-    const dd = /^test -r '.+' && dd if='(.+)' ibs=(\d+) skip=(\d+) count=1 2>\/dev\/null \| base64 -w0$/.exec(cmd)
-    if (dd !== null) {
-      const [, target, chunkText, skipText] = dd
-      const file = this.boxFiles.get(target!)
-      if (file === undefined) return result({ exitCode: 1, stderr: `dd: cannot read '${target}'` })
-      const chunkSize = Number(chunkText)
-      const skip = Number(skipText)
-      const slice = file.slice(skip * chunkSize, (skip + 1) * chunkSize)
-      return result({ stdout: Buffer.from(slice).toString("base64") })
-    }
-    if (exec.envs !== undefined) return result({ stdout: `env:${exec.envs["FOO"] ?? ""}` })
-    return result({ stdout: "ok" })
-  }
-}
-
-function machineJson(machine: FakeMachine): Record<string, unknown> {
-  return {
-    id: machine.id,
-    name: machine.name,
-    state: machine.state,
-    runtime: machine.runtime,
-    metadata: machine.metadata,
-    onTimeout: "kill",
-    autoSuspendAfterSeconds: 0,
-    timeoutSeconds: 3600,
-  }
-}
-
-function bufferOf(text: string): Uint8Array {
-  return new Uint8Array(Buffer.from(text, "utf8"))
-}
-
-function decodeBytes(bytes: Uint8Array): string {
-  return new TextDecoder().decode(bytes)
-}
-
-function makeSpec(config: Record<string, unknown> = {}): SandboxSpec {
-  return {
-    provider: "instabox",
-    id: "@o/sess-x",
-    config: { apiKey: SENTINEL_API_KEY, ...config },
-  } as unknown as SandboxSpec
-}
-
-function makeBootOpts(env: Record<string, string> = { [CRED_ENV_KEY]: SENTINEL_SECRET }): SandboxBootOpts {
-  return { env }
-}
-
-async function bootOnce(
-  api = new FakeApi(),
-  config: Record<string, unknown> = {},
-): Promise<BootedSandbox> {
-  const stubbedFetch = api.buildFetch() as unknown as typeof fetch
-  vi.stubGlobal("fetch", stubbedFetch)
-  const booted = await instaboxSandboxProvider.boot(makeSpec(config), makeBootOpts())
-  return booted
-}
-
-describe("boot happy path", () => {
-  beforeEach(() => {
-    vi.unstubAllGlobals()
-  })
-
-  it("creates the machine with vault:false always, metadata stamp, kill onTimeout, default no auto-suspend", async () => {
-    const api = new FakeApi()
-    const booted = await bootOnce(api)
-    expect(api.creates).toHaveLength(1)
-    const create = api.creates[0]!
-    expect(create).toMatchObject({
-      vault: false,
-      onTimeout: "kill",
-      autoSuspendAfterSeconds: 0,
-      templateId: "universal",
-      timeoutSeconds: 3600,
-    })
-    expect((create.metadata as Record<string, string>)[AGENTPROTO_METADATA_KEY]).toBe("1")
-    expect((create.metadata as Record<string, string>)["session"]).toBe("@o/sess-x")
-    expect(booted.sandboxId).toMatch(/^m_fake\d+$/)
-    expect(booted.mcpUrl).toMatch(/^https:\/\/18790-.*\.instabox\.tech\/mcp$/)
-    expect(booted.token).toEqual(expect.any(String))
-    expect(booted.authHeaders).toEqual({ Authorization: `Bearer ${booted.token}` })
-    expect(booted.lifetimeMs).toBe(3600_000)
-    expectNoSuspend(api)
-    expectNoBackgroundWithoutRedirect(api)
-  })
-
-  it("keeps vault:false when spec config overrides everything else", async () => {
-    const api = new FakeApi()
-    await bootOnce(api, {
-      timeoutSeconds: 90,
-      autoSuspendAfterSeconds: 600,
-      onTimeout: "kill",
-    })
-    expect(api.creates[0]!).toMatchObject({
-      vault: false,
-      onTimeout: "kill",
-      autoSuspendAfterSeconds: 600,
-      timeoutSeconds: 90,
-    })
-  })
-
-  it("installs the daemon as a systemd unit with a 0600 EnvironmentFile and keeps secrets out of argv", async () => {
-    const api = new FakeApi()
-    await bootOnce(api)
-    expect(api.envFileChmod).toBe(true)
-    const unit = api.unitFileWrites.join("\n")
-    expect(unit).toContain("--auth-token ${AGENTPROTO_AUTH_TOKEN}")
-    expect(unit).toContain(`EnvironmentFile=-${ENV_FILE_PATH}`)
-    expect(unit).toContain("Restart=always")
-    expect(unit).toContain("User=user")
-    expect(unit).toContain('ExecStart=agentproto serve --port 18790 --bind 0.0.0.0 --workspace "/data/home"')
-    expect(api.envFileWrites.join("\n")).toContain(`${CRED_ENV_KEY}=${SENTINEL_SECRET}`)
-    expect(api.envFileWrites.join("\n")).toContain(`${AUTH_TOKEN_ENV_VAR}=`)
-    expectNoSecretOutsideHeredoc(api, [SENTINEL_API_KEY, SENTINEL_SECRET, bootTokenOf(api)])
-  })
-
-  it(" publishes the daemon port and probes health through the public edge", async () => {
-    const api = new FakeApi()
-    await bootOnce(api)
-    const portRequest = api.requests.find(r => r.url.pathname.endsWith(`/ports`))
-    expect(portRequest).toBeDefined()
-    expect(portRequest?.method).toBe("POST")
-    expect(JSON.parse(portRequest!.body)).toEqual({ port: 18790 })
-    expect((portRequest as RecordedRequest).idempotencyKey).toBeDefined()
-  })
-
-  it("sends an idempotency key on create and never creates twice on retryable transport glitches", async () => {
-    const api = new FakeApi()
-    await bootOnce(api)
-    const create = api.requests.find(r => r.method === "POST" && r.url.pathname === "/v1/machines")!
-    expect(create.idempotencyKey).toBeDefined()
-    expect(api.creates).toHaveLength(1)
-  })
-
-  it("omits the session metadata when the spec carries no id", async () => {
-    const api = new FakeApi()
-    const bareSpec = { provider: "instabox", config: { apiKey: SENTINEL_API_KEY } } as unknown as SandboxSpec
-    vi.stubGlobal("fetch", api.buildFetch() as unknown as typeof fetch)
-    await instaboxSandboxProvider.boot(bareSpec, makeBootOpts())
-    expect(Object.keys(api.creates[0]!.metadata as object)).not.toContain("session")
-  })
-})
 
 function bootTokenOf(api: FakeApi): string {
   const envWrite = api.envFileWrites[0]
   if (envWrite === undefined) return "(none)"
   const line = envWrite.split("\n").find(entry => entry.startsWith(`${AUTH_TOKEN_ENV_VAR}=`))
-  return line === undefined ? "(none)" : line.slice(`${AUTH_TOKEN_ENV_VAR}=`.length)
+  if (line === undefined) return "(none)"
+  const raw = line.slice(`${AUTH_TOKEN_ENV_VAR}=`.length)
+  return raw.startsWith('"') && raw.endsWith('"')
+    ? raw.slice(1, -1).replace(/\\(["\\])/g, "$1")
+    : raw
 }
 
 function expectNoSuspend(api: FakeApi): void {
@@ -531,14 +59,11 @@ function expectNoBackgroundWithoutRedirect(api: FakeApi): void {
   }
 }
 
-/** Remove heredoc bodies (the sanctioned secret channel: tee's stdin) from
- *  each provider command and assert no secret survived in argv space. */
-function expectNoSecretOutsideHeredoc(api: FakeApi, sentinels: string[]): void {
+/** Assert no secret appears in any exec command string (secrets ride stdin
+ *  into `sudo tee`, never argv). */
+function expectNoSecretInExecCommand(api: FakeApi, sentinels: string[]): void {
   for (const cmd of api.execBodies.map(exec => exec.cmd)) {
-    const stripped = cmd
-      .replace(/<<'AGENTPROTO_ENV'\n[\s\S]*?AGENTPROTO_ENV/g, "")
-      .replace(/<<'AGENTPROTO_UNIT'\n[\s\S]*?AGENTPROTO_UNIT/g, "")
-    for (const secret of sentinels) expect(stripped).not.toContain(secret)
+    for (const secret of sentinels) expect(cmd).not.toContain(secret)
   }
 }
 
@@ -715,7 +240,9 @@ describe("writeFile and readFile", () => {
     const stored = api.boxFiles.get("/data/home/out.bin")!
     expect(stored.byteLength).toBe(BIG)
 
-    const writes = api.execBodies.filter(exec => exec.stdin !== undefined)
+    const writes = api.execBodies.filter(
+      exec => exec.stdin !== undefined && exec.cmd.includes("base64 -d"),
+    )
     expect(writes.length).toBeGreaterThan(1)
     const maxB64 = Math.ceil((700 * 1024) / 3) * 4
     for (const write of writes) {
@@ -725,7 +252,7 @@ describe("writeFile and readFile", () => {
     }
     expect(writes[0]!.cmd).toBe("mkdir -p '/data/home' && base64 -d > '/data/home/out.bin'")
     expectNoBackgroundWithoutRedirect(api)
-    expectNoSecretOutsideHeredoc(api, [SENTINEL_API_KEY, SENTINEL_SECRET])
+    expectNoSecretInExecCommand(api, [SENTINEL_API_KEY, SENTINEL_SECRET])
   })
 
   it("sha-goldens a write-then-read round trip", async () => {
@@ -773,11 +300,11 @@ describe("background redirection invariant", () => {
     vi.unstubAllGlobals()
   })
 
-  it("systemctl enable --now carries the redirect suffix; no command backgrounds bare", async () => {
+  it("runs the shared bootstrap systemctl enable command; no command backgrounds bare", async () => {
     const api = new FakeApi()
     await bootOnce(api)
     const enable = api.execBodies.find(exec => exec.cmd.includes("systemctl enable"))
-    expect(enable?.cmd).toContain(BACKGROUND_REDIRECT)
+    expect(enable?.cmd).toBe("sudo systemctl daemon-reload && sudo systemctl enable --now 'agentproto'")
     expectNoBackgroundWithoutRedirect(api)
   })
 
@@ -788,6 +315,25 @@ describe("background redirection invariant", () => {
     expect(install!.cmd).toContain("@agentproto/cli@latest")
     expect(install!.cmd).toContain("'@agentproto/adapter-claude-sdk@latest'")
     expect(install!.cmd).not.toContain(SENTINEL_SECRET)
+  })
+
+  it("forwards CLI/setup timeouts and runs setup commands before systemctl enable", async () => {
+    const api = new FakeApi()
+    await bootOnce(api, {
+      updateCliTimeoutSeconds: 42,
+      setupCommands: ["echo setup-one", "echo setup-two"],
+    })
+    const commands = api.execBodies.map(exec => exec.cmd)
+    const install = api.execBodies.find(exec => exec.cmd.includes("npm i -g"))
+    expect(install?.timeoutSeconds).toBe(42)
+    const setupOne = api.execBodies.find(exec => exec.cmd === "echo setup-one")
+    const setupTwo = api.execBodies.find(exec => exec.cmd === "echo setup-two")
+    expect(setupOne?.timeoutSeconds).toBe(600)
+    expect(setupTwo?.timeoutSeconds).toBe(600)
+    expect(commands.indexOf("echo setup-one")).toBeLessThan(commands.indexOf("echo setup-two"))
+    expect(commands.indexOf("echo setup-two")).toBeLessThan(
+      commands.findIndex(cmd => cmd.includes("systemctl enable")),
+    )
   })
 })
 
@@ -871,16 +417,53 @@ describe("provisioning failures", () => {
     expect(api.deleted).toContain("m_fake1")
   })
 
-  it("never echoes the env file heredoc when the unit install fails", async () => {
+  it("never echoes the env file content when the unit install fails", async () => {
     const api = new FakeApi()
     api.overrideExec = exec =>
-      exec.cmd.includes("<<'AGENTPROTO_ENV'")
-        ? { ...exec, exitCode: 1, stderr: `tee failed for ${exec.cmd}` }
+      exec.cmd.includes(`sudo tee '${ENV_FILE_PATH}'`)
+        ? { ...exec, exitCode: 1, stderr: `tee failed for ${exec.stdin ?? ""}` }
         : api.defaultExecHandler(exec)
     vi.stubGlobal("fetch", api.buildFetch() as unknown as typeof fetch)
     const err = await instaboxSandboxProvider.boot(makeSpec(), makeBootOpts()).catch((e: unknown) => e)
     expect(String((err as Error).message)).toContain("daemon unit install failed")
     expect(String((err as Error).message)).not.toContain(SENTINEL_SECRET)
+  })
+
+  it("labels a failed setup command", async () => {
+    const api = new FakeApi()
+    api.overrideExec = exec =>
+      exec.cmd === "echo setup-boom"
+        ? { ...exec, exitCode: 7, stderr: "setup exploded" }
+        : api.defaultExecHandler(exec)
+    vi.stubGlobal("fetch", api.buildFetch() as unknown as typeof fetch)
+    await expect(
+      bootOnce(api, { setupCommands: ["echo setup-boom"] }),
+    ).rejects.toThrow(/setup command failed on machine m_fake1 \(exit 7: setup exploded\)/)
+    expect(api.deleted).toContain("m_fake1")
+  })
+
+  it("labels a failed systemctl enable", async () => {
+    const api = new FakeApi()
+    api.overrideExec = exec =>
+      exec.cmd.includes("systemctl enable")
+        ? { ...exec, exitCode: 5, stderr: "systemctl exploded" }
+        : api.defaultExecHandler(exec)
+    vi.stubGlobal("fetch", api.buildFetch() as unknown as typeof fetch)
+    await expect(instaboxSandboxProvider.boot(makeSpec(), makeBootOpts())).rejects.toThrow(
+      /daemon enable failed on machine m_fake1 \(exit 5: systemctl exploded\)/,
+    )
+    expect(api.deleted).toContain("m_fake1")
+  })
+
+  it("wraps helper env validation failures with machine context and reaps the box", async () => {
+    const api = new FakeApi()
+    vi.stubGlobal("fetch", api.buildFetch() as unknown as typeof fetch)
+    await expect(
+      instaboxSandboxProvider.boot(makeSpec(), makeBootOpts({ "BAD-KEY": "value" })),
+    ).rejects.toThrow(
+      '@agentproto/sandbox-instabox: daemon bootstrap failed on machine m_fake1: invalid env key: "BAD-KEY"',
+    )
+    expect(api.deleted).toContain("m_fake1")
   })
 })
 
@@ -959,8 +542,8 @@ describe("connect", () => {
     const provider = createInstaboxSandboxProvider({ apiKey: SENTINEL_API_KEY })
     expect(await provider.probe!(
       "m_probe",
-    )).toEqual({ alive: true, state: "running" })
-    expect(await provider.probe!("m_absent")).toEqual({ alive: false })
+    )).toEqual({ alive: true, status: "running", state: "running" })
+    expect(await provider.probe!("m_absent")).toEqual({ alive: false, status: "gone" })
   })
 
   it("expose keeps the stable per (machine, port) URL", async () => {
@@ -1061,26 +644,4 @@ describe("reattach after a host daemon restart", () => {
   })
 })
 
-describe("pure helpers", () => {
-  it("environmentFileContents carries resolved secrets plus the auth token line", () => {
-    const contents = environmentFileContents({ FOO: "1" }, "tok")
-    expect(contents).toContain("FOO=1")
-    expect(contents).toContain(`${AUTH_TOKEN_ENV_VAR}=tok`)
-  })
 
-  it("writeDaemonUnitCommand keeps secrets in the heredoc body and never in ExecStart", () => {
-    const built = writeDaemonUnitCommand(18790, "/data/home", { ALPHA: "beta" }, "unitToken")
-    expect(built.unitContents).toContain("--auth-token ${AGENTPROTO_AUTH_TOKEN}")
-    expect((built.unitContents.split("ExecStart=")[1] ?? "").includes("unitToken")).toBe(false)
-    expect(built.envFileContents).toContain("ALPHA=beta")
-    expect(built.command).toContain(`sudo chmod 600 ${ENV_FILE_PATH}`)
-    expect(built.command).toContain(`sudo tee ${SYSTEMD_UNIT_PATH}`)
-  })
-
-  it("buildCliInstallCommand renders pinned and floating versions", () => {
-    expect(buildCliInstallCommand("1.2.3", [])).toBe(
-      'sudo env "PATH=$PATH" npm i -g "@agentproto/cli@1.2.3"',
-    )
-    expect(buildCliInstallCommand("latest", ["x"])).toContain("'x'")
-  })
-})

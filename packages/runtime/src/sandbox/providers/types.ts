@@ -24,6 +24,20 @@ export interface SandboxProviderCapabilities {
   mounts: boolean
   /** Sandbox can be paused (not just killed) between turns (AIP-36 `lifecycle.pause_after_idle`). */
   lifecyclePause: boolean
+  /** The strongest way a box that stopped running comes back: on inbound HTTP
+   *  traffic (`http-inbound`, where the provider is configured for it), only
+   *  through a provider API call such as `connect()` (`api-call`), or not at
+   *  all (`none`). Every built-in and catalog provider declares it; absent on a
+   *  hand-built handle means unknown. */
+  wake?: "http-inbound" | "api-call" | "none"
+  /** What the provider does to a box when its lifetime lapses, under the
+   *  provider package's default config. Absent when the default has no
+   *  lifetime or none is declared. */
+  timeoutAction?: "pause" | "kill" | "stop"
+  /** Longest lifetime the provider package can ask for at once, in ms. A
+   *  renewable lease can be re-armed; an account plan may cap the total run
+   *  lower. Absent when the package declares no cap. */
+  maxSessionMs?: number
   /** Sandbox can be started read-only (AIP-36 `read_only`). */
   readOnly: boolean
   /** Sandbox's own `BootedSandbox` handle exposes `exec()` — the seam the
@@ -47,6 +61,10 @@ export interface SandboxProviderCapabilities {
    * reuse path consumes this flag today.
    */
   sharedSessions?: boolean
+  /** An idle box goes to sleep (`probe()` status `paused`) and wakes on its
+   *  own, so a sleeping box is its normal state: the keep-alive pass neither
+   *  resumes nor reports it. */
+  sleepsWhenIdle?: boolean
 }
 
 /**

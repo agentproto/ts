@@ -36,6 +36,10 @@
  * task ledger.
  */
 
+import { assertMayOpenOsPermission, type OsPermissionMark } from "./os-permission-kind.js"; import { assertMayOpenMcpImport, MCP_IMPORT_KIND, type McpImportMark } from "./mcp-import-kind.js"
+import { claimOwnerPresenceIssuer, type OwnerPresence } from "./owner-presence.js"
+
+const issueOwnerPresence = claimOwnerPresenceIssuer()
 import { SUDO_APPROVAL_KIND } from "../sudo/contract.js"
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 
@@ -99,6 +103,7 @@ import {
   appendReachReceipt,
   readReachReceipts,
 } from "./store.js"
+import { cancelRelayCardsOnRestart } from "./rules-change/cancel-on-restart.js"
 import {
   APPROVAL_CANCEL_REASON_MAX,
   CARD_TICKET_TTL_MS,
@@ -175,7 +180,7 @@ export interface ApprovalRequestInput {
    *  absent, the request opens as it always did (`request-intake/admit.ts`). */
   intake?: RequestIntake
   /** Only the daemon's rules-proposal tool holds the first, and its device-grant routes the second; `rules_change` and `app_device_grant` open with nothing else. */
-  ruleChangeMark?: RulesChangeMark; deviceGrantMark?: DeviceGrantMark
+  ruleChangeMark?: RulesChangeMark; deviceGrantMark?: DeviceGrantMark; osPermissionMark?: OsPermissionMark; mcpImportMark?: McpImportMark
 }
 
 export interface ApprovalsEngineOptions {
@@ -350,6 +355,8 @@ export interface ApprovalsEngine {
   readonly homeDir: string
   /** Whether a decision on `channel` by `actorId` is the declared owner's (the same proof a personal request uses). */
   isOwnerDecision(channel: ApprovalChannel, actorId: string | undefined): boolean
+  /** The proof that the owner in person approved this MCP import, while the record is approved; no other kind gives one. Nothing consumes it yet (the commit step is to come). In memory only: gone after a restart. */
+  ownerPresence(id: string): OwnerPresence | undefined
   /** Arm the wake of a PENDING record that was opened without one (a site that held the call and
    *  stopped waiting while the request stays open). Only the requesting session itself can be armed:
    *  false, changing nothing, when the record is missing, not pending, already carries a wake, or was
@@ -495,6 +502,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return Number.isFinite(requested) ? requested + defaultTtlMs : undefined
   }
   const approvals = loadAllApprovals(homeDir)
+  cancelRelayCardsOnRestart(approvals, homeDir)
   const cardTickets = loadAllCardTickets(homeDir)
   const waiters = new Map<string, Array<(record: ApprovalRecord) => void>>()
 
@@ -656,7 +664,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if ((input.kind === SUDO_APPROVAL_KIND) !== (opts.sudoAuthority === true)) {
       throw new Error("this approval kind is reserved to the sudo authority")
     }
-    rulesGlue.assertMayOpen(input); deviceGlue.assertMayOpen(input, requester)
+    rulesGlue.assertMayOpen(input); deviceGlue.assertMayOpen(input, requester); assertMayOpenOsPermission(input); assertMayOpenMcpImport(input)
     const canonicalJson = canonicalPayloadFor(input.payload)
     const payloadHash = sha256Hex(canonicalJson)
     let intakeFields: Partial<ApprovalRecord> = {}
@@ -890,9 +898,11 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     }
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
+    if (record.kind === MCP_IMPORT_KIND && record.personal && decision === "approve" && opts.owner?.isOwner(channel, actorId)) presences.set(id, issueOwnerPresence({ id, payloadHash: record.payloadHash, decidedAt: record.decision!.decidedAt, expiresAt: record.expiresAt }))
     return record
   }
 
+  const presences = new Map<string, OwnerPresence>()
   const finishListeners = new Set<(approvalId: string, error: unknown) => void>()
   /** Run the async tail of a transition. A failure leaves the record changed, with no event: the
    *  listeners learn it (a detached wait must end), then the caller still gets the rejection. */
@@ -1435,6 +1445,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     recordResumption, recordApplied, reserveGranted, releaseReserved,
     homeDir,
     isOwnerDecision,
+    ownerPresence: id => (liveGet(id)?.status === "approved" ? presences.get(id) : undefined),
     moveLateWake,
     removeLateWake,
     getLateWake: id => [...(approvals.get(id)?.lateWake ?? [])],

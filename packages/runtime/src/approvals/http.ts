@@ -1,6 +1,6 @@
 /**
  * HTTP twins over the approvals engine — for non-MCP clients (a product
- * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`, `GET /approvals/inbox`, `GET /approvals/rules`, `GET /approvals/rules/preview`, `POST /approvals/rules/grant`, `GET|POST /approvals/rules/draft{,/send,/cancel}` (the panel's own host), `GET|POST /approvals/rules/request/:id{,/decision}` (the operator's command),
+ * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`, `GET /approvals/inbox`, `GET /approvals/rules`, `GET /approvals/rules/preview`, `POST /approvals/rules/grant`, `GET|POST /approvals/rules/draft{,/send,/cancel}` (the panel's own host), `POST /approvals/rules/request` and `GET|POST /approvals/rules/request/:id{,/decision}` (the operator's command),
  * `GET /approvals/:id`, `GET /approvals/:id/wait`,
  * `POST /approvals/:id/consume`, `POST /approvals/:id/cancel`, plus the decide routes reachable over
  * HTTP: `web_click` (`POST /approvals/:id/decision`) and every configured
@@ -42,6 +42,7 @@
  * changes `requestedBy`, so consume and cancel stay the operator's.
  */
 
+import { isPageOnlyClaim } from "../apps/link-token.js"
 import { appDoorRefusal, isolatedAppRefusal } from "../apps/isolated/reach.js"
 import { listSeenBy, seenBy, isWithheldFor, type MayRead } from "./isolated-view.js"
 import { handleRulesGrantMint, handleRulesRead, RULES_GRANT_PATH, RULES_PATH, RULES_PREVIEW_PATH, type RulesReadSources } from "./rules-read/route.js"
@@ -85,6 +86,7 @@ import { invalidApprovalFilter, parseApprovalFilter } from "./filter.js"
 import { handleInbox, INBOX_PATH } from "./inbox/route.js"
 import type { RulesGrants } from "./rules-read/grants.js"
 import { handleRulesRequest } from "./rules-change/confirm-route.js"
+import { handleRulesOpen } from "./rules-change/request-route.js"
 import { OPERATOR_TERMINAL_CHANNEL } from "./rules-change/engine-glue.js"
 import { handleRulesDraft, RULES_DRAFT_PATHS } from "./rules-draft/route.js"
 import type { InboxSources } from "./inbox/inbox.js"
@@ -133,6 +135,12 @@ export interface ApprovalsHttpAuth {
   /** The channel an approval link decides as. Absent ⇒ a link decide always
    *  refuses `channel_disabled`. */
   linkChannel?: ApprovalChannel
+  /** The decision comes from the approval PAGE: the body must then carry the hash of the act the page displayed, equal to
+   *  the request's own. Absent (every host today) ⇒ a link decide without that hash is judged as before. */
+  requireActShown?: boolean
+  /** Whether the setting says the approval page decides, read at the moment of the decision: a page session given while it was
+   *  on stops deciding as soon as it is turned off, without waiting for a restart. Absent ⇒ judged as before. */
+  pageDecidesNow?: () => Promise<boolean>
   /** The folder an approval's files are relative to (the one resolver every
    *  renderer uses too). Absent ⇒ every name is a `no-folder` problem. */
   attachmentDir?: (record: ApprovalRecord) => string | undefined | Promise<string | undefined>
@@ -365,6 +373,11 @@ async function handleApprovalLink(
 
   const body = await readJsonBody(req)
   const decision = isJsonRecord(body) ? body.decision : undefined
+  // A card's page session answers the one act it was bound to: it changes no past answer, whatever the setting says now.
+  const pageOnly = isPageOnlyClaim(link.auth.claims)
+  if (pageOnly && decision === "reopen") return deny("page_only")
+  // The setting is read now, not at boot: turned off, a page session already handed out answers nothing more.
+  if (pageOnly && auth.pageDecidesNow !== undefined && (await auth.pageDecidesNow()) !== true) return deny("page_decides_off")
   if (decision === "reopen") {
     // The owner changes a refusal from the page: the link's verified actor is the only proof, and the engine checks it is the owner.
     if (!auth.linkChannel) return deny("channel_disabled")
@@ -385,6 +398,15 @@ async function handleApprovalLink(
   const current = engine.get(link.approvalId)
   if (!current) return deny("not_found")
   if (current.status !== "pending") return deny("not_pending")
+  // A page decides what it showed. The request can move between the display and the answer (a retry, another argv, a
+  // replaced request under the same id), so the page says which act it displayed and a decision for another act is refused
+  // rather than applied to something its reader never saw.
+  const actShown = isJsonRecord(body) && typeof body.viewedPayloadHash === "string" ? body.viewedPayloadHash : undefined
+  if ((auth.requireActShown === true || pageOnly) && (actShown === undefined || actShown !== current.payloadHash || (pageOnly && actShown !== link.auth.claims.viewedPayloadHash))) {
+    logAppLinkApprovalAccess({ request: link, allowed: false, reason: "act_not_shown", ...(ip ? { ip } : {}) })
+    json(res, 403, { error: "act_not_shown", message: "this decision must name the act the page displayed (viewedPayloadHash)" })
+    return
+  }
   if (!auth.linkChannel || !current.channels.includes(auth.linkChannel)) return deny("channel_disabled")
   const userAgentHeader = req.headers["user-agent"]
   try {
@@ -496,6 +518,7 @@ async function handleApprovalsRoutes(
   }
 
   if (path === RULES_GRANT_PATH) return handleRulesGrantMint(req, res, auth.rulesGrants)
+  if (await handleRulesOpen(req, res, path, engine)) return true
   if (await handleRulesRequest(req, res, path, engine)) return true
   if (RULES_DRAFT_PATHS.includes(path)) return handleRulesDraft(req, res, path, engine, auth.rulesGrants !== undefined ? { grants: auth.rulesGrants } : undefined)
   if (path === RULES_PATH || path === RULES_PREVIEW_PATH) return handleRulesRead(req, res, path, engine.homeDir, auth.rulesRead, auth.rulesGrants)

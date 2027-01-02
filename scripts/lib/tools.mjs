@@ -24,6 +24,7 @@ import {
 import { resolve, dirname, join } from 'node:path'
 import { tmpdir, hostname } from 'node:os'
 import { ROOT, run } from './agent-core.mjs'
+import { readablePath, writablePath } from './tool-paths.mjs'
 // The PR-open footer path (gh_open_pr) needs `buildFooter`/`MARKER` — re-exported
 // from @agentproto/runtime's *built* dist via provenance-footer.mjs — and
 // `computeProvenance` from @agentproto/worktree's *built* dist. BOTH are imported
@@ -91,14 +92,64 @@ function randomSlug() {
   return `${pick(adj)}-${pick(noun)}-review`
 }
 
+/** Set by agent-command.yml when the checkout is a PR head: see `pinnedPaths`. */
+export const pinnedPaths = (env = process.env) => (env.AGENTFLOW_PINNED_PATHS ?? '').split(' ').filter(Boolean)
+
+/**
+ * Stages the working tree of `cwd` without the pinned paths. Not `:(exclude)`:
+ * git add fails on an excluded path that .gitignore lists.
+ */
+export const stagePinned = (cwd, env = process.env) => {
+  const pinned = pinnedPaths(env)
+  execFileSync('git', ['add', '-A', '--', '.'], { cwd, stdio: 'pipe' })
+  // With no path, `git reset --` would unstage everything.
+  if (pinned.length) execFileSync('git', ['reset', '-q', '--', ...pinned], { cwd, stdio: 'pipe' })
+}
+
+/** Text this lane may act on: a member's, or our own bot's. Anyone can review or comment on a public repository. */
+const OWN_BOTS = ['ponytail-coder[bot]', 'agentproto-bot[bot]', 'github-actions[bot]']
+const isTrusted = (association, user) =>
+  ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association) || (user?.type === 'Bot' && OWN_BOTS.includes(user.login))
+
+/** Whether `login` can push to this repository. Anything unsure is a no. */
+export const canWrite = (login) => {
+  try {
+    const out = execFileSync('gh', ['api', `repos/{owner}/{repo}/collaborators/${login}/permission`, '--jq', '.permission'],
+      { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
+    return ['admin', 'write'].includes(out.trim())
+  } catch {
+    return false
+  }
+}
+
+/** A ref from the model: never an option, never shell text. */
+const isRef = (ref) => typeof ref === 'string' && /^[\w][\w./~^@{}-]*$/.test(ref)
+
+const gitOutput = (args) => {
+  try {
+    return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: 'pipe', maxBuffer: 16 * 1024 * 1024 }).trim()
+  } catch {
+    return ''
+  }
+}
+
+const writeTarget = (path) =>
+  writablePath(ROOT, path, { pinned: pinnedPaths(), refusedLog: process.env.AGENTFLOW_REFUSED_LOG })
+
 // ── tool definitions ──────────────────────────────────────────────────────────
 // allTools(ctx) returns { name: { def, impl } }. buildToolset selects a subset.
 
 function allTools(ctx) {
   const {
     prNumber = null, dryRun = false, baseRef = 'origin/main',
-    discussionNumber = null, discussionNodeId = null,
+    discussionNumber = null, discussionNodeId = null, allowApprove = false,
+    // Triage: the one issue read whoever opened it, by tools that only label and comment.
+    openIssue = null,
   } = ctx
+  // The issue or PR that triggered the run: the only one it may write to.
+  const target = ctx.number ?? prNumber
+  const offTarget = (n) =>
+    target && String(n) === String(target) ? null : `(refused: this run may only write to #${target ?? 'none'})`
 
   // ---- read / search ----
 
@@ -125,9 +176,9 @@ function allTools(ctx) {
         } catch { diff = '' }
       }
       if (!diff) {
-        diff = run(
-          `git diff "${from ?? baseRef}...${to ?? 'HEAD'}" -- "packages/**" "adapters/**" "scripts/**" ".github/**" "specs/**"`
-        )
+        const [a, b] = [from ?? baseRef, to ?? 'HEAD']
+        if (!isRef(a) || !isRef(b)) return '(invalid ref)'
+        diff = gitOutput(['diff', '--no-ext-diff', `${a}...${b}`, '--', 'packages', 'adapters', 'scripts', '.github', 'specs'])
       }
       if (!diff) return '(no diff)'
       return diff.length > maxChars
@@ -158,7 +209,8 @@ function allTools(ctx) {
             .join('\n') || '(no commits)'
         } catch {}
       }
-      return run(`git log --oneline "${from}...${to}"`) || '(no commits)'
+      if (!isRef(from) || !isRef(to)) return '(invalid ref)'
+      return gitOutput(['log', '--oneline', `${from}...${to}`]) || '(no commits)'
     },
   }
 
@@ -177,15 +229,10 @@ function allTools(ctx) {
     },
     impl: ({ pattern }) => {
       if (!pattern) return '(no pattern provided)'
-      try {
-        const result = execSync(
-          `grep -rn --include="*.ts" --include="*.mjs" --include="*.md" -m 5 ${JSON.stringify(pattern)} packages/ adapters/ scripts/ specs/ 2>/dev/null | head -40`,
-          { cwd: ROOT, encoding: 'utf8' }
-        ).trim()
-        return result || '(no matches)'
-      } catch {
-        return '(no matches)'
-      }
+      // git grep: no shell, and a symbolic link is searched as text, not followed.
+      const files = ['packages', 'adapters', 'scripts', 'specs'].flatMap((d) => ['ts', 'mjs', 'md'].map((e) => `${d}/*.${e}`))
+      const result = gitOutput(['grep', '-n', '-I', '--untracked', '--max-count=5', '-e', String(pattern), '--', ...files])
+      return result.split('\n').slice(0, 40).join('\n') || '(no matches)'
     },
   }
 
@@ -210,7 +257,8 @@ function allTools(ctx) {
     },
     impl: ({ path, offset = 0 }) => {
       if (!path) return '(no path)'
-      const abs = resolve(ROOT, path)
+      const { abs, refused } = readablePath(ROOT, path)
+      if (refused) return refused
       if (!existsSync(abs)) return `(file not found: ${path})`
       try {
         const content = readFileSync(abs, 'utf8')
@@ -242,7 +290,8 @@ function allTools(ctx) {
       },
     },
     impl: ({ path = '.' } = {}) => {
-      const abs = resolve(ROOT, path)
+      const { abs, refused } = readablePath(ROOT, path)
+      if (refused) return refused
       if (!existsSync(abs)) return `(not found: ${path})`
       try {
         return readdirSync(abs, { withFileTypes: true })
@@ -314,7 +363,8 @@ function allTools(ctx) {
     },
     impl: ({ path, content, allowShrink = false }) => {
       if (!path || content === undefined) return '(invalid args: path and content required)'
-      const abs = resolve(ROOT, path)
+      const { abs, refused } = writeTarget(path)
+      if (refused) return refused
       if (!allowShrink && existsSync(abs)) {
         try {
           const prev = readFileSync(abs, 'utf8')
@@ -363,7 +413,8 @@ function allTools(ctx) {
       if (!path || old_string === undefined || new_string === undefined) {
         return '(invalid args: path, old_string, new_string required)'
       }
-      const abs = resolve(ROOT, path)
+      const { abs, refused } = writeTarget(path)
+      if (refused) return refused
       if (!existsSync(abs)) return `(file not found: ${path} — use write_file to create a new file)`
       if (old_string === new_string) return '(no-op: old_string and new_string are identical)'
       let prev
@@ -402,7 +453,9 @@ function allTools(ctx) {
       const allowed = ALLOWED_COMMANDS.some((c) => command.trim() === c || command.trim().startsWith(c + ' '))
       if (!allowed) return `(command not allow-listed: ${command})\nAllowed: ${ALLOWED_COMMANDS.join(', ')}`
       try {
-        const out = execSync(command, { cwd: ROOT, encoding: 'utf8', timeout: timeoutMs, stdio: 'pipe' })
+        // No shell: `pnpm test; …` or `$(…)` stay plain arguments.
+        const [bin, ...args] = command.trim().split(/\s+/).map((a) => a.replace(/^(["'])(.*)\1$/, '$2'))
+        const out = execFileSync(bin, args, { cwd: ROOT, encoding: 'utf8', timeout: timeoutMs, stdio: 'pipe' })
         const tail = out.trim()
         return `exit 0\n${tail.length > 8_000 ? tail.slice(-8_000) : tail}`
       } catch (e) {
@@ -439,7 +492,8 @@ function allTools(ctx) {
       if (!Array.isArray(packages) || !summary) return '(invalid args)'
       const csDir = resolve(ROOT, '.changeset')
       const slug = prNumber ? `pr-${prNumber}-review` : randomSlug()
-      const outPath = resolve(csDir, `${slug}.md`)
+      const { abs: outPath, refused } = writeTarget(`.changeset/${slug}.md`)
+      if (refused) return refused
 
       if (prNumber && existsSync(outPath)) {
         return `.changeset/${slug}.md already present — left as-is (idempotent)`
@@ -449,7 +503,8 @@ function allTools(ctx) {
         .filter((f) => f.endsWith('.md') && f !== 'README.md' && f !== `${slug}.md`)
         .filter((f) => {
           try {
-            execSync(`git show "${baseRef}:.changeset/${f}"`, { cwd: ROOT, stdio: 'pipe' })
+            // argv, not a shell: the file names come from the checked-out tree.
+            execFileSync('git', ['show', `${baseRef}:.changeset/${f}`], { cwd: ROOT, stdio: 'pipe' })
             return false
           } catch {
             return true
@@ -458,7 +513,7 @@ function allTools(ctx) {
       for (const f of existing) {
         const fp = resolve(csDir, f)
         try {
-          execSync(`git rm -f ".changeset/${f}"`, { cwd: ROOT, stdio: 'pipe' })
+          execFileSync('git', ['rm', '-f', '--', `.changeset/${f}`], { cwd: ROOT, stdio: 'pipe' })
         } catch {
           if (existsSync(fp)) unlinkSync(fp)
         }
@@ -466,7 +521,7 @@ function allTools(ctx) {
 
       const frontmatter = packages.map((p) => `"${p.name}": ${p.bump}`).join('\n')
       writeFileSync(outPath, `---\n${frontmatter}\n---\n\n${summary}\n`)
-      execSync(`git add ".changeset/${slug}.md"`, { cwd: ROOT })
+      execFileSync('git', ['add', '--', `.changeset/${slug}.md`], { cwd: ROOT, stdio: 'pipe' })
       return `Written .changeset/${slug}.md`
     },
   }
@@ -490,7 +545,12 @@ function allTools(ctx) {
           'title,body,author,state,labels,headRefName,baseRefName,isDraft'], {
           cwd: ROOT, encoding: 'utf8', stdio: 'pipe',
         })
-        return out.trim()
+        // Same rule as gh_get_issue: a cited PR may be anyone's, from a fork.
+        const pr = JSON.parse(out)
+        if (String(n) !== String(prNumber) && !canWrite(pr.author?.login)) {
+          pr.title = pr.body = '(withheld: its author has no write access to the repository)'
+        }
+        return JSON.stringify(pr)
       } catch (e) {
         return `(error: ${e.message})`
       }
@@ -500,7 +560,7 @@ function allTools(ctx) {
   const gh_get_issue = {
     def: {
       name: 'gh_get_issue',
-      description: 'Read an issue: title, body, author, state, labels, and comments.',
+      description: 'Read an issue: title, body, author, state, labels, and comments. Title and body are withheld when the author has no write access.',
       input_schema: {
         type: 'object',
         required: ['number'],
@@ -514,7 +574,13 @@ function allTools(ctx) {
           'title,body,author,state,labels,comments'], {
           cwd: ROOT, encoding: 'utf8', stdio: 'pipe',
         })
-        return out.trim()
+        const issue = JSON.parse(out)
+        issue.comments = (issue.comments ?? []).filter((c) => isTrusted(c.authorAssociation, c.author))
+        // A member citing an issue does not make its author's text theirs.
+        if (String(number) !== String(openIssue) && !canWrite(issue.author?.login)) {
+          issue.title = issue.body = '(withheld: its author has no write access to the repository)'
+        }
+        return JSON.stringify(issue)
       } catch (e) {
         return `(error: ${e.message})`
       }
@@ -534,14 +600,16 @@ function allTools(ctx) {
           execFileSync('gh', ['api', `repos/{owner}/{repo}/pulls/${prNumber}/reviews`, '--paginate'],
             { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
         )
-        const changesReq = [...reviews].reverse().find((r) => r.state === 'CHANGES_REQUESTED')
+        const changesReq = [...reviews].reverse().find(
+          (r) => r.state === 'CHANGES_REQUESTED' && isTrusted(r.author_association, r.user),
+        )
         if (!changesReq) return '(no CHANGES_REQUESTED review found)'
         const allComments = JSON.parse(
           execFileSync('gh', ['api', `repos/{owner}/{repo}/pulls/${prNumber}/comments`],
             { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
         )
         const inline = allComments
-          .filter((c) => c.pull_request_review_id === changesReq.id)
+          .filter((c) => c.pull_request_review_id === changesReq.id && isTrusted(c.author_association, c.user))
           .map((c) => {
             const line = c.original_line ?? c.line ?? '?'
             return `**${c.path}** line ${line}:\n> ${c.body.replace(/\n/g, '\n> ')}`
@@ -573,8 +641,9 @@ function allTools(ctx) {
       },
     },
     impl: ({ body, number } = {}) => {
-      const n = number ?? prNumber
+      const n = number ?? target
       if (!body) return '(no body)'
+      if (offTarget(n)) return offTarget(n)
       if (dryRun) {
         console.log(`\n[dry-run] Would comment on #${n}:\n---\n${body}\n---`)
         return 'dry-run: comment not posted'
@@ -611,6 +680,8 @@ function allTools(ctx) {
     impl: ({ event, body }) => {
       const valid = ['APPROVE', 'REQUEST_CHANGES', 'COMMENT']
       if (!valid.includes(event)) return `(invalid event: ${event})`
+      // Only the reviewer itself approves; a free-text request never does.
+      if (event === 'APPROVE' && !allowApprove) return '(refused: this run cannot approve. Use COMMENT)'
       if (dryRun) {
         console.log(`\n[dry-run] Would submit ${event} review:\n---\n${body}\n---`)
         return `dry-run: ${event} review not posted`
@@ -627,6 +698,9 @@ function allTools(ctx) {
     },
   }
 
+  // The branches this toolset created: the only existing ones it may add to.
+  const ownBranches = new Set()
+
   const gh_open_pr = {
     def: {
       name: 'gh_open_pr',
@@ -635,7 +709,7 @@ function allTools(ctx) {
         type: 'object',
         required: ['branch', 'title', 'body'],
         properties: {
-          branch: { type: 'string', description: 'New branch name, e.g. bot/fix-123' },
+          branch: { type: 'string', description: 'New branch name starting with bot/, e.g. bot/fix-123' },
           title: { type: 'string', description: 'PR title' },
           body: { type: 'string', description: 'PR body (markdown)' },
           base: { type: 'string', description: 'Base branch to target (default: the current branch / PR head)' },
@@ -645,6 +719,9 @@ function allTools(ctx) {
     },
     impl: async ({ branch, title, body, base, commitMessage }) => {
       if (!branch || !title || !body) return '(invalid args: branch, title, body required)'
+      if (!/^bot\/[A-Za-z0-9][\w./-]*$/.test(branch)) {
+        return `(refused: ${branch} is not a bot/ branch name. Use a new branch such as bot/request)`
+      }
       if (dryRun) {
         console.log(`\n[dry-run] Would open PR "${title}" on branch ${branch} → ${base ?? 'current'}`)
         return `dry-run: PR not opened (branch ${branch})`
@@ -671,18 +748,20 @@ function allTools(ctx) {
         } catch {
           remoteTip = ''
         }
-        // A remote branch we did not create is not ours to extend: expect it to
-        // be ABSENT so casPush refuses with head_moved instead of writing over
-        // someone else's tip. A branch we are already on (or that already
-        // exists locally) is ours: lease on the remote tip we just saw.
-        const expected = remoteTip && (branch === currentBranch || localExists)
-          ? { sha: remoteTip }
-          : { absent: true }
+        // Only a branch this run created is ours to extend. A local one we did
+        // not create is refused; a remote one is expected ABSENT, so casPush
+        // refuses with head_moved instead of writing over someone else's tip.
+        const ours = ownBranches.has(branch)
+        if (localExists && !ours) {
+          return `(refused: branch ${branch} already exists and this run did not create it. Use a new branch name)`
+        }
+        const expected = remoteTip && ours ? { sha: remoteTip } : { absent: true }
 
         if (branch !== currentBranch) {
           execFileSync('git', localExists ? ['checkout', branch] : ['checkout', '-b', branch], { cwd: ROOT, stdio: 'pipe' })
+          ownBranches.add(branch)
         }
-        execSync('git add -A', { cwd: ROOT })
+        stagePinned(ROOT)
         const staged = run('git diff --cached --name-only')
         if (!staged) return '(nothing to commit — no PR opened)'
         const msg = commitMessage ?? title
@@ -703,9 +782,10 @@ function allTools(ctx) {
         let stampedBody = body
         // Lazy — see the top-of-file note: loading these statically would crash
         // every tools.mjs consumer that runs without a built @agentproto/runtime.
-        const { buildFooter, MARKER } = await import('./provenance-footer.mjs')
-        if (!body.includes(MARKER)) {
-          try {
+        // The branch is already pushed: a missing build must not stop the PR.
+        try {
+          const { buildFooter, MARKER } = await import('./provenance-footer.mjs')
+          if (!body.includes(MARKER)) {
             const { computeProvenance } = await import('../../packages/worktree/dist/index.mjs')
             const provInfo = await computeProvenance(ROOT)
             const sessions = provInfo?.sessions ?? []
@@ -724,9 +804,9 @@ function allTools(ctx) {
               const footer = buildFooter({ prov, authMode: primary.authMode, sha, kind: 'PR' })
               stampedBody = `${body}${footer}`
             }
-          } catch (err) {
-            console.warn(`[gh_open_pr] provenance footer skipped: ${err instanceof Error ? err.message : String(err)}`)
           }
+        } catch (err) {
+          console.warn(`[gh_open_pr] provenance footer skipped: ${err instanceof Error ? err.message : String(err)}`)
         }
         const url = execFileSync('gh', [
           'pr', 'create', '--base', target, '--head', branch, '--title', title, '--body', stampedBody,
@@ -769,8 +849,8 @@ function allTools(ctx) {
       },
     },
     impl: ({ number, add = [], remove = [] } = {}) => {
-      const n = number ?? prNumber
-      if (!n) return '(no issue/PR number)'
+      const n = number ?? target
+      if (offTarget(n)) return offTarget(n)
       if (dryRun) return `[dry-run] would add [${add.join(', ')}] remove [${remove.join(', ')}] on #${n}`
       const flags = ['issue', 'edit', String(n)]
       for (const l of add) flags.push('--add-label', l)
@@ -864,12 +944,14 @@ function allTools(ctx) {
       const url = token
         ? `https://x-access-token:${token}@github.com/${owner}/${repo}.wiki.git`
         : `https://github.com/${owner}/${repo}.wiki.git`
+      if (page && !/^[^/\\.][^/\\]*$/.test(page)) return `(invalid page name: ${page})`
       let dir
       try {
         dir = mkdtempSync(join(tmpdir(), 'wiki-'))
-        execSync(`git clone --depth 1 ${url} ${dir}`, { stdio: 'pipe' })
+        execFileSync('git', ['clone', '--depth', '1', url, dir], { stdio: 'pipe' })
       } catch (e) {
-        return `(could not clone wiki — is it enabled? ${e.message})`
+        // Never `e.message`: it holds the command, hence the token.
+        return `(could not clone wiki — is it enabled? exit ${e.status ?? 'unknown'})`
       }
       try {
         if (action === 'list') {
@@ -877,13 +959,16 @@ function allTools(ctx) {
         }
         if (action === 'read') {
           if (!page) return '(no page)'
-          const p = join(dir, `${page}.md`)
+          const { abs: p, refused } = readablePath(dir, `${page}.md`)
+          if (refused) return refused
           return existsSync(p) ? readFileSync(p, 'utf8') : `(page not found: ${page})`
         }
         if (action === 'write') {
           if (!page || content === undefined) return '(write needs page and content)'
           if (dryRun) return `[dry-run] would write wiki page ${page} (${content.length} chars)`
-          writeFileSync(join(dir, `${page}.md`), content, 'utf8')
+          const { abs: target, refused } = writablePath(dir, `${page}.md`)
+          if (refused) return refused
+          writeFileSync(target, content, 'utf8')
           execSync('git config user.name "github-actions[bot]"', { cwd: dir })
           execSync('git config user.email "github-actions[bot]@users.noreply.github.com"', { cwd: dir })
           execSync('git add -A', { cwd: dir })
@@ -894,7 +979,7 @@ function allTools(ctx) {
         }
         return `(unknown action: ${action})`
       } catch (e) {
-        return `(wiki ${action} error: ${e.message})`
+        return `(wiki ${action} error: ${token ? e.message.replaceAll(token, '***') : e.message})`
       }
     },
   }
@@ -943,7 +1028,10 @@ export function buildToolset(names, ctx = {}) {
   const flat = expandToolNames(names)
   const defs = []
   const impls = {}
+  // A PR head is material to read and edit: no command runs from that tree.
+  const noExec = pinnedPaths().length > 0
   for (const n of flat) {
+    if (noExec && n === 'run_command') continue
     if (!all[n]) {
       console.warn(`[tools] unknown tool: ${n}`)
       continue

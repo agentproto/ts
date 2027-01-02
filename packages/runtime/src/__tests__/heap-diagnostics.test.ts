@@ -13,7 +13,10 @@ import {
   heapLogIntervalFromEnv,
   startHeapMonitor,
   writeHeapSnapshotGuarded,
+  HEAP_TOP_INTERVAL_MS,
+  NEAR_LIMIT_INTERVAL_MS,
 } from "../heap-diagnostics.js"
+import { HEAP_SAMPLING_ENV, startHeapSampler } from "../diagnostics/heap-sampler.js"
 
 const MB = 1024 * 1024
 
@@ -142,6 +145,8 @@ describe("startHeapMonitor", () => {
       activeResources: () => [],
       heapStatistics: () => ({ used_heap_size: used * MB, heap_size_limit: 4000 * MB }),
       observeGc: () => () => {},
+      // The real sampler adds a [heap-top] line for whatever V8 happened to sample, and this test counts lines.
+      sampler: null,
     })
     const linesIn = (ms: number): number => {
       const before = lines.length
@@ -290,5 +295,58 @@ describe("writeHeapSnapshotGuarded", () => {
       },
     })
     expect(r).toEqual({ ok: false, error: "snapshot_failed", message: "EACCES" })
+  })
+})
+
+describe("[heap-top]", () => {
+  it("names the sites only near the limit, at most once per interval", () => {
+    vi.useFakeTimers()
+    const lines: string[] = []
+    let used = 100 * MB
+    let stopped = false
+    const monitor = startHeapMonitor({
+      intervalMs: 60 * 60_000,
+      log: l => lines.push(l),
+      memoryUsage: () => mem(used),
+      activeResources: () => [],
+      heapStatistics: () => ({ used_heap_size: used, heap_size_limit: 1000 * MB }),
+      observeGc: () => () => {},
+      sampler: {
+        top: () => ["300MB hold@registry.mjs:1"],
+        stop: () => {
+          stopped = true
+        },
+      },
+    })
+    const top = () => lines.filter(l => l.startsWith("[heap-top]"))
+    vi.advanceTimersByTime(NEAR_LIMIT_INTERVAL_MS)
+    expect(top()).toEqual([])
+    used = 900 * MB
+    vi.advanceTimersByTime(NEAR_LIMIT_INTERVAL_MS)
+    vi.advanceTimersByTime(NEAR_LIMIT_INTERVAL_MS)
+    expect(top()).toEqual(["[heap-top] #1 300MB hold@registry.mjs:1"])
+    vi.advanceTimersByTime(HEAP_TOP_INTERVAL_MS)
+    expect(top()).toHaveLength(2)
+    monitor.stop()
+    expect(stopped).toBe(true)
+  })
+
+  it("the sampler reports the function holding live memory, by file name only", () => {
+    const sampler = startHeapSampler({})
+    expect(sampler).toBeDefined()
+    function retainRows(): string[][] {
+      return Array.from({ length: 4000 }, (_, i) => Array.from({ length: 256 }, () => `row-${i}`))
+    }
+    const held = retainRows()
+    const sites = sampler!.top()
+    sampler!.stop()
+    expect(held).toHaveLength(4000)
+    expect(sites.join("\n")).toContain("retainRows@heap-diagnostics.test.ts")
+    expect(sites.join("\n")).not.toContain("/")
+    expect(sampler!.top()).toEqual([])
+  })
+
+  it("is off when the env says so", () => {
+    expect(startHeapSampler({ [HEAP_SAMPLING_ENV]: "0" })).toBeUndefined()
   })
 })

@@ -31,7 +31,7 @@ import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath, type FSWatcher } from "node:fs"
+import { promises as fs, readFileSync, existsSync, watch as watchFsPath, type FSWatcher } from "node:fs"
 import { adoptConversationId, restoresConversation, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import { recordedSessionProblem } from "../apps/session-refusals/host-release.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
@@ -148,6 +148,7 @@ import { markSessionTraced } from "./trace-metadata.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { createBucketWriter } from "./bucket-writer.js"
+import { writePooledSnapshot, writePooledSnapshotSync } from "./sessions-at-rest.js"
 import { createColdHistory, historyLineageIds, readHistorySnapshot } from "./history-snapshot.js"
 import { stampOperator } from "./operator-stamp.js"; import { inheritedAtSpawn, unionGrants } from "./inherited-refusals.js"
 import { compactTerminalRows, finalOutputTail, persistedDescriptor, TERMINAL_ROW_SWEEP_MS } from "./registry-compaction/terminal-rows.js"
@@ -284,7 +285,7 @@ import { clearInFlightFlags } from "./in-flight.js"; import { createWorktreePrep
 import { persistBeforeTurn } from "./persist-before-turn.js"
 import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "../automation/session-retirement.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
-import { emptyTurnWarningLine } from "../lifecycle/turn-retry.js"; import { clearTurnError, recordCrashLastError, recordCrashTurnError, redactErrorText, stampTurnError, turnEndErrorState } from "../lifecycle/error-detail.js"
+import { emptyTurnWarningLine, TURN_RETRY_PROMPT_SOURCE } from "../lifecycle/turn-retry.js"; import { clearTurnError, recordCrashLastError, recordCrashTurnError, redactErrorText, stampTurnError, turnEndErrorState } from "../lifecycle/error-detail.js"
 import type { ModelPolicy } from "../model-policy.js"
 import { checkModelPolicy } from "../model-policy.js"
 import { getModelListSource } from "../model-list-store.js"
@@ -338,7 +339,7 @@ import { createQueueBatchDelivery, type BatchRuntime } from "./queue-batch-deliv
 // `AgentSessionLike`'s driver-decoupling above (same precedent as
 // `session-config.ts`'s `inferLegacyModeKind` import).
 import {
-  isModelSwitchAcknowledgement,
+  applyAgentEnvFilter, isModelSwitchAcknowledgement,
   killTrackedChildTreesSync,
   parseModelSwitchCommand,
 } from "@agentproto/harness"
@@ -524,6 +525,7 @@ import {
   PROMPT_DEDUPE_TTL_MS,
   STEER_MIN_INTERVAL_MS,
   USAGE_REFRESH_INTERVAL_MS,
+  deliverSenderNotice,
   drainPromptText,
   findPromptDedupe,
   isChildPromptSource,
@@ -533,7 +535,10 @@ import {
   pendingPromptViews,
   planDrainBatch,
   previewPrompt, promptText, promptOriginLabel,
+  readReceivedMessage,
   recordPromptDedupe,
+  stampLastPrompt,
+  listInboxMessages,
 } from "./prompt-queue.js"
 import type {
   DigestEntry,
@@ -582,6 +587,7 @@ export type {
 
 import type { SessionDescriptor } from "./descriptor.js"
 export type { SessionDescriptor } from "./descriptor.js"
+import { createToolFailureNotice } from "./tool-failure-notice.js"; import { isHumanMessage, isHumanQueuedPrompt, turnAuthorOf, type TurnAuthor } from "./turn-author.js"
 
 import { isShellOnlyRow, stampHarness, toSessionSummary, type SessionSummary } from "./summary.js"
 export { isShellOnlyRow, stampHarness, type SessionSummary } from "./summary.js"
@@ -701,6 +707,8 @@ interface SessionRuntime {
   steeredPromptAt?: Map<string, string>
   /** Prompt ticket of the turn now running (`enqueuePrompt`'s `promptId`). In-memory only. */
   activePromptId?: string
+  /** Who authored the turn now running (absent when idle). In-memory only. */
+  turnAuthor?: TurnAuthor
   /** Tickets steered into the running turn: they end with it. In-memory only. */
   steeredTickets?: Set<string>
   /** Ticket sliced off the queue whose turn has not started yet (the async admission window). In-memory only. */
@@ -1343,7 +1351,7 @@ export function createSessionsRegistry(opts?: {
   boxRestartPolicyDefault?: RestartPolicy
   /** When provided, the registry translates internal lifecycle transitions
    *  (turn-end, awaiting-input, exit) into SessionEvents on this bus. */
-  sessionEvents?: SessionEventBus
+  sessionEvents?: SessionEventBus; toolFailureNotice?: import("../config/tool-failure-notice-config.js").ToolFailureNoticeConfig
   /** Override the structured-transcript base directory. Defaults to a
    *  `sessions` sibling of `persistPath` (`~/.agentproto/sessions` in
    *  production) — tests that already pin `persistPath` to a tmpdir get
@@ -1802,7 +1810,7 @@ export function createSessionsRegistry(opts?: {
       const snapshots = new Map<string, SessionDescriptor[]>()
       for (const slug of listBuckets(bucketsRoot)) {
         knownBuckets.add(slug)
-        snapshots.set(slug, readHistorySnapshot(bucketSessionsFile(bucketsRoot, slug)))
+        snapshots.set(slug, readHistorySnapshot(bucketSessionsFile(bucketsRoot, slug), dirname(bucketsRoot)))
       }
       const retained = historyLineageIds(snapshots.values())
       for (const [slug, rows] of snapshots) {
@@ -2613,7 +2621,7 @@ export function createSessionsRegistry(opts?: {
     persistTimer = setTimeout(() => {
       void persistSnapshot()
     }, PERSIST_DEBOUNCE_MS)
-  }
+  }; const toolFailureNotice = createToolFailureNotice(opts?.toolFailureNotice, { getDescriptor: id => sessions.get(id)?.desc, persist: schedulePersist, emit: ev => sessionEvents?.emit(ev), sendMessage: (message, o) => registry.sendMessage(message, o) })
 
   const worktreePreparations = createWorktreePreparationTracker(sessions, schedulePersist)
 
@@ -3062,8 +3070,7 @@ export function createSessionsRegistry(opts?: {
         return
       }
       const snapshot = { savedAt, sessions: snapshotRows() }
-      await fs.mkdir(dirname(legacyPath), { recursive: true })
-      await fs.writeFile(legacyPath, JSON.stringify(snapshot, null, 2) + "\n")
+      await writePooledSnapshot(legacyPath, snapshot)
     } catch (err) {
       // Persistence is best-effort — log only, never throw.
       console.warn(
@@ -3422,7 +3429,7 @@ export function createSessionsRegistry(opts?: {
         }
         break
       case "tool-call": {
-        trackToolCall(rt, evt)
+        trackToolCall(rt, evt); toolFailureNotice.noteToolCall(rt.desc.id, evt.toolCallId, evt.toolName)
         rt.lastAssistantTextSealed = true
         // Surface what the turn is now blocked on (sub-agent / command) when
         // the tool name classifies. The toolCallId is remembered so a nested
@@ -3448,7 +3455,7 @@ export function createSessionsRegistry(opts?: {
         break
       }
       case "tool-result": {
-        resolveToolCall(rt, evt.toolCallId)
+        resolveToolCall(rt, evt.toolCallId); void toolFailureNotice.observeToolResult(rt.desc.id, evt).catch(() => undefined)
         if (rt.desc.blockedOn && evt.toolCallId === rt.desc.pendingToolCallId) {
           releaseBlockedOn(rt.desc)
         }
@@ -5832,13 +5839,13 @@ export function createSessionsRegistry(opts?: {
    *  the agent said no turn is running — means "deliver as next-turn". */
   const trySteer = async (rt: SessionRuntime, msg: SessionMessage): Promise<boolean> => {
     const agent = rt.agentSession
+    if (rt.turnAuthor === "human" && !isHumanMessage(msg)) return false
     // Host-turn gate: only while OUR prompt is in flight, never during an
     // agent-autonomous cycle (#1410/#1412 — a steer there folds into a
     // result the daemon never sees), and only for an agent that steers.
     if (!agent?.steer || agent.steeringSupported !== true) return false
     if (!rt.busy || rt.autonomousTurn || holdsPrompts(rt)) return false
-    const now = Date.now()
-    if (rt.lastSteerAt !== undefined && now - rt.lastSteerAt < STEER_MIN_INTERVAL_MS) return false
+    const now = Date.now(); if (rt.lastSteerAt !== undefined && now - rt.lastSteerAt < STEER_MIN_INTERVAL_MS) return false
     const at = new Date().toISOString()
     const stamped: SessionMessage = {
       ...msg,
@@ -5865,10 +5872,8 @@ export function createSessionsRegistry(opts?: {
     return true
   }
 
-  const canSteerPrompt = (rt: SessionRuntime): boolean => {
-    const agent = rt.agentSession
-    return !!agent?.steer && agent.steeringSupported === true && rt.busy && !rt.autonomousTurn && !holdsPrompts(rt)
-  }
+  const canSteerPrompt = (rt: SessionRuntime): boolean =>
+    !!rt.agentSession?.steer && rt.agentSession.steeringSupported === true && rt.busy && !rt.autonomousTurn && !holdsPrompts(rt)
 
   /** Inject one queued prompt into the running turn (ACP steering). Records it
    *  as a user prompt in the transcript, like a turn it would have become. */
@@ -5908,7 +5913,7 @@ export function createSessionsRegistry(opts?: {
     const run = async (): Promise<void> => {
       try {
         while (canSteerPrompt(rt)) {
-          const head = rt.desc.promptQueue?.find(p => p.steer && !p.envelope)
+          const head = rt.desc.promptQueue?.find(p => p.steer && !p.envelope && (rt.turnAuthor !== "human" || isHumanQueuedPrompt(p)))
           if (!head) break
           rt.steerInFlight = head.id
           let ok = false
@@ -5947,7 +5952,7 @@ export function createSessionsRegistry(opts?: {
       // Retry an opted-in injection once per sweep if the adapter initially
       // refused it. Never upgrade an opt-out to a steer or cancel a turn.
       if (canSteerPrompt(rt) && rt.desc.promptQueue?.some(p =>
-        p.steer && !p.deliverBy && isControllerPrompt(rt.desc, p) && now - Date.parse(p.queuedAt) >= pendingPromptStaleMs
+        p.steer && !p.deliverBy && isControllerPrompt(rt.desc, p) && now - Date.parse(p.queuedAt) >= pendingPromptStaleMs && (rt.turnAuthor !== "human" || isHumanQueuedPrompt(p))
       )) {
         await flushSteerableQueue(rt)
       }
@@ -5955,22 +5960,19 @@ export function createSessionsRegistry(opts?: {
         if (!rt.desc.promptQueue?.some(p => p.id === item.id)) continue
         if (!holdsPrompts(rt) && item.deliverBy && Date.parse(item.deliverBy) <= now) {
           const via = item.deliverVia ?? "auto"
-          if (via !== "interrupt" && canSteerPrompt(rt) && !isCompactPrompt(item.message)) {
+          const holdForHumanTurn = rt.turnAuthor === "human" && !isHumanQueuedPrompt(item) && via !== "interrupt"
+          if (via !== "interrupt" && !holdForHumanTurn && canSteerPrompt(rt) && !isCompactPrompt(item.message)) {
             rt.desc.promptQueue = rt.desc.promptQueue.map(p => (p.id === item.id ? { ...p, steer: true } : p))
             await flushSteerableQueue(rt)
           }
-          if (rt.desc.promptQueue?.some(p => p.id === item.id) && via !== "steer") {
+          if (rt.desc.promptQueue?.some(p => p.id === item.id) && via !== "steer" && !holdForHumanTurn) {
             try {
               await registry.deliverQueuedPrompt(rt.desc.id, item.id)
             } catch (err) {
               appendLine(rt, `[error] deliverWithin: ${err instanceof Error ? err.message : String(err)}`, "stderr")
             }
           }
-          if (!rt.desc.promptQueue?.some(p => p.id === item.id)) {
-            summary.forced++
-            summary.ids.push(item.id)
-            continue
-          }
+          if (!rt.desc.promptQueue?.some(p => p.id === item.id)) { summary.forced++; summary.ids.push(item.id); continue }
         }
         const age = now - Date.parse(item.queuedAt)
         // Typed-message envelopes are skipped: a notice about a notice would loop.
@@ -6160,6 +6162,12 @@ export function createSessionsRegistry(opts?: {
       const ask = typeof message === "string" ? escapeHumanPrompt(message) : message
       recordUserPrompt = typeof ask === "string" ? promptSender.promptAskForTranscript(ask, turnOpts?.system) : ask
       message = promptEnvelope ? promptSender.wrapPromptWithSender(promptEnvelope, ask) : ask
+      // Keep the instruction itself on the row: the turn-retry controller replays
+      // THIS when a turn dies mid-flight (`SessionDescriptor.lastPrompt`). The
+      // retry's OWN prompts never claim that slot — a continuation would replace
+      // the instruction a later stall has to replay.
+      const instruction = typeof recordUserPrompt === "string" && turnOpts?.promptSource !== TURN_RETRY_PROMPT_SOURCE ? recordUserPrompt : ""
+      if (instruction.trim() && stampLastPrompt(rt.desc, instruction, new Date().toISOString())) schedulePersist()
     }
     // This turn was delivered by cutting the previous one — say so first,
     // as a `system-prompt` slice, so the model doesn't read the cancel as a
@@ -6238,6 +6246,7 @@ export function createSessionsRegistry(opts?: {
       }
     }
     const generation = rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
+    rt.turnAuthor = turnAuthorOf(turnOpts, messageTurn, reattachTurn)
     rt.busy = true
     rt.desc.busy = true             // mirror onto the public descriptor for session_monitor
     rt.emitter.emit("busy", true); sessionEvents?.emit({ type: "session:turn-start", sessionId: rt.desc.id, ts: new Date().toISOString(), ...(turnOpts?.promptSource ? { promptSource: turnOpts.promptSource } : (turnOpts?.queueBatch?.human ?? (!messageTurn && !reattachTurn)) ? { unattributed: true } : {}) })
@@ -6262,7 +6271,7 @@ export function createSessionsRegistry(opts?: {
     clearStalledFlag(rt)           // clear stale stall flag from prior turn
     rt.activeToolCalls = new Map()
     rt.toolCallIdsThisTurn = new Set()
-    rt.toolCallsThisTurn = 0
+    rt.toolCallsThisTurn = 0; toolFailureNotice.beginTurn(rt.desc.id)
     rt.turnStartedAtMs = Date.now()
     const timing = createTurnTiming(rt.turnStartedAtMs, rt.desc)
     rt.compactionTurn = compactionTurn
@@ -6539,7 +6548,7 @@ export function createSessionsRegistry(opts?: {
       const interruptedBy = rt.interruptRequested
       rt.interruptRequested = undefined
       const endedTickets = [...(rt.activePromptId ? [rt.activePromptId] : []), ...(rt.steeredTickets ?? [])]
-      rt.activePromptId = undefined
+      rt.activePromptId = undefined; rt.turnAuthor = undefined
       rt.steeredTickets = undefined
       closeTurnStats(rt, turnStoppedAt)
       if (turnCompleted && rt.readUsage) {
@@ -6827,7 +6836,7 @@ export function createSessionsRegistry(opts?: {
             type: "session:turn-end", sessionId: rt.desc.id, awaitingInput: rt.desc.awaitingInput ?? false, label: rt.desc.label, ts,
             ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}), ...(turnEndReason ? { reason: turnEndReason } : {}),
             ...(emptyTurn ? { empty: true } : {}), ...(silentTurn ? { silent: true } : {}), ...(redactedTurnError !== undefined ? { error: redactedTurnError } : {}), ...(turnErrorDetail !== undefined ? { errorDetail: turnErrorDetail } : {}),
-            ...(interruptedBy ? { interrupted: true } : {}), ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
+            ...(interruptedBy ? { interrupted: true, interruptedBy: interruptedBy.by } : {}), ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
             ...(lastMessage ? { lastMessage } : {}),
           })
           if (rt.desc.awaitingInput) {
@@ -6914,7 +6923,7 @@ export function createSessionsRegistry(opts?: {
             ts: new Date().toISOString(),
             ...(turnEndReason ? { reason: turnEndReason } : {}),
             ...(redactedTurnError !== undefined ? { error: redactedTurnError } : {}), ...(turnErrorDetail !== undefined ? { errorDetail: turnErrorDetail } : {}),
-            ...(interruptedBy ? { interrupted: true } : {}),
+            ...(interruptedBy ? { interrupted: true, interruptedBy: interruptedBy.by } : {}),
             ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
             ...(lastMessage ? { lastMessage } : {}),
           })
@@ -7110,6 +7119,7 @@ export function createSessionsRegistry(opts?: {
     // It woke itself — the registry's fallback wake is moot.
     const settled = takeBackgroundTaskWake(rt)
     rt.autonomousTurn = newAutonomousTurnState()
+    rt.turnAuthor = "other"
     rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.busy = true
     rt.desc.busy = true
@@ -7120,7 +7130,7 @@ export function createSessionsRegistry(opts?: {
     clearStalledFlag(rt)
     rt.activeToolCalls = new Map()
     rt.toolCallIdsThisTurn = new Set()
-    rt.toolCallsThisTurn = 0
+    rt.toolCallsThisTurn = 0; toolFailureNotice.beginTurn(rt.desc.id)
     rt.turnStartedAtMs = Date.now()
     rt.compactionTurn = false
     rt.turnHadOutput = false
@@ -7162,7 +7172,7 @@ export function createSessionsRegistry(opts?: {
     transcriptWriter.recordEvent(rt.desc.id, turnEnd)
     projectEvent(rt, turnEnd)
     closeTurnStats(rt)
-    rt.busy = false
+    rt.busy = false; rt.turnAuthor = undefined
     rt.desc.busy = false
     rt.emitter.emit("busy", false)
     releaseBlockedOn(rt.desc)
@@ -7416,7 +7426,7 @@ export function createSessionsRegistry(opts?: {
       }
       // Layering, lowest first: process.env < the worktree's session env file (<git-dir>/agentproto/session.env,
       // git/session-env-file.ts, read at spawn time) < caller env < identity vars.
-      const env = { ...process.env, ...loadWorktreeSessionEnv(input.cwd), ...(input.env ?? {}) }
+      const env = { ...applyAgentEnvFilter(process.env, { label: "session" }).env, ...loadWorktreeSessionEnv(input.cwd), ...(input.env ?? {}) }
       // Filter out Node bookkeeping that confuses subprocesses.
       delete env.NODE_OPTIONS
       // Session identity — assigned LAST (SESSION_ID_ENV's doc): `POST /sessions`
@@ -8187,7 +8197,7 @@ export function createSessionsRegistry(opts?: {
       // node-pty forces its own minimal env unless we forward — pass
       // process.env + the worktree's session env file (same layering as
       // spawn() above) + caller overrides; the factory layer forces TERM.
-      const env = { ...(process.env as Record<string, string>), ...loadWorktreeSessionEnv(input.cwd), ...(input.env ?? {}) }
+      const env = { ...applyAgentEnvFilter(process.env, { label: "session-pty" }).env, ...loadWorktreeSessionEnv(input.cwd), ...(input.env ?? {}) }
       delete env.NODE_OPTIONS
       // Scrub AFTER the override merge so an explicit `input.env` key always
       // wins over a same-named scrub entry — see `unsetEnv`'s doc.
@@ -8203,7 +8213,7 @@ export function createSessionsRegistry(opts?: {
         command: bin,
         args,
         cwd: input.cwd,
-        env: terminalCommandGuardEnv(env), // the guard's shims first on PATH, observed only
+        env: terminalCommandGuardEnv(env), // the guard's shims first on PATH; mode from host config
         cols: input.cols,
         rows: input.rows,
       })
@@ -8765,11 +8775,15 @@ export function createSessionsRegistry(opts?: {
       const compactionAdmitted = !opts?.envelope && rtPre.desc.contextContinuity?.compactRequiresOperator === true && isCompactPrompt(message)
       // Compaction takes precedence even over an explicit interrupt.
       const interrupted = opts?.interrupt === true && rtPre.busy && !holdsPrompts(rtPre)
+      // Who asked for the cut, on the turn-end: a daemon subsystem names
+      // itself (`interruptBy`) so it can tell its own redirect from a
+      // person's Stop — see `SessionTurnEndEvent.interruptedBy`.
+      const interruptCaller = opts?.interruptBy ?? "enqueuePrompt"
       if (interrupted) {
         await interruptInFlightTurn(
           rtPre,
           id,
-          "enqueuePrompt",
+          interruptCaller,
           undefined,
           promptOriginLabel({ source: opts?.source, origin: opts?.origin })
         )
@@ -8955,6 +8969,10 @@ export function createSessionsRegistry(opts?: {
       return deliveredNow()
     },
     sweepPendingPrompts,
+    async notifyPromptSender(id, text) {
+      const parentOf = (key: string): string | undefined => sessions.get(key)?.desc.parentSessionId
+      await deliverSenderNotice({ parentOf, has: key => sessions.has(key), send: message => registry.sendMessage(message) }, id, text)
+    },
     async sendMessage(msg, opts) {
       if (opts?.decision) assertDecisionAllows(opts.decision, "session.message", msg.to)
       const rt = sessions.get(msg.to)
@@ -9166,37 +9184,12 @@ export function createSessionsRegistry(opts?: {
       })
     },
     listInbox(id, filter) {
-      const rt = sessions.get(id)
-      if (!rt) return null
-      const matched = (rt.desc.inbox ?? []).filter(m => !filter || matchesMessageFilter(m, filter))
-      return filter?.limit !== undefined ? matched.slice(-filter.limit) : matched
+      return listInboxMessages(sessions.get(id)?.desc, filter)
     },
     findReceivedMessage(id, messageId) {
       const rt = sessions.get(id)
       if (!rt) return undefined
-      const inInbox = rt.desc.inbox?.find(m => m.id === messageId)
-      if (inInbox) return inInbox
-      // Consumed this daemon lifetime: its transcript record may still be
-      // in the append stream's buffer, not on disk yet.
-      const recent = rt.recentlyReceived?.find(m => m.id === messageId)
-      if (recent) return recent
-      let raw: string
-      try {
-        raw = readFileSync(sessionEventsPath(id, transcriptBaseDir), "utf8")
-      } catch {
-        return undefined
-      }
-      // Cheap pre-filter before parsing: only lines naming the id.
-      for (const line of raw.split("\n")) {
-        if (!line.includes(messageId) || !line.includes('"session-message"')) continue
-        try {
-          const rec = JSON.parse(line) as { kind?: string; message?: SessionMessage }
-          if (rec.kind === "session-message" && rec.message?.id === messageId) return rec.message
-        } catch {
-          // torn line — skip
-        }
-      }
-      return undefined
+      return readReceivedMessage(rt.desc, rt.recentlyReceived, messageId, sessionEventsPath(id, transcriptBaseDir))
     },
     ackInbox(id, ids) {
       const rt = sessions.get(id)
@@ -9412,7 +9405,7 @@ export function createSessionsRegistry(opts?: {
       if (rt.agentSession) dispatchQueuedPrompt(rt)
       return rt.agentSession ? { status: "resumed" } : { status: "failed", reason: "resume-failed" }
     },
-    async interruptSession(id) {
+    async interruptSession(id, interruptOpts) {
       const rt = sessions.get(id)
       if (!rt) throw new Error(`interruptSession: no session "${id}"`)
       // Same liveness definition as `validateAgentTurn` — a terminal
@@ -9421,7 +9414,7 @@ export function createSessionsRegistry(opts?: {
       // may not have run yet for a session killed mid-turn).
       const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"
       if (!isAlive || !rt.busy) return { wasBusy: false }
-      await interruptInFlightTurn(rt, id, "interruptSession")
+      await interruptInFlightTurn(rt, id, interruptOpts?.by ?? "interruptSession")
       return { wasBusy: true }
     },
     async setModel(id, modelId) {
@@ -10647,7 +10640,7 @@ export function createSessionsRegistry(opts?: {
         if (!rt) continue
         if (opts.forget) {
           retireRow(rt, "forgotten")
-          sessions.delete(id)
+          sessions.delete(id); toolFailureNotice.forget(id)
           waitStateById.delete(id)
         } else {
           rt.desc.archived = true
@@ -10669,7 +10662,7 @@ export function createSessionsRegistry(opts?: {
       const st = rt.desc.status
       if (st === "running" || st === "starting") return "alive"
       retireRow(rt, "forgotten")
-      sessions.delete(id)
+      sessions.delete(id); toolFailureNotice.forget(id)
       waitStateById.delete(id)
       schedulePersist()
       return "forgotten"
@@ -11250,7 +11243,7 @@ export function createSessionsRegistry(opts?: {
       // Cleanup listeners read the row (to follow its `continuedTo` chain), so
       // notify BEFORE it leaves the map.
       retireRow(rt, "forgotten")
-      sessions.delete(id)
+      sessions.delete(id); toolFailureNotice.forget(id)
       waitStateById.delete(id)
       schedulePersist()
       return true
@@ -11601,8 +11594,7 @@ export function createSessionsRegistry(opts?: {
           }
         } else {
           const snapshot = { savedAt: nowIso, sessions: snapshotRows() }
-          mkdirSync(dirname(legacyPath), { recursive: true })
-          writeFileSync(legacyPath, JSON.stringify(snapshot, null, 2) + "\n")
+          writePooledSnapshotSync(legacyPath, snapshot)
         }
       } catch {
         // best-effort — same policy as the async path

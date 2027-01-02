@@ -47,6 +47,14 @@ beforeAll(async () => {
   vi.stubEnv("HOME", home)
   vi.stubEnv("AGENTPROTO_HOME", join(home, ".agentproto"))
 })
+// Load the module graph once, under its own limit: on a busy runner it takes
+// seconds, which must not count against a test's or a per-test hook's timeout.
+beforeAll(async () => {
+  await import("../index.js")
+  await import("../apps/tool-approval.js")
+  await import("../apps/workflow-tools.js")
+  await import("../tools/launcher-gate.js")
+}, 60_000)
 afterAll(async () => {
   vi.unstubAllEnvs()
   await rm(home, { recursive: true, force: true })

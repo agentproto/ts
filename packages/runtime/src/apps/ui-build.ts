@@ -44,7 +44,7 @@
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
-import { COMMAND_GUARD_BROAD_ENV, COMMAND_GUARD_REFUSED_EXIT_CODE, installedCommandGuardEnv } from "../command-guard/env.js"
+import { COMMAND_GUARD_REFUSED_EXIT_CODE, installedCommandGuardEnv } from "../command-guard/env.js"
 import { spawn, type ChildProcess } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
@@ -601,9 +601,12 @@ async function runEnsure(input: EnsureAppUiBuiltInput): Promise<EnsureAppUiBuilt
     build.command,
     buildCwd,
     timeoutMs,
-    // The app declared this build: when it spans a workspace it waits its turn,
-    // a refusal at every attempt would leave the app without a UI.
-    guardEnv ? { ...guardEnv, [COMMAND_GUARD_BROAD_ENV]: "queue" } : process.env,
+    // The shim takes the guard env's max wait as a SHORTER ceiling, so this build
+    // gives up before its own timeout. Broad policy is not ours to set here: the
+    // guard reads it from the host config file only, so an app whose build spans
+    // the workspace is queued when the host says `broad: queue` and refused when
+    // it says `deny` (the default) — a command could otherwise lift that refusal.
+    guardEnv ?? process.env,
   )
 
   const logBody =

@@ -23,6 +23,7 @@
 // `scripts/lib/agent-core.mjs` (inlined here because this module runs inside
 // the workflow-loader import, not the scripts toolchain).
 
+import { readFileSync } from "node:fs"
 import {
   CAS_STOP_RULE,
   buildCasPushCommand,
@@ -537,25 +538,60 @@ export const workspaceCwdFor = (config, verb) =>
   sandboxRefFor(config, verb) !== undefined ? "/home/user" : undefined
 
 /**
+ * The paths a box takes from the default branch and never delivers: the tools,
+ * and the project configuration listed by the review jobs (ci.yml holds that
+ * list; it is read here, not copied).
+ */
+export const pinnedBoxPaths = () => {
+  const yml = readFileSync(new URL("../../workflows/ci.yml", import.meta.url), "utf8")
+  const list = yml.match(/^ {2}REVIEW_CONFIG_PATHS: (.+)$/m)?.[1].trim()
+  if (!list) throw new Error("ci.yml no longer lists REVIEW_CONFIG_PATHS")
+  return [".github", "scripts", ...list.split(/\s+/)]
+}
+
+/**
  * Phase-0 workspace bootstrap for a fresh box: clone via the injected
  * GITHUB_TOKEN, optionally fetch a PR head. States up front that there is NO
  * `gh` CLI so the model never reaches for it.
+ *
+ * `defaultTools`: after the PR head is checked out,
+ * the clone's `.github/` and `scripts/` are replaced by the default branch's, so
+ * its helpers and skills are too. Files only the head has are removed. If the
+ * replacement fails, both folders are deleted and the command fails. A lane
+ * that commits passes `pinned` to its delivery block.
  */
-export const bootstrapBlock = ({ repo, baseRef = "main", prNumber }) => [
-  `## Phase 0: Workspace bootstrap (you are in a fresh sandbox — no checkout exists)`,
-  ``,
-  `This sandbox has git, node, npm, and curl — there is NO \`gh\` CLI. Do not try to use \`gh\`; all GitHub API interactions use curl with the GITHUB_TOKEN env var (reference the env var — NEVER print its value).`,
-  ``,
-  `1. Clone the repo:`,
-  `   \`\`\`bash`,
-  `   git clone "https://x-access-token:\${GITHUB_TOKEN}@github.com/${repo}.git" repo && cd repo`,
-  ...(prNumber
-    ? [`   git fetch origin ${baseRef} "pull/${prNumber}/head:pr-${prNumber}" && git checkout "pr-${prNumber}"`]
-    : [`   git checkout ${baseRef}`]),
-  `   \`\`\``,
-  `2. Run all later git/file commands from this clone${prNumber ? `; the diff base is \`origin/${baseRef}\`` : ""}.`,
-  ``,
-].join("\n")
+export const bootstrapBlock = ({ repo, baseRef = "main", prNumber, defaultTools = false }) => {
+  const fetch = `git fetch origin ${baseRef} "pull/${prNumber}/head:pr-${prNumber}" && git checkout "pr-${prNumber}"`
+  const pinned = defaultTools && Boolean(prNumber)
+  return [
+    `## Phase 0: Workspace bootstrap (you are in a fresh sandbox — no checkout exists)`,
+    ``,
+    `This sandbox has git, node, npm, and curl — there is NO \`gh\` CLI. Do not try to use \`gh\`; all GitHub API interactions use curl with the GITHUB_TOKEN env var (reference the env var — NEVER print its value).`,
+    ``,
+    `1. Clone the repo:`,
+    `   \`\`\`bash`,
+    `   git clone "https://x-access-token:\${GITHUB_TOKEN}@github.com/${repo}.git" repo && cd repo`,
+    ...(!prNumber
+      ? [`   git checkout ${baseRef}`]
+      : pinned
+        ? [
+            `   ${fetch} \\`,
+            `     && { ok=1; for p in ${pinnedBoxPaths().join(" ")}; do`,
+            `          [ -z "$(git ls-tree --name-only origin/HEAD -- "$p"; git ls-files -- "$p")" ] || git restore --source=origin/HEAD --worktree -- "$p" || ok=0`,
+            `        done; [ "$ok" = 1 ] && bash scripts/default-instructions.sh origin/HEAD || { rm -rf ${pinnedBoxPaths().join(" ")}; git ls-files -z -- ':(glob)**/AGENTS.md' ':(glob)**/CLAUDE.md' ':(glob)**/CLAUDE.local.md' ':(glob)**/.claude' ':(glob)**/.claude/**' | xargs -0 rm -f --; echo "BOOTSTRAP FAILED"; false; }; }`,
+          ]
+        : [`   ${fetch}`]),
+    `   \`\`\``,
+    ...(pinned
+      ? [
+          `   If this fails or prints BOOTSTRAP FAILED, stop: read no skill, run no repository file, post nothing, and report the failure.`,
+          `   \`.github/\`, \`scripts/\`, the project configuration files and the instruction files in subfolders in this clone are the default branch's. Never commit them. The PR's changes are in \`git diff origin/${baseRef}...HEAD\` (not the working tree); read the PR's version of a file in those folders with \`git show HEAD:<path>\`.`,
+        ]
+      : []),
+    `2. Run all later git/file commands from this clone${prNumber ? `; the diff base is \`origin/${baseRef}\`` : ""}.`,
+    ``,
+  ].join("\n")
+}
 
 /**
  * Skills, loaded FROM THE CLONE: the box can't run the runner-side skill
@@ -574,23 +610,87 @@ export const skillsBlock = (config, verb) => {
   ].join("\n")
 }
 
+const isCommit = (sha) => /^[0-9a-f]{40}$/.test(sha ?? "")
+
+/** Host delivery under the commit read; null when the job did not name it. */
+export const ghPostReviewLines = ({ repo, prNumber, headSha }) =>
+  repo && isCommit(headSha)
+    ? [
+        `   Post the review under the commit you read, the markdown on stdin:`,
+        `   \`\`\`bash`,
+        `   gh api repos/${repo}/pulls/${prNumber}/reviews -f commit_id=${headSha} -f event=APPROVE -F body=@- <<'REVIEW'`,
+        `   <your review markdown>`,
+        `   REVIEW`,
+        `   \`\`\``,
+        `   \`event\` follows the verdict DETERMINISTICALLY: \`APPROVE\` (low-severity findings stay under an approve),`,
+        `   or \`REQUEST_CHANGES\` ONLY for real correctness problems (bugs, broken contracts, security).`,
+        `   NEVER \`COMMENT\` for a final verdict - GitHub does not count it as an approval.`,
+      ]
+    : null
+
 /**
  * Post a PR review via the shared delivery helper (write body to a file first —
  * safe JSON quoting). The helper does the REST POST AND records the created
  * review to the artifact ledger, so the runner stamps the provenance footer by
  * id instead of re-discovering the review.
  */
-export const restPostReviewBlock = ({ repo, prNumber }) => [
+export const restPostReviewBlock = ({ repo, prNumber, headSha }) => [
   `   Write the review body to a file first (safe JSON quoting), then deliver it via the shared helper (which POSTs to the GitHub REST API AND records the created review to the artifact ledger so CI can stamp its provenance footer):`,
   `   \`\`\`bash`,
   `   # review.md contains your review markdown`,
-  `   node -e 'const fs=require("fs");fs.writeFileSync("payload.json",JSON.stringify({event:process.argv[1],body:fs.readFileSync("review.md","utf8")}))' APPROVE`,
+  `   node -e 'const fs=require("fs");fs.writeFileSync("payload.json",JSON.stringify({${isCommit(headSha) ? `commit_id:"${headSha}",` : ""}event:process.argv[1],body:fs.readFileSync("review.md","utf8")}))' APPROVE`,
   `   node .github/agentproto-workflows/lib/deliver-artifact.mjs \\`,
   `     --kind review --body-file payload.json \\`,
   `     --url "https://api.github.com/repos/${repo}/pulls/${prNumber}/reviews"`,
   `   \`\`\``,
   `   Set the first node argument to the verdict your review body states: APPROVE or REQUEST_CHANGES. The helper exits 0 and prints \`created review id=…\` on success; if it exits non-zero it prints the API response; read it and retry once.`,
 ].join("\n")
+
+/**
+ * The stage-and-commit lines of a delivery. With `pinned` (the box took
+ * `.github/` and `scripts/` from the default branch, see `bootstrapBlock`) those
+ * folders are left out of the commit, and any change made to them is reported
+ * on `#prNumber` as not delivered.
+ */
+const commitLines = ({ pinned, repo, prNumber }) => {
+  if (!pinned) return []
+  const paths = pinnedBoxPaths()
+  const list = paths.join(" ")
+  const note =
+    "**Not delivered:** this run cannot change files under `.github/` or `scripts/`, nor the project configuration. These changes were left out and need to be made by hand:"
+  const script = `const [note,files]=process.argv.slice(1);process.stdout.write(JSON.stringify({body:note+"\\n\\n"+files.split("\\n").map(f=>"- "+f).join("\\n")}))`
+  return [
+    `   export GIT_INDEX_FILE="$(mktemp -d)/index" && git read-tree origin/HEAD`,
+    `   REFUSED="$( { git diff --name-only -- ${list}; git ls-files --others --exclude-standard -- ${list}; } | sort -u )"`,
+    `   unset GIT_INDEX_FILE`,
+    `   if [ -n "$REFUSED" ]; then`,
+    `     echo "NOT DELIVERED: $REFUSED"`,
+    `     node -e '${script}' '${note}' "$REFUSED" \\`,
+    `       | curl -fsS -X POST -H "Authorization: Bearer \${GITHUB_TOKEN}" "https://api.github.com/repos/${repo}/issues/${prNumber}/comments" --data-binary @- >/dev/null`,
+    `   fi`,
+    // Not `:(exclude)`: git add fails on an excluded path that .gitignore lists.
+    `   git add -A -- . && git reset -q -- ${list}`,
+    `   bash scripts/default-instructions.sh --report`,
+  ]
+}
+
+/**
+ * `lines` send the work. With `pinned` the script itself skips all of them when
+ * nothing is staged, rather than leaving that to the model.
+ */
+const sendLines = (pinned, lines) => {
+  const commit = `git commit -m "<concise conventional-commit title>"`
+  if (!pinned) return [`   git add -A && ${commit}`, ...lines]
+  return [`   if git diff --cached --quiet; then echo "NOTHING TO DELIVER"; else`, `   ${commit}`, ...lines, `   fi`]
+}
+
+/** What the model is told around a pinned delivery. */
+const pinnedNotes = (pinned) =>
+  pinned
+    ? [
+        `   If a requested change is under \`.github/\` or \`scripts/\`, or is to the project configuration, still make it: the commands above leave it out and tell the person. Say the same in your final answer. If they print NOTHING TO DELIVER, nothing was pushed or opened: stop there.`,
+      ]
+    : []
 
 /**
  * Author changes on a branch and OPEN A PR via curl REST — the `pr`-delivery
@@ -603,6 +703,8 @@ export const restOpenPrBlock = ({
   titleHint,
   expected = { absent: true },
   freshBranchOnCollision = "absent" in expected,
+  pinned = false,
+  prNumber,
 }) => {
   const push = buildCasPushCommand({ cwd: ".", branch, expected })
   return [
@@ -610,13 +712,16 @@ export const restOpenPrBlock = ({
     `   \`\`\`bash`,
     `   git config user.name "agentproto-bot" && git config user.email "agentproto-bot@users.noreply.github.com"`,
     `   git checkout -b "${branch}"`,
-    `   git add -A && git commit -m "<concise conventional-commit title>"`,
-    `   ${push}`,
-    `   node -e 'const fs=require("fs");fs.writeFileSync("pr.json",JSON.stringify({title:process.argv[1],head:"${branch}",base:"${base}",body:fs.readFileSync("pr-body.md","utf8")}))' "<PR title>"`,
-    `   node .github/agentproto-workflows/lib/deliver-artifact.mjs \\`,
-    `     --kind pr --body-file pr.json \\`,
-    `     --url "https://api.github.com/repos/${repo}/pulls"`,
+    ...commitLines({ pinned, repo, prNumber }),
+    ...sendLines(pinned, [
+      `   ${push}`,
+      `   node -e 'const fs=require("fs");fs.writeFileSync("pr.json",JSON.stringify({title:process.argv[1],head:"${branch}",base:"${base}",body:fs.readFileSync("pr-body.md","utf8")}))' "<PR title>"`,
+      `   node .github/agentproto-workflows/lib/deliver-artifact.mjs \\`,
+      `     --kind pr --body-file pr.json \\`,
+      `     --url "https://api.github.com/repos/${repo}/pulls"`,
+    ]),
     `   \`\`\``,
+    ...pinnedNotes(pinned),
     ...(freshBranchOnCollision
       ? [
           `   If that push reports \`head_moved\` only because a branch named \`${branch}\` already exists, choose ONE fresh branch name by appending a short suffix to \`${branch}\` (for example \`${branch}-w1\`), then run the same commit, push and PR commands with that new name substituted for \`${branch}\` throughout. Do this at most once; if the fresh branch is also rejected, stop and report \`head_moved\`.`,
@@ -637,7 +742,7 @@ export const restOpenPrBlock = ({
  * falling back to a plain push. `expectAbsent` is for a brand-new branch
  * (docs-audit): the lease expects the ref not to exist yet.
  */
-export const commitDeliveryBlock = ({ branch, expectedSha, expectAbsent = false }) => {
+export const commitDeliveryBlock = ({ branch, expectedSha, expectAbsent = false, pinned = false, repo, prNumber }) => {
   const header = `   Deliver by committing DIRECTLY to the branch \`${branch}\`:`
   const shaOk = typeof expectedSha === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(expectedSha)
   if (!expectAbsent && !shaOk) {
@@ -657,9 +762,10 @@ export const commitDeliveryBlock = ({ branch, expectedSha, expectAbsent = false 
     header,
     `   \`\`\`bash`,
     `   git config user.name "agentproto-bot" && git config user.email "agentproto-bot@users.noreply.github.com"`,
-    `   git add -A && git commit -m "<concise conventional-commit title>"`,
-    `   ${push}`,
+    ...commitLines({ pinned, repo, prNumber }),
+    ...sendLines(pinned, [`   ${push}`]),
     `   \`\`\``,
+    ...pinnedNotes(pinned),
     `   ${CAS_STOP_RULE}`,
   ].join("\n")
 }

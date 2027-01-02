@@ -46,7 +46,7 @@ Be terse and useful. If the issue lacks repro/detail, say exactly what's missing
 
 const { defs, impls } = buildToolset(
   ['@triage', 'grep_repo', 'read_file'],
-  { prNumber: ISSUE_NUMBER, dryRun: false, baseRef: 'origin/main' }
+  { prNumber: ISSUE_NUMBER, openIssue: ISSUE_NUMBER, dryRun: false, baseRef: 'origin/main' }
 )
 
 console.log(`\n🏷️  Issue triage starting — #${ISSUE_NUMBER}  model=${cmd.model}  skills=[${skills.map((s) => s.name).join(', ')}]`)
