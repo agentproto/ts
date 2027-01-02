@@ -1,6 +1,4 @@
 import type { HostGrantLaunch } from "../../devices/host-grant.js"
-import { recordSpawnRequest } from "../../handoff/spawn-request.js"
-import type { PlacementInput } from "../../placement-ladder.js"
 import type { SpawnAgentSessionDeps, SpawnAgentSessionInput, SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
 import type { SessionsRegistry } from "../../sessions/contract.js"
@@ -18,29 +16,19 @@ export interface HostGrantSpawnOptions {
   hostGrantLaunch?: HostGrantLaunch
 }
 
-export async function spawnWithHostGrantAdmission(
-  deps: SpawnAgentSessionDeps,
-  input: SpawnAgentSessionInput,
-  spawnOnce: (deps: SpawnAgentSessionDeps, input: SpawnAgentSessionInput) => Promise<SpawnAgentSessionResult>,
-  spawnWithPlacement: (deps: SpawnAgentSessionDeps, input: SpawnAgentSessionInput, placement: PlacementInput) => Promise<SpawnAgentSessionResult>,
-): Promise<SpawnAgentSessionResult> {
-  if (managedRegistries.has(deps.registry)) {
-    const callers = [
-      deps.callerCredentialSessionId,
-      deps.callerScope?.ownerSessionId,
-      input.callerSessionId,
-      input.autoParentSessionId,
-      input.parentSessionId,
-      input.replaces,
-    ]
-    if (callers.some(id => id && deps.registry.get(id)?.hostGrantFingerprint)) {
-      return { ok: false, code: "delegation_denied", message: "This linked-host session cannot start child sessions." }
-    }
-  }
-  const spawned = input.placement === undefined
-    ? await spawnOnce(deps, input)
-    : await spawnWithPlacement(deps, input, input.placement)
-  return recordSpawnRequest(deps.registry, input, spawned)
+/** Synchronous, so that an ordinary launch settles exactly when it did before. */
+export function hostGrantChildRefusal(deps: SpawnAgentSessionDeps, input: SpawnAgentSessionInput): SpawnAgentSessionResult | undefined {
+  if (!managedRegistries.has(deps.registry)) return undefined
+  const callers = [
+    deps.callerCredentialSessionId,
+    deps.callerScope?.ownerSessionId,
+    input.callerSessionId,
+    input.autoParentSessionId,
+    input.parentSessionId,
+    input.replaces,
+  ]
+  if (!callers.some(id => id && deps.registry.get(id)?.hostGrantFingerprint)) return undefined
+  return { ok: false, code: "delegation_denied", message: "This linked-host session cannot start child sessions." }
 }
 
 export function hostGrantAdapterRefusal(ctx: SpawnContext): SpawnAgentSessionResult | undefined {

@@ -19,7 +19,7 @@ import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEn
 import { bootSandboxAgentSession, bootFailureText, type SandboxBootResult } from "./session-spawn/sandbox-boot.js"
 import { rungRowCleanup } from "./session-spawn/rung-rows.js"
 import { sandboxAuthFromResolved, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
-import { hostGrantSpawnIdentity, recheckHostGrantCwd, spawnWithHostGrantAdmission, type HostGrantSpawnOptions } from "./session-spawn/host-grant.js"
+import { recordSpawnRequest } from "../handoff/spawn-request.js"; import { hostGrantChildRefusal, hostGrantSpawnIdentity, recheckHostGrantCwd, type HostGrantSpawnOptions } from "./session-spawn/host-grant.js"
 import type { AcpMcpServer } from "@agentproto/acp"; import { waitPromptSendOpts } from "../messaging/turn-origin.js"
 import { type SandboxMode } from "@agentproto/command-sandbox"
 import { adapterProviderField } from "../model-wire.js"
@@ -939,7 +939,8 @@ export type SpawnAgentSessionResult =
     }
 
 export async function spawnAgentSession(deps: SpawnAgentSessionDeps, input: SpawnAgentSessionInput): Promise<SpawnAgentSessionResult> {
-  return spawnWithHostGrantAdmission(deps, input, spawnAgentSessionOnce, spawnWithPlacementLadder)
+  const refused = hostGrantChildRefusal(deps, input); if (refused) return refused; const spawned = input.placement === undefined ? await spawnAgentSessionOnce(deps, input) : await spawnWithPlacementLadder(deps, input, input.placement)
+  return recordSpawnRequest(deps.registry, input, spawned)
 }
 
 /** Try each rung of `placement.ladder` as an ordinary single-box spawn. The
@@ -1259,8 +1260,7 @@ async function spawnAgentSessionOnce(
       startArgs: Awaited<ReturnType<typeof localStartOptions>>,
     ): Promise<{ agentSession: AgentSessionLike; resumed: boolean }> => {
       try {
-        await deps.recheckAccess?.(accessProfileEcho?.profileRef, true, authEcho?.authMode, ctx.accessIdentity)
-        if (deps.hostGrantLaunch) startArgs = await recheckHostGrantCwd(ctx, startArgs, deps.hostGrantLaunch)
+        await deps.recheckAccess?.(accessProfileEcho?.profileRef, true, authEcho?.authMode, ctx.accessIdentity); if (deps.hostGrantLaunch) startArgs = await recheckHostGrantCwd(ctx, startArgs, deps.hostGrantLaunch)
         return { agentSession: await resolved!.startSession(startArgs), resumed: !!resumeTarget }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
