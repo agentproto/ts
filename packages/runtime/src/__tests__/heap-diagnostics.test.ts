@@ -145,6 +145,8 @@ describe("startHeapMonitor", () => {
       activeResources: () => [],
       heapStatistics: () => ({ used_heap_size: used * MB, heap_size_limit: 4000 * MB }),
       observeGc: () => () => {},
+      // The real sampler adds a [heap-top] line for whatever V8 happened to sample, and this test counts lines.
+      sampler: null,
     })
     const linesIn = (ms: number): number => {
       const before = lines.length
