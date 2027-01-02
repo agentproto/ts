@@ -15,7 +15,7 @@ import { renderSingle, type DecisionPanel } from "../../approvals/ui/render.js"
 
 /** The one request this page was opened for (`?approval=<id>`) — never a list. */
 const APPROVAL = approvalIdFromSearch(window.location.search)
-/** The signed proof Telegram put in the fragment, read before anything else touches the address. */
+/** The signed proof Telegram put in the fragment, read before the fragment is erased below. */
 const LAUNCH_HASH = window.location.hash
 
 /** Said whenever this page has nothing it may show: it is not a list, and it names the only door there is. */
@@ -48,6 +48,9 @@ function hashOf(record: unknown): string | undefined {
 function boot(): void {
   const listEl = el("list")
   const noteEl = el("note")
+  // The proof has been read: the fragment carrying it goes now, so it is never in the address bar, in the history entry, or in
+  // anything the page later reaches for. What stays is the request's id and the card's own value — neither proves anybody.
+  if (LAUNCH_HASH !== "") window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`)
   // The app this page is served by is the one in its address; the proof is Telegram's, and the card's own value names the request.
   const appId = appIdOfPath(window.location.pathname)
   const proof = proofOf(window as unknown, LAUNCH_HASH)

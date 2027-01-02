@@ -29,6 +29,8 @@ const record = (overrides: Record<string, unknown> = {}) => ({
 const PROOF = "#tgWebAppData=" + encodeURIComponent("user=x&hash=aa") + "&tgWebAppVersion=8.0"
 /** The address a card's button carries: the page app, the request, the card's own value, and Telegram's proof Telegram appends. */
 const CARD = "/apps/@agentproto%2Fapproval-page/ui/?approval=apr_1&k=0123456789abcdef"
+/** The same page, as the tunnel hands it to a phone: the device route in front of the app path. */
+const THROUGH_THE_TUNNEL = "/d/route-9" + CARD
 const OPENED = CARD + PROOF
 
 interface Sent {
@@ -73,10 +75,12 @@ describe("the approval page app, played", () => {
     expect(page.others).toEqual([])
   })
 
-  it("opened from the card, asks only for the exchange, shows the act and offers its two answers", async () => {
-    const page = await play(OPENED, () => [{ ok: true, token: "t", exp: 1, act: { payloadHash: "hash-A", record: record() } }, 200])
+  it("opened from the card through the tunnel's own route, asks only for the exchange, shows the act and offers its answers", async () => {
+    const page = await play(THROUGH_THE_TUNNEL + PROOF, () => [{ ok: true, token: "t", exp: 1, act: { payloadHash: "hash-A", record: record() } }, 200])
     expect(page.sent.map(s => s.path)).toEqual(["/apps/%40agentproto%2Fapproval-page/link-auth"])
     expect(page.sent[0]?.body).toEqual({ approvalId: "apr_1", initData: "user=x&hash=aa", pageKey: "0123456789abcdef" })
+    // The proof is out of the address as soon as it has been read.
+    expect(window.location.hash).toBe("")
     expect(page.others).toEqual([])
     expect(page.list.textContent).toContain("THE-ACT")
     expect(page.button()).not.toBeNull()
