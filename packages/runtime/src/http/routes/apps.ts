@@ -284,17 +284,18 @@ export async function handleAppLinkAuth(
       return
     }
     const claimed = verifiedLink.payload.claims.approvalId
-    const binding = pageSessionBinding({
+    // A link about something else than an approval is none of this page's business.
+    const binding = claimed === undefined ? undefined : pageSessionBinding({
       claimedApprovalId: claimed,
       askedApprovalId: typeof body.approvalId === "string" ? body.approvalId : undefined,
       viewedPayloadHash: typeof body.viewedPayloadHash === "string" ? body.viewedPayloadHash : undefined,
       approval: claimed === undefined ? undefined : pageDecides.read(claimed),
     })
-    if (!binding.ok) {
+    if (binding && !binding.ok) {
       json(403, { ok: false, error: binding.reason })
       return
     }
-    extraClaims = binding.claims
+    extraClaims = binding?.ok ? binding.claims : undefined
   }
   const result = await authorizeAppLink({
     linkToken: body.linkToken,

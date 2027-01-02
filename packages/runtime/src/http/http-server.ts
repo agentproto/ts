@@ -5298,7 +5298,7 @@ export async function startHttpServer(
           const linkAuthMatch = path.match(/^\/apps\/(.+)\/link-auth$/)
           if (linkAuthMatch && req.method === "POST") {
             if (!isSameOriginRequest(req) && guardBrowserOrigin(req, res)) return
-            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry, { actorIds: opts.approvalsHumanTelegramIds ?? [], botAliases: opts.appToolCallDeps?.linkOwner?.botAliases ?? ["default"], channelWired: opts.approvals !== undefined && opts.approvalsLinkChannel !== undefined }, ...(opts.approvalsPageDecides && opts.approvals ? { pageDecides: { read: (id: string) => opts.approvals?.get(id), pageAuth: { read: (id: string) => opts.approvals?.get(id), receiptOf: (id: string) => opts.approvals?.getAdapterState(id, "telegram") as { botId: string; chatId: string; alias: string } | undefined, botTokenOf: async (alias: string) => (await opts.telegramCreds?.read(alias))?.token, ownerIds: opts.approvalsHumanTelegramIds ?? [] } } } : {}))
+            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry, { actorIds: opts.approvalsHumanTelegramIds ?? [], botAliases: opts.appToolCallDeps?.linkOwner?.botAliases ?? ["default"], channelWired: opts.approvals !== undefined && opts.approvalsLinkChannel !== undefined }, opts.approvalsPageDecides && opts.approvals ? { read: (id: string) => opts.approvals?.get(id), pageAuth: { read: (id: string) => opts.approvals?.get(id), receiptOf: (id: string) => cardReceiptOf(opts.approvals?.getAdapterState(id, "telegram")), ...(opts.appLinkKeyPath ? { keyPath: opts.appLinkKeyPath } : {}), ...(linkProofUseFor(opts) ? { useProof: linkProofUseFor(opts)! } : {}), botTokenOf: async (alias: string) => (await opts.telegramCreds?.read(alias))?.token, ownerIds: opts.approvalsHumanTelegramIds ?? [] } } : undefined)
             return
           }
           // Binary sibling of the app_external_read MCP tool — streams a
@@ -8796,7 +8796,7 @@ export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, 
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"
 import { prepareOwnerLauncher } from "./routes/owner-launcher.js"; import { appLinkChatOwnerRefusal, currentApprovalPageApp, guardBoundSessionRead, settleOwnerBoundToken } from "../apps/link-gate.js"
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { linkProofUseFor, disposeOwnerOpening, handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
-import { parseOperatorKillReason } from "./routes/request-helpers.js"
+import { cardReceiptOf } from "./routes/app-page-auth.js"; import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
 import { handleQueueDeliver } from "./routes/queue-deliver.js"
 import { noteMcpRequest, observeMcpRequest } from "./mcp-request-timing.js"

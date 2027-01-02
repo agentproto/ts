@@ -158,10 +158,19 @@ export function stateNote(state: string | undefined): string {
  * sending the reader back to a chat they are already in.
  */
 export function renderSingle(view: SingleRequestView, panel: DecisionPanel = { kind: "none" }): string {
+  // No answer under an act that is not all there: what is missing is exactly what the reader could not judge.
+  if (panel.kind === "ask" && view.kind === "shown" && !actIsWhole(view.entry)) panel = { kind: "none", note: "Part of this request cannot be shown here, so it cannot be answered here." }
   const asking = panel.kind === "ask" && view.kind === "shown" && view.entry.state === "pending"
   const note = `<p class="note" data-single-note>${esc(asking ? "Waiting for your answer. Nothing runs before you answer." : singleNote(view))}</p>`
   if (view.kind !== "shown") return note
   return `${note}${renderEntry(view.entry, "pending", { prepare: false })}${renderAct(view.entry)}${renderDecision(panel)}`
+}
+
+/** Whether the page shows everything the request asks: nothing held back, unreadable, cut or left out. */
+function actIsWhole(e: InboxEntry): boolean {
+  if (e.unreadableContent || e.approval?.withheld !== undefined) return false
+  const model = describePreview(e.approval?.preview, titleOf(e), FULL)
+  return model.complete && (model.summary !== undefined || model.sections.length > 0) && !titleOf(e).includes("(cut: ")
 }
 
 /** What the page offers under the act: nothing, the two answers, or what happened. */

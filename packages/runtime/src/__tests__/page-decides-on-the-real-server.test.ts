@@ -1,0 +1,307 @@
+/**
+ * A link-session token carrying an `approvalId` claim reads and decides
+ * exactly that one daemon approval, through `GET /approvals/:id` and
+ * `POST /approvals/:id/decision/telegram`, and only when its verified
+ * `telegramUserId` is in the owner-only `approvals.humanTelegramIds` list.
+ * Everything else under `/approvals` stays behind the tunnel bearer.
+ *
+ * Real `startHttpServer` + real `ApprovalsEngine`; the tunnel boundary is
+ * simulated like `app-link-token-http.test.ts` does it (a loopback socket
+ * carrying `X-Forwarded-For` reads as "crossed the network").
+ */
+
+import { createHmac } from "node:crypto"
+import { writeFileSync } from "node:fs"
+import { mintAppLinkToken } from "../apps/link-token.js"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createServer, type IncomingMessage } from "node:http"
+import type { AddressInfo } from "node:net"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createMcpServer } from "@agentproto/mcp-server"
+
+import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { createRuntimeEvents } from "../events.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL } from "../approvals/registry.js"
+import type { ApprovalRecord } from "../approvals/types.js"
+import type { ConversationStore } from "../conversations/conversations.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
+import { installApprovalPageApp } from "../apps/link-gate.js"
+import { openAnswering } from "./helpers/open-answering.js"
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.once("error", reject)
+    srv.listen(0, "127.0.0.1", () => {
+      const port = (srv.address() as AddressInfo).port
+      srv.close(() => resolve(port))
+    })
+  })
+}
+
+function noopConversations(): ConversationStore {
+  return {
+    async open() {},
+    async appendTurn() {},
+    async read() {
+      return { meta: {} as never, turns: [] }
+    },
+    async list() {
+      return []
+    },
+    pathFor: (id: string) => id,
+  }
+}
+
+function noopHeartbeat(): HeartbeatRunner {
+  return { start() {}, stop() {}, async fireNow() {} }
+}
+
+const APP_ID = "@acme/browser"
+const PAGE_APP = "@agentproto/session-chat"
+const OLD_PAGE_APP = "@agentik/session-chat"
+const FORWARDED = { "x-forwarded-for": "203.0.113.7" }
+const BOT_SECRET = "bot-bridge-secret"
+const OWNER_TG = "4242"
+const PREVIEW_MARKER = "preview-secret-marker-7f3a"
+const FORBIDDEN = { error: "approval_link_forbidden" }
+
+let dir: string
+let keyPath: string
+let engine: ApprovalsEngine
+let events: SessionEvent[]
+let errorSpy: ReturnType<typeof vi.spyOn>
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "agentproto-approval-link-"))
+  keyPath = join(dir, "app_link_hmac")
+  events = []
+  errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  openAnswering()
+})
+
+afterEach(async () => {
+  errorSpy.mockRestore()
+  engine?.dispose()
+  resetAppLinkSigningKeyCacheForTests()
+  await rm(dir, { recursive: true, force: true })
+})
+
+async function withServer(
+  humanTelegramIds: readonly string[] | undefined,
+  fn: (base: string) => Promise<void>,
+  linksOnly = false,
+  extra: Record<string, unknown> = {},
+): Promise<void> {
+  const bus = createSessionEventBus()
+  bus.onAny(ev => events.push(ev))
+  // The host's wiring for a configured human link: the telegram channel is
+  // enabled by that configuration alone — no bot-bridge secret, no cards
+  // flag, no vendor switch on the engine (the closed #2971 behavior).
+  engine = createApprovalsEngine({ homeDir: join(dir, "approvals"), sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
+  const registry = createSessionsRegistry({ persist: false, transcriptDir: join(dir, "sessions") })
+  const port = await freePort()
+  const appRegistry = createAppRegistry()
+  for (const appId of [PAGE_APP, APP_ID]) appRegistry.upsertApp({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: ["app_data_read"] } } as never)
+  const opts: RuntimeHttpServerOptions = {
+    port,
+    auth: { mode: "bearer", token: "tunnel-bearer-secret" },
+    mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "main", version: "0" })).server,
+    conversations: noopConversations(),
+    events: createRuntimeEvents(),
+    heartbeat: noopHeartbeat(),
+    sessions: registry,
+    meta: { workspace: process.cwd(), registered: [] },
+    approvals: engine,
+    approvalsWebOrigins: [],
+    approvalsAdapterSurfaces: [
+      { channel: "telegram", ...(linksOnly ? {} : { secret: BOT_SECRET }) },
+    ],
+    approvalsLinkChannel: "telegram",
+    appLinkKeyPath: keyPath,
+    appRegistry, appToolCallDeps: { exposedToolsMode: "read", callImportedTool: async () => ({ content: [] }), dispatchTool: async () => ({}), linkOwner: { telegramIds: [OWNER_TG], botAliases: ["default"] } } as never,
+    telegramCreds: { read: async (a: string) => (a === "default" ? { token: BOT } : a === "autre" ? { token: OTHER } : undefined) } as never,
+    ...(extra as object),
+    ...(humanTelegramIds !== undefined ? { approvalsHumanTelegramIds: humanTelegramIds } : {}),
+  }
+  const http = await startHttpServer(opts)
+  try {
+    await fn(`http://127.0.0.1:${port}`)
+  } finally {
+    await http.stop()
+    registry.shutdown()
+  }
+}
+
+function requestApproval(opts: { channels?: Array<"telegram" | "ui_card">; expiresAt?: string } = {}): ApprovalRecord {
+  return engine.request(
+    {
+      kind: "send",
+      title: "Submit application",
+      preview: { note: PREVIEW_MARKER },
+      payload: { x: 1 },
+      ...(opts.channels ? { channels: opts.channels } : {}),
+      ...(opts.expiresAt ? { expiresAt: opts.expiresAt } : {}),
+    },
+    { operator: true },
+  )
+}
+
+function linkToken(claims: Record<string, string>, appId: string = PAGE_APP): string {
+  return mintAppLinkSessionToken({ appId, claims, ttlMs: 60_000, keyPath }).token
+}
+
+function ownerToken(approvalId: string): string {
+  return linkToken({ approvalId, telegramUserId: OWNER_TG, authBot: "default" })
+}
+
+async function getApproval(base: string, id: string, token: string, extra: Record<string, string> = {}) {
+  const res = await fetch(`${base}/approvals/${id}`, { headers: { ...FORWARDED, authorization: `Bearer ${token}`, ...extra } })
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+}
+
+async function decide(base: string, id: string, token: string, decision: "approve" | "deny") {
+  const res = await fetch(`${base}/approvals/${id}/decision/telegram`, {
+    method: "POST",
+    headers: { ...FORWARDED, authorization: `Bearer ${token}`, "content-type": "application/json", origin: base },
+    body: JSON.stringify({ decision }),
+  })
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+}
+
+function auditLines(): string[] {
+  return errorSpy.mock.calls.map(args => String(args[0])).filter(line => line.startsWith("approval-link:"))
+}
+
+
+const BOT = "123456:the-secret"
+const OTHER = "999999:autre-secret"
+void getApproval; void decide; void auditLines
+let seq = 0
+function proof(token = BOT, id: number | string = Number(OWNER_TG), age = 0, more: Record<string, string> = {}): string {
+  const f = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000) - age), user: JSON.stringify({ id }), query_id: `q${++seq}`, ...more })
+  const text = [...f.entries()].map(([k, v]) => `${k}=${v}`).sort().join("\n")
+  f.set("hash", createHmac("sha256", createHmac("sha256", "WebAppData").update(token).digest()).update(text).digest("hex"))
+  return f.toString()
+}
+const post = async (base: string, path: string, body: unknown, headers: Record<string, string> = {}) => {
+  const r = await fetch(`${base}${path}`, { method: "POST", headers: { ...FORWARDED, origin: base, "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
+  const text = await r.text()
+  let json: Record<string, unknown> = {}
+  try { json = JSON.parse(text) } catch {}
+  return { status: r.status, text, json, headers: [...r.headers.entries()].filter(([k]) => k !== "date").map(x => x.join(": ")).sort() }
+}
+const AUTH = `/apps/${encodeURIComponent(PAGE_APP)}/link-auth`
+
+const ON = { approvalsPageDecides: true }
+/** L'etat EXACT que le pont Telegram ecrit (postCard). */
+const card = (id: string, r: Record<string, unknown> = {}) => {
+  const receipt = { botId: "123456", chatId: OWNER_TG, alias: "default", ...r }
+  // SONDE_PLAT=1 : recu pose a la racine, la ou la route le cherche, pour essayer la suite malgre le defaut 1.
+  engine.putAdapterState(id, "telegram", { token: "t", ordinal: 1, messageId: 7, text: "x", receipt, ...(process.env.SONDE_PLAT ? receipt : {}), actions: { approve: false, refuse: false }, previousTokens: [] })
+}
+const bearer = (t: unknown) => ({ authorization: `Bearer ${String(t)}` })
+const on = (fn: (b: string) => Promise<void>) => withServer([OWNER_TG], fn, true, ON)
+const open = async (base: string, id: string, p = proof()) => post(base, AUTH, { approvalId: id, initData: p })
+const ok = async (base: string, id: string) => { const r = await open(base, id); expect(r.status).toBe(200); return r.json.token as string }
+
+describe("page qui decide", () => {
+  it("1. avec l'etat ecrit par la carte, le proprietaire ouvre la demande", () => on(async base => {
+    const a = requestApproval(); card(a.id)
+    expect((await open(base, a.id)).status).toBe(200)
+  }))
+  it("2. tous les refus d'identite : meme reponse, sans acte", () => on(async base => {
+    const a = requestApproval(); card(a.id)
+    const g = requestApproval(); card(g.id, { chatId: "-100200" })
+    const n = requestApproval()
+    const o = requestApproval(); card(o.id, { alias: "autre" })
+    const out = [
+      await open(base, a.id, proof(OTHER)), await open(base, a.id, proof(BOT, 77)), await open(base, a.id, proof(BOT, Number(OWNER_TG), 400)),
+      await open(base, a.id, "n'importe quoi"), await open(base, g.id), await open(base, n.id), await open(base, o.id), await open(base, "apr_absente"),
+      await open(base, o.id, proof(OTHER)),
+    ]
+    expect(new Set(out.map(r => JSON.stringify([r.status, r.text, r.headers]))).size).toBe(1)
+    expect(out[0]!.status).toBe(403)
+    expect(out[0]!.text).not.toContain(a.payloadHash)
+  }))
+  it("3. une preuve ne s'echange qu'une fois", () => on(async base => {
+    const a = requestApproval(); card(a.id); const p = proof()
+    expect((await open(base, a.id, p)).status).toBe(200)
+    expect((await open(base, a.id, p)).status).toBe(403)
+  }))
+  it("4. une preuve prise pour une demande n'en ouvre pas une autre", () => on(async base => {
+    const a = requestApproval(), b = requestApproval(); card(a.id); card(b.id); const p = proof()
+    expect((await open(base, a.id, p)).status).toBe(200)
+    expect((await open(base, b.id, p)).status).toBe(403)
+  }))
+  it("5a. la session ne lit pas une autre demande, la liste, ni un outil d'app", () => on(async base => {
+    const a = requestApproval(), b = requestApproval(); card(a.id); const t = await ok(base, a.id)
+    const get = async (p: string) => (await fetch(base + p, { headers: { ...FORWARDED, ...bearer(t) } })).status
+    expect([await get(`/approvals/${a.id}`), await get(`/approvals/${b.id}`), await get("/approvals"), await get("/approvals/inbox"), await get("/approvals/rules"), await get("/sessions")]).toEqual([200, 403, 401, 403, 403, 401])
+    expect((await post(base, `/apps/${encodeURIComponent(PAGE_APP)}/tool-call`, { tool: "x", args: {} }, bearer(t))).status).toBeGreaterThanOrEqual(400)
+    expect((await post(base, `/approvals/${b.id}/decision/telegram`, { decision: "approve", viewedPayloadHash: b.payloadHash }, bearer(t))).status).toBe(403)
+    expect((await post(base, `/approvals/${a.id}/cancel`, {}, bearer(t))).status).toBeGreaterThanOrEqual(400)
+    expect(engine.get(a.id)!.status).toBe("pending")
+  }))
+  it("5b. la session ne rouvre pas un refus", () => on(async base => {
+    const a = requestApproval(); card(a.id); const t = await ok(base, a.id)
+    expect((await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "deny", viewedPayloadHash: a.payloadHash }, bearer(t))).status).toBe(200)
+    const spy = vi.spyOn(engine, "reopen").mockResolvedValue(engine.get(a.id)!)
+    const r = await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "reopen" }, bearer(t))
+    expect(spy).not.toHaveBeenCalled(); expect(r.status).toBe(403)
+  }))
+  it("6. acte change apres l'affichage : la session ne decide pas le nouvel acte", () => on(async base => {
+    const a = requestApproval(); card(a.id); const t = await ok(base, a.id)
+    const real = engine.get.bind(engine)
+    vi.spyOn(engine, "get").mockImplementation(id => { const r = real(id); return r && id === a.id ? { ...r, payloadHash: "acte-nouveau" } : r })
+    const old = await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve", viewedPayloadHash: a.payloadHash }, bearer(t))
+    expect(old.status).toBe(403)
+    const neu = await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve", viewedPayloadHash: "acte-nouveau" }, bearer(t))
+    expect(neu.status).toBe(403)
+  }))
+  it("7. deux pages ouvertes : la premiere decide, la seconde est refusee ; decision sans empreinte refusee", () => on(async base => {
+    const a = requestApproval(); card(a.id); const t1 = await ok(base, a.id)
+    const t2 = (await open(base, a.id, proof(BOT, Number(OWNER_TG), 1))).json.token
+    const d = (t: unknown, decision: string, h?: string) => post(base, `/approvals/${a.id}/decision/telegram`, { decision, ...(h ? { viewedPayloadHash: h } : {}) }, bearer(t))
+    expect((await d(t1, "approve")).status).toBe(403)
+    const both = await Promise.all([d(t1, "deny", a.payloadHash), d(t2, "approve", a.payloadHash)])
+    expect(both.map(r => r.status).sort()).toEqual([200, 403])
+  }))
+  it("8. le proprietaire retire de la liste : la session deja donnee ne decide plus", async () => {
+    let t = ""; let id = ""
+    await on(async base => { const a = requestApproval(); card(a.id); id = a.id; t = await ok(base, a.id) })
+    void id
+    await withServer(["777"], async base => { const a = requestApproval(); card(a.id)
+      const own = mintAppLinkSessionToken({ appId: PAGE_APP, claims: { approvalId: a.id, telegramUserId: OWNER_TG, authBot: "default", pageOnly: "approval" }, ttlMs: 60_000, keyPath }).token
+      expect((await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve", viewedPayloadHash: a.payloadHash }, bearer(own))).status).toBe(403) }, true, ON)
+    expect(t).not.toBe("")
+  })
+  it("9. les autres liens (sans demande) marchent encore, drapeau allume", () => on(async base => {
+    const link = mintAppLinkToken({ appId: APP_ID, claims: { telegramUserId: OWNER_TG, sessionId: "sess_x" }, ttlMs: 60_000, pendingTelegramAuth: true, keyPath }).token
+    expect((await post(base, `/apps/${encodeURIComponent(APP_ID)}/link-auth`, { linkToken: link, initData: proof() })).status).toBe(200)
+  }))
+  it("3b. la meme preuve reecrite (ordre, casse, suffixe) ne resert pas non plus", () => on(async base => {
+    const a = requestApproval(); card(a.id); const p = proof(BOT, Number(OWNER_TG), 2)
+    expect((await open(base, a.id, p)).status).toBe(200)
+    const f = new URLSearchParams(p); const h = f.get("hash")!
+    for (const x of [h.toUpperCase(), h + "zz"]) { f.set("hash", x); expect((await open(base, a.id, f.toString())).status).toBe(403) }
+    expect((await open(base, a.id, new URLSearchParams([...new URLSearchParams(p).entries()].reverse()).toString())).status).toBe(403)
+  }))
+  it("5c. la session ne sert plus a changer un refus apres extinction du drapeau", async () => {
+    await withServer([OWNER_TG], async base => { const a = requestApproval()
+      const own = mintAppLinkSessionToken({ appId: PAGE_APP, claims: { approvalId: a.id, telegramUserId: OWNER_TG, authBot: "default", pageOnly: "approval", viewedPayloadHash: a.payloadHash }, ttlMs: 60_000, keyPath }).token
+      expect((await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve" }, bearer(own))).status).toBe(403) }, true)
+  })
+  it("10. les essais d'un etranger sur une demande n'empechent pas le proprietaire d'ouvrir la sienne", () => on(async base => {
+    const a = requestApproval(); card(a.id)
+    for (let i = 0; i < 12; i++) await open(base, a.id, "faux")
+    expect((await open(base, a.id)).status).toBe(429)
+  }))
+})

@@ -42,6 +42,7 @@
  * changes `requestedBy`, so consume and cancel stay the operator's.
  */
 
+import { isPageOnlyClaim } from "../apps/link-token.js"
 import { appDoorRefusal, isolatedAppRefusal } from "../apps/isolated/reach.js"
 import { listSeenBy, seenBy, isWithheldFor, type MayRead } from "./isolated-view.js"
 import { handleRulesGrantMint, handleRulesRead, RULES_GRANT_PATH, RULES_PATH, RULES_PREVIEW_PATH, type RulesReadSources } from "./rules-read/route.js"
@@ -369,6 +370,9 @@ async function handleApprovalLink(
 
   const body = await readJsonBody(req)
   const decision = isJsonRecord(body) ? body.decision : undefined
+  // A card's page session answers the one act it was bound to: it changes no past answer, whatever the setting says now.
+  const pageOnly = isPageOnlyClaim(link.auth.claims)
+  if (pageOnly && decision === "reopen") return deny("page_only")
   if (decision === "reopen") {
     // The owner changes a refusal from the page: the link's verified actor is the only proof, and the engine checks it is the owner.
     if (!auth.linkChannel) return deny("channel_disabled")
@@ -393,7 +397,7 @@ async function handleApprovalLink(
   // replaced request under the same id), so the page says which act it displayed and a decision for another act is refused
   // rather than applied to something its reader never saw.
   const actShown = isJsonRecord(body) && typeof body.viewedPayloadHash === "string" ? body.viewedPayloadHash : undefined
-  if (auth.requireActShown === true && (actShown === undefined || current.payloadHash === undefined || actShown !== current.payloadHash)) {
+  if ((auth.requireActShown === true || pageOnly) && (actShown === undefined || actShown !== current.payloadHash || (pageOnly && actShown !== link.auth.claims.viewedPayloadHash))) {
     logAppLinkApprovalAccess({ request: link, allowed: false, reason: "act_not_shown", ...(ip ? { ip } : {}) })
     json(res, 403, { error: "act_not_shown", message: "this decision must name the act the page displayed (viewedPayloadHash)" })
     return

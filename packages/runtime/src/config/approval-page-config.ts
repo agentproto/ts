@@ -17,7 +17,7 @@ export const APPROVAL_PAGE_CONFIG_KEYS: readonly ConfigKeyEntry[] = [
   {
     path: "approvals.pageDecides",
     schema: z.boolean(),
-    apply: "hot",
+    apply: "restart",
     writable: false,
     section: "daemon",
     label: "Approval page decides",

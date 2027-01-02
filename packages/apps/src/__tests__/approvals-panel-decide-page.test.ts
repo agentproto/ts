@@ -16,6 +16,7 @@ const entry = (state: string) => ({
   approval: {
     id: "apr_1",
     title: "Run the emulator server",
+    preview: { summary: "Starts the emulator server on port 4010." },
     categoryVerified: true,
     state,
     target: "example/mcp_server_start",

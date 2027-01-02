@@ -41,6 +41,8 @@ export interface AppPageAuthDeps {
   botTokenOf(alias: string): Promise<string | undefined>
   /** `approvals.humanTelegramIds`. */
   ownerIds: readonly string[]
+  /** One proof, one request: records the proof as spent on this request, or says it already served. Asked on top of this door's own record. */
+  useProof?(initData: string, botId: string, signedPayload: string): Promise<"ok" | "used" | "unavailable">
   /** Injected by tests; a route-wide brake otherwise. Never shared with the link exchange's own limits. */
   attempts?: PageAttempts
   mint?(input: { claims: Record<string, string>; ttlMs: number }): { token: string; exp: number }
@@ -67,6 +69,29 @@ export function pageFormOf(body: unknown): PageForm | undefined {
   if (typeof initData !== "string" || initData === "") return undefined
   if (viewedPayloadHash !== undefined && typeof viewedPayloadHash !== "string") return undefined
   return { approvalId, initData, ...(typeof viewedPayloadHash === "string" ? { viewedPayloadHash } : {}) }
+}
+
+const text = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined)
+
+/** The receipt inside the card's own state (the bridge stores it under `receipt`), or undefined when it is not whole. */
+export function cardReceiptOf(state: unknown): { botId: string; chatId: string; alias: string } | undefined {
+  const receipt = state !== null && typeof state === "object" ? (state as Record<string, unknown>).receipt : undefined
+  if (receipt === null || typeof receipt !== "object") return undefined
+  const { botId, chatId, alias } = receipt as Record<string, unknown>
+  const [bot, chat, name] = [text(botId), text(chatId), text(alias)]
+  return bot && chat && name ? { botId: bot, chatId: chat, alias: name } : undefined
+}
+
+/** The proofs already exchanged here, by the signature's own bytes, for as long as Telegram's proof stays acceptable. */
+const spentProofs = new Map<string, number>()
+function spendProof(initData: string): boolean {
+  const now = Date.now()
+  for (const [key, until] of spentProofs) if (until <= now) spentProofs.delete(key)
+  const key = Buffer.from(new URLSearchParams(initData).get("hash") ?? "", "hex").toString("hex")
+  if (key === "" || spentProofs.has(key) || spentProofs.size >= 5_000) return false
+  // The age bound, plus the clock skew a proof may be ahead by.
+  spentProofs.set(key, now + (DEFAULT_INIT_DATA_MAX_AGE_SECONDS + 60) * 1000)
+  return true
 }
 
 const oncePerRoute = (): PageAttempts => createPageAttempts()
@@ -137,6 +162,13 @@ export async function handleAppPageAuth(
   if (!result.ok) {
     if (result.status === PAGE_TOO_MANY.status) spent(result.reason)
     else unavailable(result.reason)
+    return
+  }
+
+  // One proof, one exchange: this door keeps its own record, and the owner opening's record is asked too.
+  const use = !spendProof(form.initData) ? "used" : ((await deps.useProof?.(form.initData, resolvedBotId!, `approval-page:${result.claims.approvalId}`)) ?? "ok")
+  if (use !== "ok") {
+    unavailable(`proof_${use}`)
     return
   }
 
