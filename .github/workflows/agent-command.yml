@@ -286,13 +286,23 @@ jobs:
           permission-contents: read
           permission-pull-requests: write
 
+      # Without the App there is no limited token to hand out, so no sandbox.
+      - name: Say the sandbox is unavailable
+        if: steps.parse.outputs.sandboxable == 'true' && vars.BOT_APP_ID == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.ctx.outputs.number }}
+        run: |
+          gh api "repos/$REPO/issues/$NUMBER/comments" -f body='`/review` is unavailable here: it needs the GitHub App to be configured.' >/dev/null
+
       - name: Run sandboxed agent verb
         id: sandbox-verb
-        if: steps.parse.outputs.sandboxable == 'true'
+        if: steps.parse.outputs.sandboxable == 'true' && vars.BOT_APP_ID != ''
         continue-on-error: true
         uses: ./.github/actions/agentproto-run
         env:
-          GITHUB_TOKEN: ${{ steps.box-token.outputs.token || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.box-token.outputs.token }}
           # Same owner-controlled placement preference as ci.yml's review lane
           # (repo VARIABLE, e.g. `e2b`): without it `/review` would keep the config
           # order (computer first) while the push-triggered review runs e2b-first.
@@ -345,6 +355,7 @@ jobs:
           PR_NUMBER: ${{ steps.ctx.outputs.is_pr == 'true' && steps.ctx.outputs.number || '' }}
           ISSUE_NUMBER: ${{ steps.ctx.outputs.is_pr == 'false' && steps.ctx.outputs.number || '' }}
           ISSUE_ASSOCIATION: ${{ github.event.issue.author_association }}
+          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
           TOOLS_SHA: ${{ steps.head.outputs.tools }}
           # Writes the tools refused, reported by the step below.
           AGENTFLOW_REFUSED_LOG: ${{ runner.temp }}/refused-writes

@@ -187,6 +187,20 @@ if (ISSUE_NUMBER && !PR_NUMBER && WRITES_CODE.includes(parsed.verb) && !ISSUE_TR
   process.exit(0)
 }
 
+const canWrite = (login) => {
+  try {
+    const out = execFileSync('gh', ['api', `repos/{owner}/{repo}/collaborators/${login}/permission`, '--jq', '.permission'],
+      { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
+    return ['admin', 'write'].includes(out.trim())
+  } catch {
+    return false
+  }
+}
+if (ISSUE_NUMBER && !PR_NUMBER && parsed.verb === 'wiki' && !canWrite(process.env.ISSUE_AUTHOR ?? '')) {
+  postComment('`/wiki` needs an issue opened by someone with write access to the repository.')
+  process.exit(0)
+}
+
 switch (parsed.verb) {
   case 'help': {
     postComment(HELP)

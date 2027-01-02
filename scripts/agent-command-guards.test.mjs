@@ -14,7 +14,7 @@ function sandbox(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const log = join(dir, "calls.log")
   mkdirSync(join(dir, "bin"))
-  writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "${log}"\necho https://example.invalid/pr/1\n`, { mode: 0o755 })
+  writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "${log}"\ncase "$*" in *permission*) echo "$FAKE_PERMISSION" ;; *) echo https://example.invalid/pr/1 ;; esac\n`, { mode: 0o755 })
   const env = { PATH: `${join(dir, "bin")}${delimiter}${process.env.PATH}`, HOME: dir }
   return { dir, env, calls: () => (existsSync(log) ? readFileSync(log, "utf8") : ""), log }
 }
@@ -41,7 +41,7 @@ test("gh_open_pr opens the PR even when the footer cannot be built", t => {
 })
 
 /** Runs the dispatcher on an issue with the model API replaced by a recorder. */
-function dispatch(t, body, association) {
+function dispatch(t, body, association, extra = {}) {
   const box = sandbox(t)
   const stub = `import { appendFileSync } from "node:fs"
 globalThis.fetch = async () => { appendFileSync(${JSON.stringify(box.log)}, "model\\n"); throw new Error("no model in this test") }`
@@ -54,6 +54,7 @@ globalThis.fetch = async () => { appendFileSync(${JSON.stringify(box.log)}, "mod
       ISSUE_NUMBER: "9",
       ISSUE_ASSOCIATION: association,
       AGENTFLOW_PINNED_PATHS: ".github scripts",
+      ...extra,
     },
   })
   return box.calls()
@@ -78,8 +79,13 @@ test("the sandbox gets a token limited to reading code and writing the review", 
   assert.ok(mint, "a token is minted for the sandbox")
   assert.deepEqual(mint.match(/permission-[a-z-]+: \w+/g), ["permission-contents: read", "permission-pull-requests: write"])
   const run = steps.find(s => s.includes("id: sandbox-verb"))
-  assert.match(run, /GITHUB_TOKEN: \$\{\{ steps\.box-token\.outputs\.token \|\| secrets\.GITHUB_TOKEN \}\}/)
-  assert.doesNotMatch(run.replace(/^ *#.*$/gm, ""), /steps\.bot\.outputs\.token/)
+  // No other token, ever: without the App there is no sandbox at all.
+  assert.match(run, /GITHUB_TOKEN: \$\{\{ steps\.box-token\.outputs\.token \}\}\n/)
+  assert.doesNotMatch(run.match(/GITHUB_TOKEN: .*/)[0], /secrets\.|steps\.bot\./)
+  assert.match(run, /if: steps\.parse\.outputs\.sandboxable == 'true' && vars\.BOT_APP_ID != ''\n/)
+  const notice = steps.find(s => s.includes("vars.BOT_APP_ID == ''"))
+  assert.match(notice, /if: steps\.parse\.outputs\.sandboxable == 'true' && vars\.BOT_APP_ID == ''\n/)
+  assert.match(notice, /issues\/\$NUMBER\/comments/)
   assert.match(yml, /ISSUE_ASSOCIATION: \$\{\{ github\.event\.issue\.author_association \}\}/)
 })
 
@@ -96,5 +102,16 @@ test("no token is narrowed with a version of the action that ignores it", () => 
     }
   }
   assert.ok(narrowed > 0)
+})
+
+test("/wiki on an issue needs an author who can write to the repository", t => {
+  const wiki = permission => dispatch(t, "/wiki Home: x", "CONTRIBUTOR", { ISSUE_AUTHOR: "someone", FAKE_PERMISSION: permission })
+  for (const permission of ["read", "none", ""]) {
+    const calls = wiki(permission)
+    assert.doesNotMatch(calls, /^model$/m, permission)
+    assert.match(calls, /collaborators\/someone\/permission[\s\S]*gh issue comment 9 --body `\/wiki` needs/)
+  }
+  for (const permission of ["write", "admin"]) assert.match(wiki(permission), /^model$/m, permission)
+  assert.match(readFileSync(here("../.github/workflows/agent-command.yml"), "utf8"), /ISSUE_AUTHOR: \$\{\{ github\.event\.issue\.user\.login \}\}/)
 })
 
