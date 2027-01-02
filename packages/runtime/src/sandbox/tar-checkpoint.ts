@@ -44,6 +44,8 @@ export const DEFAULT_TAR_EXCLUDES: readonly string[] = [
   ".venv",
   "venv",
   ".DS_Store",
+  // Access to an app served from the box, wherever the app sits.
+  "app-serve.token",
 ]
 /** The box daemon's own files: left out at the root of the box's home only, so
  *  that a project's `.agentproto` folder is still packed. */
@@ -114,7 +116,7 @@ export function buildTarPackCommand(
   const home =
     `h=$([ -n "$HOME" ] && cd "$HOME" 2>/dev/null && pwd -P); d=$(pwd -P); d=\${d%/}; ` +
     `a=.; if tar --version 2>/dev/null | grep -q bsdtar; then a='^.'; fi; ` +
-    `case "$h/" in "$d"/*) for n in ${HOME_TAR_EXCLUDES.map(shellQuote).join(" ")}; ` +
+    `case "$h/" in "$d"/*) [ -z "$(tail -c 1 "$ex")" ] || echo >> "$ex"; for n in ${HOME_TAR_EXCLUDES.map(shellQuote).join(" ")}; ` +
     `do printf '%s%s/%s\\n' "$a" "\${h#"$d"}" "$n" >> "$ex"; done;; esac`
   return (
     `cd ${shellQuote(dir)} || { echo "working dir does not exist in the box" >&2; exit 3; }; ` +

@@ -153,6 +153,24 @@ describe("tar workspace checkpoint", () => {
     expect(projectFiles.filter(file => !existsSync(join(fresh, file)))).toEqual([])
   })
 
+  it("keeps both exclusions when .gitignore has no final newline", async () => {
+    await put(boxDir, [...ownFiles, ".env"])
+    await writeFile(join(boxDir, ".gitignore"), ".env")
+    const fresh = await roundTrip(boxDir)
+    expect([".env", ...ownFiles].filter(file => existsSync(join(fresh, file)))).toEqual([])
+  })
+
+  it("leaves an app's serve token out wherever it is", async () => {
+    await put(boxDir, [".agentproto/app-serve.token", "apps/a/.agentproto/app-serve.token", "apps/a/main.ts"])
+    const home = join(root, "home")
+    await mkdir(home)
+    const fresh = await roundTrip(home)
+    expect(existsSync(join(fresh, "apps/a/main.ts"))).toBe(true)
+    expect(
+      [".agentproto/app-serve.token", "apps/a/.agentproto/app-serve.token"].filter(file => existsSync(join(fresh, file))),
+    ).toEqual([])
+  })
+
   it("keeps a project's .agentproto folder", async () => {
     await put(boxDir, projectFiles)
     const home = join(root, "home")
