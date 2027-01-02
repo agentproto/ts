@@ -685,7 +685,6 @@ export const DAEMON_TOKEN_PATH = "$HOME/.agentproto-daemon.token"
  *  outlives the synchronous exec call, logging to DAEMON_LOG_PATH so a failed
  *  boot can be diagnosed in-box. The token lives ONLY in this script. */
 export function buildServeCommand(opts: {
-  token: string
   port: number
   workspace: string
   allowOrigin?: string
@@ -698,14 +697,17 @@ export function buildServeCommand(opts: {
  *  only the names in `DAEMON_ONLY_ENV_KEYS` are exported, anything else is
  *  dropped. Credentials belong in the create env. */
 function serveCommand(
-  opts: { token: string; port: number; workspace: string; allowOrigin?: string },
+  opts: { port: number; workspace: string; allowOrigin?: string },
   daemonEnv: Record<string, string>,
 ): string {
   const safeEnv: Record<string, string> = {}
   for (const [k, v] of Object.entries(daemonEnv)) if (DAEMON_ONLY_ENV_KEYS.has(k)) safeEnv[k] = v
   const origin = opts.allowOrigin ? ` --allow-origin ${shQuote(opts.allowOrigin)}` : ""
   const marker = opts.allowOrigin ? `printf %s ${shQuote(opts.allowOrigin)} > "${DAEMON_ORIGIN_PATH}"; ` : ""
-  const tokenFile = `umask 077; printf %s ${shQuote(opts.token)} > "${DAEMON_TOKEN_PATH}"; `
+  // The token is made in the box and read back from its file: no command holds it.
+  const tokenFile =
+    `umask 077; node -e "process.stdout.write(require('crypto').randomUUID())" ` +
+    `> "${DAEMON_TOKEN_PATH}" || exit 1; `
   const authConfig =
     `AGENTPROTO_AUTH_TOKEN="$(cat "${DAEMON_TOKEN_PATH}")" ` +
     `${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")} || exit 1; `
@@ -1647,7 +1649,7 @@ async function bootOnClient(
     const mcpOrigin = new URL(boxUrl(sandboxId, port, config.gatewayUrl, published)).origin
     throwIfBootCancelled(opts.signal, sandboxId)
     daemonToken = await withinDeadline("daemon healthy", () =>
-      daemonHealthyOrThrow(client, sandboxId as string, config, randomUUID(), port, workspace, mcpOrigin, daemonEnv, bootLog),
+      daemonHealthyOrThrow(client, sandboxId as string, config, port, workspace, mcpOrigin, daemonEnv, bootLog),
     )
     bootLog(`computer ${sandboxId} daemon healthy`)
     throwIfBootCancelled(opts.signal, sandboxId)
@@ -1739,7 +1741,6 @@ async function connectOnClient(
     client,
     currentId,
     config,
-    randomUUID(),
     port,
     workspace,
     mcpOrigin,
@@ -1861,7 +1862,6 @@ async function daemonHealthyOrThrow(
   client: ComputerControllerClient,
   id: string,
   config: ComputerSandboxConfig,
-  daemonToken: string,
   port: number,
   workspace: string,
   mcpOrigin: string,
@@ -1881,12 +1881,10 @@ async function daemonHealthyOrThrow(
     const current = recorded.exitCode === 0 ? recorded.stdout.trim() : ""
     if (current !== "" && current !== mcpOrigin) {
       await hardExec(client, id, bashArgv(`pkill -f '[a]gentproto serve' || true`), 10)
-      await startDaemonAndWait(client, id, config, daemonToken, port, workspace, mcpOrigin, daemonEnv)
-      return daemonToken
+      return startDaemonAndWait(client, id, config, port, workspace, mcpOrigin, daemonEnv)
     }
     // The running daemon keeps the token it was started with: read it back.
-    const stored = await hardExec(client, id, bashArgv(`cat "${DAEMON_TOKEN_PATH}" 2>/dev/null`), 10)
-    return stored.exitCode === 0 && stored.stdout.trim() !== "" ? stored.stdout.trim() : undefined
+    return readDaemonToken(client, id)
   }
 
   const detachedIo = createDetachedExecIo(client, id)
@@ -1910,24 +1908,27 @@ async function daemonHealthyOrThrow(
     if (setup.exitCode !== 0) throw bootStepError("setup command", id, setup)
   }
 
-  await startDaemonAndWait(client, id, config, daemonToken, port, workspace, mcpOrigin, daemonEnv)
-  return daemonToken
+  return startDaemonAndWait(client, id, config, port, workspace, mcpOrigin, daemonEnv)
+}
+
+async function readDaemonToken(client: ComputerControllerClient, id: string): Promise<string | undefined> {
+  const stored = await hardExec(client, id, bashArgv(`cat "${DAEMON_TOKEN_PATH}" 2>/dev/null`), 10)
+  return stored.exitCode === 0 && stored.stdout.trim() !== "" ? stored.stdout.trim() : undefined
 }
 
 async function startDaemonAndWait(
   client: ComputerControllerClient,
   id: string,
   config: ComputerSandboxConfig,
-  daemonToken: string,
   port: number,
   workspace: string,
   mcpOrigin: string,
   daemonEnv: Record<string, string>,
-): Promise<void> {
+): Promise<string> {
   await hardExec(
     client,
     id,
-    bashArgv(serveCommand({ token: daemonToken, port, workspace, allowOrigin: mcpOrigin }, daemonEnv)),
+    bashArgv(serveCommand({ port, workspace, allowOrigin: mcpOrigin }, daemonEnv)),
     15,
   )
 
@@ -1945,6 +1946,9 @@ async function startDaemonAndWait(
         `within ${waitSeconds}s (see ~/.agentproto-daemon.log in the box)`,
     )
   }
+  const token = await readDaemonToken(client, id)
+  if (!token) throw new Error(`@agentproto/sandbox-computer: no daemon token file on computer "${id}"`)
+  return token
 }
 
 /** Marker the in-box package-version probe carries (test controllers key on it). */

@@ -539,9 +539,15 @@ export function daemonAuthConfigCommand(authTokenEnvVar: string): string {
   return `node -e "${DAEMON_AUTH_CONFIG_SCRIPT}" ${authTokenEnvVar}`
 }
 
+/** `agentproto serve`, without the token variable once the config holds it: the
+ *  daemon and what it spawns do not get it in their environment. */
+function serveProgram(opts: ResolvedOptions): string {
+  return opts.requireAuth ? `env -u ${opts.authTokenEnvVar} agentproto serve` : "agentproto serve"
+}
+
 /** The whole shell launch: the config first, then the daemon. */
 function serveShellCommand(opts: ResolvedOptions): string {
-  const serve = `agentproto serve ${serveArgs(opts, shQuote).join(" ")}`
+  const serve = `${serveProgram(opts)} ${serveArgs(opts, shQuote).join(" ")}`
   return opts.requireAuth ? `${daemonAuthConfigCommand(opts.authTokenEnvVar)} && ${serve}` : serve
 }
 
@@ -574,7 +580,7 @@ function buildSystemdUnit(opts: ResolvedOptions): string {
     "[Service]",
     `EnvironmentFile=-${opts.envFilePath}`,
     ...(opts.requireAuth ? [`ExecStartPre=${daemonAuthConfigCommand(opts.authTokenEnvVar)}`] : []),
-    `ExecStart=agentproto serve ${args.join(" ")}`,
+    `ExecStart=${serveProgram(opts)} ${args.join(" ")}`,
     "Restart=always",
   ]
   if (opts.systemdUser.length > 0) {

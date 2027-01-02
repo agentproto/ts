@@ -5,7 +5,7 @@
  * knobs per test for failures and exec-script interception.
  */
 
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http"
 import {
   attachRequestSchema,
@@ -704,7 +704,8 @@ export class FakeController {
         this.serveCount++
         const origin = /--allow-origin '([^']*)'/.exec(script)
         this.daemonOrigin = origin?.[1]
-        this.daemonToken = /printf %s '([^']*)' > "\$HOME\/\.agentproto-daemon\.token"/.exec(script)?.[1]
+        // The box makes the token itself; `cat` of the token file returns it.
+        this.daemonToken = script.includes('> "$HOME/.agentproto-daemon.token"') ? randomUUID() : undefined
       }
       return { exitCode: 0, stdout: "started", stderr: "" }
     }

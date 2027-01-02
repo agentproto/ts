@@ -164,6 +164,7 @@ describe("bootstrapDaemon — systemd", () => {
     expect(unitWrite?.content).toContain("EnvironmentFile=-/etc/agentproto/agentproto.env")
     expect(unitWrite?.content).toContain('--bind "0.0.0.0"')
     expect(unitWrite?.content).toContain(`ExecStartPre=${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")}\n`)
+    expect(unitWrite?.content).toContain("ExecStart=env -u AGENTPROTO_AUTH_TOKEN agentproto serve ")
     expect(unitWrite?.content).not.toContain("--auth-token")
     expect(unitWrite?.content).not.toContain(SECRET)
 
@@ -328,7 +329,9 @@ describe("bootstrapDaemon — detached-loop", () => {
     expect(scriptWrite?.mode).toBe(0o700)
     expect(scriptWrite?.content).toContain("while true; do")
     expect(scriptWrite?.content).toContain(". '/etc/agentproto/agentproto.env'")
-    expect(scriptWrite?.content).toContain(`${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")} && agentproto serve `)
+    expect(scriptWrite?.content).toContain(
+      `${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")} && env -u AGENTPROTO_AUTH_TOKEN agentproto serve `,
+    )
     expect(scriptWrite?.content).not.toContain("--auth-token")
     expect(scriptWrite?.content).not.toContain(SECRET)
 
@@ -387,7 +390,7 @@ describe("bootstrapDaemon — detached-process", () => {
     expect(started[0]).toEqual({
       command:
         `${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")} && ` +
-        "agentproto serve --port 18790 --bind '0.0.0.0' --workspace '/work/home' --allow-origin 'https://box.example.test'",
+        "env -u AGENTPROTO_AUTH_TOKEN agentproto serve --port 18790 --bind '0.0.0.0' --workspace '/work/home' --allow-origin 'https://box.example.test'",
       env: { FOO: "bar", AGENTPROTO_AUTH_TOKEN: SECRET },
       workspace: "/work/home",
       port: 18790,

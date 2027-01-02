@@ -99,7 +99,7 @@ describe("daytonaSandboxProvider", () => {
       // The shared bootstrap helper single-quotes every serve argv value (including bind).
       expect(serve).toContain("agentproto serve --port 18790 --bind '0.0.0.0' --workspace '/work/home'")
       expect(serve).toContain("--allow-origin 'https://18790-sbx_1.daytona.example'")
-      expect(serve).toContain(`${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")} && agentproto serve `)
+      expect(serve).toContain(`${daemonAuthConfigCommand("AGENTPROTO_AUTH_TOKEN")} && env -u AGENTPROTO_AUTH_TOKEN agentproto serve `)
       expect(serve).not.toContain("--auth-token")
       expect(serve).not.toContain(serveOpts.env.AGENTPROTO_AUTH_TOKEN)
       expect(serveOpts.env).toMatchObject({ OPENROUTER_API_KEY: "k" })
