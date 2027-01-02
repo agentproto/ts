@@ -829,6 +829,10 @@ export class McpProxyRegistry {
     if (importShape(entry) !== resolvedShape) {
       return { allow: false, reason: `import "${entry.alias}" changed while the call was being decided; nothing was sent.` }
     }
+    // This caller sends the call itself: the companion program, the path check and the fingerprint would all be skipped.
+    if (localFileActionFor(entry.localFiles, toolName)) {
+      return { allow: false, reason: `tool "${toolName}" of import "${entry.alias}" is a local file action, which an app page may not use; nothing was sent.` }
+    }
     return this.decideCall(entry.alias, entry, toolName, args, context, onConnection)
   }
 

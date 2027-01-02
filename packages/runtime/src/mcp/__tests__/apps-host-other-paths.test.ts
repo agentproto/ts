@@ -67,7 +67,7 @@ afterEach(async () => {
   rmSync(home, { recursive: true, force: true })
 })
 
-function writeImports(...imports: Array<{ alias: string; id?: string; allowTools?: string[]; url?: string }>) {
+function writeImports(...imports: Array<{ alias: string; id?: string; allowTools?: string[]; url?: string; localFiles?: unknown[] }>) {
   writeFileSync(
     join(home, ".agentproto", "imported-mcps.json"),
     JSON.stringify({
@@ -77,6 +77,7 @@ function writeImports(...imports: Array<{ alias: string; id?: string; allowTools
         alias: i.alias,
         addedAt: "",
         ...(i.allowTools ? { allowTools: i.allowTools } : {}),
+        ...(i.localFiles ? { localFiles: i.localFiles } : {}),
         snapshot: { id: given ?? `manual:cli:${i.alias}`, name: given ?? i.alias, source: "workspace", scope: "cli", type: "http", url: i.url ?? url },
       })),
     }),
@@ -133,6 +134,17 @@ describe("a configured server that is an import's server", () => {
     const { host } = makeHost()
     expect((await call(host, "wide")).isError).toBe(true)
     expect(reached).toEqual([])
+  })
+
+  it("refuses an app page's call on a local-file action before the guard, and sends nothing", async () => {
+    writeImports({ alias: "ledger", localFiles: [{ action: "write_item", pathArgument: "filePath", program: "sender" }] })
+    let asked = 0
+    const { host } = makeHost({ guard: async () => { asked += 1; return { allow: true } } })
+    const out = await call(host, "ledger")
+    expect({ reached, asked }).toEqual({ reached: [], asked: 0 })
+    expect(out.isError).toBe(true)
+    expect(JSON.stringify(out.content)).toContain("is a local file action")
+    expect((await call(host, "ledger", "read_item")).isError).toBeFalsy()
   })
 
   it("is asked of the guard under the import's alias", async () => {

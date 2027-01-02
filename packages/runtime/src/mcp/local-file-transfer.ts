@@ -17,7 +17,17 @@ import { createReadStream, promises as fs } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, isAbsolute, relative, resolve as resolvePath } from "node:path"
-import type { ImportedMcpLocalFileAction } from "./imports.js" 
+import { PREVIEW_MAX_STRING } from "../approvals/masked-preview.js"
+import { redactArgs, redactUrl } from "./discovery/redact.js"
+import type { ImportedMcpLocalFileAction } from "./imports.js"
+import {
+  LOCAL_FILE_COMMAND_ARG,
+  LOCAL_FILE_DESTINATION_ARG,
+  LOCAL_FILE_SHA256_ARG,
+  LOCAL_FILE_SIZE_ARG,
+} from "./local-file-args.js"
+import { isSecretParam, SECRET_SHAPE } from "./secret-detection.js"
+import { hiddenValueMark } from "./server-identity.js"
 
 export interface LocalFileFingerprint {
   sizeBytes: number
@@ -48,9 +58,10 @@ export interface LocalFileRunError {
 
 export type LocalFileOutcome = LocalFileRunResult | LocalFileRunError
 
-/** The argument names added by the daemon. They describe the content the agreement covers. */
-export const LOCAL_FILE_SIZE_ARG = "fileSizeBytes"
-export const LOCAL_FILE_SHA256_ARG = "fileSha256"
+export { LOCAL_FILE_COMMAND_ARG, LOCAL_FILE_DESTINATION_ARG, LOCAL_FILE_SHA256_ARG, LOCAL_FILE_SIZE_ARG }
+
+const UNKNOWN_SEND_OUTCOME =
+  "the outcome of this send is unknown: the destination may already hold the file, so check before sending it again"
 
 function asObject(args: unknown): Record<string, unknown> {
   if (!args || typeof args !== "object" || Array.isArray(args)) return {}
@@ -151,6 +162,45 @@ export function localFileActionFor(
   return localFiles?.find(f => f.action === toolName)
 }
 
+const ASSIGNMENT_PREFIX = /^-{0,2}([\w.-]+)=/
+const SECRET_HEADER = /^\s*[\w-]*(?:authorization|api-?key|cookie|token|secret)[\w-]*\s*:/i
+const UNSHOWABLE = /[\p{C}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Z}/gu
+
+/**
+ * The configured command as the card shows it. An argument that can carry a
+ * secret is masked and followed by `mark:`, a hash keyed with this
+ * installation's key, so that the agreement still changes with the value.
+ * Undefined when that mark cannot be computed.
+ */
+export function shownCommand(argv: readonly string[]): string | undefined {
+  let unmarked = false
+  const redacted = redactArgs(argv)
+  const shown = argv
+    .map((arg, i) => {
+      const assignment = ASSIGNMENT_PREFIX.exec(arg)
+      const value = assignment ? arg.slice(assignment[0].length) : arg
+      const header = SECRET_HEADER.exec(value)?.[0]
+      const flag = argv[i - 1]
+      const named =
+        (assignment !== null && isSecretParam(assignment[1]!)) ||
+        (flag !== undefined && flag.startsWith("-") && !flag.includes("=") && !arg.startsWith("-") && isSecretParam(flag.replace(/^-+/, "")))
+      let masked: string | undefined
+      if (named || header !== undefined || SECRET_SHAPE.test(value)) {
+        masked = `${assignment?.[0] ?? ""}${header === undefined ? "" : `${header} `}[redacted]`
+      } else if (redacted[i] !== arg) {
+        masked = redacted[i]!
+      } else if (value.includes("://") && redactUrl(value) !== value) {
+        masked = `${assignment?.[0] ?? ""}[redacted]`
+      }
+      const mark = masked === undefined ? undefined : hiddenValueMark(arg)
+      if (masked !== undefined && mark === undefined) unmarked = true
+      const text = masked === undefined ? arg : `${masked} mark:${mark}`
+      return JSON.stringify(text).replace(UNSHOWABLE, c => `\\u{${c.codePointAt(0)!.toString(16)}}`)
+    })
+    .join(" ")
+  return unmarked ? undefined : shown
+}
+
 /**
  * Prepare a local-file action before the agreement card: validate the path,
  * compute size + SHA-256, and return args augmented with the fingerprint.
@@ -165,7 +215,28 @@ export async function prepareLocalFileAction(
   if (typeof rawPath !== "string") {
     return { ok: false, error: `local file action "${action.action}" requires a "${action.pathArgument}" argument` }
   }
+  // The companion only receives the path: another argument would be on the card and have no effect.
+  const ignored = Object.keys(obj).filter(key => key !== action.pathArgument)
+  if (ignored.length > 0) {
+    const names = ignored.map(k => `"${k}"`).join(", ")
+    return { ok: false, error: `local file action "${action.action}" only takes "${action.pathArgument}"; remove ${names}` }
+  }
   const mode = action.mode ?? "send"
+  const command = shownCommand([action.program, ...(action.args ?? [])])
+  if (command === undefined) {
+    return { ok: false, error: `local file action "${action.action}" has a hidden argument this daemon cannot mark; nothing was run` }
+  }
+  // A card cuts a longer value, and the part cut could be what says where the file goes.
+  if (command.length > PREVIEW_MAX_STRING) {
+    return {
+      ok: false,
+      error: `local file action "${action.action}": the configured command is too long to be shown in full (${command.length} characters, ${PREVIEW_MAX_STRING} at most); nothing was run`,
+    }
+  }
+  const shown = {
+    ...(action.destination ? { [LOCAL_FILE_DESTINATION_ARG]: action.destination } : {}),
+    [LOCAL_FILE_COMMAND_ARG]: command,
+  }
   const resolved = await resolveAllowedLocalPath(rawPath, allowedRoots, { mustExist: mode === "send" })
   if (!resolved.ok) return resolved
 
@@ -174,7 +245,7 @@ export async function prepareLocalFileAction(
     return {
       ok: true,
       prepared: {
-        args: { ...obj, [action.pathArgument]: resolved.path },
+        args: { ...obj, [action.pathArgument]: resolved.path, ...shown },
         filePath: resolved.path,
         fingerprint: { sizeBytes: 0, sha256: "" },
         allowedRoots,
@@ -199,6 +270,7 @@ export async function prepareLocalFileAction(
         [action.pathArgument]: resolved.path,
         [LOCAL_FILE_SIZE_ARG]: fingerprint.sizeBytes,
         [LOCAL_FILE_SHA256_ARG]: fingerprint.sha256,
+        ...shown,
       },
       filePath: resolved.path,
       fingerprint,
@@ -272,6 +344,9 @@ class CompanionAbortError extends Error {
   constructor(message: string) { super(message); this.name = "CompanionAbortError" }
 }
 
+/** An error raised by a process that did start. */
+class CompanionStartedError extends Error {}
+
 async function runProgram(
   program: string,
   args: readonly string[],
@@ -334,7 +409,8 @@ async function runProgram(
     child.stderr?.setEncoding("utf8")
     child.stdout?.on("data", (chunk: string) => { if (stdout.length < 64_000) stdout += chunk })
     child.stderr?.on("data", (chunk: string) => { if (stderr.length < 64_000) stderr += chunk })
-    child.on("error", (err) => finishReject(err))
+    // No pid means the process never started.
+    child.on("error", (err) => finishReject(child.pid === undefined ? err : new CompanionStartedError(err.message)))
     child.on("exit", () => {
       // If we aborted, settle now even if inherited stdio keeps pipes open.
       if (abortReason) forceSettleAbort()
@@ -377,6 +453,11 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
     }
   }
 
+  // Checked before the start, so that an abort already raised sends nothing.
+  if (opts.signal?.aborted) {
+    return { ok: false, error: "local file companion aborted", answered: true }
+  }
+
   const mkdtempFn = opts.mkdtempImpl ?? mkdtemp
   const tempHome = await mkdtempFn(resolvePath(tmpdir(), "agentproto-local-file-"))
   try {
@@ -394,14 +475,19 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
 
     const args = buildProgramArgs(action, prepared)
     const spawnImpl = opts.spawnImpl ?? spawn
+    // Once a send has started, a failure does not say whether the file arrived.
+    const failedAfterStart = (error: string): LocalFileRunError => ({
+      ok: false,
+      error: mode === "send" ? `${UNKNOWN_SEND_OUTCOME} (${error})` : error,
+      answered: true,
+    })
     let ran: { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }
     try {
       ran = await runProgram(action.program, args, env, spawnImpl, { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 120_000 })
     } catch (err) {
       const msg = redact(err instanceof Error ? err.message : String(err), secret)
-      if (err instanceof CompanionAbortError) {
-        return { ok: false, error: msg, answered: true }
-      }
+      if (err instanceof CompanionAbortError) return failedAfterStart(msg)
+      if (err instanceof CompanionStartedError) return failedAfterStart(`local file companion failed: ${msg}`)
       return { ok: false, error: `local file companion failed to start: ${msg}`, answered: true }
     }
 
@@ -409,7 +495,7 @@ export async function runLocalFileAction(opts: RunLocalFileActionOptions): Promi
     const stderr = redact(ran.stderr.trim(), secret)
     if (ran.code !== 0) {
       const detail = stderr || stdout || (ran.signal ? `signal ${ran.signal}` : `exit code ${ran.code ?? "unknown"}`)
-      return { ok: false, error: `local file companion failed: ${detail}`, answered: true }
+      return failedAfterStart(`local file companion failed: ${detail}`)
     }
 
     let parsed: unknown = stdout
