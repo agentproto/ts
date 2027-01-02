@@ -98,9 +98,9 @@ function appendSummary(line) {
  *  run that cannot ask GitHub answers true, like an API failure does. */
 async function postedSince(since) {
   const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: api } = process.env
-  let pr
+  let pr, headSha
   try {
-    pr = JSON.parse(process.env.WORKFLOW_INPUT ?? "{}").prNumber
+    ;({ prNumber: pr, headSha } = JSON.parse(process.env.WORKFLOW_INPUT ?? "{}"))
   } catch {
     return false
   }
@@ -109,7 +109,7 @@ async function postedSince(since) {
     log("warning: GITHUB_REPOSITORY or GITHUB_TOKEN is missing, the PR's reviews cannot be read")
     return true
   }
-  return reviewPostedSince({ api, repo, pr, token, since })
+  return reviewPostedSince({ api, repo, pr, token, since, headSha })
 }
 
 async function main() {

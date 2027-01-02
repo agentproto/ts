@@ -317,8 +317,10 @@ export function agentConfigForRung(config, adapter, rung, keyValue) {
  * posts without leaving an artifact marker, and its step is not done yet when
  * the idle cut lands, so a silent lane is checked against GitHub before the
  * next one runs. An API failure answers true: no second review on a doubt.
+ * A dismissed or set-aside review, or one on another commit than `headSha` (the
+ * commit to read, when the job names it), is not a posted review.
  */
-export async function reviewPostedSince({ api = "https://api.github.com", repo, pr, token, since, fetchImpl = fetch }) {
+export async function reviewPostedSince({ api = "https://api.github.com", repo, pr, token, since, headSha, fetchImpl = fetch }) {
   try {
     for (let page = 1; page <= 10; page++) {
       const res = await fetchImpl(`${api}/repos/${repo}/pulls/${pr}/reviews?per_page=100&page=${page}`, {
@@ -327,7 +329,13 @@ export async function reviewPostedSince({ api = "https://api.github.com", repo, 
       })
       if (!res.ok) return true
       const reviews = await res.json()
-      if (reviews.some(r => r?.user?.type === "Bot" && Date.parse(r.submitted_at) >= since - 5_000)) return true
+      const counts = r =>
+        r?.user?.type === "Bot" &&
+        Date.parse(r.submitted_at) >= since - 5_000 &&
+        r.state !== "DISMISSED" &&
+        !String(r.body ?? "").includes("<!-- read-head -->") &&
+        (!headSha || r.commit_id === headSha)
+      if (reviews.some(counts)) return true
       if (reviews.length < 100) return false
     }
     return true

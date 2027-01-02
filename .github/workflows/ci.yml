@@ -1119,7 +1119,7 @@ jobs:
         run: |
           # --paginate + `jq -s add` (per-page eval otherwise miscounts, matches
           # the postcheck step's recipe).
-          REVIEWS=$(gh api --paginate "repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews" | jq -s 'add // []')
+          REVIEWS=$(gh api --paginate "repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews" | jq -s 'add // [] | [.[] | select((.body // "" | contains("<!-- read-head -->") | not))]')
           # commit_id drifts with the branch HEAD after force-pushes — extract
           # the frozen SHA from the provenance footer instead (#1088).
           HEAD_SHORT="${HEAD_SHA:0:7}"
@@ -1214,7 +1214,7 @@ jobs:
           # match the frozen SHA from the provenance footer instead (#1088).
           HEAD_SHORT="${HEAD_SHA:0:7}"
           EXISTING=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" \
-            | jq -s --arg hs "$HEAD_SHORT" 'add // [] | [.[] | select(
+            | jq -s --arg hs "$HEAD_SHORT" 'add // [] | [.[] | select((.body // "" | contains("<!-- read-head -->") | not) and
               ((try (.body // "" | match("sha `([0-9a-f]{7,40})`").captures[0].string) catch null) // "")[:7] == $hs
             )] | length')
           if [ "${EXISTING:-0}" -gt 0 ] 2>/dev/null && [ "$CHANGESET_SETTLED" = "true" ]; then
@@ -1271,7 +1271,7 @@ jobs:
             # review-post no-op) would otherwise slip through as a FALSE GREEN
             # (PR #625). Only trust the bypass if a real review exists for HEAD^.
             PARENT_SHA="$(git rev-parse HEAD^)"
-            REVIEW_COUNT="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" | jq -s "add | [.[] | select(.commit_id==\"$PARENT_SHA\")] | length")"
+            REVIEW_COUNT="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" | jq -s "add | [.[] | select(.commit_id==\"$PARENT_SHA\" and (.body // \"\" | contains(\"<!-- read-head -->\") | not))] | length")"
             if [ "${REVIEW_COUNT:-0}" -gt 0 ] 2>/dev/null; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
               echo "HEAD is the reviewer's changeset commit; parent $PARENT_SHA has $REVIEW_COUNT review(s) — skipping the re-review."
@@ -1540,6 +1540,8 @@ jobs:
           # elsewhere in this file (it's machine-written JSON, but the
           # convention is uniform regardless of source).
           REVIEWER_ARTIFACTS: ${{ steps.reviewer-agentproto.outputs.artifacts }}
+          # The ledger does not know that a review was set aside.
+          SET_ASIDE: ${{ steps.readhead.outputs.set_aside }}
         run: |
           # Prefer the ledger over a live-head guess: on the sandbox lane,
           # deliver-artifact.mjs records the review's id the INSTANT it posts
@@ -1554,7 +1556,7 @@ jobs:
           # account tier fired a genuine duplicate review against the new
           # head. An empty ledger (host placement, no e2b box) falls straight
           # through to the pre-existing live-head recount.
-          if node -e '
+          if [ "$SET_ASIDE" != "true" ] && node -e '
             import("./scripts/lib/artifact-ledger.mjs").then(({ parseArtifacts, pickArtifact }) => {
               const artifacts = parseArtifacts(process.env.REVIEWER_ARTIFACTS)
               process.exit(pickArtifact(artifacts, "review") ? 0 : 1)
@@ -1588,7 +1590,7 @@ jobs:
           # which only ever disarms the fallback tiers (no duplicate risk).
           count_reviews() {
             gh api --paginate "repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews" \
-              | jq -s --arg since "$JOB_START" 'add | [.[] | select(.user.type=="Bot" and .submitted_at >= $since)] | length'
+              | jq -s --arg since "$JOB_START" 'add | [.[] | select(.user.type=="Bot" and .submitted_at >= $since and .state != "DISMISSED" and (.body // "" | contains("<!-- read-head -->") | not))] | length'
           }
           COUNT=""
           for attempt in 1 2 3; do

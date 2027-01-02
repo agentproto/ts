@@ -3,6 +3,8 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { MARKER, setAsideUnread, unreadReviews } from "./review-read-head.mjs"
+import { reviewPostedSince } from "../.github/actions/agentproto-run/credential-rotation.mjs"
+import { decideReviewReconciliation } from "../.github/agentproto-workflows/lib/reconcile-review-state.mjs"
 
 const READ = "a".repeat(40)
 const OTHER = "b".repeat(40)
@@ -24,9 +26,15 @@ test("a review of this run on another commit than the one read is set apart", ()
   assert.deepEqual(pick([review({ state: "COMMENTED" })]), [1])
 })
 
-test("a review on the commit read, or naming the commit it is on, is kept", () => {
+test("only a review on the commit read is kept, whatever its body says", () => {
   assert.deepEqual(pick([review({ commit_id: READ })]), [])
-  assert.deepEqual(pick([review({ body: `sha \`${OTHER.slice(0, 7)}\`` })]), [])
+  assert.deepEqual(pick([review({ body: `sha \`${OTHER}\`` })]), [1])
+  assert.deepEqual(pick([review({ body: `sha \`${READ}\`` })]), [1])
+  assert.deepEqual(pick([review({ body: MARKER })]), [1])
+})
+
+test("a comment already marked is not marked again", () => {
+  assert.deepEqual(pick([review({ state: "COMMENTED", body: MARKER })]), [])
 })
 
 test("older reviews, other authors and dismissed reviews are left alone", () => {
@@ -70,9 +78,57 @@ test("ci gives the reviewer the commit to read, and checks the reviews afterward
   assert.match(ci.slice(at, at + 900), /node scripts\/review-read-head\.mjs/)
 })
 
+test("the fallback check does not count a marked review either", () => {
+  const postcheck = ci.slice(ci.indexOf("id: postcheck"), ci.indexOf("id: reviewer\n"))
+  assert.ok(postcheck.includes(`contains("${MARKER}")`))
+})
+
 test("the gate neither counts a marked review nor passes when one stayed in place", () => {
   const verify = ci.slice(ci.indexOf("id: verify"), ci.indexOf("id: reconcile"))
   assert.ok(verify.includes(`contains(\\"${MARKER}\\")`))
   assert.match(verify, /READ_HEAD_FAILED: \$\{\{ needs\.pr-review\.outputs\.readhead__failed \}\}/)
   assert.match(verify, /\[ "\$READ_HEAD_FAILED" = "true" \]/)
+})
+
+// A review that was set aside is not a posted review, wherever the job looks for one.
+test("every review listing of ci.yml leaves marked reviews out", () => {
+  const lines = ci.split("\n")
+  const listings = lines.flatMap((line, i) => (/gh api .*\/reviews"/.test(line) ? [lines.slice(i, i + 4).join("\n")] : []))
+  assert.equal(listings.length, 5)
+  for (const listing of listings) assert.match(listing, /contains\(\\?"<!-- read-head -->\\?"\) \| not/)
+})
+
+test("a review that was set aside does not let the ledger claim a posted review", () => {
+  const postcheck = ci.slice(ci.indexOf("id: postcheck"), ci.indexOf("id: reviewer\n"))
+  assert.match(postcheck, /SET_ASIDE: \$\{\{ steps\.readhead\.outputs\.set_aside \}\}/)
+  assert.match(postcheck, /\[ "\$SET_ASIDE" != "true" \] && node -e/)
+})
+
+test("the next lane runs when the only review is set aside, dismissed or on another commit", async () => {
+  const since = Date.parse("2027-01-02T10:00:00Z")
+  const ask = over =>
+    reviewPostedSince({
+      repo: "o/r",
+      pr: 1,
+      token: "t",
+      since,
+      headSha: READ,
+      fetchImpl: async () => ({
+        ok: true,
+        json: async () => [{ user: { type: "Bot" }, submitted_at: "2027-01-02T10:05:00Z", state: "APPROVED", commit_id: READ, body: "", ...over }],
+      }),
+    })
+  assert.equal(await ask({}), true)
+  assert.equal(await ask({ commit_id: OTHER }), false)
+  assert.equal(await ask({ state: "DISMISSED" }), false)
+  assert.equal(await ask({ state: "COMMENTED", body: MARKER }), false)
+})
+
+test("a marked comment is not upgraded to a verdict", () => {
+  const decision = decideReviewReconciliation({
+    verdict: "approve",
+    headSha: READ,
+    reviews: [{ commit_id: READ, state: "COMMENTED", body: MARKER, submitted_at: "2027-01-02T10:05:00Z", user: { type: "Bot", login: "r[bot]" } }],
+  })
+  assert.equal(decision.action, "none")
 })

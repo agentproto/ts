@@ -15,8 +15,9 @@ import { pathToFileURL } from "node:url"
 
 export const MARKER = "<!-- read-head -->"
 
-const namesItsCommit = review =>
-  [...String(review.body ?? "").matchAll(/sha `([0-9a-f]{7,40})`/g)].some(m => review.commit_id?.startsWith(m[1]))
+// The body is the model's own words: it keeps no review that carries a verdict.
+// A comment cannot be dismissed, so its mark is all there is to add.
+const marked = review => review.state === "COMMENTED" && String(review.body ?? "").includes(MARKER)
 
 export const unreadReviews = (reviews, { headSha, sinceMs, logins }) =>
   reviews.filter(
@@ -26,7 +27,7 @@ export const unreadReviews = (reviews, { headSha, sinceMs, logins }) =>
       review.state !== "PENDING" &&
       Date.parse(review.submitted_at) >= sinceMs &&
       review.commit_id !== headSha &&
-      !namesItsCommit(review),
+      !marked(review),
   )
 
 /** `reviews` are the ones `unreadReviews` returned. A comment cannot be dismissed. */
@@ -76,6 +77,7 @@ async function main() {
     dismiss: id => api("PUT", `/${id}/dismissals`, { message: "This review does not name the commit it read.", event: "DISMISS" }),
   })
   console.log(`review-read-head: read ${HEAD_SHA}; set aside ${setAside.join(", ") || "none"}.`)
+  if (unread.length > 0) appendFileSync(process.env.GITHUB_OUTPUT, "set_aside=true\n")
   if (failed.length > 0) appendFileSync(process.env.GITHUB_OUTPUT, "failed=true\n")
 }
 
