@@ -139,8 +139,9 @@ describe.skipIf(!BROWSER)("an artifact opened with a credential in its address, 
     await stop?.()
     setDefaultSessionsBaseDir(undefined)
     // A browser that has just exited can still be closing files under its profile: removing the tree right away fails with a
-    // directory it could not empty, which fails a suite whose cases all passed. The removals retry, briefly.
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+    // directory it could not empty, which fails a suite whose cases all passed. The removals retry, with the wait growing at each
+    // try: ten of them stay inside this suite's own 30s.
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 })
   }, 30_000)
 
   it.each(FILES.map(([mimeType], index) => [mimeType, index] as const))("shows a %s file on an opaque origin, without the credential", async (_, index) => {

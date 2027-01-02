@@ -112,7 +112,7 @@ async function serve(handler: RequestListener): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
-async function boot(persist = false): Promise<void> {
+async function boot(persist = true): Promise<void> {
   gw = await createGateway({ workspace, specs: [], port: await freePort(), boot: false, persist })
 }
 
@@ -921,6 +921,8 @@ describe("the first record, from files", () => {
     expect(started()).toBe(false)
   }, 60_000)
 
+  // Both gateways: the environment rule is read before the throwaway one, so a start on a gateway that keeps nothing is
+  // refused for the reason the reader can act on, not merely for where it runs.
   it.each([true, false])("takes no server whose environment changes what runs, and names it (persist: %s)", async persist => {
     await configure({ bridge: { ...bridge(), env: { NODE_PATH: kit } } })
     const warned = vi.spyOn(console, "warn")

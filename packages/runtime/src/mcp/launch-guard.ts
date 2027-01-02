@@ -97,6 +97,9 @@ export interface LaunchGuardOptions {
   daemonMcpUrl?: string
   /** Set by a gateway that keeps nothing (its own temporary directory): the record lives there. Unset: the daemon's home. */
   stateDir?: string
+  /** Set by a gateway that keeps nothing: nobody can answer a card it opened, so an unrecorded start is refused
+   *  outright instead of being left waiting on a question that has no answer. */
+  ephemeral?: boolean
   log?: (line: string) => void
 }
 
@@ -388,9 +391,16 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
   }
 
   function ask(config: McpConnectionConfig, label: string, accepted?: { importId: string; identity?: string }): Promise<void> {
-    // Checked for each caller, so that joining a card already open grants nothing.
+    // Checked for each caller, so that joining a card already open grants nothing. Read BEFORE the throwaway rule: a
+    // server whose environment would change what runs is refused for that reason on any gateway, and naming the real
+    // reason is what lets the reader fix it.
     const why = unshowableEnv(config, startsAsOperator())
     if (why !== undefined) return Promise.reject(new Error(`${label}: ${why}; nothing was run.`))
+    // A gateway that keeps nothing has no one to ask: its card would outlive the process, and the request behind it
+    // would not. Refused here, clearly, rather than left waiting.
+    if (opts.ephemeral === true) {
+      return Promise.reject(new Error(`${label}: this gateway keeps nothing, so a start cannot be approved here; nothing was run.`))
+    }
     const digest = digestOf(config)
     let pending = asking.get(digest)
     if (!pending) {

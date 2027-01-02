@@ -206,7 +206,7 @@ import { createCheckpointSources } from "./lifecycle/checkpoint-extract.js"
 import { sweepAppRuns } from "./apps/run-liveness.js"
 import { deliverToFeedWatchers, wireDeliverySupervision } from "./messaging/delivery-supervision-wiring.js"
 import { allowAutomaticAccess, classifyAutomaticAccess } from "./lifecycle/automatic-access.js"
-import { defaultApprovalsHomeDir } from "./approvals/store.js"; import { filePermissionCardStore } from "./reach/permission-cards.js"
+import { defaultApprovalsHomeDir } from "./approvals/store.js"; import { filePermissionCardStore } from "./reach/permission-cards.js"; import { maySendOutside } from "./approvals/gateway-outbound.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./messaging/session-message.js"; import { startMemoryGuard } from "./host/memory-guard-wiring.js"; import { startOsDenials } from "./host/os-denials/start.js"
@@ -2847,7 +2847,7 @@ export async function createGateway(
   // Buffer every session:* event for session_events_poll; mirror lifecycle onto `/events`.
   eventRing.wire(sessionEvents); bridgeSessionEvents(sessionEvents, events)
   // Webhook notifier: per-session and global URLs on turn-end / awaiting-input / exited.
-  const webhookNotifier = createWebhookNotifier()
+  const webhookNotifier = createWebhookNotifier({ useOperatorUrl: persist })
   sessionEvents.onAny(ev => webhookNotifier.onSessionEvent(ev))
   // Unregister per-session URLs on exit so the notifier map doesn't
   // leak memory across sessions.
@@ -4142,8 +4142,8 @@ export async function createGateway(
   // `~/.agentproto/approvals` is NEVER touched by a `persist:false`
   // gateway — the same hermetic-tests guarantee `taskLedger` gets from its
   // own `persist` switch, expressed here as a homeDir choice instead of an
-  // internal no-op flag (this module has no in-memory-only mode).
-  const approvalsHomeDir = persist ? undefined : gatewayTmp.make("agentproto-approvals-")
+  // internal no-op flag (this module has no in-memory-only mode). A throwaway home also means no Telegram card (see below).
+  const approvalsHomeDir = persist ? undefined : gatewayTmp.make("agentproto-approvals-"); const sendsOutside = maySendOutside(approvalsHomeDir) // cards, reminders, transmissions: only from a gateway whose state outlives it
   const permissionTelegramCfg = daemonConfig.approvals
   const { telegramCardsOn: telegramApprovalCardsOn, humanTelegramIds: approvalsHumanTelegramIds } =
     telegramApprovalFacts(approvalWiring.facts)
@@ -4334,7 +4334,7 @@ export async function createGateway(
   mcpProxy.setAppEventSink((appId, params) => void appEventRouter.accept(appId, params))
   // Action decision shared by the native, imported and app tool sites: `observe` (default) journals what `enforce` would refuse, nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
-  installActionGate(daemonActionGate); const daemonCallGate = installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) })
+  installActionGate(daemonActionGate); const daemonCallGate = installDaemonCallGate({ ephemeral: !sendsOutside, registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) })
   mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: daemonCallGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
   void mcpProxy.connectAppImports().catch(() => {}) // after the guards: nothing starts before them
   // Bureau's W3 result opens an approval. Its decision is relayed to W2.
@@ -5054,7 +5054,7 @@ export async function createGateway(
       appRegistry,
       machineName: hostname(),
       confirmationAvailable: telegramApprovalCardsOn || (daemonConfig.approvals?.webOrigins?.length ?? 0) > 0,
-      ...(telegramApprovalCardsOn
+      ...(telegramApprovalCardsOn && sendsOutside
         ? {
             telegram: createTelegramLinkSender({
               readToken: async () => (await telegramBotCreds.read(permissionTelegramCfg?.permissionTelegramAlias ?? "default"))?.token ?? null,
@@ -5822,7 +5822,7 @@ export async function createGateway(
     console.warn("reach: @agentproto/reach-chat-sdk is not installed; chat-sdk route entries are skipped")
   }
   const followupRepresent = resolveRepresentConfig(daemonConfig.followups?.represent)
-  const followupRepresentCfg = followupRepresent?.config
+  const followupRepresentCfg = sendsOutside ? followupRepresent?.config : undefined
   for (const warning of followupRepresent?.warnings ?? []) console.warn(warning)
   // A tap on "later" / "drop it": applied like any adapter answer, to the
   // judge of the subject (followups/host-wiring.ts).
@@ -5834,7 +5834,7 @@ export async function createGateway(
     timezone: () => followupRepresentCfg?.quietHours?.timezone ?? "UTC",
   })
   const permissionTelegramOn =
-    !!permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
+    maySendOutside(approvalsHomeDir) && !!permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
   const permissionTelegramTools = permissionTelegramCfg?.permissionTelegramTools ?? DEFAULT_BRIDGED_TOOLS
   const reachPlan = planReachRoute(reachOwnerEntries, {
     telegramBridge: () => approvalTelegram,
@@ -5847,13 +5847,13 @@ export async function createGateway(
     },
   })
   for (const warning of reachPlan.warnings) console.warn(warning)
-  const reachOn = reachPlan.on
+  const reachOn = reachPlan.on && sendsOutside
   // Telegram tap-to-approve for pending permissions. Off unless a chat id and
   // at least one allowed user id are configured. With a REACH route on, the
   // router announces each parked permission as an ask and this bridge only
   // renders it and collects the tap.
   const permissionTelegram =
-    permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
+    sendsOutside && permissionTelegramCfg?.permissionTelegramChatId && (permissionTelegramCfg.permissionTelegramUserIds?.length ?? 0) > 0
       ? createPermissionTelegramBridge({
           events: sessionEvents,
           registry: sessions,
@@ -5881,8 +5881,8 @@ export async function createGateway(
           ...(reachOn ? { announceOnRequested: false } : {}), ...(persist ? { cards: filePermissionCardStore() } : {}),
         })
       : undefined
-  permissionTelegram?.start()
-  const approvalTelegram = telegramApprovalCardsOn
+  if (sendsOutside) permissionTelegram?.start()
+  const approvalTelegram = telegramApprovalCardsOn && maySendOutside(approvalsHomeDir) // a card outlives the process posting it: a throwaway home posts none
     ? createApprovalTelegramBridge({
         events: sessionEvents,
         engine: approvalsEngine,
