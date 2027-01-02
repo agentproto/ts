@@ -3,7 +3,10 @@
 
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8")
 const DEFAULT = "${{ github.event.repository.default_branch }}"
@@ -13,6 +16,8 @@ const TAKE = "git restore --source=FETCH_HEAD --worktree -- .github scripts"
 // Anything that executes a file of the checkout.
 const RUNS = /\b(node|bash) +(--\S+ +)*\.?\/?(\.github|scripts)\/|import\("\.\/scripts\/|require\('\.\/\.github\/|uses: \.\/\.github\/actions\/agentproto-run/
 const BUILDS = /^ +(pnpm|npm|yarn|turbo) (?!config)/m
+
+const configPaths = () => read(".github/workflows/ci.yml").match(/^ {2}REVIEW_CONFIG_PATHS: (.+)$/m)[1].split(" ")
 
 const code = text => text.replace(/^ *#.*$/gm, "")
 
@@ -48,8 +53,8 @@ for (const name of ["describe", "pr-review", "review-gate", "pr-fix", "auto-merg
     assert.deepEqual(early, [], `${name}: runs a checkout file before taking the harness`)
     assert.ok(steps.slice(taken).some(s => RUNS.test(s)), `${name}: the check sees what it guards`)
     assertBuildsOnDefault(steps, name)
-    for (const add of block.match(/git add -A.*/g) ?? []) {
-      assert.match(add, /':\(exclude\)\.github' ':\(exclude\)scripts'/, `${name}: ${add}`)
+    for (const step of steps.filter(s => code(s).includes("git add -A"))) {
+      assert.match(code(step), /git add -A -- \.\n +git reset -q ("\$HEAD_SHA" )?-- (\.changeset )?\.github scripts \$REVIEW_CONFIG_PATHS\n/, `${name}: stages without unstaging the pinned paths`)
     }
   })
 }
@@ -82,4 +87,86 @@ test("pr-fix builds only while the fix budget lasts", () => {
   assert.equal(builds.length, 1)
   assert.match(builds[0], /steps\.budget\.outputs\.exhausted != 'true'/)
   assert.ok(steps.indexOf(builds[0]) > steps.findIndex(s => s.includes("id: budget")))
+})
+
+test("every place that takes the scripts also takes the project config", () => {
+  assert.ok(configPaths().includes("AGENTS.md"))
+  for (const file of [".github/workflows/ci.yml", ".github/workflows/agentic-review-manual.yml"]) {
+    const yml = read(file)
+    const count = needle => yml.split(needle).length - 1
+    assert.equal(count("for p in $REVIEW_CONFIG_PATHS; do"), count(TAKE), file)
+  }
+})
+
+test("pr-fix says which edits it leaves out", t => {
+  const step = stepsOf(job(read(".github/workflows/ci.yml"), "pr-fix")).find(s => s.includes("id: fixpush"))
+  const script = step.slice(step.indexOf('if [ -n "$TOOLS_SHA" ]'), step.indexOf("if git diff --cached --quiet"))
+  const dir = mkdtempSync(join(tmpdir(), "left-out-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, "repo")
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
+  const write = (path, text) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+  execFileSync("git", ["init", "--quiet", repo])
+  write("scripts/a.mjs", "default")
+  write("AGENTS.md", "default")
+  git("add", "-A")
+  git("commit", "--quiet", "-m", "base")
+  const tools = git("rev-parse", "HEAD")
+  write("scripts/a.mjs", "head")
+  git("commit", "--quiet", "-am", "pr")
+  write("scripts/a.mjs", "default")
+  mkdirSync(join(dir, "bin"))
+  writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh\nprintf '%s' "$5" > "${dir}/body"\n`, { mode: 0o755 })
+  const env = { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, RUNNER_TEMP: dir, PR_NUMBER: "7", TOOLS_SHA: tools, REVIEW_CONFIG_PATHS: configPaths().join(" ") }
+  const run = () => execFileSync("bash", ["-e", "-c", script], { cwd: repo, env })
+  run()
+  assert.equal(existsSync(join(dir, "body")), false, "the default branch's own files are not edits")
+  write("AGENTS.md", "edited")
+  write("scripts/new.mjs", "new")
+  run()
+  assert.match(readFileSync(join(dir, "body"), "utf8"), /^- AGENTS\.md\n- scripts\/new\.mjs$/m)
+})
+
+
+test("staging leaves the pinned paths out, including ones git ignores", t => {
+  const yml = read(".github/workflows/ci.yml")
+  const steps = ["pr-review", "review-gate", "pr-fix"].flatMap(name => stepsOf(job(yml, name))).filter(s => code(s).includes("git add -A"))
+  assert.equal(steps.length, 3)
+  for (const step of steps) {
+    const lines = code(step).split("\n").map(l => l.trim()).filter(l => /^git (add -A|reset -q) /.test(l))
+    const dir = mkdtempSync(join(tmpdir(), "stage-"))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
+    const write = (path, text) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      writeFileSync(join(dir, path), text)
+    }
+    execFileSync("git", ["init", "--quiet", dir])
+    write(".gitignore", ".agentproto\n.claude\n.npmrc\n")
+    write("src/a", "base")
+    write("AGENTS.md", "base")
+    write(".claude/tracked", "base")
+    git("add", "-A")
+    git("add", "-f", ".claude/tracked")
+    git("commit", "--quiet", "-m", "base")
+    const env = { ...process.env, HEAD_SHA: git("rev-parse", "HEAD"), REVIEW_CONFIG_PATHS: configPaths().join(" ") }
+    const handover = step.includes("id: handover")
+    if (handover) {
+      write("AGENTS.md", "committed after the reviewed head")
+      git("commit", "--quiet", "-am", "later")
+    }
+    write("src/a", "fixed")
+    write("AGENTS.md", "edited")
+    write(".claude/tracked", "edited")
+    write(".agentproto/state", "ignored")
+    write(".npmrc", "ignored")
+    write("scripts/new.mjs", "new")
+    write(".changeset/x.md", "x")
+    execFileSync("bash", ["-e", "-c", lines.join("\n")], { cwd: dir, env, stdio: "pipe" })
+    const staged = git("diff", "--cached", "--name-only", ...(handover ? [env.HEAD_SHA] : [])).split("\n")
+    assert.deepEqual(staged, step.includes("id: fixes") ? ["src/a"] : [".changeset/x.md", "src/a"])
+  }
 })

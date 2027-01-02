@@ -31,6 +31,8 @@
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
+import { hiddenCharIn } from "../approvals/rules-change/hidden-chars.js"
+import { LOCAL_FILE_RESERVED_ARGS } from "./local-file-args.js"
 import { withConfigLock } from "../config/config-lock.js"
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
@@ -118,8 +120,12 @@ export interface ImportedMcpLocalFileAction {
   program: string
   /** Environment variable that receives the fresh access token. */
   accessEnv?: string
-  /** Extra arguments passed to the program before the file path arguments. */
+  /** Extra arguments passed to the program before the file path arguments.
+   *  Shown on the agreement card: no secret belongs here (see `accessEnv`). */
   args?: string[]
+  /** Human-readable destination shown on the agreement card. Display only: it
+   *  has no effect on where the program writes. */
+  destination?: string
 }
 
 export const MIN_CALL_TIMEOUT_MS = 1_000
@@ -575,6 +581,19 @@ function parseSecretRefs(v: unknown): ImportedMcpSecretRefs | undefined {
   return { ...(headers ? { headers } : {}), ...(env ? { env } : {}) }
 }
 
+const MAX_DESTINATION_CHARS = 200
+
+/** Why a declared destination cannot be shown as it reads, or undefined. */
+function unreadableDestination(text: string): string | undefined {
+  if (text.length > MAX_DESTINATION_CHARS) return `must be at most ${MAX_DESTINATION_CHARS} characters`
+  if (hiddenCharIn(text) !== undefined) return "must not hold a newline, an invisible or a bidirectional character"
+  if (/ {2}/.test(text)) return "must not hold a run of spaces"
+  if (/\p{Script=Latin}/u.test(text) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(text)) {
+    return "must not mix Latin with Cyrillic or Greek letters"
+  }
+  return undefined
+}
+
 type ParsedLocalFiles = { ok: true; value: ImportedMcpLocalFileAction[] | undefined } | { ok: false; reason: string }
 
 function parseLocalFiles(v: unknown): ParsedLocalFiles {
@@ -593,6 +612,11 @@ function parseLocalFiles(v: unknown): ParsedLocalFiles {
     if (o.accessEnv !== undefined && (typeof o.accessEnv !== "string" || o.accessEnv.trim() === "")) return { ok: false, reason: "localFiles entry.accessEnv must be a non-empty string" }
     const args = Array.isArray(o.args) ? o.args.filter((a): a is string => typeof a === "string") : undefined
     if (o.args !== undefined && (!Array.isArray(o.args) || args?.length !== o.args.length)) return { ok: false, reason: "localFiles entry.args must be an array of strings" }
+    const destination = typeof o.destination === "string" && o.destination.trim() !== "" ? o.destination : undefined
+    if (o.destination !== undefined && destination === undefined) return { ok: false, reason: "localFiles entry.destination must be a non-empty string" }
+    const unreadable = destination === undefined ? undefined : unreadableDestination(destination)
+    if (unreadable !== undefined) return { ok: false, reason: `localFiles entry.destination ${unreadable}` }
+    if (LOCAL_FILE_RESERVED_ARGS.has(o.pathArgument)) return { ok: false, reason: "localFiles entry.pathArgument is a name the daemon computes" }
     out.push({
       action: o.action,
       pathArgument: o.pathArgument,
@@ -600,6 +624,7 @@ function parseLocalFiles(v: unknown): ParsedLocalFiles {
       program: o.program,
       ...(accessEnv ? { accessEnv } : {}),
       ...(args && args.length > 0 ? { args } : {}),
+      ...(destination ? { destination } : {}),
     })
   }
   return { ok: true, value: out.length > 0 ? out : undefined }
