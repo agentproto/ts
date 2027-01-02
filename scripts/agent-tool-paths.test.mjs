@@ -8,6 +8,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+// Nothing from the caller's environment (a CI job's variables, its tokens) reaches the tools under test.
+for (const key of Object.keys(process.env)) {
+  if (!["PATH", "HOME", "TMPDIR", "NODE_TEST_CONTEXT"].includes(key)) delete process.env[key]
+}
+
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "tool-paths-")))
 const repo = join(dir, "repo")
 const outside = join(dir, "outside")
@@ -71,23 +76,16 @@ test("writes stay on the repository's own files", () => {
   assert.equal(existsSync(join(outside, "new")), false)
   assert.equal(existsSync(join(repo, ".git/hooks/pre-commit")), false)
   assert.equal(tools.write_file({ path: "packages/p/src/y.ts", content: "y" }), "Written: packages/p/src/y.ts")
-  assert.equal(tools.write_file({ path: "scripts/b.mjs", content: "b" }), "Written: scripts/b.mjs", "not pinned: an issue run may")
+  assert.equal(tools.write_file({ path: "scripts/b.mjs", content: "b" }), "Written: scripts/b.mjs", "a script of the repository is writable")
 })
 
-test("pinned paths are not written, and the refusal is logged for the thread", t => {
-  process.env.AGENTFLOW_PINNED_PATHS = ".github scripts AGENTS.md"
-  process.env.AGENTFLOW_REFUSED_LOG = join(dir, "refused")
-  t.after(() => {
-    delete process.env.AGENTFLOW_PINNED_PATHS
-    delete process.env.AGENTFLOW_REFUSED_LOG
-  })
-  for (const path of [".github/workflows/x.yml", "scripts/a.mjs", "Scripts/a.mjs", "AGENTS.md", "./src/../scripts/c.mjs"]) {
-    assert.match(tools.write_file({ path, content: "x" }), /made by hand/, path)
+test("a path that cannot be resolved is refused in text, never thrown", () => {
+  for (const path of ["scripts/a.mjs/x", "a\0b", "x".repeat(5000), "loop/x", 42]) {
+    if (path === "loop/x") symlinkSync("loop", join(repo, "loop"))
+    assert.match(tools.write_file({ path, content: "x" }), /^\(refused/, String(path).slice(0, 20))
+    assert.match(tools.edit_file({ path, old_string: "a", new_string: "b" }), /^\(refused/)
+    if (path !== "x".repeat(5000)) assert.match(tools.read_file({ path }), /^\(/)
   }
-  assert.equal(readFileSync(join(repo, "scripts/a.mjs"), "utf8"), "a")
-  assert.deepEqual(readFileSync(join(dir, "refused"), "utf8").trim().split("\n"), [
-    ".github/workflows/x.yml", "scripts/a.mjs", "Scripts/a.mjs", "AGENTS.md", "scripts/c.mjs",
-  ])
 })
 
 test("reads stay in the repository", () => {

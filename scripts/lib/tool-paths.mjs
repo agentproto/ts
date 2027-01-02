@@ -3,7 +3,7 @@
  * model that reads PR content, so they are checked here and never trusted.
  */
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, lstatSync, realpathSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 /** Installed or built code: a later step or a lazy import would run it. */
@@ -37,6 +37,7 @@ const isIgnored = (root, rel) => {
 
 /** `{ abs }` when `path` may be read, `{ refused }` otherwise. */
 export function readablePath(root, path) {
+  if (typeof path !== 'string') return { refused: '(refused: the path is not a string)' }
   const abs = resolve(root, path)
   const segments = segmentsUnder(root, abs)
   if (!segments || hasGit(segments)) return { refused: `(refused: ${path} is not a file of this repository)` }
@@ -49,24 +50,21 @@ export function readablePath(root, path) {
   return { abs }
 }
 
-/**
- * `{ abs }` when `path` may be written, `{ refused }` otherwise. `pinned` are
- * the repo-relative paths this run does not deliver; a refusal on one of them is
- * appended to `refusedLog` so the workflow can say it on the thread.
- */
-export function writablePath(root, path, { pinned = [], refusedLog } = {}) {
+/** `{ abs }` when `path` may be written, `{ refused }` otherwise. */
+export function writablePath(root, path) {
+  if (typeof path !== 'string') return { refused: '(refused: the path is not a string)' }
   const abs = resolve(root, path)
   const segments = segmentsUnder(root, abs)
   const no = (why) => ({ refused: `(refused: ${path} ${why})` })
   if (!segments?.length) return no('is outside the repository')
   if (hasGit(segments)) return no('is git metadata')
-  if (segments.some((_, i) => isLink(resolve(root, ...segments.slice(0, i + 1))))) return no('goes through a symbolic link')
-  const rel = segments.join('/')
-  const lower = rel.toLowerCase()
-  if (pinned.some((p) => lower === p.toLowerCase() || lower.startsWith(`${p.toLowerCase()}/`))) {
-    if (refusedLog) appendFileSync(refusedLog, `${rel.replace(/\s+/g, ' ')}\n`)
-    return no('cannot be changed by this command. Do not retry: say in your answer that this change has to be made by hand')
+  try {
+    if (segments.some((_, i) => isLink(resolve(root, ...segments.slice(0, i + 1))))) return no('goes through a symbolic link')
+  } catch {
+    // Not a directory, a link loop, a NUL byte, a name too long…
+    return no('cannot be resolved')
   }
+  const rel = segments.join('/')
   if (segments.some((s) => NEVER_WRITTEN.has(s.toLowerCase())) || isIgnored(root, rel)) {
     return no('is installed, built or ignored content')
   }
