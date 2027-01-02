@@ -1,0 +1,11 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    // The test setup lives at the repository root. Declared here, not in the root
+    // turbo.json: a change there marks every package affected and rebuilds them all.
+    "test": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest.isolate-home.ts", "$TURBO_ROOT$/vitest.tmp-root.ts"]
+    }
+  }
+}
