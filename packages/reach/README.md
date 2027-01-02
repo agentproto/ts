@@ -34,18 +34,19 @@ base64 payload of a `whsec_` secret). The receiver answers a 2xx whose JSON body
 for example `{ "status": "deferred", "until": "2026-11-13T08:00:00Z" }`. Extra fields are
 ignored. Anything that is not a receipt is read as `failed`.
 
-## CONVERSE (`converse/v1`)
+## INBOUND (`inbound/v1`)
 
 Inbound human messages with a declared origin, and replies routed back to it. Content and receipts
-are REACH's, unchanged; `ReachCapabilities` is untouched.
+are REACH's, unchanged; `ReachCapabilities` is untouched. The draft was first circulated as CONVERSE.
 
-- `ConverseInbound`: `{ origin, content, messageId, inReplyTo?, sentAt }`, where `origin` is
+- `InboundMessage`: `{ origin, content, messageId, inReplyTo?, sentAt }`, where `origin` is
   `{ adapter: { kind, instance }, conversation: { id, kind }, author: { id, name?, verifiedBy } }`.
   `verifiedBy` states what the adapter verified (`none` when nothing); the adapter never assigns trust.
-- `ConverseReply`: `{ to, inReplyTo, content, audience?, dedupeKey }`. The audience defaults to
+- `InboundReply`: `{ to, inReplyTo, content, audience?, dedupeKey }`. The audience defaults to
   `conversation`; a reply never carries an `intent` or an `ask`.
-- `ConverseCapabilities`: `{ inbound, threads, mentions, author }`, declared per instance.
-- A refusal is a REACH `undelivered` receipt with a normalized reason (`CONVERSE_UNDELIVERED_REASONS`,
-  `converseRefusal`).
-- `parseConverseInbound`, `parseConverseReply`, `parseConverseCapabilities`: strict parsers.
-  `converseOriginMatches` and `checkConverseInboundAgainstCapabilities` check the cross-field rules.
+- `InboundCapabilities`: `{ inbound, threads, mentions, author }`, declared per instance.
+- A refusal is a REACH `undelivered` receipt with a normalized reason (`INBOUND_UNDELIVERED_REASONS`,
+  `inboundRefusal`).
+- `parseInboundOrigin`, `parseInboundMessage`, `parseInboundReply`, `parseInboundCapabilities`: strict
+  parsers. `inboundOriginMatches` and `checkInboundMessageAgainstCapabilities` check the cross-field rules.
+- The old `CONVERSE` export names remain as deprecated aliases for one release.

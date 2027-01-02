@@ -34,14 +34,15 @@ export {
   type ReachConformanceOptions,
   type ReachConformanceResult,
 } from "./conformance.js"
-export * from "./converse-types.js"
+export * from "./inbound-types.js"
 export {
-  parseConverseOrigin,
-  parseConverseInbound,
-  parseConverseReply,
-  parseConverseCapabilities,
-  converseAudienceOf,
-  converseOriginMatches,
-  checkConverseInboundAgainstCapabilities,
-  type ConverseParseResult,
-} from "./converse.js"
+  parseInboundOrigin,
+  parseInboundMessage,
+  parseInboundReply,
+  parseInboundCapabilities,
+  inboundAudienceOf,
+  inboundOriginMatches,
+  checkInboundMessageAgainstCapabilities,
+  type InboundParseResult,
+} from "./inbound.js"
+export * from "./inbound-legacy.js"

@@ -1,25 +1,27 @@
 /**
- * The CONVERSE contract (`converse/v1`): inbound human messages with a
+ * The INBOUND contract (`inbound/v1`): inbound human messages with a
  * declared origin, and replies routed back to it. Companion to REACH: the
  * content shape and the receipts are REACH's, unchanged.
  *
  * An adapter declares what it verified (`verifiedBy`) and never assigns a
  * permission, a trust level or a role: the host decides from the origin.
+ *
+ * The draft was first circulated as CONVERSE.
  */
 
 import type { ReachContent, ReachReceiptBody } from "./types.js"
 
-export type ConverseConversationKind = "direct" | "group" | "thread"
+export type InboundConversationKind = "direct" | "group" | "thread"
 
-export const CONVERSE_CONVERSATION_KINDS: readonly ConverseConversationKind[] = ["direct", "group", "thread"]
+export const INBOUND_CONVERSATION_KINDS: readonly InboundConversationKind[] = ["direct", "group", "thread"]
 
 /** `verifiedBy` value for an author the adapter did not verify. */
-export const CONVERSE_UNVERIFIED = "none"
+export const INBOUND_UNVERIFIED = "none"
 
 /** Adapter instance, conversation and author of an inbound message. */
-export interface ConverseOrigin {
+export interface InboundOrigin {
   adapter: { kind: string; instance: string }
-  conversation: { id: string; kind: ConverseConversationKind }
+  conversation: { id: string; kind: InboundConversationKind }
   author: {
     id: string
     /** A display hint, never an identifier. */
@@ -29,8 +31,8 @@ export interface ConverseOrigin {
   }
 }
 
-export interface ConverseInbound {
-  origin: ConverseOrigin
+export interface InboundMessage {
+  origin: InboundOrigin
   content: ReachContent
   /** Unique within the conversation, assigned by the adapter. Opaque. */
   messageId: string
@@ -40,23 +42,23 @@ export interface ConverseInbound {
   sentAt: string
 }
 
-export type ConverseAudience = "conversation" | "author" | "principal"
+export type InboundAudience = "conversation" | "author" | "principal"
 
-export const CONVERSE_AUDIENCES: readonly ConverseAudience[] = ["conversation", "author", "principal"]
+export const INBOUND_AUDIENCES: readonly InboundAudience[] = ["conversation", "author", "principal"]
 
-export interface ConverseReply {
+export interface InboundReply {
   /** The origin being answered. */
-  to: ConverseOrigin
+  to: InboundOrigin
   /** The messageId being answered. */
   inReplyTo: string
   content: ReachContent
   /** Default: `conversation`. */
-  audience?: ConverseAudience
+  audience?: InboundAudience
   dedupeKey: string
 }
 
 /** Declared per adapter instance, separate from `ReachCapabilities`. */
-export interface ConverseCapabilities {
+export interface InboundCapabilities {
   /** Delivers inbound messages from humans. */
   inbound: boolean
   /** Distinguishes threads inside a conversation. */
@@ -69,7 +71,7 @@ export interface ConverseCapabilities {
 
 /** Normalized `undelivered` reasons for a reply. A host may add reasons but
  *  keeps these meanings. */
-export const CONVERSE_UNDELIVERED_REASONS = [
+export const INBOUND_UNDELIVERED_REASONS = [
   "adapter_unavailable",
   "conversation_unknown",
   "conversation_closed",
@@ -78,9 +80,9 @@ export const CONVERSE_UNDELIVERED_REASONS = [
   "content_unsupported",
 ] as const
 
-export type ConverseUndeliveredReason = (typeof CONVERSE_UNDELIVERED_REASONS)[number]
+export type InboundUndeliveredReason = (typeof INBOUND_UNDELIVERED_REASONS)[number]
 
 /** A refusal of a reply, as a receipt body. */
-export function converseRefusal(reason: ConverseUndeliveredReason): Extract<ReachReceiptBody, { status: "undelivered" }> {
+export function inboundRefusal(reason: InboundUndeliveredReason): Extract<ReachReceiptBody, { status: "undelivered" }> {
   return { status: "undelivered", reason }
 }
