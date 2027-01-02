@@ -24,6 +24,7 @@ import {
 import { resolve, dirname, join } from 'node:path'
 import { tmpdir, hostname } from 'node:os'
 import { ROOT, run } from './agent-core.mjs'
+import { readablePath, writablePath } from './tool-paths.mjs'
 // The PR-open footer path (gh_open_pr) needs `buildFooter`/`MARKER` — re-exported
 // from @agentproto/runtime's *built* dist via provenance-footer.mjs — and
 // `computeProvenance` from @agentproto/worktree's *built* dist. BOTH are imported
@@ -91,6 +92,26 @@ function randomSlug() {
   return `${pick(adj)}-${pick(noun)}-review`
 }
 
+/** Set by agent-command.yml when the checkout is a PR head: see `pinnedPaths`. */
+export const pinnedPaths = (env = process.env) => (env.AGENTFLOW_PINNED_PATHS ?? '').split(' ').filter(Boolean)
+
+/** A ref from the model: never an option, never shell text. */
+const isRef = (ref) => typeof ref === 'string' && /^[\w][\w./~^@{}-]*$/.test(ref)
+
+const gitOutput = (args) => {
+  try {
+    return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: 'pipe', maxBuffer: 16 * 1024 * 1024 }).trim()
+  } catch {
+    return ''
+  }
+}
+
+const writeTarget = (path) =>
+  writablePath(ROOT, path, { pinned: pinnedPaths(), refusedLog: process.env.AGENTFLOW_REFUSED_LOG })
+
+/** `git add -A` arguments that leave the pinned paths out. */
+export const stageArgs = (env = process.env) => ['add', '-A', '--', '.', ...pinnedPaths(env).map((p) => `:(exclude)${p}`)]
+
 // ── tool definitions ──────────────────────────────────────────────────────────
 // allTools(ctx) returns { name: { def, impl } }. buildToolset selects a subset.
 
@@ -125,9 +146,9 @@ function allTools(ctx) {
         } catch { diff = '' }
       }
       if (!diff) {
-        diff = run(
-          `git diff "${from ?? baseRef}...${to ?? 'HEAD'}" -- "packages/**" "adapters/**" "scripts/**" ".github/**" "specs/**"`
-        )
+        const [a, b] = [from ?? baseRef, to ?? 'HEAD']
+        if (!isRef(a) || !isRef(b)) return '(invalid ref)'
+        diff = gitOutput(['diff', '--no-ext-diff', `${a}...${b}`, '--', 'packages', 'adapters', 'scripts', '.github', 'specs'])
       }
       if (!diff) return '(no diff)'
       return diff.length > maxChars
@@ -158,7 +179,8 @@ function allTools(ctx) {
             .join('\n') || '(no commits)'
         } catch {}
       }
-      return run(`git log --oneline "${from}...${to}"`) || '(no commits)'
+      if (!isRef(from) || !isRef(to)) return '(invalid ref)'
+      return gitOutput(['log', '--oneline', `${from}...${to}`]) || '(no commits)'
     },
   }
 
@@ -177,15 +199,10 @@ function allTools(ctx) {
     },
     impl: ({ pattern }) => {
       if (!pattern) return '(no pattern provided)'
-      try {
-        const result = execSync(
-          `grep -rn --include="*.ts" --include="*.mjs" --include="*.md" -m 5 ${JSON.stringify(pattern)} packages/ adapters/ scripts/ specs/ 2>/dev/null | head -40`,
-          { cwd: ROOT, encoding: 'utf8' }
-        ).trim()
-        return result || '(no matches)'
-      } catch {
-        return '(no matches)'
-      }
+      // git grep: no shell, and a symbolic link is searched as text, not followed.
+      const files = ['packages', 'adapters', 'scripts', 'specs'].flatMap((d) => ['ts', 'mjs', 'md'].map((e) => `${d}/*.${e}`))
+      const result = gitOutput(['grep', '-n', '-I', '--untracked', '--max-count=5', '-e', String(pattern), '--', ...files])
+      return result.split('\n').slice(0, 40).join('\n') || '(no matches)'
     },
   }
 
@@ -210,7 +227,8 @@ function allTools(ctx) {
     },
     impl: ({ path, offset = 0 }) => {
       if (!path) return '(no path)'
-      const abs = resolve(ROOT, path)
+      const { abs, refused } = readablePath(ROOT, path)
+      if (refused) return refused
       if (!existsSync(abs)) return `(file not found: ${path})`
       try {
         const content = readFileSync(abs, 'utf8')
@@ -242,7 +260,8 @@ function allTools(ctx) {
       },
     },
     impl: ({ path = '.' } = {}) => {
-      const abs = resolve(ROOT, path)
+      const { abs, refused } = readablePath(ROOT, path)
+      if (refused) return refused
       if (!existsSync(abs)) return `(not found: ${path})`
       try {
         return readdirSync(abs, { withFileTypes: true })
@@ -314,7 +333,8 @@ function allTools(ctx) {
     },
     impl: ({ path, content, allowShrink = false }) => {
       if (!path || content === undefined) return '(invalid args: path and content required)'
-      const abs = resolve(ROOT, path)
+      const { abs, refused } = writeTarget(path)
+      if (refused) return refused
       if (!allowShrink && existsSync(abs)) {
         try {
           const prev = readFileSync(abs, 'utf8')
@@ -363,7 +383,8 @@ function allTools(ctx) {
       if (!path || old_string === undefined || new_string === undefined) {
         return '(invalid args: path, old_string, new_string required)'
       }
-      const abs = resolve(ROOT, path)
+      const { abs, refused } = writeTarget(path)
+      if (refused) return refused
       if (!existsSync(abs)) return `(file not found: ${path} — use write_file to create a new file)`
       if (old_string === new_string) return '(no-op: old_string and new_string are identical)'
       let prev
@@ -402,7 +423,9 @@ function allTools(ctx) {
       const allowed = ALLOWED_COMMANDS.some((c) => command.trim() === c || command.trim().startsWith(c + ' '))
       if (!allowed) return `(command not allow-listed: ${command})\nAllowed: ${ALLOWED_COMMANDS.join(', ')}`
       try {
-        const out = execSync(command, { cwd: ROOT, encoding: 'utf8', timeout: timeoutMs, stdio: 'pipe' })
+        // No shell: `pnpm test; …` or `$(…)` stay plain arguments.
+        const [bin, ...args] = command.trim().split(/\s+/).map((a) => a.replace(/^(["'])(.*)\1$/, '$2'))
+        const out = execFileSync(bin, args, { cwd: ROOT, encoding: 'utf8', timeout: timeoutMs, stdio: 'pipe' })
         const tail = out.trim()
         return `exit 0\n${tail.length > 8_000 ? tail.slice(-8_000) : tail}`
       } catch (e) {
@@ -439,7 +462,8 @@ function allTools(ctx) {
       if (!Array.isArray(packages) || !summary) return '(invalid args)'
       const csDir = resolve(ROOT, '.changeset')
       const slug = prNumber ? `pr-${prNumber}-review` : randomSlug()
-      const outPath = resolve(csDir, `${slug}.md`)
+      const { abs: outPath, refused } = writeTarget(`.changeset/${slug}.md`)
+      if (refused) return refused
 
       if (prNumber && existsSync(outPath)) {
         return `.changeset/${slug}.md already present — left as-is (idempotent)`
@@ -449,7 +473,8 @@ function allTools(ctx) {
         .filter((f) => f.endsWith('.md') && f !== 'README.md' && f !== `${slug}.md`)
         .filter((f) => {
           try {
-            execSync(`git show "${baseRef}:.changeset/${f}"`, { cwd: ROOT, stdio: 'pipe' })
+            // argv, not a shell: the file names come from the checked-out tree.
+            execFileSync('git', ['show', `${baseRef}:.changeset/${f}`], { cwd: ROOT, stdio: 'pipe' })
             return false
           } catch {
             return true
@@ -458,7 +483,7 @@ function allTools(ctx) {
       for (const f of existing) {
         const fp = resolve(csDir, f)
         try {
-          execSync(`git rm -f ".changeset/${f}"`, { cwd: ROOT, stdio: 'pipe' })
+          execFileSync('git', ['rm', '-f', '--', `.changeset/${f}`], { cwd: ROOT, stdio: 'pipe' })
         } catch {
           if (existsSync(fp)) unlinkSync(fp)
         }
@@ -466,7 +491,7 @@ function allTools(ctx) {
 
       const frontmatter = packages.map((p) => `"${p.name}": ${p.bump}`).join('\n')
       writeFileSync(outPath, `---\n${frontmatter}\n---\n\n${summary}\n`)
-      execSync(`git add ".changeset/${slug}.md"`, { cwd: ROOT })
+      execFileSync('git', ['add', '--', `.changeset/${slug}.md`], { cwd: ROOT, stdio: 'pipe' })
       return `Written .changeset/${slug}.md`
     },
   }
@@ -682,7 +707,7 @@ function allTools(ctx) {
         if (branch !== currentBranch) {
           execFileSync('git', localExists ? ['checkout', branch] : ['checkout', '-b', branch], { cwd: ROOT, stdio: 'pipe' })
         }
-        execSync('git add -A', { cwd: ROOT })
+        execFileSync('git', stageArgs(), { cwd: ROOT })
         const staged = run('git diff --cached --name-only')
         if (!staged) return '(nothing to commit — no PR opened)'
         const msg = commitMessage ?? title
@@ -864,10 +889,11 @@ function allTools(ctx) {
       const url = token
         ? `https://x-access-token:${token}@github.com/${owner}/${repo}.wiki.git`
         : `https://github.com/${owner}/${repo}.wiki.git`
+      if (page && !/^[^/\\.][^/\\]*$/.test(page)) return `(invalid page name: ${page})`
       let dir
       try {
         dir = mkdtempSync(join(tmpdir(), 'wiki-'))
-        execSync(`git clone --depth 1 ${url} ${dir}`, { stdio: 'pipe' })
+        execFileSync('git', ['clone', '--depth', '1', url, dir], { stdio: 'pipe' })
       } catch (e) {
         return `(could not clone wiki — is it enabled? ${e.message})`
       }
@@ -877,13 +903,16 @@ function allTools(ctx) {
         }
         if (action === 'read') {
           if (!page) return '(no page)'
-          const p = join(dir, `${page}.md`)
+          const { abs: p, refused } = readablePath(dir, `${page}.md`)
+          if (refused) return refused
           return existsSync(p) ? readFileSync(p, 'utf8') : `(page not found: ${page})`
         }
         if (action === 'write') {
           if (!page || content === undefined) return '(write needs page and content)'
           if (dryRun) return `[dry-run] would write wiki page ${page} (${content.length} chars)`
-          writeFileSync(join(dir, `${page}.md`), content, 'utf8')
+          const { abs: target, refused } = writablePath(dir, `${page}.md`)
+          if (refused) return refused
+          writeFileSync(target, content, 'utf8')
           execSync('git config user.name "github-actions[bot]"', { cwd: dir })
           execSync('git config user.email "github-actions[bot]@users.noreply.github.com"', { cwd: dir })
           execSync('git add -A', { cwd: dir })
@@ -943,7 +972,10 @@ export function buildToolset(names, ctx = {}) {
   const flat = expandToolNames(names)
   const defs = []
   const impls = {}
+  // A PR head is material to read and edit: no command runs from that tree.
+  const noExec = pinnedPaths().length > 0
   for (const n of flat) {
+    if (noExec && n === 'run_command') continue
     if (!all[n]) {
       console.warn(`[tools] unknown tool: ${n}`)
       continue
