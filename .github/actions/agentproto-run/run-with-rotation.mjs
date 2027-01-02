@@ -12,7 +12,8 @@
 //     lines), and not a refused key (`Invalid credential`, 401), and
 //   · completed no workflow step and delivered nothing (no review, PR or
 //     comment in its artifact ledger), so a second run can never post a
-//     duplicate.
+//     duplicate. A lane cut for silence is also checked against the PR's
+//     reviews on GitHub.
 //
 // Each attempt boots its own daemon (the key lives in the daemon env and in
 // `~/.agentproto/config.json`), on its own port, with the time left of the
@@ -32,6 +33,7 @@ import {
   exhaustedRecord,
   parseCredentialLadder,
   resolveCredentialRungs,
+  reviewPostedSince,
   rotationDecision,
   workflowInputForRung,
 } from "./credential-rotation.mjs"
@@ -75,8 +77,8 @@ function writeOutput(name, value) {
 function journalEntry(rung, code, result, ms) {
   let outcome = "done"
   if (code !== 0) {
-    const { reason } = rotationDecision(result)
-    outcome = !result ? "no result" : reason === "other" ? "failed" : reason
+    const reason = result ? rotationDecision(result).reason : "no result"
+    outcome = reason === "other" ? "failed" : reason
   }
   const seconds = Math.round(ms / 1000)
   return `${rung.model}@${rung.keyEnv}: ${outcome}, ${Math.floor(seconds / 60)}m${seconds % 60}s`
@@ -90,6 +92,19 @@ function appendSummary(line) {
   } catch {
     // the journal is cosmetic: never fail a lane over it
   }
+}
+
+/** False when this run is not about a PR: nothing could be posted twice. */
+async function postedSince(since) {
+  const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: api } = process.env
+  let pr
+  try {
+    pr = JSON.parse(process.env.WORKFLOW_INPUT ?? "{}").prNumber
+  } catch {
+    return false
+  }
+  if (!pr || !repo || !token) return false
+  return reviewPostedSince({ api, repo, pr, token, since })
 }
 
 async function main() {
@@ -181,11 +196,15 @@ async function main() {
       log(
         decision.reason === "key-refused"
           ? `${rung.keyEnv}: the key was refused, not rotating (fix or remove this secret)`
-          : `${rung.keyEnv}: the failure names no quota, credit, expiry or empty turn, not rotating`,
+          : `${rung.keyEnv}: the failure names no silent lane, quota, credit, expiry or empty turn, not rotating`,
       )
       return code
     }
     const failureClass = decision.reason
+    if (failureClass === "silent" && (await postedSince(startedAt))) {
+      log(`${rung.keyEnv}: a review is on the PR since this attempt began (or GitHub did not answer), not rotating`)
+      return code
+    }
     exhausted.push(exhaustedRecord(rung, failureClass))
     try {
       writeFileSync(exhaustedFile, JSON.stringify(exhausted))

@@ -472,9 +472,12 @@ async function main() {
     // or a session-counter advance).
     const idleDeadline = lastActivityAt + idleTimeoutMinutes * 60_000
     const idleExpired = observedActivity && Date.now() > idleDeadline
-    if (Date.now() > pollDeadline || idleExpired) {
+    const ceiling = Date.now() > pollDeadline
+    if (ceiling || idleExpired) {
       timedOut = true
-      const reason = Date.now() > pollDeadline
+      // An idle cut, not the hard ceiling: the caller may try its next lane.
+      if (!ceiling) failureEvidence.idleExpired = true
+      const reason = ceiling
         ? `hard ceiling ${timeoutMinutes}m`
         : `no progress for ${idleTimeoutMinutes}m`
       console.error(
@@ -496,8 +499,6 @@ async function main() {
       } catch (err) {
         console.error(`driver: post-cancel workflow_status failed: ${err.message}`)
       }
-      // An idle cut, not the hard ceiling: the caller may try its next lane.
-      if (Date.now() <= pollDeadline) failureEvidence.idleExpired = true
       // Deliberately NOT a throw. Throwing here skipped the ENTIRE post-mortem
       // below (step errors, session harvest, agent_output/agent_export dumps,
       // and the artifact ledger that tells the caller whether a review had

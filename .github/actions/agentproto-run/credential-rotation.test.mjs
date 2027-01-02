@@ -17,6 +17,7 @@ import {
   parseCredentialLadder,
   resolveCredentialRungs,
   reviewConfigForRung,
+  reviewPostedSince,
 } from "./credential-rotation.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -352,7 +353,7 @@ test("run-with-rotation: a failure that names no rotation reason does not rotate
   })
   assert.equal(status, 1)
   assert.deepEqual(attempts.map(a => a.key), ["zen-a"])
-  assert.match(stdout, /ZEN_A: the failure names no quota, credit, expiry or empty turn, not rotating/)
+  assert.match(stdout, /ZEN_A: the failure names no silent lane, quota, credit, expiry or empty turn, not rotating/)
 })
 
 test("run-with-rotation: a run that already completed a step or delivered is never re-run", () => {
@@ -388,6 +389,35 @@ test("run-with-rotation: a silent lane moves to the next one and both are journa
     output.trim().split("\n").filter(l => l.startsWith("lanes=")).at(-1),
     /@ZEN_A: silent, 0m\d+s; .*@ZEN_B: done, 0m\d+s$/,
   )
+})
+
+test("run-with-rotation: a silent lane does not move on when GitHub cannot say no review was posted", () => {
+  const { status, attempts, stdout } = runRotation({
+    ladder: ROTATION_LADDER,
+    plan: { "zen-a": { exit: 1, errorTexts: [], idleExpired: true }, "zen-b": { exit: 0 } },
+    env: { GITHUB_TOKEN: "t", GITHUB_REPOSITORY: "o/r", GITHUB_API_URL: "http://127.0.0.1:1" },
+  })
+  assert.equal(status, 1, stdout)
+  assert.deepEqual(attempts.map(a => a.key), ["zen-a"])
+})
+
+test("reviewPostedSince: only a bot review from this attempt counts, and a doubt counts", async () => {
+  const since = Date.parse("2027-01-01T10:00:00Z")
+  const answer = (reviews, ok = true) => async () => ({ ok, json: async () => reviews })
+  const bot = at => ({ user: { type: "Bot" }, submitted_at: at })
+  const ask = fetchImpl => reviewPostedSince({ repo: "o/r", pr: 1, token: "t", since, fetchImpl })
+  assert.equal(await ask(answer([bot("2027-01-01T10:02:00Z")])), true)
+  assert.equal(await ask(answer([bot("2027-01-01T09:00:00Z"), { user: { type: "User" }, submitted_at: "2027-01-01T10:02:00Z" }])), false)
+  assert.equal(await ask(answer([], false)), true)
+  assert.equal(await ask(async () => { throw new Error("offline") }), true)
+})
+
+test("the lane journal reaches the review footer", () => {
+  assert.match(read(".github/actions/agentproto-run/action.yml"), /value: \$\{\{ steps\.run\.outputs\.lanes \}\}/)
+  const ci = read(".github/workflows/ci.yml")
+  assert.match(ci, /lane__journal: \$\{\{ steps\.reviewer-agentproto\.outputs\.lanes \}\}/)
+  assert.match(ci, /LANE_JOURNAL: \$\{\{ needs\.pr-review\.outputs\.lane__journal \}\}/)
+  assert.match(read("scripts/stamp-review-footer.mjs"), /lanes: \$\{env\("LANE_JOURNAL"\)\}/)
 })
 
 test("run-with-rotation: without a ladder the driver runs once with the action's key", () => {

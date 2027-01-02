@@ -311,3 +311,27 @@ export function agentConfigForRung(config, adapter, rung, keyValue) {
     defaults: { ...config.defaults, adapters: { ...adapters, [adapter]: nextAdapter } },
   }
 }
+
+/**
+ * Did a bot post a review on the PR since `since` (ms)? A host-side reviewer
+ * posts without leaving an artifact marker, and its step is not done yet when
+ * the idle cut lands, so a silent lane is checked against GitHub before the
+ * next one runs. An API failure answers true: no second review on a doubt.
+ */
+export async function reviewPostedSince({ api = "https://api.github.com", repo, pr, token, since, fetchImpl = fetch }) {
+  try {
+    for (let page = 1; page <= 10; page++) {
+      const res = await fetchImpl(`${api}/repos/${repo}/pulls/${pr}/reviews?per_page=100&page=${page}`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
+        signal: AbortSignal.timeout(20_000),
+      })
+      if (!res.ok) return true
+      const reviews = await res.json()
+      if (reviews.some(r => r?.user?.type === "Bot" && Date.parse(r.submitted_at) >= since - 5_000)) return true
+      if (reviews.length < 100) return false
+    }
+    return true
+  } catch {
+    return true
+  }
+}
