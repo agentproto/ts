@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { verifyChain } from "@agentproto/governance/hash-chain"
 
 import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
@@ -59,6 +59,12 @@ afterEach(() => {
 
 const preview = { to: "you@example.invalid", subject: "Test invoice" }
 const requester = { sessionId: "sess_abc" }
+
+// Load the module graph once, under its own limit: on a busy runner it takes
+// seconds, which must not count against one test's timeout.
+beforeAll(async () => {
+  await import("../approvals/index.js")
+}, 60_000)
 
 describe("ApprovalsEngine: the requested approver", () => {
   it("is stored on the record as given", () => {

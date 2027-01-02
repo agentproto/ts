@@ -4,7 +4,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import matter from "gray-matter"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -114,6 +114,12 @@ async function buildSecretExposedApp(baseDir: string, opts: { id: string; prefix
 
   return dir
 }
+
+// Load the module graph once, under its own limit: on a busy runner it takes
+// seconds, which must not count against one test's timeout.
+beforeAll(async () => {
+  await import("../index.js")
+}, 60_000)
 
 describe("performExposedToolCall secret forwarding", () => {
   let root: string

@@ -9,7 +9,7 @@
  * turn-end / stall / interrupt paths in `sessions.ts`, not a mock of them.
  */
 
-import { describe, it, expect } from "vitest"
+import { beforeAll, describe, it, expect } from "vitest"
 import {
   createSessionsRegistry,
   NO_OUTPUT_STALL_TURN_ERROR,
@@ -38,8 +38,12 @@ import {
 } from "../lifecycle/turn-retry.js"
 import { parseTurnRetryPolicy, resolveTurnRetryPolicy, type TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { MigrateSandboxSessionResult } from "../lifecycle/migrate.js"
-// Imported up front so loading its module graph is not timed by a test.
-import { buildSpawnSessionHttpArgs } from "../http/http-server.js"
+
+// Load the module graph once, under its own limit: on a busy runner it takes
+// seconds, which must not count against one test's timeout.
+beforeAll(async () => {
+  await import("../http/http-server.js")
+}, 60_000)
 
 // ── pure halves ──────────────────────────────────────────────────────────
 
@@ -839,6 +843,7 @@ describe("turn-end event fields the controller relies on", () => {
 
 describe("turnRetry plumbing", () => {
   it("POST /sessions/agent forwards a resolved policy and drops an invalid one", async () => {
+    const { buildSpawnSessionHttpArgs } = await import("../http/http-server.js")
     expect(buildSpawnSessionHttpArgs({ turnRetry: "rate-limit" }, "x").turnRetry).toEqual(
       resolveTurnRetryPolicy({ on: ["rate-limit"] }),
     )

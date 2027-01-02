@@ -7,7 +7,7 @@
  * separately (agent-start-mode.test.ts, orchestrator-guardrails.test.ts).
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { beforeAll, describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
@@ -160,9 +160,7 @@ import { cdContractLine } from "../agents-md.js"
 import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { runWithProof } from "../operator-proof/context.js"
-// Imported up front: loading the HTTP server's module graph takes seconds on a
-// busy runner, which must not count against one test's timeout.
-import { buildSpawnSessionHttpArgs, type AgentAdapterResolver } from "../http/http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import { CALLER_SESSION_ID_HEADER, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import type {
@@ -234,6 +232,12 @@ function baseDeps(overrides: Partial<SpawnAgentSessionDeps> = {}): {
   }
   return { registry, deps }
 }
+
+// Load the module graph once, under its own limit: on a busy runner it takes
+// seconds, which must not count against one test's timeout.
+beforeAll(async () => {
+  await import("../http/http-server.js")
+}, 60_000)
 
 describe("spawnAgentSession", () => {
   // The per-worktree session env file (`<git-dir>/agentproto/session.env`):
@@ -9610,7 +9614,8 @@ describe("spawnAgentSession - spawn proof gate", () => {
     expect(stdioMountReport("observe").counts.no_caller).toBe(0)
   })
 
-  it("(m4) a request body cannot set callerCredentialSessionId", () => {
+  it("(m4) a request body cannot set callerCredentialSessionId", async () => {
+    const { buildSpawnSessionHttpArgs } = await import("../http/http-server.js")
     const args = buildSpawnSessionHttpArgs(
       { adapter: "mock", cwd: "/tmp", callerCredentialSessionId: "sess_evil" },
       "mock",

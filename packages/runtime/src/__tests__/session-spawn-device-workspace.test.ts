@@ -21,7 +21,7 @@
  *     e2b (non-device) provider forwards neither marker field.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { beforeAll, describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -57,8 +57,7 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
 import { spawnAgentSession, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../spawn/session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions/sessions.js"
 import { gatewayAsHarnessHint } from "../harness-slug-hint.js"
-// Imported up front so loading its module graph is not timed by a test.
-import { buildSpawnSessionHttpArgs, type AgentAdapterResolver } from "../http/http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 function fakeAgentSession(): AgentSessionLike {
   return {
@@ -77,6 +76,12 @@ function makeResolver(startSession: (...args: any[]) => Promise<AgentSessionLike
     commandPreview: "mock-adapter",
   })
 }
+
+// Load the module graph once, under its own limit: on a busy runner it takes
+// seconds, which must not count against one test's timeout.
+beforeAll(async () => {
+  await import("../http/http-server.js")
+}, 60_000)
 
 describe("gatewayAsHarnessHint (issue #1647 — actionable adapter_not_found)", () => {
   it("names the route + the corrective model/route usage for opencode-go", () => {
@@ -340,6 +345,7 @@ describe("local spawn semantics unchanged (issue #1647 back-compat)", () => {
   })
 
   it("a caller-supplied deviceBridge on an HTTP-style body is NOT accepted (drops at the mapper)", async () => {
+    const { buildSpawnSessionHttpArgs } = await import("../http/http-server.js")
     const args = buildSpawnSessionHttpArgs(
       { adapter: "mock", cwd: "/tmp", deviceBridge: true } as Record<string, unknown>,
       "mock",
