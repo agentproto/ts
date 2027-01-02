@@ -56,6 +56,7 @@ import type { Grant } from "@agentproto/policy"
 import { type AgentMemoryBinding } from "../../memory/stores.js"
 import { spawnAdmissionOutcome } from "./spawn-helpers.js"
 import { commandSandboxWritesProblem } from "./sandbox.js"
+import { inheritParentModelAccess } from "./parent-inheritance.js"
 import { resumedSessionCwd } from "./resume-cwd.js"
 import { ignoredParentWarnings } from "./ignored-parent-warnings.js"
 import type { SpawnAgentSessionInput, SpawnAgentSessionResult } from "../session-spawn.js"
@@ -1371,6 +1372,7 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
     if (carried.exposedToolOptIn) callerExposedToolOptIn = [...carried.exposedToolOptIn]
     if (carried.toolDenyGrants) callerToolDenyGrants = [...carried.toolDenyGrants]
   }
+  await inheritParentModelAccess(ctx)
   // The AGENT level of the clerk hook, resolved once and recorded on the
   // descriptor (`clerkHook`) - the daemon's clerk-turn-end controller
   // resolves it against the workspace and daemon levels per session.

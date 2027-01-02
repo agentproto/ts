@@ -62,7 +62,7 @@ export const agentToolDoc = defineToolFamilyDoc({
             prompt: "Split the migration into three tasks and supervise the executors.",
           },
           outcome:
-            "The spawn bills the `team-primary` auth profile (or an account slot, `slot:<name>`). `keepAlive` exempts it from the idle-reaper while it waits on children.",
+            "The spawn bills the `team-primary` auth profile (or an account slot, `slot:<name>`). `keepAlive` exempts it from the idle-reaper while it waits on children. Without `access`: a session that presents its own session token, spawning on the same harness and machine with no `model`, `access`, `auth` or `route` (none from a favorite, harness default preset, agent manifest or daemon config either), passes on its `model` and access profile; a parent without a profile passes on its model only when the harness's own login paid, never one bought with a direct key or a route. `warnings` says what was inherited and from which session. Naming a `model` alone does not bring the profile.",
         },
         {
           label: "Give a local agent API access without its keys",
