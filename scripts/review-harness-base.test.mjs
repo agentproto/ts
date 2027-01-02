@@ -170,3 +170,21 @@ test("staging leaves the pinned paths out, including ones git ignores", t => {
     assert.deepEqual(staged, step.includes("id: fixes") ? ["src/a"] : [".changeset/x.md", "src/a"])
   }
 })
+
+for (const name of ["free-review", "claude-cloud-smoke"]) test(`manual ${name}: a pull request from another repository is refused first`, t => {
+  const [first] = stepsOf(job(read(".github/workflows/agentic-review-manual.yml"), name))
+  assert.match(first, /Refuse a pull request from another repository/)
+  const script = first.slice(first.indexOf("run: |\n") + 7).replace(/^ {10}/gm, "")
+  const bin = mkdtempSync(join(tmpdir(), "manual-fork-"))
+  t.after(() => rmSync(bin, { recursive: true, force: true }))
+  writeFileSync(join(bin, "gh"), '#!/bin/sh\necho "$FAKE_FORK"\n', { mode: 0o755 })
+  for (const [answer, ok] of [["false", true], ["true", false], ["", false]]) {
+    const run = () => execFileSync("bash", ["-eo", "pipefail", "-c", script], {
+      env: { PATH: `${bin}:${process.env.PATH}`, FAKE_FORK: answer, PR_NUMBER: "7", GITHUB_REPOSITORY: "o/r" },
+      stdio: "pipe",
+    })
+    if (ok) run()
+    else assert.throws(run, `answer "${answer}"`)
+  }
+})
+
