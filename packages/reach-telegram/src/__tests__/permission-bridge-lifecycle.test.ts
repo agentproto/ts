@@ -292,7 +292,7 @@ describe("what the store keeps", () => {
   it("skips a damaged entry instead of trusting it", async () => {
     const store = memoryStore([
       { permissionId: "per_13", token: "", messageId: 1, text: "x" },
-      { permissionId: "per_14", token: "tok", messageId: 2, text: "kept", scope: JSON.stringify(["default", "100"]) },
+      { permissionId: "per_14", token: "tok", messageId: 2, text: "kept", scope: JSON.stringify(["default", "100", "T"]) },
     ])
     const h = harness({ store })
     h.bridge.start()

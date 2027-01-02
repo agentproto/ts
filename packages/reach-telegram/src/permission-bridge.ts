@@ -63,7 +63,7 @@ export interface StoredPermissionCard {
   token: string
   messageId: number
   text: string
-  /** The bot alias and chat the message is in: a message id means nothing
+  /** The alias, chat and bot the message belongs to: a message id means nothing
    *  elsewhere. A card without it, or from another one, is never edited. */
   scope?: string
 }
@@ -137,6 +137,7 @@ interface Tracked {
   permissionId: string
   messageId: number
   text: string
+  scope: string
 }
 
 interface CallbackQuery {
@@ -195,7 +196,13 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
   const reportError = opts.onError ?? (() => {})
   const reconcileMs = opts.reconcileMs ?? DEFAULT_RECONCILE_MS
 
-  const scope = JSON.stringify([opts.alias, chatId])
+  /** What a card sent now belongs to. The bot is the numeric part of its token: the same alias may be given another bot, while
+   *  a renewed token keeps its number. */
+  async function currentScope(): Promise<string> {
+    const creds = await opts.telegramCreds.read(opts.alias)
+    if (!creds) throw new Error(`permission-telegram-bridge: no Telegram bot token for alias "${opts.alias}"`)
+    return JSON.stringify([opts.alias, chatId, creds.token.split(":")[0]])
+  }
 
   const byToken = new Map<string, Tracked>()
   const tokenByPermission = new Map<string, string>()
@@ -225,8 +232,8 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
 
   /** The open cards, as the store keeps them. */
   function remembered(): StoredPermissionCard[] {
-    const over = [...closing.entries()].map(([token, c]) => ({ token, ...c.t, scope }))
-    return [...over, ...[...byToken.entries()].map(([token, t]) => ({ token, ...t, scope }))]
+    const over = [...closing.entries()].map(([token, c]) => ({ token, ...c.t }))
+    return [...over, ...[...byToken.entries()].map(([token, t]) => ({ token, ...t }))]
   }
 
   /** Persist the open cards. Best-effort: a store that fails to write costs the
@@ -257,6 +264,8 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
   /** Strip the buttons and append the closing line. A message Telegram no
    *  longer has is not an error worth keeping: it is gone either way. */
   async function closeMessage(t: Tracked, status: string): Promise<void> {
+    // Another bot answers to this alias now: that number is one of ITS messages.
+    if (t.scope !== (await currentScope())) return
     try {
       await call("editMessageText", {
         chat_id: chatId,
@@ -297,6 +306,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     if (!p) return { posted: false, reason: "not-pending" }
     const token = randomBytes(6).toString("hex")
     const text = content ? content.text.slice(0, MAX_BODY_CHARS) : describe(p)
+    const scope = await currentScope()
     const result = await call("sendMessage", {
       chat_id: chatId,
       text,
@@ -310,7 +320,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       },
     })
     const messageId = Number(result.message_id)
-    track(token, { permissionId, messageId, text })
+    track(token, { permissionId, messageId, text, scope })
     await persist()
     return { posted: true }
   }
@@ -353,8 +363,10 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
   async function restore(): Promise<void> {
     const store = opts.cards
     if (!store) return
+    let scope: string
     let stored: readonly StoredPermissionCard[]
     try {
+      scope = await currentScope()
       stored = (await store.load()).flatMap(entry => {
         const card = cardOf(entry)
         return card && card.scope === scope ? [card] : []
@@ -375,7 +387,7 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     }
     const dead: string[] = []
     for (const card of stored) {
-      const t = { permissionId: card.permissionId, messageId: card.messageId, text: card.text }
+      const t = { permissionId: card.permissionId, messageId: card.messageId, text: card.text, scope }
       if (!parked.has(card.permissionId)) {
         startClosing(card.token, t, GONE_LINE)
         dead.push(card.token)
