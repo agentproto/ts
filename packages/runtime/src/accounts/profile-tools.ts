@@ -36,6 +36,7 @@ import {
   refreshAuthProfileModels,
   resolveCodexHome,
   removeAuthProfile,
+  unreadableSlotUsers,
   setAuthProfileEnabled,
   setAuthProfileModels,
   updateAuthProfile,
@@ -60,6 +61,7 @@ export function defaultProfileProvisionDeps(): ProfileProvisionDeps {
     listProfiles: () => listAuthProfiles(),
     addProfile: addAuthProfile,
     removeProfile: removeAuthProfile,
+    unreadableSlotUsers,
   }
 }
 

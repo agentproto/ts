@@ -1066,3 +1066,25 @@ describe("rotateAuthProfileCredential", () => {
     ).rejects.toThrow(/credential is required/)
   })
 })
+
+describe("credential slots an unreadable profile entry still points at", () => {
+  const seed: AuthProfile[] = [{ id: "a", endpoint: "openrouter", method: "api-key", credentialRef: "shared" }]
+  const setup = async () => {
+    const made = makeDeps(seed)
+    made.deps.unreadableSlotUsers = async () => [{ id: "broken", credentialRef: "shared" }]
+    await made.store.write({ path: "shared" }, { value: "sk-old", kind: "pat" })
+    return made
+  }
+
+  it("keeps the secret when the last readable profile on the slot is deleted", async () => {
+    const { deps, store } = await setup()
+    await deleteAuthProfile("a", deps)
+    await expect(store.read({ path: "shared" })).resolves.toMatchObject({ value: "sk-old" })
+  })
+
+  it("refuses to re-key the slot", async () => {
+    const { deps, store } = await setup()
+    await expect(rotateAuthProfileCredential({ id: "a", credential: "sk-new" }, deps)).rejects.toThrow('"broken"')
+    await expect(store.read({ path: "shared" })).resolves.toMatchObject({ value: "sk-old" })
+  })
+})
