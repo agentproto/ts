@@ -6,10 +6,11 @@
  * `target.agent` (routine-registrar.ts). A new field added here works in all
  * three with no extra code.
  *
- * Field descriptions here are deliberately short — the contract, not the
- * manual. Full detail (edge cases, cross-field interactions, examples) lives
- * in `docs/mcp-tools/agent_start.md`, one `##` section per field, fetched on
- * demand via `tool_help {name:"agent_start", topic:"<field>"}`.
+ * Fields carry no per-field `tool_help` pointer: the tool's own description
+ * (agent-tools.ts) gives it once for all of them. Detail (edge cases,
+ * cross-field interactions, examples) lives in `docs/mcp-tools/agent_start.md`,
+ * one `##` section per field, fetched on demand via
+ * `tool_help {name:"agent_start", topic:"<field>"}`.
  */
 
 import { z } from "zod"
@@ -68,10 +69,6 @@ export const notifyParentSchema = z.preprocess(
   coerceNotifyParent,
   z.array(z.enum(NOTIFY_PARENT_EVENTS)).optional(),
 )
-
-/** `Details: tool_help {name:"agent_start", topic:"<field>"}` — shared
- *  suffix so every field's pointer stays byte-identical. */
-const help = (field: string) => `Details: tool_help {name:"agent_start", topic:"${field}"}`
 
 /** Opaque nested field (real validation + parsed output kept) — see
  *  tool-schema-opaque.ts. */
@@ -135,138 +132,104 @@ export const agentStartInputShape = {
     .string()
     .min(1)
     .optional()
-    .describe(
-      `Harness slug. ${help("harness")}`
-    ),
+    .describe("Harness slug."),
   adapter: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      `Deprecated alias of \`harness\`. ${help("adapter")}`
-    ),
+    .describe("Deprecated alias of `harness`."),
   presetId: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("presetId")),
+    .optional(),
   workspaceSlug: z
     .string()
-    .optional()
-    .describe(help("workspaceSlug")),
+    .optional(),
   cwd: z
     .string()
-    .optional()
-    .describe(help("cwd")),
+    .optional(),
   prompt: opaque(promptInputSchema)
-    .optional()
-    .describe(help("prompt")),
+    .optional(),
   label: z
     .string()
-    .optional()
-    .describe(help("label")),
+    .optional(),
   labelAddressing: z
     .enum(["open", "tree", "operator"])
-    .optional()
-    .describe(help("labelAddressing")),
+    .optional(),
   exclusiveLabel: z
     .boolean()
-    .optional()
-    .describe(help("exclusiveLabel")),
+    .optional(),
   mode: z
     .string()
-    .optional()
-    .describe(help("mode")),
+    .optional(),
   origin: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("origin")),
+    .optional(),
   parentSessionId: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("parentSessionId")),
+    .optional(),
   parent: z
     .string()
     .regex(/^(?:cc:)?[A-Za-z0-9._-]{1,128}$/)
-    .optional()
-    .describe(help("parent")),
+    .optional(),
   succeeds: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("succeeds")),
+    .optional(),
   attach: jsonTolerant(opaque(attachFieldSchema))
-    .optional()
-    .describe(help("attach")),
+    .optional(),
   boardId: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("boardId")),
+    .optional(),
   taskId: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("taskId")),
+    .optional(),
   idempotencyKey: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("idempotencyKey")),
+    .optional(),
   dedupe: mcpBool
-    .optional()
-    .describe(help("dedupe")),
+    .optional(),
   permissionHold: mcpBool
-    .optional()
-    .describe(help("permissionHold")),
+    .optional(),
   notifyParentOnCrash: mcpBool
-    .optional()
-    .describe(help("notifyParentOnCrash")),
-  notifyParent: notifyParentSchema
-    .describe(help("notifyParent")),
+    .optional(),
+  notifyParent: notifyParentSchema,
   sentinel: mcpBool
-    .optional()
-    .describe(help("sentinel")),
+    .optional(),
   allowSharedCwd: mcpBool
-    .optional()
-    .describe(help("allowSharedCwd")),
+    .optional(),
   keepAlive: mcpBool
-    .optional()
-    .describe(help("keepAlive")),
+    .optional(),
   options: jsonTolerant(
     opaque(
       z.record(z.string(), z.union([z.boolean(), z.number(), z.string()])),
     )
   )
-    .optional()
-    .describe(help("options")),
+    .optional(),
   skills: jsonTolerant(z.array(z.string()))
-    .optional()
-    .describe(help("skills")),
+    .optional(),
   bundles: jsonTolerant(z.array(z.string()))
-    .optional()
-    .describe(help("bundles")),
+    .optional(),
   bundleValidation: z.enum(["warn", "strict"]).optional(),
   daemonMount: mcpBool
-    .optional()
-    .describe(help("daemonMount")),
+    .optional(),
   model: z
     .string()
-    .optional()
-    .describe(help("model")),
+    .optional(),
   effort: z
     .string()
-    .optional()
-    .describe(help("effort")),
+    .optional(),
   route: jsonTolerant(
     opaque(
       z.object({ gateway: z.string().min(1), baseUrl: z.string().url().optional() }),
     )
   )
-    .optional()
-    .describe(help("route")),
+    .optional(),
   inference: jsonTolerant(
     opaque(
       z.object({
@@ -277,8 +240,7 @@ export const agentStartInputShape = {
       }),
     )
   )
-    .optional()
-    .describe(help("inference")),
+    .optional(),
   access: jsonTolerant(
     opaque(
       z.object({
@@ -290,16 +252,13 @@ export const agentStartInputShape = {
       }).passthrough(),
     )
   )
-    .optional()
-    .describe(help("access")),
+    .optional(),
   posture: z
     .string()
-    .optional()
-    .describe(help("posture")),
+    .optional(),
   contextProfile: z
     .string()
-    .optional()
-    .describe(help("contextProfile")),
+    .optional(),
   auth: jsonTolerant(
     opaque(
       z.object({
@@ -311,11 +270,9 @@ export const agentStartInputShape = {
       }).passthrough(),
     )
   )
-    .optional()
-    .describe(help("auth")),
+    .optional(),
   mcpServers: jsonTolerant(opaque(z.array(mcpServerMountEntrySchema)))
-    .optional()
-    .describe(help("mcpServers")),
+    .optional(),
   orchestrator: jsonTolerant(
     opaque(
       z.union([
@@ -328,8 +285,7 @@ export const agentStartInputShape = {
       ]),
     )
   )
-    .optional()
-    .describe(help("orchestrator")),
+    .optional(),
   remoteParent: jsonTolerant(
     opaque(
       z.object({
@@ -339,8 +295,7 @@ export const agentStartInputShape = {
       }),
     )
   )
-    .optional()
-    .describe(help("remoteParent")),
+    .optional(),
   credentialRelay: jsonTolerant(
     opaque(
       z.object({
@@ -349,8 +304,7 @@ export const agentStartInputShape = {
       }),
     )
   )
-    .optional()
-    .describe(help("credentialRelay")),
+    .optional(),
   // Daemon-internal: the host forwards fake tokens, the relay proxy and the public CA into a box.
   blindSecrets: jsonTolerant(
     opaque(
@@ -364,21 +318,17 @@ export const agentStartInputShape = {
   notifyUrl: z
     .string()
     .url()
-    .optional()
-    .describe(help("notifyUrl")),
+    .optional(),
   notifySecret: z
     .string()
     .refine(s => decodeWhsecSecret(s) !== null, {
       message: "must be a whsec_<base64> Standard Webhooks secret (24-64 decoded bytes)",
     })
-    .optional()
-    .describe(help("notifySecret")),
+    .optional(),
   wait: mcpBool
-    .optional()
-    .describe(help("wait")),
+    .optional(),
   maxCostUsd: mcpPositiveNumber
-    .optional()
-    .describe(help("maxCostUsd")),
+    .optional(),
   costBudget: jsonTolerant(
     opaque(
       z.object({
@@ -388,8 +338,7 @@ export const agentStartInputShape = {
       }),
     )
   )
-    .optional()
-    .describe(help("costBudget")),
+    .optional(),
   restartPolicy: jsonTolerant(
     opaque(
       z.object({
@@ -403,68 +352,53 @@ export const agentStartInputShape = {
       }),
     )
   )
-    .optional()
-    .describe(help("restartPolicy")),
+    .optional(),
   turnRetry: jsonTolerant(opaque(turnRetryInputSchema))
-    .optional()
-    .describe(help("turnRetry")),
+    .optional(),
   modelPolicy: jsonTolerant(opaque(modelPolicyInputSchema))
-    .optional()
-    .describe(help("modelPolicy")),
+    .optional(),
   hooks: jsonTolerant(opaque(clerkHooksInputSchema))
-    .optional()
-    .describe(help("hooks")),
+    .optional(),
   contextContinuity: jsonTolerant(
     opaque(contextContinuityInputSchema)
   )
-    .optional()
-    .describe(help("contextContinuity")),
+    .optional(),
   contextSettings: jsonTolerant(
     opaque(contextContinuityInputSchema)
   )
-    .optional()
-    .describe(help("contextSettings")),
+    .optional(),
   agent: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("agent")),
+    .optional(),
   agentId: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("agentId")),
+    .optional(),
   agentPath: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("agentPath")),
+    .optional(),
   operator: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("operator")),
+    .optional(),
   operatorDigest: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("operatorDigest")),
+    .optional(),
   role: z
     .string()
-    .optional()
-    .describe(help("role")),
+    .optional(),
   allowPromptFrom: z
     .array(z.string().min(1))
-    .optional()
-    .describe(help("allowPromptFrom")),
+    .optional(),
   promptAppend: z
     .string()
-    .optional()
-    .describe(help("promptAppend")),
+    .optional(),
   deferredTools: z
     .boolean()
-    .optional()
-    .describe(help("deferredTools")),
+    .optional(),
   browser: opaque(
     z.preprocess(
       // `true` is sugar for the only mode; stringified booleans tolerated.
@@ -472,28 +406,22 @@ export const agentStartInputShape = {
       z.union([z.literal("headless"), z.literal(false)]),
     ),
   )
-    .optional()
-    .describe(help("browser")),
+    .optional(),
   trace: z
     .boolean()
-    .optional()
-    .describe(help("trace")),
+    .optional(),
   sandbox: jsonTolerant(
     opaque(
       z.union([z.string().min(1), sandboxSpecWithReuseSchema]),
     )
   )
-    .optional()
-    .describe(help("sandbox")),
+    .optional(),
   sandboxCheckpoint: jsonTolerant(sandboxCheckpointOverrideSchema)
-    .optional()
-    .describe(help("sandboxCheckpoint")),
+    .optional(),
   preflight: jsonTolerant(z.array(z.string().min(1)))
-    .optional()
-    .describe(help("preflight")),
+    .optional(),
   placement: jsonTolerant(opaque(placementInputSchema))
-    .optional()
-    .describe(help("placement")),
+    .optional(),
   resumeFrom: jsonTolerant(
     opaque(
       z
@@ -505,16 +433,13 @@ export const agentStartInputShape = {
         .strict(),
     ),
   )
-    .optional()
-    .describe(help("resumeFrom")),
+    .optional(),
   secrets: jsonTolerant(opaque(secretsInputSchema))
-    .optional()
-    .describe(help("secrets")),
+    .optional(),
   cloud: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("cloud")),
+    .optional(),
   appServe: jsonTolerant(
     opaque(
       z
@@ -525,17 +450,13 @@ export const agentStartInputShape = {
         .strict(),
     )
   )
-    .optional()
-    .describe(help("appServe")),
+    .optional(),
   commandSandbox: commandSandboxSchema
-    .optional()
-    .describe(help("commandSandbox")),
+    .optional(),
   commandSandboxWrites: commandSandboxWritesSchema
-    .optional()
-    .describe(help("commandSandboxWrites")),
+    .optional(),
   commandSandboxUnreadable: opaque(commandSandboxUnreadableSchema)
-    .optional()
-    .describe(help("commandSandboxUnreadable")),
+    .optional(),
   worktree: jsonTolerant(
     opaque(
       z.union([
@@ -558,8 +479,7 @@ export const agentStartInputShape = {
       ]),
     )
   )
-    .optional()
-    .describe(help("worktree")),
+    .optional(),
   // CONTROLLER-INTERNAL (issue #1647) — NOT for tool callers. The device
   // sandbox proxy (`bootSandboxAgentSession`, session-spawn.ts) stamps it
   // when it forwards an explicit `workspaceSlug` across the /device-spawn
@@ -568,8 +488,7 @@ export const agentStartInputShape = {
   // unresolvable slug fails loudly (`device_bridge_workspace_unknown`)
   // instead of silently landing wherever the target happens to have active.
   deviceBridge: mcpBool
-    .optional()
-    .describe(help("deviceBridge")),
+    .optional(),
   // CONTROLLER-INTERNAL — not a tool-caller surface. The host daemon's box
   // re-attach path (`session_restart` on a session whose sandbox box is
   // still alive) hands the BOX daemon the prior in-box session id so the
@@ -581,8 +500,7 @@ export const agentStartInputShape = {
   resumeSessionId: z
     .string()
     .min(1)
-    .optional()
-    .describe(help("resumeSessionId")),
+    .optional(),
   // ── RESPONSE-SHAPE switches (they change NOTHING about the spawn) ──
   // `agent_start` answers with the session's descriptor. By DEFAULT it
   // answers with the COMPACT projection (identity/routing + counters) -
@@ -591,12 +509,10 @@ export const agentStartInputShape = {
   // precedent as `session_list` / `adapter_list`.
   full: z
     .boolean()
-    .optional()
-    .describe(help("full")),
+    .optional(),
   fields: z
     .array(z.string())
-    .optional()
-    .describe(help("fields")),
+    .optional(),
 }
 
 export const agentStartInputSchema = z.object(agentStartInputShape)

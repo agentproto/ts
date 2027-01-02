@@ -34,6 +34,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
+import { getToolHelp } from "../tools/tool-help.js"
 import { registerLineageTools } from "../orchestration/lineage-tools.js"
 import { continueAgentSessionFresh } from "../lifecycle/continue-fresh.js"
 import { restartAgentSession } from "../lifecycle/restart-core.js"
@@ -684,15 +685,15 @@ describe("lineage handover - tree integrity", () => {
     registry.shutdown()
   })
 
-  it("renders the `succeeds` help pointer instead of a literal template", async () => {
+  it("points a caller at the `succeeds` help from the tool description", async () => {
     const registry = createSessionsRegistry({ persist: false })
     const h = await agentHarness({ registry })
     try {
       const { tools } = await h.client.listTools()
       const agentStart = tools.find(t => t.name === "agent_start")!
-      const desc = (agentStart.inputSchema.properties as Record<string, { description?: string }>)
-        .succeeds!.description!
-      expect(desc).not.toContain("${")
+      expect(agentStart.inputSchema.properties).toHaveProperty("succeeds")
+      expect(agentStart.description).toContain('tool_help {name:"agent_start", topic:"<field>"}')
+      expect(getToolHelp("agent_start")).toContain("\n## succeeds\n")
     } finally {
       await h.close()
     }
