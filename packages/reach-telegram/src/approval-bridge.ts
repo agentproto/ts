@@ -619,14 +619,16 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     }
     const last = messages[messages.length - 1]!
     if (incomplete) {
-      await postCard(
-        record.id,
-        token,
-        `${last}\n\n<b>Cannot be decided from Telegram.</b> Part of this request was cut or could not be sent${refusal ? `. ${escapeHtml(refusal)}` : ", and no approval page is configured. Configure approvals.uiBaseUrl, or decide it on another channel."}`,
-        [],
-        { approve: false, refuse: false },
-        present.ordinal ?? 1,
-      )
+      // Cut or lost, and answered elsewhere (`nowhere`): the same closing line as the whole-request case, never the stale
+      // instruction to configure a page — there is no page here to configure, and saying so would send someone nowhere.
+      const lost = "<b>Cannot be decided from Telegram.</b> Part of this request was cut or could not be sent"
+      const why = refusal ? `. ${escapeHtml(refusal)}` : ""
+      const closing =
+        decision === "nowhere"
+          ? `${lost}${why}.\n\n${ANSWER_WHERE_OPENED}`
+          : `${lost}${why || ", and no approval page is configured. Configure approvals.uiBaseUrl, or decide it on another channel."}`
+      await postCard(record.id, token, `${last}\n\n${closing}`, [], { approve: false, refuse: false }, present.ordinal ?? 1)
+      if (decision === "nowhere") return { posted: true }
       return refusal ? { posted: true } : { posted: true, fallback: "approval-page-unavailable" }
     }
     if (decision === "nowhere") {
