@@ -541,6 +541,53 @@ describe("link mode", () => {
     const { out } = await call(engine, auth, { method: "POST", url: "/approvals/a1/decision", body: { decision: "x" } })
     expect(out.status).toBe(400)
   })
+  it("requires the act the page showed, when the host says the page decides", async () => {
+    // The page can only answer for what its reader saw: a decision that names no act is refused before the engine is asked.
+    const auth = { ...baseAuth, link: link("decide"), linkActorIds: ["42"], linkChannel: "telegram", requireActShown: true }
+    const { out } = await call(engine, auth, {
+      method: "POST",
+      url: "/approvals/a1/decision/telegram",
+      body: { decision: "approve" },
+    })
+    expect(out.status).toBe(403)
+    expect(parsed(out).error).toBe("act_not_shown")
+    expect(engine.decideByChannel).not.toHaveBeenCalled()
+  })
+
+  it("accepts the answer that names the act it displayed", async () => {
+    engine.get.mockReturnValue({ id: "a1", status: "pending", channels: ["telegram"], payloadHash: "act-shown" } as never)
+    const auth = { ...baseAuth, link: link("decide"), linkActorIds: ["42"], linkChannel: "telegram", requireActShown: true }
+    const { out } = await call(engine, auth, {
+      method: "POST",
+      url: "/approvals/a1/decision/telegram",
+      body: { decision: "approve", viewedPayloadHash: "act-shown" },
+    })
+    expect(out.status).toBe(200)
+    expect(engine.decideByChannel).toHaveBeenCalledWith("a1", "approve", "telegram", expect.objectContaining({ fullView: true }))
+  })
+
+  it("refuses a decision for another act than the one displayed", async () => {
+    engine.get.mockReturnValue({ id: "a1", status: "pending", channels: ["telegram"], payloadHash: "act-shown" } as never)
+    const auth = { ...baseAuth, link: link("decide"), linkActorIds: ["42"], linkChannel: "telegram", requireActShown: true }
+    const { out } = await call(engine, auth, {
+      method: "POST",
+      url: "/approvals/a1/decision/telegram",
+      body: { decision: "approve", viewedPayloadHash: "another-act" },
+    })
+    expect(out.status).toBe(403)
+    expect(parsed(out).error).toBe("act_not_shown")
+    expect(engine.decideByChannel).not.toHaveBeenCalled()
+  })
+
+  it("keeps deciding as before when the host does not say the page decides", async () => {
+    const auth = { ...baseAuth, link: link("decide"), linkActorIds: ["42"], linkChannel: "telegram" }
+    const { out } = await call(engine, auth, {
+      method: "POST",
+      url: "/approvals/a1/decision/telegram",
+      body: { decision: "approve" },
+    })
+    expect(out.status).toBe(200)
+  })
 })
 
 describe("POST /approvals with a real engine: a named session is declared, never proven", () => {
