@@ -11,7 +11,7 @@
  */
 
 import { createHmac } from "node:crypto"
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { mintAppLinkToken } from "../apps/link-token.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createServer, type IncomingMessage } from "node:http"
@@ -34,6 +34,9 @@ import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import { installApprovalPageApp } from "../apps/link-gate.js"
 import { singleRequestView } from "@agentproto/approval-ui/read"
+
+/** The page as it ships: the very file the approvals panel is built from, served here as the app's ui. */
+const PAGE_HTML = readFileSync(new URL("../../../../packages/apps/src/approvals/ui/index.html", import.meta.url), "utf8")
 import { openAnswering } from "./helpers/open-answering.js"
 
 function freePort(): Promise<number> {
@@ -110,6 +113,7 @@ async function withServer(
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(dir, "sessions") })
   const port = await freePort()
   const appRegistry = createAppRegistry()
+  writeFileSync(join(dir, "ui.html"), PAGE_HTML)
   for (const appId of [PAGE_APP, APP_ID]) appRegistry.upsertApp({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: ["app_data_read"] } } as never)
   const opts: RuntimeHttpServerOptions = {
     port,
@@ -302,6 +306,15 @@ describe("page qui decide", () => {
       const own = mintAppLinkSessionToken({ appId: PAGE_APP, claims: { approvalId: a.id, telegramUserId: OWNER_TG, authBot: "default", pageOnly: "approval", viewedPayloadHash: a.payloadHash }, ttlMs: 60_000, keyPath }).token
       expect((await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "approve" }, bearer(own))).status).toBe(403) }, true)
   })
+  it("13. la page servie charge le script Telegram, sans lequel aucun bouton n'apparait", () => on(async base => {
+    const res = await fetch(`${base}/apps/${encodeURIComponent(PAGE_APP)}/ui/`, { headers: { accept: "text/html" } })
+    expect(res.status).toBe(200)
+    const html = await res.text()
+    // Without Telegram's own script nothing creates `window.Telegram.WebApp`, so the page has no proof to present.
+    expect(html).toContain("https://telegram.org/js/telegram-web-app.js")
+    // And it loads before the page's own module, which reads the proof.
+    expect(html.indexOf("telegram-web-app.js")).toBeLessThan(html.indexOf("./main.ts"))
+  }))
   it("12. le drapeau eteint a chaud : la session deja donnee ne decide plus", async () => {
     let decides = true
     await withServer([OWNER_TG], async base => {
