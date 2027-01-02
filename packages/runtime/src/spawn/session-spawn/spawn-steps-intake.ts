@@ -1056,8 +1056,8 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   const parentHint = attachDecision.parent
   const parentSessionId = callerScope?.ownerSessionId ?? parentHint
   ctx.parentSessionId = parentSessionId
-  ;(ctx as any).ignoredUnknownParentSessionId = ignoredUnknownParentSessionId
-  ;(ctx as any).ignoredUnknownAttachParent = ignoredUnknownAttachParent
+  ctx.ignoredUnknownParentSessionId = ignoredUnknownParentSessionId
+  ctx.ignoredUnknownAttachParent = ignoredUnknownAttachParent
   ctx.launchedBySessionId = spawnGateCallerId(callerScope, ctx.input)
   ctx.launchIdentity = launchIdentityOf({ operator: ctx.recordedOperator, operatorProved: ctx.recordedOperatorProved, parentSessionId, launchedBySessionId: ctx.launchedBySessionId })
   // Recorded lineage depth. For a scope-attributed spawn this is the gating
@@ -1154,16 +1154,14 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
   // landed instead of discovering it from the descriptor only.
   for (const warning of authIntent.warnings) spawnWarnings.push(`agent_start: ${warning}`)
   if (harnessDefaultPresetNotice) spawnWarnings.push(harnessDefaultPresetNotice)
-  const ignoredUnknownParentSessionId = (ctx as any).ignoredUnknownParentSessionId as string | undefined
-  if (ignoredUnknownParentSessionId) {
+  if (ctx.ignoredUnknownParentSessionId) {
     spawnWarnings.push(
-      `ignored unknown parentSessionId "${ignoredUnknownParentSessionId}" (not a known session); used the attested caller as parent`,
+      `ignored unknown parentSessionId "${ctx.ignoredUnknownParentSessionId}" (not a known session); used the attested caller as parent`,
     )
   }
-  const ignoredUnknownAttachParent = (ctx as any).ignoredUnknownAttachParent as string | undefined
-  if (ignoredUnknownAttachParent) {
+  if (ctx.ignoredUnknownAttachParent) {
     spawnWarnings.push(
-      `ignored unknown attach.parent "${ignoredUnknownAttachParent}" (not a known session); used the attested caller as parent`,
+      `ignored unknown attach.parent "${ctx.ignoredUnknownAttachParent}" (not a known session); used the attested caller as parent`,
     )
   }
   // The caller's OWN AIP-42 manifest identity, captured when the spawn names
