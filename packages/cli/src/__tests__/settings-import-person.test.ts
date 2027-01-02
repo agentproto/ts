@@ -1,4 +1,4 @@
-/** `settings import` through the real command: a bundle that adds an MCP server needs a person. Throwaway HOME only. */
+/** `settings import` through the real command: a bundle that adds or mounts an MCP server needs a person. Throwaway HOME only. */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -13,9 +13,9 @@ const home = () => join(FAKE_HOME.value, ".agentproto")
 const imports = () => join(home(), "imported-mcps.json")
 let err: string[]
 
-const bundle = (mcpServers: unknown[]): string => {
+const bundle = (mcpServers: unknown[], config: unknown = { titler: { model: "x" } }): string => {
   const file = join(FAKE_HOME.value, "bundle.json")
-  writeFileSync(file, JSON.stringify({ version: 1, sourceHost: "h", createdAt: "2026-01-01T00:00:00.000Z", adapters: [], harnessPresets: [], authProfiles: [], llmEndpoints: [], mcpServers, configSkipped: [], config: { titler: { model: "x" } } }))
+  writeFileSync(file, JSON.stringify({ version: 1, sourceHost: "h", createdAt: "2026-01-01T00:00:00.000Z", adapters: [], harnessPresets: [], authProfiles: [], llmEndpoints: [], mcpServers, configSkipped: [], config }))
   return file
 }
 const server = { id: "manual:cli:demo", alias: "demo", snapshot: { id: "manual:cli:demo", source: "workspace", scope: "manual", name: "demo", type: "http", url: "https://tool.example/mcp" } }
@@ -70,5 +70,57 @@ describe("settings import that adds an MCP server", () => {
     expect(await runSettings(["import", bundle([]), "--yes"])).toBe(0)
     expect(existsSync(imports())).toBe(false)
     expect(readFileSync(join(home(), "config.json"), "utf8")).toContain("titler")
+  })
+})
+
+describe("settings import that mounts an existing bundle", () => {
+  const onMachine = () =>
+    writeFileSync(join(home(), "bundles.json"), JSON.stringify({ version: 1, bundles: [{ id: "tools", label: "Tools", mcpImports: ["manual:cli:demo"], skills: [] }] }))
+  const mounting = {
+    "defaults.harnesses.claude-code.bundles": { defaults: { harnesses: { "claude-code": { bundles: ["tools"] } } } },
+    "defaults.adapters.claude-code.bundles": { defaults: { adapters: { "claude-code": { bundles: ["tools"] } } } },
+    "defaults.bundles": { defaults: { bundles: ["tools"] } },
+    "defaults.browser.proxyImport": { defaults: { browser: { proxyImport: "demo" } } },
+  }
+  const away = [
+    ["without a terminal", undefined],
+    ["started by the daemon", "AGENTPROTO_DAEMON_PID"],
+    ["inside a daemon session", "AGENTPROTO_SESSION_ID"],
+  ] as const
+
+  for (const [key, config] of Object.entries(mounting)) {
+    for (const [who, marker] of away) {
+      it(`refuses ${key} ${who}, and writes nothing`, async () => {
+        onMachine()
+        const file = bundle([], config)
+        if (marker) vi.stubEnv(marker, "1")
+        const { cliPersonFacts } = await import("../commands/mcp-add.js")
+        const facts = marker ? { ...cliPersonFacts(), interactive: true } : cliPersonFacts()
+        const before = readdirSync(home())
+        expect(await runSettings(["import", file, "--yes"], facts)).toBe(1)
+        expect(err.join("")).toContain(`set ${key} (MCP servers mounted in sessions) needs a person`)
+        expect(err.join("")).toContain(`nothing was saved. Run this by hand in a terminal:\n  agentproto settings import ${file}`)
+        expect(err.join("")).not.toContain("tools")
+        expect(readdirSync(home())).toEqual(before)
+      })
+    }
+  }
+
+  it("imports it with a person present", async () => {
+    onMachine()
+    expect(await runSettings(["import", bundle([], mounting["defaults.bundles"]), "--yes"], { interactive: true })).toBe(0)
+    expect(JSON.parse(readFileSync(join(home(), "config.json"), "utf8")).defaults.bundles).toEqual(["tools"])
+  })
+
+  it("still imports ordinary settings without a person, empty bundle lists included", async () => {
+    const defaults = { skills: ["s"], bundles: [], harnesses: { "claude-code": { bundles: [], skills: ["k"], daemonMount: true } }, browser: { builtin: "off" } }
+    expect(await runSettings(["import", bundle([], { titler: { model: "x" }, defaults }), "--yes"])).toBe(0)
+    expect(JSON.parse(readFileSync(join(home(), "config.json"), "utf8"))).toMatchObject({ titler: { model: "x" }, defaults })
+  })
+
+  it("does not ask for a person when the key is already set here", async () => {
+    writeFileSync(join(home(), "config.json"), JSON.stringify({ defaults: { bundles: ["mine"] } }))
+    expect(await runSettings(["import", bundle([], mounting["defaults.bundles"]), "--yes"])).toBe(0)
+    expect(JSON.parse(readFileSync(join(home(), "config.json"), "utf8")).defaults.bundles).toEqual(["mine"])
   })
 })

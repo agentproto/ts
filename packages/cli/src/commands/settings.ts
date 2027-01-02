@@ -26,8 +26,8 @@ import {
   type SettingsBundle,
 } from "../lib/settings-bundle.js"
 import { promptBoolean } from "../lib/setup-prompts.js"
-import { byHandArgv, cliPersonFacts, personPresent, type PersonFacts } from "./mcp-add.js"
-import { ConfigUnreadableError } from "@agentproto/runtime/config"
+import { byHandArgv, cliPersonFacts, personPresent, printable, type PersonFacts } from "./mcp-add.js"
+import { ConfigUnreadableError, getConfigKey } from "@agentproto/runtime/config"
 
 const USAGE = `agentproto settings — export/import this machine's setup
 
@@ -63,11 +63,24 @@ import:
   --dry-run                     Show the plan; write nothing.
   --yes                          Apply without an interactive confirmation
                                  (required in non-interactive contexts).
-                                 A bundle that adds an MCP server also needs a
-                                 person at a terminal; --yes does not replace one.
+                                 A bundle that adds an MCP server, or sets which
+                                 ones sessions mount, also needs a person at a
+                                 terminal; --yes does not replace one.
   --unseal-passphrase-env <VAR>  Name of an env var holding the passphrase to
                                  restore any sealed secrets in the bundle.
 `
+
+/** Config keys that decide which imported MCP servers sessions get. */
+const MOUNT_KEY = /^defaults\.(bundles|browser\.proxyImport|(harnesses|adapters)\.[^.]+\.bundles)(\.|$)/
+
+/** The keys among `added` that mount a server. An empty list mounts nothing. */
+function mountKeys(config: SettingsBundle["config"], added: readonly string[]): string[] {
+  return added.filter(path => {
+    if (!MOUNT_KEY.test(path)) return false
+    const value = getConfigKey(config, path)
+    return !(Array.isArray(value) && value.length === 0)
+  })
+}
 
 export async function runSettings(
   args: readonly string[],
@@ -240,10 +253,14 @@ async function runImport(args: readonly string[], facts: PersonFacts): Promise<n
     throw err
   }
   // Before anything is written: the preview above writes nothing.
-  if (!dryRun && preview.mcpServers.added.length > 0 && !personPresent(facts)) {
+  const mounts = mountKeys(bundle.config, preview.config.added)
+  if (!dryRun && (preview.mcpServers.added.length > 0 || mounts.length > 0) && !personPresent(facts)) {
     const again = ["import", resolve(file), ...args.filter(a => a !== file && a !== "--yes")]
     const message = byHandArgv(again, {
-      what: "importing settings that add an MCP server",
+      what:
+        preview.mcpServers.added.length > 0
+          ? "importing settings that add an MCP server"
+          : printable(`importing settings that set ${mounts.join(", ")} (MCP servers mounted in sessions)`),
       base: ["agentproto", "settings"],
     })
     process.stderr.write(`agentproto settings import: ${message}\n`)
