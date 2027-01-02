@@ -2,7 +2,7 @@ import "./style.css"
 import { poll } from "@agentproto/app-client/poll"
 import { approvalIdFromSearch, inboxUnavailable, readInbox, singleRequestView, type SingleRequestView } from "@agentproto/approval-ui/read"
 import { emptyText, HISTORY_NOTE, MORE_NOTE, problemText, renderEntry, renderSingle, unreadableText, type DecisionPanel, type Tab } from "./render.js"
-import { answersTheShownAct, appIdOfPath, createDecider, initDataOf } from "./decide.js"
+import { answersTheShownAct, appIdOfPath, cardKeyOfSearch, createDecider, initDataOf } from "./decide.js"
 import { createStore, sourceOf, type Outcome, type Source } from "./state.js"
 import { createRulesClient, takeCode, type Problem } from "./rules-client.js"
 import { GRANT_NOTE, problemTextFor, renderPreview, renderRules } from "./rules-render.js"
@@ -254,11 +254,13 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
   // and the page reads only, which is what it did before.
   const appId = appIdOfPath(window.location.pathname)
   const proof = initDataOf(window as unknown)
+  const cardKey = cardKeyOfSearch(window.location.search)
   const decider =
-    appId !== undefined && proof !== undefined
+    appId !== undefined && proof !== undefined && cardKey !== undefined
       ? createDecider({
           approvalId: id,
           initData: proof,
+          pageKey: cardKey,
           exchange: body => postJson(`/apps/${encodeURIComponent(appId)}/link-auth`, body),
           decide: (body, token) => postJson(`/approvals/${encodeURIComponent(id)}/decision/telegram`, body, token),
         })

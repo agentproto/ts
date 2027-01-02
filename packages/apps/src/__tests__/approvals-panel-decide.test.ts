@@ -19,6 +19,7 @@ function decider(opts: { initData?: string | undefined; exchange?: DecideReply |
   const d = createDecider({
     approvalId: "apr_1",
     initData: "initData" in opts ? opts.initData : "proof",
+    pageKey: "card-key",
     exchange: async body => {
       exchanges.push(body)
       return opts.exchange ?? OK_EXCHANGE
@@ -45,7 +46,7 @@ describe("the page's decision", () => {
 
     expect(out).toEqual({ kind: "ready", viewedPayloadHash: "act-now" })
     expect(JSON.stringify(out)).not.toContain("session")
-    expect(exchanges).toEqual([{ approvalId: "apr_1", initData: "proof" }])
+    expect(exchanges).toEqual([{ approvalId: "apr_1", initData: "proof", pageKey: "card-key" }])
   })
 
   it("reads, and answers nothing, when the daemon does not open the page's door at all", async () => {
@@ -118,6 +119,7 @@ describe("the page's decision", () => {
     const d = createDecider({
       approvalId: "apr_1",
       initData: "proof",
+      pageKey: "0123456789abcdef",
       exchange: async () => OK_EXCHANGE,
       decide: async () => {
         throw new Error("offline")

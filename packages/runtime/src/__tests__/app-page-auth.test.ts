@@ -43,7 +43,7 @@ function response(): { res: ServerResponse; status: () => number; body: () => Re
 }
 
 const PENDING = { id: "apr_1", status: "pending", payloadHash: "act-now" }
-const RECEIPT = { botId: "123456", chatId: "42", alias: "default" }
+const RECEIPT = { botId: "123456", chatId: "42", alias: "default", pageKey: "0123456789abcdef" }
 
 function deps(overrides: Partial<AppPageAuthDeps> = {}) {
   const minted: Array<{ claims: Record<string, string>; ttlMs: number }> = []
@@ -68,7 +68,7 @@ function deps(overrides: Partial<AppPageAuthDeps> = {}) {
 describe("with the flag off", () => {
   it("answers a page-shaped body exactly as it answered it before", async () => {
     const before = response()
-    await handleAppLinkAuth(request({ approvalId: "apr_1", initData: "init" }), before.res, PAGE_APP, { read: async () => ({ token: "1:a" }) } as never)
+    await handleAppLinkAuth(request({ approvalId: "apr_1", initData: "init", pageKey: "0123456789abcdef" }), before.res, PAGE_APP, { read: async () => ({ token: "1:a" }) } as never)
 
     expect(before.status()).toBe(400)
     expect(before.text()).toBe(JSON.stringify({ ok: false, error: 'body must be `{ "linkToken": string, "initData": string }`.' }))
@@ -77,10 +77,11 @@ describe("with the flag off", () => {
 
 describe("which bodies this door accepts", () => {
   it("accepts exactly the page's own fields", () => {
-    expect(pageFormOf({ approvalId: "apr_1", initData: "init" })).toEqual({ approvalId: "apr_1", initData: "init" })
-    expect(pageFormOf({ approvalId: "apr_1", initData: "init", viewedPayloadHash: "act-now" })).toEqual({
+    expect(pageFormOf({ approvalId: "apr_1", initData: "init", pageKey: "0123456789abcdef" })).toEqual({ approvalId: "apr_1", initData: "init", pageKey: "0123456789abcdef" })
+    expect(pageFormOf({ approvalId: "apr_1", initData: "init", pageKey: "0123456789abcdef", viewedPayloadHash: "act-now" })).toEqual({
       approvalId: "apr_1",
       initData: "init",
+      pageKey: "0123456789abcdef",
       viewedPayloadHash: "act-now",
     })
   })
@@ -93,6 +94,11 @@ describe("which bodies this door accepts", () => {
     expect(pageFormOf({ approvalId: "apr_1", initData: "init", telegramUserId: "42" })).toBeUndefined()
   })
 
+  it("refuses a form that does not name this card's own value", () => {
+    expect(pageFormOf({ approvalId: "apr_1", initData: "init" })).toBeUndefined()
+    expect(pageFormOf({ approvalId: "apr_1", initData: "init", pageKey: "not-hex" })).toBeUndefined()
+  })
+
   it("refuses a form with nothing to prove itself with", () => {
     expect(pageFormOf({ approvalId: "apr_1" })).toBeUndefined()
     expect(pageFormOf({ initData: "init" })).toBeUndefined()
@@ -102,10 +108,23 @@ describe("which bodies this door accepts", () => {
 })
 
 describe("the page's door", () => {
+  it("refuses a form that names another card's value, and looks at no proof", async () => {
+    const out = response()
+    const { deps: d, minted, logged } = deps()
+    const initData = signedInitData("123456:the-secret", { id: 42 })
+    // The right human, the right card's id, another card's value: a proof of identity is not a proof of which request it is for.
+    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData, pageKey: "fedcba9876543210" }, PAGE_APP, d)
+
+    expect(out.status()).toBe(403)
+    expect(out.body()).toEqual({ error: "page_unavailable", message: "This request cannot be opened here." })
+    expect(minted).toEqual([])
+    expect(logged).toEqual(["another_card"])
+  })
+
   it("is shut for any app but the approval page's, whatever the body", async () => {
     const out = response()
     const { deps: d, minted, logged } = deps()
-    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData: "init" }, "@agentproto/session-chat", d)
+    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData: "init", pageKey: "0123456789abcdef" }, "@agentproto/session-chat", d)
 
     expect(out.status()).toBe(403)
     expect(minted).toEqual([])
@@ -115,7 +134,7 @@ describe("the page's door", () => {
   it("resolves the page app itself when none is injected, and refuses another app", async () => {
     const out = response()
     const { deps: d, minted } = deps({ pageAppId: undefined })
-    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData: "init" }, PAGE_APP, d)
+    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData: "init", pageKey: "0123456789abcdef" }, PAGE_APP, d)
 
     expect(out.status()).toBe(403)
     expect(minted).toEqual([])
@@ -125,7 +144,7 @@ describe("the page's door", () => {
     const out = response()
     const { deps: d, minted } = deps()
     // The stand-in token is not a bot token, so the real verifier refuses the initData: nothing is minted and nothing leaks.
-    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData: "init" }, PAGE_APP, d)
+    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData: "init", pageKey: "0123456789abcdef" }, PAGE_APP, d)
 
     expect(out.status()).toBe(403)
     expect(out.body()).toEqual({ error: "page_unavailable", message: "This request cannot be opened here." })
@@ -139,7 +158,7 @@ describe("the page's door", () => {
     // A proof the real verifier accepts: the signature over this initData with the card bot's token is what is checked.
     const token = "123456:the-secret"
     const initData = signedInitData(token, { id: 42 })
-    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData }, PAGE_APP, d)
+    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData, pageKey: "0123456789abcdef" }, PAGE_APP, d)
 
     expect(out.status()).toBe(200)
     expect(out.body().act).toEqual({ approvalId: "apr_1", payloadHash: "act-now" })
@@ -160,7 +179,7 @@ describe("whose proof the page may present", () => {
     const out = response()
     const { deps: d, minted } = deps()
     const initData = signedInitData("999:another-bot", { id: 42 })
-    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData }, PAGE_APP, d)
+    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData, pageKey: "0123456789abcdef" }, PAGE_APP, d)
 
     expect(out.status()).toBe(403)
     expect(minted).toEqual([])
@@ -170,7 +189,7 @@ describe("whose proof the page may present", () => {
     const out = response()
     const { deps: d, minted } = deps({ botTokenOf: async () => "999:rotated" })
     const initData = signedInitData("999:rotated", { id: 42 })
-    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData }, PAGE_APP, d)
+    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData, pageKey: "0123456789abcdef" }, PAGE_APP, d)
 
     expect(out.status()).toBe(403)
     expect(d.log).toBeDefined()
@@ -181,7 +200,7 @@ describe("whose proof the page may present", () => {
     const out = response()
     const { deps: d, minted } = deps({ ownerIds: ["42", "77"] })
     const initData = signedInitData("123456:the-secret", { id: 77 })
-    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData }, PAGE_APP, d)
+    await handleAppPageAuth(out.res, { approvalId: "apr_1", initData, pageKey: "0123456789abcdef" }, PAGE_APP, d)
 
     expect(out.status()).toBe(403)
     expect(minted).toEqual([])

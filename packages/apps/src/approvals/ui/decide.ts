@@ -29,8 +29,10 @@ export interface DeciderDeps {
   approvalId: string
   /** The signed `initData` of the Mini App, when the page is opened inside Telegram. */
   initData: string | undefined
+  /** The value the card's own button carried (`k` in this page's address): which request this is. */
+  pageKey: string | undefined
   /** `POST /apps/:appId/link-auth` with the page form of the body. */
-  exchange(body: { approvalId: string; initData: string }): Promise<DecideReply>
+  exchange(body: { approvalId: string; initData: string; pageKey: string }): Promise<DecideReply>
   /** `POST /approvals/:id/decision/telegram`, with the session this page was given. */
   decide(body: { decision: "approve" | "deny"; viewedPayloadHash: string }, token: string): Promise<DecideReply>
 }
@@ -67,7 +69,9 @@ export function createDecider(deps: DeciderDeps): Decider {
   return {
     async exchange() {
       if (deps.initData === undefined || deps.initData === "") return { kind: "no-proof" }
-      const reply = await deps.exchange({ approvalId: deps.approvalId, initData: deps.initData }).catch(() => undefined)
+      // No value from the card, no exchange: the proof says who is looking, never which request.
+      if (deps.pageKey === undefined || deps.pageKey === "") return { kind: "no-proof" }
+      const reply = await deps.exchange({ approvalId: deps.approvalId, initData: deps.initData, pageKey: deps.pageKey }).catch(() => undefined)
       // 400: this daemon does not open the page's door at all (the setting is off). The page reads, exactly as before, and says
       // nothing about answering elsewhere: there is no elsewhere where this daemon accepts an answer.
       if (reply?.status === 400) return { kind: "no-proof" }
@@ -123,6 +127,12 @@ export function initDataOf(scope: unknown): string | undefined {
   if (webApp === null || typeof webApp !== "object") return undefined
   const initData = (webApp as Record<string, unknown>).initData
   return typeof initData === "string" && initData !== "" ? initData : undefined
+}
+
+/** The value the card's button carried, read off this page's own address. Absent: this page was not opened from a card. */
+export function cardKeyOfSearch(search: string): string | undefined {
+  const key = new URLSearchParams(search).get("k")
+  return key !== null && /^[a-f0-9]{8,64}$/.test(key) ? key : undefined
 }
 
 /** The app this page is served by: the id in `/apps/<id>/ui`, wherever the daemon put it. Absent for any other address. */

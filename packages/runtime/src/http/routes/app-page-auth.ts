@@ -27,7 +27,7 @@ import { validateTelegramInitData } from "../../messaging/telegram-init-data.js"
 export const PAGE_SESSION_TTL_MS = 5 * 60_000
 
 /** The fields this body may carry, and no others. */
-const PAGE_FORM_FIELDS: readonly string[] = ["approvalId", "initData", "viewedPayloadHash"]
+const PAGE_FORM_FIELDS: readonly string[] = ["approvalId", "initData", "viewedPayloadHash", "pageKey"]
 
 export interface AppPageAuthDeps {
   /** The app the daemon itself serves the approval page from. Absent: resolved now, from the daemon's own configuration —
@@ -36,7 +36,7 @@ export interface AppPageAuthDeps {
   /** The request as the daemon holds it. */
   read(approvalId: string): { id: string; status: string; payloadHash: string } | undefined
   /** The receipt the daemon wrote when it posted this card, as it was written. */
-  receiptOf(approvalId: string): { botId: string; chatId: string; alias: string } | undefined
+  receiptOf(approvalId: string): { botId: string; chatId: string; alias: string; pageKey: string } | undefined
   /** The token of one credential alias today, or undefined when that alias holds none. */
   botTokenOf(alias: string): Promise<string | undefined>
   /** `approvals.humanTelegramIds`. */
@@ -54,6 +54,8 @@ export interface AppPageAuthDeps {
 interface PageForm {
   approvalId: string
   initData: string
+  /** The value the card's own button carried: which request this page is looking at. */
+  pageKey: string
   viewedPayloadHash?: string
 }
 
@@ -64,22 +66,24 @@ export function pageFormOf(body: unknown): PageForm | undefined {
   // One form, and only one: a link token beside an approval id would make the same request two doors.
   if ("linkToken" in fields) return undefined
   if (Object.keys(fields).some(key => !PAGE_FORM_FIELDS.includes(key))) return undefined
-  const { approvalId, initData, viewedPayloadHash } = fields
+  const { approvalId, initData, pageKey, viewedPayloadHash } = fields
   if (typeof approvalId !== "string" || approvalId.trim() === "") return undefined
   if (typeof initData !== "string" || initData === "") return undefined
+  // A proof of identity says who is looking, never which request: without the card's own value, this form is refused.
+  if (typeof pageKey !== "string" || !/^[a-f0-9]{8,64}$/.test(pageKey)) return undefined
   if (viewedPayloadHash !== undefined && typeof viewedPayloadHash !== "string") return undefined
-  return { approvalId, initData, ...(typeof viewedPayloadHash === "string" ? { viewedPayloadHash } : {}) }
+  return { approvalId, initData, pageKey, ...(typeof viewedPayloadHash === "string" ? { viewedPayloadHash } : {}) }
 }
 
 const text = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined)
 
 /** The receipt inside the card's own state (the bridge stores it under `receipt`), or undefined when it is not whole. */
-export function cardReceiptOf(state: unknown): { botId: string; chatId: string; alias: string } | undefined {
+export function cardReceiptOf(state: unknown): { botId: string; chatId: string; alias: string; pageKey: string } | undefined {
   const receipt = state !== null && typeof state === "object" ? (state as Record<string, unknown>).receipt : undefined
   if (receipt === null || typeof receipt !== "object") return undefined
-  const { botId, chatId, alias } = receipt as Record<string, unknown>
-  const [bot, chat, name] = [text(botId), text(chatId), text(alias)]
-  return bot && chat && name ? { botId: bot, chatId: chat, alias: name } : undefined
+  const { botId, chatId, alias, pageKey } = receipt as Record<string, unknown>
+  const [bot, chat, name, key] = [text(botId), text(chatId), text(alias), text(pageKey)]
+  return bot && chat && name && key ? { botId: bot, chatId: chat, alias: name, pageKey: key } : undefined
 }
 
 /** The proofs already exchanged here, by the signature's own bytes, for as long as Telegram's proof stays acceptable. */
@@ -134,6 +138,11 @@ export async function handleAppPageAuth(
   }
   const approval = deps.read(form.approvalId)
   const receipt = approval === undefined ? undefined : deps.receiptOf(approval.id)
+  // The form must name this card's own value: a proof of identity for one request cannot open another.
+  if (receipt !== undefined && receipt.pageKey !== form.pageKey) {
+    unavailable("another_card")
+    return
+  }
   // The token of the bot that carried this card, resolved now: an alias whose credential is gone, or names nobody, proves nothing.
   const token = receipt === undefined ? undefined : await deps.botTokenOf(receipt.alias)
   const resolvedBotId = token === undefined ? undefined : botIdOf(token)

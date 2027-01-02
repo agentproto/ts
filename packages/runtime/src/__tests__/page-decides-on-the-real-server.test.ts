@@ -201,15 +201,17 @@ const post = async (base: string, path: string, body: unknown, headers: Record<s
 const AUTH = `/apps/${encodeURIComponent(PAGE_APP)}/link-auth`
 
 const ON = { approvalsPageDecides: true }
+/** La valeur que le bouton de la carte transporte, et que l'echange doit rendre. */
+const CARD_KEY = "0123456789abcdef"
 /** L'etat EXACT que le pont Telegram ecrit (postCard). */
 const card = (id: string, r: Record<string, unknown> = {}) => {
-  const receipt = { botId: "123456", chatId: OWNER_TG, alias: "default", ...r }
+  const receipt = { botId: "123456", chatId: OWNER_TG, alias: "default", pageKey: CARD_KEY, ...r }
   // SONDE_PLAT=1 : recu pose a la racine, la ou la route le cherche, pour essayer la suite malgre le defaut 1.
   engine.putAdapterState(id, "telegram", { token: "t", ordinal: 1, messageId: 7, text: "x", receipt, ...(process.env.SONDE_PLAT ? receipt : {}), actions: { approve: false, refuse: false }, previousTokens: [] })
 }
 const bearer = (t: unknown) => ({ authorization: `Bearer ${String(t)}` })
 const on = (fn: (b: string) => Promise<void>) => withServer([OWNER_TG], fn, true, ON)
-const open = async (base: string, id: string, p = proof()) => post(base, AUTH, { approvalId: id, initData: p })
+const open = async (base: string, id: string, p = proof()) => post(base, AUTH, { approvalId: id, initData: p, pageKey: CARD_KEY })
 const ok = async (base: string, id: string) => { const r = await open(base, id); expect(r.status).toBe(200); return r.json.token as string }
 
 describe("page qui decide", () => {
