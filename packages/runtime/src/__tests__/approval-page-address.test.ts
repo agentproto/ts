@@ -30,15 +30,60 @@ describe("approvalPageAddress", () => {
     })
   })
 
-  it("falls back to the tunnel link when no device is paired", () => {
+  it("falls back to a public tunnel link when no device is paired", () => {
     const address = approvalPageAddress({
       appId: CHAT,
       ownOriginApps: OWN_ORIGIN,
-      tunnelUrl: "https://calm-otter.trycloudflare.com",
+      tunnelUrl: "https://edge.example.com",
     })
     expect(address.ok).toBe(true)
     expect(address.ok && address.via).toBe("tunnel")
-    expect(address.ok && address.url).toBe("https://calm-otter.trycloudflare.com")
+    expect(address.ok && address.url).toBe("https://edge.example.com")
+  })
+
+  it("refuses a quick tunnel, by the same rule the product uses for links", () => {
+    // `links/rule.ts` refuses `*.trycloudflare.com` (and a sandbox's raw port address): a name that changes on every
+    // relaunch is not an address a card can point at.
+    for (const tunnelUrl of ["https://calm-otter.trycloudflare.com", "https://3000-invented.e2b.app", "https://44000-wide-fox.trycloudflare.com"]) {
+      expect(approvalPageAddress({ appId: CHAT, ownOriginApps: OWN_ORIGIN, tunnelUrl }), tunnelUrl).toMatchObject({
+        ok: false,
+        reason: "unusable_address",
+      })
+    }
+  })
+
+  it("refuses an address that names this machine or its local network", () => {
+    // The defect this pins: every one of these used to come back `ok: true`, which is a button that leads nowhere for
+    // someone holding a phone.
+    const local = [
+      "http://127.0.0.1:7777",
+      "https://127.0.0.1",
+      "http://localhost:7777",
+      "https://localhost",
+      "https://[::1]",
+      "https://192.168.1.4",
+      "https://mac.local",
+      "https://daemon.internal",
+    ]
+    for (const tunnelUrl of local) {
+      expect(approvalPageAddress({ appId: CHAT, ownOriginApps: OWN_ORIGIN, tunnelUrl }), tunnelUrl).toMatchObject({
+        ok: false,
+        reason: "unusable_address",
+      })
+    }
+    // The same names as the daemon's public base, with a perfect route id: still no address a phone can open.
+    for (const publicBase of ["https://127.0.0.1", "https://localhost", "https://mac.local"]) {
+      expect(approvalPageAddress({ appId: CHAT, ownOriginApps: OWN_ORIGIN, publicBase, routeId: "route-1" }), publicBase).toMatchObject({
+        ok: false,
+        reason: "unusable_address",
+      })
+    }
+  })
+
+  it("refuses a public base that carries a query, which would swallow the page path", () => {
+    expect(
+      approvalPageAddress({ appId: CHAT, ownOriginApps: OWN_ORIGIN, publicBase: "https://daemon.example/?x=1", routeId: "route-1" }),
+    ).toMatchObject({ ok: false, reason: "unusable_address" })
   })
 
   it("refuses an app served on its own origin, even when a perfect device route is right there", () => {
@@ -92,24 +137,24 @@ describe("approvalPageAddress", () => {
     const address = approvalPageAddress({
       appId: "@agentproto/session chat",
       ownOriginApps: OWN_ORIGIN,
-      tunnelUrl: "https://calm-otter.trycloudflare.com",
+      tunnelUrl: "https://edge.example.com",
     })
     expect(!address.ok && address.reason).toBe("unusable_address")
   })
 
   it("refuses an address that is not http(s), or that carries credentials", () => {
     expect(
-      approvalPageAddress({ appId: CHAT, ownOriginApps: OWN_ORIGIN, tunnelUrl: "ftp://calm-otter.trycloudflare.com" }),
+      approvalPageAddress({ appId: CHAT, ownOriginApps: OWN_ORIGIN, tunnelUrl: "ftp://edge.example.com" }),
     ).toMatchObject({ ok: false, reason: "unusable_address" })
     expect(
       approvalPageAddress({
         appId: CHAT,
         ownOriginApps: OWN_ORIGIN,
-        tunnelUrl: "https://user:secret@calm-otter.trycloudflare.com",
+        tunnelUrl: "https://user:secret@edge.example.com",
       }),
     ).toMatchObject({ ok: false, reason: "unusable_address" })
     expect(
-      approvalPageAddress({ appId: CHAT, ownOriginApps: OWN_ORIGIN, tunnelUrl: "https://calm-otter.trycloudflare.com/#x" }),
+      approvalPageAddress({ appId: CHAT, ownOriginApps: OWN_ORIGIN, tunnelUrl: "https://edge.example.com/#x" }),
     ).toMatchObject({ ok: false, reason: "unusable_address" })
   })
 
@@ -124,12 +169,12 @@ describe("approvalPageAddress", () => {
     expect(address.ok && address.url).not.toContain("?")
   })
 
-  it("hands a tunnel guard link over as it is, query included", () => {
-    const address = approvalPageAddress({
-      appId: CHAT,
-      ownOriginApps: OWN_ORIGIN,
-      tunnelUrl: "https://calm-otter.trycloudflare.com/?guard=abc",
-    })
-    expect(address.ok && address.url).toBe("https://calm-otter.trycloudflare.com/?guard=abc")
+  it("refuses an address that carries a query or a fragment, so nothing here has to strip one", () => {
+    for (const tunnelUrl of ["https://edge.example.com/?guard=abc", "https://edge.example.com/#top", "https://edge.example.com:8443"]) {
+      expect(approvalPageAddress({ appId: CHAT, ownOriginApps: OWN_ORIGIN, tunnelUrl }), tunnelUrl).toMatchObject({
+        ok: false,
+        reason: "unusable_address",
+      })
+    }
   })
 })
