@@ -3,7 +3,7 @@ import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, dirname } from "node:path"
 import {
   adoptTarCheckpoint,
   buildTarPackCommand,
@@ -105,6 +105,31 @@ describe("tar workspace checkpoint", () => {
     expect(existsSync(join(freshDir, "node_modules"))).toBe(false)
     expect(existsSync(join(freshDir, ".git"))).toBe(false)
     expect(existsSync(join(freshDir, "build-out"))).toBe(false)
+  })
+
+  it("leaves agentproto's own files out when the work dir is a home", async () => {
+    await seedBox()
+    const own = [
+      ".agentproto/config.json",
+      ".agentproto-daemon.token",
+      ".agentproto-supervisor/agentproto.env",
+      ".agentproto-bootstrap/agentproto.env",
+    ]
+    for (const file of own) {
+      await mkdir(join(boxDir, dirname(file)), { recursive: true })
+      await writeFile(join(boxDir, file), "own\n")
+    }
+    const record = await runTarCheckpoint({ exec: localExec, readFile: boxReadFile, target: { dir: boxDir }, outDir: sessionDir })
+    expect(record.status).toBe("saved")
+    const freshDir = join(root, "fresh-box", "work")
+    await restoreTarCheckpoint({
+      exec: localExec,
+      writeFile: boxWriteFile,
+      target: { dir: freshDir },
+      archivePath: tarArchivePath(sessionDir),
+    })
+    expect(existsSync(join(freshDir, "src", "index.ts"))).toBe(true)
+    expect(own.filter(file => existsSync(join(freshDir, file)))).toEqual([])
   })
 
   it("skips (and leaves the archive in the box) when over the size cap", async () => {

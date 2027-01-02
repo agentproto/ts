@@ -44,6 +44,11 @@ export const DEFAULT_TAR_EXCLUDES: readonly string[] = [
   ".venv",
   "venv",
   ".DS_Store",
+  // The box daemon's own files, present when the working dir is a home.
+  ".agentproto",
+  ".agentproto-daemon.*",
+  ".agentproto-supervisor",
+  ".agentproto-bootstrap",
 ]
 
 const BOX_TAR_PATH = "/tmp/agentproto-workspace-checkpoint.tar"

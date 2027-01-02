@@ -526,8 +526,9 @@ const DAEMON_AUTH_CONFIG_SCRIPT = [
   "if(active&&active.daemon)delete active.daemon.authToken",
   "cfg.daemon=Object.assign({},cfg.daemon,{authToken:token})",
   "fs.mkdirSync(home,{recursive:true})",
-  "fs.writeFileSync(file,JSON.stringify(cfg,null,2),{mode:0o600})",
-  "fs.chmodSync(file,0o600)",
+  "const tmp=file+'.'+process.pid+'.tmp'",
+  "fs.writeFileSync(tmp,JSON.stringify(cfg,null,2),{mode:0o600,flag:'wx'})",
+  "fs.renameSync(tmp,file)",
 ].join(";")
 
 /**
