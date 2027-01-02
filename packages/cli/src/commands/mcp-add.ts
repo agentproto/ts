@@ -137,7 +137,7 @@ export interface AddArgs {
   headers: Array<[string, string]>
   /** Only the actions the server declares read-only, as listed now, may be called. */
   readOnly: boolean
-  /** Do not ask before saving a read-only list, in an interactive terminal. */
+  /** In an interactive terminal, do not ask before saving a read-only list. */
   yes: boolean
 }
 
@@ -210,7 +210,7 @@ export interface McpAddDeps {
   /** Path of the imports file, for messages. */
   file: string
   connect?: (entry: ImportedMcpEntry) => Promise<ServerProbe>
-  /** A person is at a terminal. A read-only add is refused without one. */
+  /** A person is at a terminal. Every add is refused without one. */
   interactive?: boolean
   /** Asked before a read-only list is saved, with the actions kept. */
   confirm?: (allowed: string[], all: string[]) => Promise<boolean>
@@ -258,28 +258,68 @@ function neededCwd(command: string, args: readonly string[], cwd: string): strin
   return (command.includes("/") && !isAbsolute(command)) || args.some(relative) ? cwd : undefined
 }
 
-/** The read-only add to type in a terminal. Env and header values are left out, except a bare `${VAR}` reference. */
-function byHand(input: AddArgs): string {
-  // Stricter than `shellQuote`, which is for display: this line gets pasted into a shell.
-  const quote = (s: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
-  const words = ["agentproto", "mcp", "add", input.name]
-  if (input.url !== undefined) words.push("--url", input.url)
-  if (input.sse) words.push("--sse")
-  words.push("--read-only")
-  for (const [key] of input.env) words.push("--env", key)
-  for (const [key, value] of input.headers) {
-    words.push("--header", `${key}: ${/^((Bearer|Basic|Token) )?\$\{\w+\}$/.test(value) ? value : "<value>"}`)
-  }
-  if (input.command !== undefined) words.push("--", input.command, ...input.args)
-  return printable(words.map(quote).join(" "))
-}
-
 export interface McpAddReport {
   entry: ImportedMcpEntry
   tools: string[]
 }
 
+/** Values that must never be shown: what --env and --header carry, and secret-named variables. */
+function knownSecrets(input: AddArgs, env: McpAddDeps["env"]): Set<string> {
+  const secrets = new Set<string>()
+  const expand = (v: string): string => v.replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (_, k: string, d?: string) => env[k] ?? d ?? "")
+  const given = [...input.env.map(([k, v]) => v ?? env[k] ?? ""), ...input.headers.map(([, v]) => v)]
+  for (const v of given) {
+    for (const s of [v, expand(v), v.replace(/^\w+\s+/, "")]) if (s.length >= 4) secrets.add(s)
+  }
+  for (const [k, v] of Object.entries(env)) if (v && v.length >= 4 && SECRET_NAME.test(k)) secrets.add(v)
+  return secrets
+}
+
+/** The refusal of an add made without a person: why, and the same add to type in a terminal, with no secret in it. */
+function byHand(input: AddArgs, deps: Pick<McpAddDeps, "env" | "cwd">): string {
+  const secrets = knownSecrets(input, deps.env)
+  const scrub = (word: string): string =>
+    redact(word, secrets)
+      .split(/([/\\?&#=:;,\s]+)/)
+      .map(part => (SECRET_SHAPE.test(part) ? HIDDEN : part))
+      .join("")
+  // Stricter than `shellQuote`, which is for display: this line gets pasted into a shell.
+  const quote = (s: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
+  const word = (s: string): string => quote(scrub(s))
+
+  const words = ["agentproto", "mcp", "add", word(input.name)]
+  // A fragment is never sent to a server, so leaving it out does not change what is added.
+  const [url, ...fragment] = input.url?.split("#") ?? []
+  if (url !== undefined) words.push("--url", word(hideUrl(url)))
+  if (input.sse) words.push("--sse")
+  if (input.readOnly) words.push("--read-only")
+  for (const [key] of input.env) words.push("--env", quote(key))
+  for (const [key, value] of input.headers) {
+    words.push("--header", quote(`${key}: ${/^((Bearer|Basic|Token) )?\$\{\w+\}$/.test(value) ? value : "<value>"}`))
+  }
+  let cd = ""
+  if (input.command !== undefined) {
+    // What is glued to a short option may be its value, so it is not shown.
+    const args = hideArgs(input.args).map(a => (/^-[A-Za-z0-9]./.test(a) ? `${a.slice(0, 2)}${HIDDEN}` : a))
+    words.push("--", word(input.command), ...args.map(word))
+    const cwd = neededCwd(input.command, input.args, deps.cwd)
+    if (cwd) cd = `cd ${word(cwd)} && `
+  }
+  const line = printable(cd + words.join(" "))
+  const notes = [
+    ...(input.env.length ? ["set each --env variable there first"] : []),
+    ...(line.includes("<value>") || line.includes(HIDDEN) ? [`replace each <value> or ${HIDDEN} with the real one`] : []),
+    ...(fragment.length ? ["the URL fragment, after #, was removed"] : []),
+  ]
+  return (
+    "adding an MCP server needs a person at an interactive terminal, so nothing was saved. " +
+    `Run this by hand in a terminal${notes.length ? ` (${notes.join("; ")})` : ""}:\n  ${line}`
+  )
+}
+
 export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddReport> {
+  // First, before anything is started or contacted. `--yes` cannot stand in for the person.
+  if (!deps.interactive) throw new Error(byHand(input, deps))
   const { name, command, args } = input
   const duplicate = (c: ImportedMcpsConfig): boolean => c.imports.some(e => e.alias === name || e.id === `manual:cli:${name}`)
   const taken = `'${name}' is already imported; run \`agentproto mcp remove ${name}\` first, or pick another name`
@@ -315,12 +355,7 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
   }
   const headers = Object.fromEntries(input.headers)
 
-  const secrets = new Set<string>()
-  const expand = (v: string): string => v.replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (_, k: string, d?: string) => deps.env[k] ?? d ?? "")
-  for (const v of [...Object.values(env), ...Object.values(headers)]) {
-    for (const s of [v, expand(v), v.replace(/^\w+\s+/, "")]) if (s.length >= 4) secrets.add(s)
-  }
-  for (const [k, v] of Object.entries(deps.env)) if (v && v.length >= 4 && SECRET_NAME.test(k)) secrets.add(v)
+  const secrets = knownSecrets(input, deps.env)
 
   if (duplicate(await deps.load())) throw new Error(taken)
 
@@ -389,18 +424,6 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
   if (allowTools) {
     deps.print(`Read-only: ${allowTools.length} of ${toolNames.length} tool(s) allowed, the ones the server declares read-only. Actions it adds later stay blocked.`)
     if (allowTools.length) deps.print(`  allowed: ${printable(redact(allowTools.join(", "), secrets))}`)
-    // `--yes` answers the question but cannot stand in for the person: any caller can pass a flag.
-    if (!deps.interactive) {
-      const notes = [
-        ...(input.env.length ? ["set each --env variable there first"] : []),
-        ...(input.headers.length ? ["replace each <value> with the header's value"] : []),
-        ...(cwd ? [`run it from ${printable(cwd)}`] : []),
-      ]
-      throw new Error(
-        "a read-only add needs a person at an interactive terminal, so nothing was saved. " +
-          `To add it, run this by hand in a terminal${notes.length ? ` (${notes.join("; ")})` : ""}:\n  ${byHand(input)}`,
-      )
-    }
     if (!input.yes && !(await deps.confirm?.(allowTools, toolNames))) throw new Error("not confirmed, so nothing was saved")
     deps.print("  A read still sends what it asks to the server, and the declaration is the server's own word.")
   }

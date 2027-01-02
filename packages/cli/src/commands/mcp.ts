@@ -86,6 +86,10 @@ Usage:
                        [--allow-tool <name>]...
   agentproto mcp logout <alias|importId>
 
+add needs an interactive terminal: without one it is refused before the server
+is started or contacted, nothing is saved, and the message gives the command to
+run by hand. --yes does not change this.
+
 add shows the exact command, starts the server and lists its tools, then saves
 the import in imported-mcps.json; nothing is saved if it does not start. It
 writes no .mcp.json and registers no workspace. --env KEY reads the value from
@@ -100,10 +104,9 @@ passed as an argument, env var, log, or saved in imported-mcps.json/keychain.
 mcp remove removes this managed credential file when the import is removed.
 --read-only (add only) allows just the actions the server declares read-only
 (readOnlyHint) at that moment; an action it adds later stays blocked, and a
-server listing an action named with a pattern character is refused. Without an
-interactive terminal a read-only add is refused and nothing is saved. In a
-terminal, add asks for confirmation before saving; --yes or -y skips the
-question but never replaces the person. The read-only allow-list is only the
+server listing an action named with a pattern character is refused. add asks for
+confirmation before saving; --yes or -y skips the question but never replaces
+the person. The read-only allow-list is only the
 server's own declaration at the moment of the add, so it is not a guarantee of
 what that server will do later.
 

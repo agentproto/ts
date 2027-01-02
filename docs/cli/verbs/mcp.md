@@ -46,6 +46,10 @@ DEMO_API_KEY=… agentproto mcp add demo --env DEMO_API_KEY -- npx -y some-serve
 agentproto mcp add remote --url https://mcp.example.com/mcp --header "Authorization: Bearer ${TOKEN}"
 ```
 
+`add` needs an interactive terminal. Without one it is refused before the server
+is started or contacted, nothing is saved, and the message gives the command to
+run by hand. `--yes` does not change this.
+
 Imports a server without a `.mcp.json` or a registered workspace. It prints the
 exact command and package version (with a warning when an `npx` / `bunx` / `dlx`
 package is not pinned to an exact version), starts the server, lists its tools,
@@ -54,10 +58,8 @@ and only then saves the import. If the server does not start, nothing is saved.
 With `--read-only`, `add` allows only the tools the server declares read-only
 when imported.
 
-- Without an interactive terminal, a read-only add is refused and nothing is
-  saved; the message gives the command to run by hand.
-- In a terminal, `add` asks for confirmation before saving. `--yes` (or `-y`)
-  skips the question but never replaces the person.
+- `add` asks for confirmation before saving. `--yes` (or `-y`) skips the
+  question but never replaces the person.
 - The read-only allow-list is only the server's own declaration at the moment of
   the add, so it is not a guarantee of what that server will do later.
 
