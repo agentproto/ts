@@ -81,6 +81,9 @@ export interface AuthorizeAppLinkInput {
   /** One proof, one use: the owner opening records this one for this link, or says it served already. Absent: nothing is recorded. */
   useProof?: (initData: string, botId: string, signedPayload: string) => Promise<"ok" | "used" | "unavailable">
   registry?: { getApp(appId: string): { ui?: { linkRoute?: unknown } } | undefined }
+  /** Claims the caller established before the exchange (a page naming the request and act it displayed). They enter the
+   *  SESSION token, never the link's own claims, and never override anything the link or the daemon owns. */
+  extraClaims?: Readonly<Record<string, string>>
   /** Test seam only. */
   keyPath?: string
 }
@@ -193,6 +196,7 @@ export async function authorizeAppLink(input: AuthorizeAppLinkInput): Promise<Au
       ...linkClaims,
       telegramUserId: claimTelegramUserId,
       authBot: botAlias, // which bot vouched for that account
+      ...(input.extraClaims ?? {}),
       ...(input.ip ? { authIp: input.ip } : {}),
       ...(input.userAgent ? { authUaHash: createHash("sha256").update(input.userAgent).digest("hex").slice(0, 16) } : {}),
     },
