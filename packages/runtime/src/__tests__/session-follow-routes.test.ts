@@ -14,6 +14,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
 import { createGateway, type GatewayHandle } from "../index.js"
+import { useTempHome, type TempHome } from "./helpers/temp-home.js"
 import type { AgentSessionLike } from "../sessions/sessions.js"
 
 async function freePort(): Promise<number> {
@@ -41,6 +42,7 @@ function liveSession(): AgentSessionLike {
 
 describe("session-follow HTTP routes + MCP tools", () => {
   let workspace: string
+  let home: TempHome
   let gateway: GatewayHandle
   let followerId: string
   let mcp: Client
@@ -55,6 +57,9 @@ describe("session-follow HTTP routes + MCP tools", () => {
   }
 
   beforeAll(async () => {
+    // Before anything is started: this suite boots a daemon, and a daemon reads its own home (configuration, stored
+    // credentials, rules). `useTempHome` fails the suite rather than let it read the state of the machine it runs on.
+    home = await useTempHome("agentproto-follow-routes-home-")
     workspace = await mkdtemp(join(tmpdir(), "agentproto-follow-routes-"))
     gateway = await createGateway({
       workspace,
@@ -82,6 +87,7 @@ describe("session-follow HTTP routes + MCP tools", () => {
     await mcp?.close()
     await gateway?.stop()
     await rm(workspace, { recursive: true, force: true })
+    await home?.restore()
   })
 
   it("POST creates (201), re-POST with the same key upserts (200, same id)", async () => {
