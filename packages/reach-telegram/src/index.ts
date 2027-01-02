@@ -19,10 +19,13 @@ export {
 } from "./approval-bridge.js"
 export {
   createPermissionTelegramBridge,
+  DEAD_CARD_ANSWER,
+  type PermissionCardStore,
   type PermissionTelegramBridge,
   type PermissionTelegramBridgeOptions,
   type PermissionTapAnswer,
   type PermissionTelegramAnnounceResult,
+  type StoredPermissionCard,
   DEFAULT_BRIDGED_TOOLS,
 } from "./permission-bridge.js"
 export { attachmentKind, MAX_PHOTO_BYTES } from "./attachments.js"
