@@ -1658,7 +1658,9 @@ jobs:
         env:
           HEAD_SHA: ${{ steps.headsha.outputs.sha }}
         run: |
-          git add -A -- . ':(exclude).github' ':(exclude)scripts' ':(exclude).agents' ':(exclude).claude' ':(exclude).opencode' ':(exclude).agentproto' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)agentproto.json' ':(exclude)opencode.json' ':(exclude)opencode.jsonc' ':(exclude).mcp.json' ':(exclude).npmrc'
+          # Not `:(exclude)`: git add fails on an excluded path that .gitignore lists.
+          git add -A -- .
+          git reset -q "$HEAD_SHA" -- .github scripts $REVIEW_CONFIG_PATHS
           git diff --cached --binary "$HEAD_SHA" > "$RUNNER_TEMP/reviewer-tree.patch"
           BYTES=$(wc -c < "$RUNNER_TEMP/reviewer-tree.patch" | tr -d ' ')
           echo "Reviewer working tree vs $HEAD_SHA: $BYTES bytes"
@@ -1916,7 +1918,9 @@ jobs:
           # Only a run that reached `done` can reach this step (see the `if:`):
           # a timed-out or crashed fixer can leave PARTIAL edits in the tree, and
           # those must never be committed and pushed as a fix.
-          git add -A -- . ':(exclude).changeset/**' ':(exclude).github' ':(exclude)scripts' ':(exclude).agents' ':(exclude).claude' ':(exclude).opencode' ':(exclude).agentproto' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)agentproto.json' ':(exclude)opencode.json' ':(exclude)opencode.jsonc' ':(exclude).mcp.json' ':(exclude).npmrc'
+          # Not `:(exclude)`: git add fails on an excluded path that .gitignore lists.
+          git add -A -- .
+          git reset -q -- .changeset .github scripts $REVIEW_CONFIG_PATHS
           if git diff --cached --quiet; then
             echo "committed=false" >> "$GITHUB_OUTPUT"
             echo "cas_outcome=noop" >> "$GITHUB_OUTPUT"
@@ -2801,7 +2805,9 @@ jobs:
           TOOLS_SHA: ${{ steps.tools.outputs.sha }}
         run: |
           bash scripts/configure-bot-git.sh
-          git add -A -- . ':(exclude).github' ':(exclude)scripts' ':(exclude).agents' ':(exclude).claude' ':(exclude).opencode' ':(exclude).agentproto' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)agentproto.json' ':(exclude)opencode.json' ':(exclude)opencode.jsonc' ':(exclude).mcp.json' ':(exclude).npmrc'
+          # Not `:(exclude)`: git add fails on an excluded path that .gitignore lists.
+          git add -A -- .
+          git reset -q -- .github scripts $REVIEW_CONFIG_PATHS
           # Say on the PR which edits the line above left out.
           if [ -n "$TOOLS_SHA" ]; then
             export GIT_INDEX_FILE="$RUNNER_TEMP/tools-index"

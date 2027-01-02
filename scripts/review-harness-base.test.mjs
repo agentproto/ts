@@ -53,10 +53,8 @@ for (const name of ["describe", "pr-review", "review-gate", "pr-fix", "auto-merg
     assert.deepEqual(early, [], `${name}: runs a checkout file before taking the harness`)
     assert.ok(steps.slice(taken).some(s => RUNS.test(s)), `${name}: the check sees what it guards`)
     assertBuildsOnDefault(steps, name)
-    for (const add of block.match(/git add -A.*/g) ?? []) {
-      for (const path of [".github", "scripts", ...configPaths()]) {
-        assert.ok(add.includes(`':(exclude)${path}'`), `${name}: ${path} left out of "${add}"`)
-      }
+    for (const step of steps.filter(s => code(s).includes("git add -A"))) {
+      assert.match(code(step), /git add -A -- \.\n +git reset -q ("\$HEAD_SHA" )?-- (\.changeset )?\.github scripts \$REVIEW_CONFIG_PATHS\n/, `${name}: stages without unstaging the pinned paths`)
     }
   })
 }
@@ -132,3 +130,43 @@ test("pr-fix says which edits it leaves out", t => {
   assert.match(readFileSync(join(dir, "body"), "utf8"), /^- AGENTS\.md\n- scripts\/new\.mjs$/m)
 })
 
+
+test("staging leaves the pinned paths out, including ones git ignores", t => {
+  const yml = read(".github/workflows/ci.yml")
+  const steps = ["pr-review", "review-gate", "pr-fix"].flatMap(name => stepsOf(job(yml, name))).filter(s => code(s).includes("git add -A"))
+  assert.equal(steps.length, 3)
+  for (const step of steps) {
+    const lines = code(step).split("\n").map(l => l.trim()).filter(l => /^git (add -A|reset -q) /.test(l))
+    const dir = mkdtempSync(join(tmpdir(), "stage-"))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
+    const write = (path, text) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      writeFileSync(join(dir, path), text)
+    }
+    execFileSync("git", ["init", "--quiet", dir])
+    write(".gitignore", ".agentproto\n.claude\n.npmrc\n")
+    write("src/a", "base")
+    write("AGENTS.md", "base")
+    write(".claude/tracked", "base")
+    git("add", "-A")
+    git("add", "-f", ".claude/tracked")
+    git("commit", "--quiet", "-m", "base")
+    const env = { ...process.env, HEAD_SHA: git("rev-parse", "HEAD"), REVIEW_CONFIG_PATHS: configPaths().join(" ") }
+    const handover = step.includes("id: handover")
+    if (handover) {
+      write("AGENTS.md", "committed after the reviewed head")
+      git("commit", "--quiet", "-am", "later")
+    }
+    write("src/a", "fixed")
+    write("AGENTS.md", "edited")
+    write(".claude/tracked", "edited")
+    write(".agentproto/state", "ignored")
+    write(".npmrc", "ignored")
+    write("scripts/new.mjs", "new")
+    write(".changeset/x.md", "x")
+    execFileSync("bash", ["-e", "-c", lines.join("\n")], { cwd: dir, env, stdio: "pipe" })
+    const staged = git("diff", "--cached", "--name-only", ...(handover ? [env.HEAD_SHA] : [])).split("\n")
+    assert.deepEqual(staged, step.includes("id: fixes") ? ["src/a"] : [".changeset/x.md", "src/a"])
+  }
+})
