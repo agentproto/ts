@@ -4,7 +4,8 @@
  * a caller of `mcp_import` or `POST /mcps/imports` never sets `appId`.
  */
 
-import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import { mkdtemp, rm } from "node:fs/promises"
 import { mkdtempSync } from "node:fs"
 import { createServer } from "node:http"
@@ -40,11 +41,7 @@ const entry = (alias: string, appId?: string): ImportedMcpEntry =>
 
 const cfg = (...imports: ImportedMcpEntry[]): ImportedMcpsConfig => ({ version: 1, imports })
 
-// Load the module graph once, under its own limit: on a busy runner it takes
-// seconds, which must not count against one test's timeout.
-beforeAll(async () => {
-  await import("../http/http-server.js")
-}, 60_000)
+preloadModules(() => import("../http/http-server.js"))
 
 describe("bindAppImports", () => {
   it("binds an unowned import and keeps the rest untouched", () => {

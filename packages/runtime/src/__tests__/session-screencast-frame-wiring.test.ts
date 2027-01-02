@@ -70,12 +70,6 @@ function bureauFor(frames: Record<string, Buffer>) {
   return { calls, handle, shots }
 }
 
-// Load the module graph once, under its own limit: on a busy runner it takes
-// seconds, which must not count against one test's timeout.
-beforeAll(async () => {
-  await import("../index.js")
-}, 60_000)
-
 describe("session_screencast_frame: one reader per daemon", () => {
   let home = ""
 
@@ -89,6 +83,12 @@ describe("session_screencast_frame: one reader per daemon", () => {
     // bare upsertApp records.
     initDataRoot(join(home, ".agentproto"))
   })
+
+  // Load the module graph once, after the env stub above and under its own
+  // limit: on a busy runner it must not count against one test's timeout.
+  beforeAll(async () => {
+    await import("../index.js")
+  }, 60_000)
 
   afterAll(async () => {
     vi.unstubAllEnvs()

@@ -21,7 +21,8 @@
  *     e2b (non-device) provider forwards neither marker field.
  */
 
-import { beforeAll, describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -77,11 +78,7 @@ function makeResolver(startSession: (...args: any[]) => Promise<AgentSessionLike
   })
 }
 
-// Load the module graph once, under its own limit: on a busy runner it takes
-// seconds, which must not count against one test's timeout.
-beforeAll(async () => {
-  await import("../http/http-server.js")
-}, 60_000)
+preloadModules(() => import("../http/http-server.js"))
 
 describe("gatewayAsHarnessHint (issue #1647 — actionable adapter_not_found)", () => {
   it("names the route + the corrective model/route usage for opencode-go", () => {

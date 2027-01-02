@@ -7,7 +7,8 @@
  * separately (agent-start-mode.test.ts, orchestrator-guardrails.test.ts).
  */
 
-import { beforeAll, describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
@@ -233,11 +234,7 @@ function baseDeps(overrides: Partial<SpawnAgentSessionDeps> = {}): {
   return { registry, deps }
 }
 
-// Load the module graph once, under its own limit: on a busy runner it takes
-// seconds, which must not count against one test's timeout.
-beforeAll(async () => {
-  await import("../http/http-server.js")
-}, 60_000)
+preloadModules(() => import("../http/http-server.js"))
 
 describe("spawnAgentSession", () => {
   // The per-worktree session env file (`<git-dir>/agentproto/session.env`):

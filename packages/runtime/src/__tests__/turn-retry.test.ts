@@ -9,7 +9,8 @@
  * turn-end / stall / interrupt paths in `sessions.ts`, not a mock of them.
  */
 
-import { beforeAll, describe, it, expect } from "vitest"
+import { describe, it, expect } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import {
   createSessionsRegistry,
   NO_OUTPUT_STALL_TURN_ERROR,
@@ -39,11 +40,7 @@ import {
 import { parseTurnRetryPolicy, resolveTurnRetryPolicy, type TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { MigrateSandboxSessionResult } from "../lifecycle/migrate.js"
 
-// Load the module graph once, under its own limit: on a busy runner it takes
-// seconds, which must not count against one test's timeout.
-beforeAll(async () => {
-  await import("../http/http-server.js")
-}, 60_000)
+preloadModules(() => import("../http/http-server.js"))
 
 // ── pure halves ──────────────────────────────────────────────────────────
 
