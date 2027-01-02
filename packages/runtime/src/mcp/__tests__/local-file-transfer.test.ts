@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -437,21 +438,39 @@ describe("McpProxyRegistry.callTool local file actions", () => {
     }
   })
 
-  it("masks an argument that can carry a secret, and keeps its fingerprint", async () => {
+  it("refuses a command too long to be shown in full, and runs nothing", async () => {
+    const source = join(dir, "long.txt")
+    await writeFile(source, "hello", "utf8")
+    const prepare = (note: number) =>
+      prepareLocalFileAction(
+        { action: "upload_file", pathArgument: "filePath", program: "sender", args: ["--note", "x".repeat(note), "--parentId", "B"] },
+        { filePath: source },
+        [dir],
+      )
+    // `"sender" "--note" "…" "--parentId" "B"` is the note and 37 characters around it.
+    const whole = await prepare(463)
+    expect(whole.ok && String(whole.prepared.args.fileCommand).length).toBe(500)
+    const cut = await prepare(464)
+    expect(!cut.ok && cut.error).toContain("too long to be shown in full")
+  })
+
+  it("masks an argument that can carry a secret, and marks it with the local key", async () => {
     const source = join(dir, "masked.txt")
     await writeFile(source, "hello", "utf8")
     const commandFor = async (secret: string) => {
       const args = ["--parentId", "A", "--api-token", secret, `--access-key=${secret}`, "-H", `Authorization: Bearer ${secret}`, `glpat-${secret}`, `--db=postgres://me:${secret}@host/x`]
       const prepared = await prepareLocalFileAction({ action: "upload_file", pathArgument: "filePath", program: "sender", args }, { filePath: source }, [dir])
-      return prepared.ok ? String(prepared.prepared.args.fileCommand) : ""
+      return prepared.ok ? String(prepared.prepared.args.fileCommand) : prepared.error
     }
 
     const command = await commandFor("hunter2hunter2")
     expect(command).not.toContain("hunter2")
-    for (const named of ['"--parentId" "A"', '"--api-token" "[redacted] sha256:', '"--access-key=[redacted] sha256:', "Authorization: [redacted] sha256:", '"--db=[redacted] sha256:']) {
+    for (const named of ['"--parentId" "A"', '"--api-token" "[redacted] mark:', '"--access-key=[redacted] mark:', "Authorization: [redacted] mark:", '"--db=[redacted] mark:']) {
       expect(command).toContain(named)
     }
     expect(await commandFor("other2other2")).not.toBe(command)
+    // Not a bare hash of the argument, which a short secret would not survive.
+    expect(command).not.toContain(createHash("sha256").update("hunter2hunter2").digest("hex").slice(0, 32))
   })
 
   it("reports a send that started and failed as unknown, and one that never started as a plain failure", async () => {

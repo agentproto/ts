@@ -119,7 +119,8 @@ export interface ImportedMcpLocalFileAction {
   program: string
   /** Environment variable that receives the fresh access token. */
   accessEnv?: string
-  /** Extra arguments passed to the program before the file path arguments. */
+  /** Extra arguments passed to the program before the file path arguments.
+   *  Shown on the agreement card: no secret belongs here (see `accessEnv`). */
   args?: string[]
   /** Human-readable destination shown on the agreement card. Display only: it
    *  has no effect on where the program writes. */

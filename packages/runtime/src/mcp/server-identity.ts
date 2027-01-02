@@ -154,6 +154,15 @@ function digest(value: unknown): string | undefined {
   return `${IDENTITY_PREFIX}${keyIdOf(key)}:${mac}`
 }
 
+/**
+ * A mark that changes with a hidden value, for an approval card: keyed with this installation's key, since a bare hash
+ * of a short value can be found by trying them all. `undefined` when the key cannot be read.
+ */
+export function hiddenValueMark(value: string): string | undefined {
+  const key = identityKey()
+  return key === undefined ? undefined : createHmac("sha256", key).update("hidden-value\n").update(value).digest("hex").slice(0, 32)
+}
+
 /** A value that hides a credential: it never enters the fingerprint, and makes it unknown. */
 const hidesCredential = (text: string): boolean => maskSecrets(text) !== text
 

@@ -17,9 +17,11 @@ import { createReadStream, promises as fs } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, isAbsolute, relative, resolve as resolvePath } from "node:path"
+import { PREVIEW_MAX_STRING } from "../approvals/masked-preview.js"
 import { redactArgs, redactUrl } from "./discovery/redact.js"
 import type { ImportedMcpLocalFileAction } from "./imports.js"
 import { isSecretParam, SECRET_SHAPE } from "./secret-detection.js"
+import { hiddenValueMark } from "./server-identity.js"
 
 export interface LocalFileFingerprint {
   sizeBytes: number
@@ -174,12 +176,14 @@ const UNSHOWABLE = /[\p{C}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Z}/gu
 
 /**
  * The configured command as the card shows it. An argument that can carry a
- * secret is masked and followed by its SHA-256, so that the agreement still
- * changes with the value.
+ * secret is masked and followed by `mark:`, a hash keyed with this
+ * installation's key, so that the agreement still changes with the value.
+ * Undefined when that mark cannot be computed.
  */
-export function shownCommand(argv: readonly string[]): string {
+export function shownCommand(argv: readonly string[]): string | undefined {
+  let unmarked = false
   const redacted = redactArgs(argv)
-  return argv
+  const shown = argv
     .map((arg, i) => {
       const assignment = ASSIGNMENT_PREFIX.exec(arg)
       const value = assignment ? arg.slice(assignment[0].length) : arg
@@ -196,10 +200,13 @@ export function shownCommand(argv: readonly string[]): string {
       } else if (value.includes("://") && redactUrl(value) !== value) {
         masked = `${assignment?.[0] ?? ""}[redacted]`
       }
-      const text = masked === undefined ? arg : `${masked} sha256:${createHash("sha256").update(arg).digest("hex")}`
+      const mark = masked === undefined ? undefined : hiddenValueMark(arg)
+      if (masked !== undefined && mark === undefined) unmarked = true
+      const text = masked === undefined ? arg : `${masked} mark:${mark}`
       return JSON.stringify(text).replace(UNSHOWABLE, c => `\\u{${c.codePointAt(0)!.toString(16)}}`)
     })
     .join(" ")
+  return unmarked ? undefined : shown
 }
 
 /**
@@ -223,9 +230,20 @@ export async function prepareLocalFileAction(
     return { ok: false, error: `local file action "${action.action}" only takes "${action.pathArgument}"; remove ${names}` }
   }
   const mode = action.mode ?? "send"
+  const command = shownCommand([action.program, ...(action.args ?? [])])
+  if (command === undefined) {
+    return { ok: false, error: `local file action "${action.action}" has a hidden argument this daemon cannot mark; nothing was run` }
+  }
+  // A card cuts a longer value, and the part cut could be what says where the file goes.
+  if (command.length > PREVIEW_MAX_STRING) {
+    return {
+      ok: false,
+      error: `local file action "${action.action}": the configured command is too long to be shown in full (${command.length} characters, ${PREVIEW_MAX_STRING} at most); nothing was run`,
+    }
+  }
   const shown = {
     ...(action.destination ? { [LOCAL_FILE_DESTINATION_ARG]: action.destination } : {}),
-    [LOCAL_FILE_COMMAND_ARG]: shownCommand([action.program, ...(action.args ?? [])]),
+    [LOCAL_FILE_COMMAND_ARG]: command,
   }
   const resolved = await resolveAllowedLocalPath(rawPath, allowedRoots, { mustExist: mode === "send" })
   if (!resolved.ok) return resolved
