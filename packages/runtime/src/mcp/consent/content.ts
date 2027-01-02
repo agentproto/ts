@@ -14,6 +14,8 @@ import { hiddenCharIn } from "../../approvals/rules-change/hidden-chars.js"
 import { SECRET_NAME, SECRET_SHAPE, isSecretPlaceholder, urlHoldsSecret } from "../secret-detection.js"
 
 export const MCP_IMPORT_CONTENT_VERSION = 1
+/** A local command is a path; one longer than this refuses the action rather than being cut on a card. */
+export const MCP_IMPORT_COMMAND_MAX = 500
 
 interface CommonContent {
   v: typeof MCP_IMPORT_CONTENT_VERSION
@@ -38,7 +40,7 @@ export class ProposalRefused extends Error {
   }
 }
 
-const refuse = (code: string, message: string): never => {
+function refuse(code: string, message: string): never {
   throw new ProposalRefused(code, message)
 }
 
@@ -114,17 +116,25 @@ const isProgram = async (path: string): Promise<boolean> => {
   }
 }
 
+function checkCommandLength(command: string): void {
+  if (command.length > MCP_IMPORT_COMMAND_MAX) {
+    refuse("command_too_long", `command is longer than ${MCP_IMPORT_COMMAND_MAX} characters`)
+  }
+}
+
 /** The absolute path of the program, frozen into the content. Looked up, never run. */
 async function resolveProgram(command: string, searchPath: string): Promise<string> {
   assertReadable(command)
   assertNoSecretInText(command)
   if (isAbsolute(command)) {
     if (resolve(command) !== command) refuse("misleading_address", "command must be a plain absolute path, without `.` or `..` segments")
+    checkCommandLength(command)
     if (await isProgram(command)) return command
   } else if (!command.includes("/") && !command.includes("\\")) {
     for (const dir of searchPath.split(delimiter)) {
       if (!isAbsolute(dir)) continue
       const candidate = join(resolve(dir), command)
+      checkCommandLength(candidate)
       if (await isProgram(candidate)) return assertReadable(candidate)
     }
   }
@@ -169,6 +179,7 @@ export async function canonicalImportContent(body: unknown, searchPath: string =
     defaultAlias = new URL(target.url).hostname
   } else {
     if (typeof command !== "string" || command === "") refuse("invalid_input", "command is a non-empty string")
+    checkCommandLength(command)
     if (args !== undefined && (!Array.isArray(args) || args.some(a => typeof a !== "string"))) refuse("invalid_input", "args is an array of strings")
     if (headers.length > 0) refuse("invalid_input", "headerNames go with url: a program receives variables only")
     if (transport !== undefined) refuse("invalid_input", "transport goes with url")
@@ -207,3 +218,46 @@ export function serialiseImportContent(c: McpImportContent): string {
 }
 
 export const importContentHash = (serialised: string): string => createHash("sha256").update(serialised, "utf8").digest("hex")
+
+/**
+ * Read back the canonical content the daemon stored with an approval. Only the exact serialisation it
+ * wrote is accepted: any other shape, an unknown version or a re-serialisation that differs is refused.
+ */
+export function parseCanonicalImportContent(serialised: string): McpImportContent {
+  let raw: unknown
+  try {
+    raw = JSON.parse(serialised)
+  } catch {
+    refuse("invalid_approved_content", "the approved content is not readable")
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) refuse("invalid_approved_content", "the approved content is not an object")
+  const o = raw as Record<string, unknown>
+  const alias = o.alias
+  const allowTools = o.allowTools
+  const envNames = o.envNames
+  const headerNames = o.headerNames
+  const readOnly = o.readOnly
+  const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(item => typeof item === "string")
+  if (o.v !== MCP_IMPORT_CONTENT_VERSION || typeof alias !== "string" || !ALIAS.test(alias)) {
+    refuse("invalid_approved_content", "the approved content does not carry this version or a valid alias")
+  }
+  if (!(allowTools === null || strings(allowTools)) || !strings(envNames) || !strings(headerNames) || typeof readOnly !== "boolean") {
+    refuse("invalid_approved_content", "the approved content has a field of the wrong shape")
+  }
+  let content: McpImportContent
+  if (o.transport === "stdio") {
+    if (typeof o.command !== "string" || !isAbsolute(o.command) || o.command.length > MCP_IMPORT_COMMAND_MAX || !strings(o.args)) {
+      refuse("invalid_command", "the approved command is not a plain absolute path of at most 500 characters")
+    }
+    content = { v: MCP_IMPORT_CONTENT_VERSION, alias, transport: "stdio", command: o.command, args: o.args, allowTools, envNames, headerNames, readOnly }
+  } else if (o.transport === "http" || o.transport === "sse") {
+    if (typeof o.url !== "string" || o.url === "") refuse("invalid_approved_content", "the approved address is missing")
+    content = { v: MCP_IMPORT_CONTENT_VERSION, alias, transport: o.transport, url: o.url, allowTools, envNames, headerNames, readOnly }
+  } else {
+    return refuse("invalid_approved_content", "the approved content names no transport")
+  }
+  if (serialiseImportContent(content) !== serialised) {
+    refuse("invalid_approved_content", "the approved content is not in the form the daemon wrote")
+  }
+  return content
+}

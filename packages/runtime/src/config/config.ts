@@ -720,7 +720,7 @@ export interface ApprovalsConfig extends ApprovalPageConfig {
    * without one get the same lifetime. 0 = none (pending until decided or
    * cancelled). Default 7 days (`DEFAULT_APPROVAL_TTL_MS`). Read at boot.
    */
-  defaultTtlMs?: number; /** `POST /mcps/imports/propose` is accepted. Default off. */ mcpImportProposals?: boolean
+  defaultTtlMs?: number; /** `POST /mcps/imports/propose` and `/commit` are accepted. Default off. */ mcpImportProposals?: boolean
 }
 
 /**
