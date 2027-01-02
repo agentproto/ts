@@ -416,17 +416,25 @@ const APP_PAGE_PATH_RE = /^(?:\/d\/[^/]+)?\/apps\/(@[^/]+\/[^/]+|[^/@][^/]*)\/ui
 
 /** The app that serves the approval page: the one `approvals.uiBaseUrl` names (`/apps/<id>/ui`, or `/d/<route>/apps/<id>/ui`), else the built-in one (also when the setting is absent or unreadable). */
 /**
- * Why a card must not carry a `?approval=<id>` link built on `approvals.uiBaseUrl`: the address names the page of an app
- * that does not show approvals, so the link would open that app instead of the request. The two apps that do serve the
- * approval page are known (`@agentproto/approvals` and the built-in one); an address that is not an app page at all (an
- * external console) is left alone, and an unreadable one is not judged here.
+ * Why a card must not carry a `?approval=<id>` link: the address does not open the request in a way the person can act on,
+ * so the button would be a button to nowhere while the request waits. Three cases, one rule: no dead link.
+ *
+ * - Another app's page: that app knows nothing about approvals.
+ * - The approvals panel: it reads one request, but it is served on this machine only (never from a phone through a tunnel)
+ *   and it does not decide — a card that sent someone there would leave the request unanswerable.
+ * - No app page at all (an external console, or the built-in conversation page): left alone; that is the operator's own
+ *   page, and it is where a decision already works today.
+ *
+ * An unreadable address is not judged here: the caller refuses it on its own terms.
  */
-export function pageNamesAnotherApp(uiBaseUrl: string | undefined): string | undefined {
+export function cardPageRefusal(uiBaseUrl: string | undefined): string | undefined {
   if (uiBaseUrl === undefined) return undefined
   try {
     const id = APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]
-    if (id === undefined || id === "" || id === APPROVALS_PANEL_APP_ID || id === BUILTIN_APPROVAL_PAGE_APP) return undefined
-    return `approvals.uiBaseUrl names the page of ${id}, which does not show approvals: set it to the approvals page instead, and this request opens there`
+    if (id === undefined || id === "") return undefined
+    if (id === BUILTIN_APPROVAL_PAGE_APP) return undefined
+    if (id === APPROVALS_PANEL_APP_ID) return "approvals.uiBaseUrl names the approvals panel, which is served on this machine only and does not decide: this request is sent in full here instead"
+    return `approvals.uiBaseUrl names the page of ${id}, which does not show approvals: this request is sent in full here instead`
   } catch {
     return undefined
   }

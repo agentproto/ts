@@ -960,6 +960,9 @@ describe("the reads a required panel declares are the only thing served on its h
       }
       expect(refusedAt(await onPanel(rig, `/approvals/${ids.other}`, { method: "POST", body: "{}" })), "POST").toBe(true)
       expect(refusedAt(await rig.call(`/approvals/${ids.other}`, { host: rig.label(PANEL), headers: { "sec-fetch-site": "cross-site" } })), "cross-site").toBe(true)
+      // Another host answers its own refusal (a host check, not the isolate rule): still a 403, never the request.
+      const elsewhere = await rig.call(`/approvals/${ids.other}`, { host: rig.label(OTHER), headers: same })
+      expect(elsewhere.status, elsewhere.body).toBe(403)
     })
     // Declared reads alone never open it, and a declaration for an app that is not a required panel is never read.
     await withApprovals(withPanel([]), async (rig, ids) => {

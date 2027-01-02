@@ -296,7 +296,9 @@ const ownRest = (iso: Isolation, prefixes: readonly { id: string; rest: string }
   return hit && !prefixes.some(p => iso.canonical(p.id) !== mine && iso.known(iso.canonical(p.id))) ? hit.rest : undefined
 }
 /** Is this raw path one that some panel declared as a read? */
-const isPanelReadPath = (iso: Isolation, path: string): boolean => [...iso.reads.values(), ...iso.posts.values()].some(paths => paths.includes(path))
+const isPanelReadPath = (iso: Isolation, path: string): boolean =>
+  [...iso.reads.values(), ...iso.posts.values()].some(paths => paths.includes(path)) ||
+  [...iso.readPatterns.values()].some(patterns => patterns.some(re => re.test(path)))
 
 /**
  * Steps 1 to 5 above. True when the request was answered here.
