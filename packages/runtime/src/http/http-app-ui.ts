@@ -330,12 +330,14 @@ export async function handleAppUiPage(
   }
   // The approval page is handed to whoever holds a chat's address, so it carries its own posture — and only it: every other app page
   // keeps the shared headers above untouched. Nothing of it is kept (a shared or proxied cache would serve one chat's page to the
-  // next), it names no referrer (an address with `?approval=` and a card's value stays out of any outbound request), and no site
-  // may frame it: it is opened as its own window by the chat, never embedded under someone else's click.
+  // next), and it names no referrer (an address with `?approval=` and a card's value stays out of any outbound request).
   if (appId === APPROVAL_PAGE_APP_ID) {
     headers["cache-control"] = "no-store"
     headers["referrer-policy"] = "no-referrer"
-    headers["content-security-policy"] = "frame-ancestors 'none'"
+    // One frame, and one only: Telegram Web mounts a Mini App in an iframe of its own origin, so that origin is allowed and no
+    // other — not the wider `daemon.frameAncestors` list this daemon may have, and not a second Telegram client. A page whose whole
+    // content is one person's request is not offered to a frame someone else can put under a click.
+    headers["content-security-policy"] = "frame-ancestors https://web.telegram.org"
     delete headers["x-frame-options"]
   }
   if (framedMode === "framed") {

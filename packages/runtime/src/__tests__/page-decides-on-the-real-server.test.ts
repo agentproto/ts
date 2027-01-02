@@ -273,17 +273,29 @@ describe("page qui decide", () => {
     const t = await ok(base, a.id)
     expect([await statusOf(panel, bearer(t)), await statusOf("/approvals/inbox", bearer(t)), await statusOf("/approvals/rules", bearer(t))]).toEqual([403, 403, 403])
   }))
-  it("5d. la page annonce son referent, ne se met en cache nulle part et ne se laisse pas encadrer", () => on(async base => {
+  it("5d. la page annonce son referent, ne se met en cache nulle part, et n'accepte qu'un cadre : Telegram Web", () => on(async base => {
     const res = await fetch(`${base}/apps/${encodeURIComponent("@agentproto/approval-page")}/ui?approval=apr_1`, { headers: FORWARDED })
     expect(res.status).toBe(200)
     expect(res.headers.get("cache-control")).toBe("no-store")
     expect(res.headers.get("referrer-policy")).toBe("no-referrer")
-    expect(res.headers.get("content-security-policy")).toBe("frame-ancestors 'none'")
+    // Telegram Web mounts a Mini App in its own iframe: that origin, and nothing else — not even a second Telegram client.
+    expect(res.headers.get("content-security-policy")).toBe("frame-ancestors https://web.telegram.org")
+    expect(res.headers.get("x-frame-options")).toBeNull()
     // Another app's page keeps the shared posture: this is one page's own rule, not a change for every page.
     const other = await fetch(`${base}/apps/${encodeURIComponent(APP_ID)}/ui`, { headers: FORWARDED })
     expect(other.headers.get("cache-control")).not.toBe("no-store")
     expect(other.headers.get("referrer-policy")).toBeNull()
   }))
+  it("5e. une origine du reglage general n'entre pas dans le cadre de la page", () => withServer([OWNER_TG], async base => {
+    const page = await fetch(`${base}/apps/${encodeURIComponent("@agentproto/approval-page")}/ui`, { headers: FORWARDED })
+    const csp = page.headers.get("content-security-policy") ?? ""
+    // The daemon's own list is widened below; the page's frame stays exactly Telegram Web's origin.
+    expect(csp).toBe("frame-ancestors https://web.telegram.org")
+    expect(csp).not.toContain("https://elsewhere.example")
+    // The same request for another app's page does carry the daemon's list: the knob is honoured everywhere but here.
+    const other = await fetch(`${base}/apps/${encodeURIComponent(APP_ID)}/ui`, { headers: FORWARDED })
+    expect(other.headers.get("content-security-policy")).toContain("https://elsewhere.example")
+  }, true, { ...ON, frameAncestors: ["https://elsewhere.example"] }))
   it("6. acte change apres l'affichage : la session ne decide pas le nouvel acte", () => on(async base => {
     const a = requestApproval(); card(a.id); const t = await ok(base, a.id)
     const real = engine.get.bind(engine)
