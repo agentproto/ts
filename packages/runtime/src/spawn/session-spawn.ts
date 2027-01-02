@@ -16,7 +16,7 @@ export { type SpawnClaim, gcSpawnClaims, cleanAgentLines, deviceContractLine, ty
 import type { SpawnContext } from "./session-spawn/spawn-context.js"
 import { AccessProfileAuthResult, adapterNotResolvedRefusal, spawnFailureMessage, resolveAccessProfileAuth, BuildOrchestratorMcp } from "./session-spawn/profile-auth.js"
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, stripSessionTokenHeaders, withSessionToken, mountImports, importFiltersSkipReason, importMountsForToolFilters, resolveMcpCredentialHeaders } from "./session-spawn/mcp-mounts.js"
-import { bootSandboxAgentSession, type SandboxBootResult } from "./session-spawn/sandbox-boot.js"
+import { bootSandboxAgentSession, bootFailureText, type SandboxBootResult } from "./session-spawn/sandbox-boot.js"
 import { rungRowCleanup } from "./session-spawn/rung-rows.js"
 import { sandboxAuthFromResolved, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
 import { recordSpawnRequest } from "../handoff/spawn-request.js"
@@ -64,7 +64,7 @@ export { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEn
 export type { MountImportsContext } from "./session-spawn/mcp-mounts.js"
 export type { SandboxBootResult } from "./session-spawn/sandbox-boot.js"
 export { withSandboxAuthAutoPassthrough, isDeviceTransportError, DeviceSpawnUnreachableError, uploadBoxLoginCopy, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
-export { bootSandboxAgentSession } from "./session-spawn/sandbox-boot.js"
+export { bootSandboxAgentSession, bootFailureText } from "./session-spawn/sandbox-boot.js"
 import { type SandboxLifecyclePolicy, type SandboxProviderChoice, type SandboxSpec } from "@agentproto/sandbox"
 import { buildPreflightRegistry } from "../sandbox/preflight.js"
 import { MAX_AGENT_START_TIMEOUT_MS, formatPlacementAttempts, placementInputSchema, placementRungProblem, resolveLadder, rungOverrides, rungProviderLabel, walkPlacementLadder, type PlacementInput, type SessionPlacement } from "../placement-ladder.js"
@@ -1856,12 +1856,8 @@ async function spawnAgentSessionOnce(
         ...(ctx.input.ladderCapacityWaitBudgetMs !== undefined
           ? { capacityWaitBudgetMs: ctx.input.ladderCapacityWaitBudgetMs }
           : {}),
-        ...(sandboxTarWorkspace
-          ? {
-              tarWorkspace: sandboxTarWorkspace,
-              onNotice: (text: string) => registry.recordNotice(mintedSessionId, text),
-            }
-          : {}),
+        ...(sandboxTarWorkspace ? { tarWorkspace: sandboxTarWorkspace } : {}),
+        onNotice: (text: string) => registry.recordNotice(mintedSessionId, text),
         ...(sandboxWorkspace
           ? {
               workspace: sandboxWorkspace,
@@ -1917,7 +1913,7 @@ async function spawnAgentSessionOnce(
       if (!booted.ok) {
         // The boot never produced a session: settle it as a VISIBLE error instead of
         // forgetting it (`.forgotten` hides it from every listing). Never live, so no credential kept.
-        registry.settlePendingAgent(pendingSandbox.id, { ok: false, message: booted.message })
+        registry.settlePendingAgent(pendingSandbox.id, { ok: false, message: bootFailureText(booted.message) })
         ctx.sandboxPendingId = undefined
         revokeSessionTokens(mintedSessionId)
         void releaseSecretSession(mintedSessionId)

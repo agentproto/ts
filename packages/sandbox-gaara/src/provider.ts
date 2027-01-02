@@ -25,6 +25,7 @@
  */
 
 import { randomBytes, randomUUID } from "node:crypto"
+import { setTimeout as delay } from "node:timers/promises"
 import type {
   BootedSandbox,
   SandboxBootOpts,
@@ -37,6 +38,7 @@ import type {
 } from "@agentproto/sandbox"
 import {
   bootstrapDaemon,
+  DaemonBootstrapHealthTimeoutError,
   SandboxBootCancelledError,
   SandboxBoxGoneError,
   SandboxQuotaError,
@@ -63,9 +65,11 @@ const MIN_TIMEOUT_SECONDS = 60
 const MAX_TIMEOUT_SECONDS = 604_800
 const DEFAULT_PAUSE_RETENTION_SECONDS = 604_800
 const READY_TIMEOUT_MS = 120_000
-/** The public address of a NEW box can answer 404 for about 3 minutes (none to
- *  just under 3 measured) although the daemon listens: the health wait is long. */
-const DAEMON_READY_TIMEOUT_MS = 360_000
+/** The public address of a NEW box usually answers at once, but has answered 404
+ *  for 5 minutes and more although the daemon listens: the health wait is long. */
+const DAEMON_READY_TIMEOUT_MS = 900_000
+/** How often the wait says the address does not answer yet. */
+const WAIT_NOTICE_MS = 30_000
 const INSTALL_TIMEOUT_MS = 600_000
 const POLL_INTERVAL_MS = 500
 const RECONNECT_PROBE_TIMEOUT_MS = 5_000
@@ -189,6 +193,24 @@ function throwIfCancelled(opts: SandboxBootOpts, boxId?: string): void {
   if (opts.signal?.aborted) throw new SandboxBootCancelledError("sandbox boot cancelled", boxId)
 }
 
+/** `work`, abandoned as soon as the boot is cancelled: the health wait alone
+ *  can last 15 minutes, on a box that is billed meanwhile. */
+async function unlessCancelled<T>(work: Promise<T>, opts: SandboxBootOpts, boxId: string): Promise<T> {
+  const { signal } = opts
+  if (!signal) return work
+  let onAbort = (): void => {}
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new SandboxBootCancelledError("sandbox boot cancelled", boxId))
+    if (signal.aborted) onAbort()
+    else signal.addEventListener("abort", onAbort, { once: true })
+  })
+  try {
+    return await Promise.race([work, cancelled])
+  } finally {
+    signal.removeEventListener("abort", onAbort)
+  }
+}
+
 function asProviderError(err: unknown): unknown {
   return isGaaraCapacityError(err)
     ? new SandboxQuotaError(
@@ -200,7 +222,12 @@ function asProviderError(err: unknown): unknown {
     : err
 }
 
-async function waitUntilRunning(client: GaaraClient, boxId: string, timeoutMs: number): Promise<void> {
+async function waitUntilRunning(
+  client: GaaraClient,
+  boxId: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     const box = await client.getSandbox(boxId)
@@ -214,6 +241,8 @@ async function waitUntilRunning(client: GaaraClient, boxId: string, timeoutMs: n
       )
     }
     await client.sleep(POLL_INTERVAL_MS)
+    // The caller has already moved on: no more calls about this box.
+    if (signal?.aborted) return
   }
 }
 
@@ -271,6 +300,29 @@ async function provision(
       return line?.slice(key.length + 1)
     },
     resolveUrl: port => publicUrl(client, boxId, port),
+    // Ends the abandoned health poll of a cancelled boot.
+    sleep: ms => delay(ms, undefined, { signal: opts.signal }),
+    async fetch(url, init) {
+      const answer = await fetch(url, init).catch((error: unknown) => {
+        stillWaiting("no answer")
+        throw error
+      })
+      if (!answer.ok) stillWaiting(`HTTP ${answer.status}`)
+      return { ok: answer.ok, status: answer.status }
+    },
+  }
+
+  let waitingSince: number | undefined
+  let noticedAt = 0
+  let lastAnswer = "none"
+  const stillWaiting = (answer: string) => {
+    const now = Date.now()
+    lastAnswer = answer
+    waitingSince ??= now
+    if (noticedAt !== 0 && now - noticedAt < WAIT_NOTICE_MS) return
+    noticedAt = now
+    const seconds = Math.round((now - waitingSince) / 1000)
+    opts.log?.(`the box is starting, its address is not reachable yet (${answer}, ${seconds}s)`)
   }
 
   // Keep the installed token: a daemon that is slow to answer must not get its
@@ -296,6 +348,13 @@ async function provision(
     installTimeoutMs: INSTALL_TIMEOUT_MS,
     execTimeoutMs: 30_000,
     setupTimeoutMs: INSTALL_TIMEOUT_MS,
+  }).catch((error: unknown) => {
+    if (!(error instanceof DaemonBootstrapHealthTimeoutError)) throw error
+    throw new Error(
+      `gaara: box ${boxId} started, but its address did not become reachable within ` +
+        `${config.daemonReadyTimeoutMs / 1000}s (last answer: ${lastAnswer})`,
+      { cause: error },
+    )
   })
   opts.log?.("daemon healthy")
   return { mcpUrl: daemon.mcpUrl, token: daemon.token }
@@ -382,7 +441,7 @@ async function existingBox(client: GaaraClient, boxId: string): Promise<GaaraSan
 }
 
 /** Bring a paused, stopped or failed box back to running. */
-async function revive(client: GaaraClient, box: GaaraSandbox): Promise<void> {
+async function revive(client: GaaraClient, box: GaaraSandbox, signal?: AbortSignal): Promise<void> {
   if (box.state === "paused") await client.wake(box.id)
   else if (box.state === "stopped" || box.state === "stopping") await client.start(box.id)
   else if (box.state === "failed") {
@@ -391,7 +450,7 @@ async function revive(client: GaaraClient, box: GaaraSandbox): Promise<void> {
     }
     await client.restart(box.id)
   }
-  await waitUntilRunning(client, box.id, READY_TIMEOUT_MS)
+  await waitUntilRunning(client, box.id, READY_TIMEOUT_MS, signal)
 }
 
 /** Gaara's states in the shared vocabulary; transitional ones are left out. */
@@ -459,10 +518,10 @@ export function createGaaraSandboxProvider(baseConfig: GaaraSandboxSpecConfig = 
       }
       try {
         throwIfCancelled(opts, boxId)
-        await waitUntilRunning(client, boxId, READY_TIMEOUT_MS)
+        await unlessCancelled(waitUntilRunning(client, boxId, READY_TIMEOUT_MS, opts.signal), opts, boxId)
         opts.log?.("running")
         throwIfCancelled(opts, boxId)
-        const daemon = await provision(client, boxId, config, opts, false)
+        const daemon = await unlessCancelled(provision(client, boxId, config, opts, false), opts, boxId)
         throwIfCancelled(opts, boxId)
         return await toBootedSandbox(client, boxId, daemon, config, atStop, spec)
       } catch (err) {
@@ -480,13 +539,13 @@ export function createGaaraSandboxProvider(baseConfig: GaaraSandboxSpecConfig = 
       const atStop: GaaraAtStop = box.at_stop ?? "delete"
       throwIfCancelled(opts, sandboxId)
       try {
-        await revive(client, box)
+        await unlessCancelled(revive(client, box, opts.signal), opts, sandboxId)
       } catch (err) {
         throw asProviderError(err)
       }
       throwIfCancelled(opts, sandboxId)
       await client.setAutoStop(sandboxId, config.timeoutSeconds, atStop)
-      const daemon = await provision(client, sandboxId, config, opts, true)
+      const daemon = await unlessCancelled(provision(client, sandboxId, config, opts, true), opts, sandboxId)
       // A cancelled reconnect leaves the box alone: it did not create it.
       throwIfCancelled(opts, sandboxId)
       return toBootedSandbox(client, sandboxId, daemon, config, atStop, spec)

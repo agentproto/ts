@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GaaraClient } from "../api.js"
 import { runCommand } from "../commands.js"
 import { gaaraSandboxProvider } from "../provider.js"
-import { FakeGaara, SENTINEL_API_KEY, SENTINEL_SECRET, makeBootOpts, makeSpec } from "./_fake.js"
+import { FakeGaara, SENTINEL_API_KEY, SENTINEL_SECRET, HOST_SUFFIX, makeBootOpts, makeSpec } from "./_fake.js"
 
 let api: FakeGaara
 
@@ -155,4 +155,79 @@ describe("gaara commands and files", () => {
     const read = await booted.readFile?.("/workspace/blob.bin")
     expect(Buffer.from(read ?? []).equals(Buffer.from(bytes))).toBe(true)
   })
+
+  it("says the address does not answer yet, then fails with that answer", async () => {
+    vi.stubGlobal("fetch", (async (input: string | URL, init?: RequestInit) =>
+      String(input).includes(HOST_SUFFIX)
+        ? new Response("Not Found", { status: 404 })
+        : api.fetch(input, init)) as typeof fetch)
+    const lines: string[] = []
+    await expect(
+      gaaraSandboxProvider.boot(makeSpec({ daemonReadyTimeoutMs: 1_000 }) as never, {
+        ...makeBootOpts(),
+        log: line => lines.push(line),
+      }),
+    ).rejects.toThrow("did not become reachable within 1s (last answer: HTTP 404)")
+    expect(lines).toContain("the box is starting, its address is not reachable yet (HTTP 404, 0s)")
+    expect(api.boxes.size).toBe(0)
+  })
+
+  it("stops waiting and deletes the box as soon as the boot is cancelled", async () => {
+    vi.stubGlobal("fetch", (async (input: string | URL, init?: RequestInit) =>
+      String(input).includes(HOST_SUFFIX)
+        ? new Response("Not Found", { status: 404 })
+        : api.fetch(input, init)) as typeof fetch)
+    const cancel = new AbortController()
+    await expect(
+      gaaraSandboxProvider.boot(makeSpec({ daemonReadyTimeoutMs: 60_000 }) as never, {
+        ...makeBootOpts(),
+        signal: cancel.signal,
+        log: line => {
+          if (line.includes("not reachable yet")) cancel.abort()
+        },
+      }),
+    ).rejects.toMatchObject({ name: "SandboxBootCancelledError" })
+    expect(api.boxes.size).toBe(0)
+  }, 5_000)
+
+  it("stops polling a box that is not running yet once the boot is cancelled", async () => {
+    const cancel = new AbortController()
+    vi.stubGlobal("fetch", (async (input: string | URL, init?: RequestInit) => {
+      const response = await api.fetch(input, init)
+      const box = api.boxes.get("box-1")
+      if (box) box.state = "starting"
+      if ((init?.method ?? "GET") === "GET") setTimeout(() => cancel.abort(), 0)
+      return response
+    }) as typeof fetch)
+    const unhandled = vi.fn()
+    process.on("unhandledRejection", unhandled)
+    try {
+      await expect(
+        gaaraSandboxProvider.boot(makeSpec() as never, { ...makeBootOpts(), signal: cancel.signal }),
+      ).rejects.toMatchObject({ name: "SandboxBootCancelledError" })
+      // Longer than one poll interval.
+      await new Promise(resolve => setTimeout(resolve, 900))
+    } finally {
+      process.off("unhandledRejection", unhandled)
+    }
+    const deleted = api.requests.findIndex(r => r.method === "DELETE")
+    expect(api.requests.slice(deleted + 1)).toEqual([])
+    expect(unhandled).not.toHaveBeenCalled()
+  })
+
+  it("stops a reconnect that is waiting for the box as soon as it is cancelled", async () => {
+    await boot()
+    const box = api.boxes.get("box-1")!
+    box.state = "starting"
+    const cancel = new AbortController()
+    vi.stubGlobal("fetch", (async (input: string | URL, init?: RequestInit) => {
+      setTimeout(() => cancel.abort(), 20)
+      return api.fetch(input, init)
+    }) as typeof fetch)
+    await expect(
+      gaaraSandboxProvider.connect?.("box-1", makeSpec(), { ...makeBootOpts(), signal: cancel.signal }),
+    ).rejects.toMatchObject({ name: "SandboxBootCancelledError" })
+    // The box was not created by this call: it stays.
+    expect(api.boxes.size).toBe(1)
+  }, 5_000)
 })

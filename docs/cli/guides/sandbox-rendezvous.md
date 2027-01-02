@@ -319,11 +319,11 @@ Providers that do not support port exposure (Box, local) do not implement
 `{ provider: "gaara", apiKey }`). Settings, lifecycle and limits are in the
 [package README](https://github.com/agentproto/ts/tree/main/packages/sandbox-gaara).
 
-**A first boot can take a few minutes.** The public address of a new VM can
-answer `404` for about 3 minutes although the daemon already listens. Measured
-waits ranged from none to just under 3 minutes. The provider waits up to 6
-minutes (`config.daemonReadyTimeoutMs`). Pause and wake keep the address, so
-reconnecting does not wait again.
+**A first boot can occasionally take several minutes.** The public address of a
+new VM usually answers at once, but has answered `404` for 5 minutes and more
+although the daemon was ready. The provider waits up to 15 minutes
+(`config.daemonReadyTimeoutMs`), and the `starting` session says the address is
+not reachable yet. Pause and wake keep the address.
 
 ## Daytona
 
