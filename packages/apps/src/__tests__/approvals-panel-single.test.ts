@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import { singleNote, renderSingle } from "../approvals/ui/render.js"
-import type { SingleRequestView } from "@agentproto/approval-ui/single"
 
 const entry = (state: string) => ({
   source: "approval",
