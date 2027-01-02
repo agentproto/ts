@@ -1,5 +1,45 @@
 # @agentproto/llm-endpoint
 
+## 1.1.0
+
+### Minor Changes
+
+- 7be7c77: A home other than the default one now keeps its credentials in slots of its own, and creating a profile no longer replaces a credential already stored at its slot.
+
+  - With `AGENTPROTO_HOME` set to another directory, the macOS Keychain and the Linux Secret Service entries it writes, tests and deletes carry a stable suffix derived from that directory's real path. The default home keeps the names it has always used. A slot a profile already records in another home still resolves for reading.
+  - `createAuthProfile` fails with a clear error when the slot is occupied, for a derived slot and for an explicit `credentialRef`. Pass `overwriteExisting` (`--overwrite-credential` on `agentproto auth profile create`) to replace it on purpose. Updating a stored key and signing in again are unchanged.
+
+  A profile's recorded slot is still read from the shared store when the home's own slot is empty; plain reads, checks and deletes only see the home's own slot.
+
+  Upgrade note for a home other than the default one that already holds secrets: app secrets, imported MCP secrets and connections, and workspace git tokens saved before this change sit in the shared slot, which that home no longer reads. When one is missing and an entry of that name exists in the shared slot, the error says so (existence only, never the value): store the secret again, or sign in again for an MCP connection. Nothing is copied automatically, so a single-use refresh token is never shared between two homes. Deleting a profile whose key only exists in the shared slot leaves that entry alone and says it is still there. A read that fails on the home's own slot (timeout, locked keychain) is an error and never falls through to the shared one.
+
+  A workspace remote's git token is likewise read only from the home's own slot, so a token stored in the default home must be stored again from another home (the error says so). The daemon HTTP `POST /auth/profiles` route and the `auth_profile_create` tool accept `overwriteExisting`.
+
+### Patch Changes
+
+- 8236559: GET /v1/models no longer stalls on an offline model server. Forge's `/models` probe is now cached for 30s (negative results included) with a 1.5s timeout (`FORGE_MODEL_PROBE_TIMEOUT_MS`), and forge plus every named endpoint are probed concurrently instead of one after the other. With forge and one named endpoint offline, /v1/models used to take ~5s; it now costs at most the slowest single probe per cache window.
+
+  The probe timeout is an **absolute deadline**, not a socket inactivity timeout: a slow DNS lookup, a slow connect, or a server dribbling a chunk every second used to keep the probe open arbitrarily long (each byte reset `req.setTimeout`). One timer covers the whole probe and is cleared on every terminal path. The request is constructed before the timer is armed, and a synchronous construction failure (`http.request` throws `ERR_INVALID_CHAR` on a credential holding a newline or a non-Latin1 character) resolves `{ok:false}` instead of rejecting.
+
+  Cache and in-flight entries are keyed on an unambiguous JSON tuple — kind, target, credential fingerprint — so a forge URL and a named endpoint can never produce the same key (a plain string concatenation could, which let one server's in-flight result be served for the other). Keys cover everything that can change in-process: the sanitized base URL plus a short SHA-256 fingerprint of the credential (never the secret), so a rotated `FORGE_BASE_URL`, a rotated credential, or an edited endpoint `baseUrl` misses the old entry. Each probe records the generation of its own kind that it started in: a probe resolving after a reset neither repopulates the fresh cache with a stale result nor evicts an in-flight entry owned by a newer probe. `resetForgeModelProbeCache()` and `resetEndpointModelProbeCache()` are scoped to their own kind, so resetting forge leaves a concurrent named-endpoint probe and its cached result alone.
+
+  Concurrent calls during a cold cache share one in-flight probe, so a discovery burst costs one upstream request and, when a server is unreachable, one warning line per 30s window rather than one per request. A cache window starts when the probe resolves, so a slow probe no longer shortens it.
+
+  No warning prints a raw URL. Probe warnings log a URL rebuilt from the parsed upstream, and the invalid-`baseUrl` config diagnostics run the configured value through `redactUrl()`, whose contract is deliberately narrow: it prints `scheme://host[:port]/path` only for a value the platform parser accepts as a clean http(s) URL with no userinfo, and otherwise prints the scheme alone (from a closed set) or `<invalid-url>`. It never reconstructs an authority from an untrusted string, never prints userinfo, and drops the query and fragment — so a malformed value like `http://foo@secret:99999/v1` or `http://user:secret@host/v1` cannot leak a secret through a log line.
+
+  GET /v1/endpoints stays uncached by design and probes sequentially, at the same per-target budget as /v1/models: forge keeps the short `FORGE_MODEL_PROBE_TIMEOUT_MS`, a named endpoint keeps the listing budget, so health and listing agree on what `reachable` means. An unreachable server still appears there with `reachable:false`; its models are simply left out of /v1/models.
+
+  Model-list probes also bound the response: a `/models` body over `MODELS_RESPONSE_MAX_BYTES` (1 MiB, checked as chunks arrive, before any `JSON.parse`) is discarded and the probe reports the server as unreachable, without echoing the body. The absolute deadline bounds time, not memory — an endless body would otherwise keep growing until the timer fired — so the cap keeps the time budget honest.
+
+  The unreachable-server warning names the origin only (`scheme://host:port`): no endpoint id, path, query, fragment or userinfo, all of which are configuration and can carry a token.
+
+- Updated dependencies [df40741]
+- Updated dependencies [ae4e156]
+- Updated dependencies [7be7c77]
+- Updated dependencies [61731b2]
+  - @agentproto/auth@2.5.0
+  - @agentproto/providers-store@0.4.25
+
 ## 1.0.24
 
 ### Patch Changes

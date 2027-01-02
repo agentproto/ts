@@ -1,5 +1,15 @@
 # @agentproto/plugin-local-browser
 
+## 0.3.20
+
+### Patch Changes
+
+- a0784fe: A program launched for a newly imported stdio MCP server, including one registered by the local browser plugin, gets a basic set (PATH, HOME, locale, temporary folder), the daemon home and the variables its entry declares, not the daemon's whole environment. The daemon home is the daemon's own: a declared `AGENTPROTO_HOME` is ignored and logged. The launch card says which environment the program receives. A yes to a launch now also covers the environment the card announces, and a yes for the daemon's whole environment covers the basic one. It is not started when its entry refers to a variable that is not set, and the error names the variable. `agentproto mcp add` starts a stdio server under the same rule. Imports accepted before keep the whole environment and log a warning that names variables only. For MCP import proposals, a consented value holding a `${NAME}` placeholder is refused, and the cards sent over an hour are bounded.
+- e22e165: Keep sandboxed sessions off the macOS Chrome app. The daemon's Seatbelt profile now refuses to exec the Chrome app bundles (Google Chrome and its channels, Chrome for Testing, Chromium) with "Operation not permitted" instead of letting them abort in `_RegisterApplication` and pop a crash dialog. Adapters that confine their own commands (`ownSandbox`, set for codex) now also get the headless-shell env vars and a short instruction naming the binary to use (run outside the sandbox, since codex's own profile kills even the headless shell), and a warning is logged when no `chrome-headless-shell` is installed.
+
+  A confined headless-browser session on macOS now mounts `chrome-headless-shell` instead of system Chrome, which the profile refuses.
+  - @agentproto/browser-profiles@0.2.18
+
 ## 0.3.19
 
 ### Patch Changes

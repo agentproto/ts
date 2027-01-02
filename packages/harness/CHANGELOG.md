@@ -1,5 +1,91 @@
 # @agentproto/harness
 
+## 4.10.0
+
+### Minor Changes
+
+- 81e4ee5: The agent env filter now also covers the commands a session runs (`sessions.spawn`, `sessions.spawnPty`) and the local sandbox daemon: they inherit the ordinary variables, the worktree session env and the declared env, and no other secret-looking name, following the same `on` / `observe` / `off` setting. The daemon reports, over its authenticated `/daemon/env-status`, how many secret-looking variables its own environment holds (names and the filter mode, never values), and `agentproto doctor` shows that count instead of its own shell's.
+- 8370638: An agent started by the daemon no longer inherits every secret-looking variable of the daemon's environment: it keeps the ordinary variables and the key of its own model route, and what a session needs on top is declared (`agent_start` secrets, project settings). The filter has three modes, `on`, `observe` (logs the names it would remove, removes nothing) and `off`, set with `AGENTPROTO_AGENT_ENV_FILTER` or `~/.agentproto/agent-env-filter.json`; a fresh install starts in `on`, an install that already ran sessions in `observe`. Only names are ever logged. `agentproto doctor` reports how many unneeded keys the environment would carry to an agent.
+- efe3afa: Refuse Chrome launches in sandboxed sessions instead of letting them abort.
+
+  On macOS a session whose commands run under an OS sandbox cannot start Chrome:
+  the launch aborts inside the sandbox and the machine shows the operator a crash
+  dialog. The command guard's shim directory now also holds `google-chrome`,
+  `google-chrome-stable`, `chrome`, `chromium`, `chromium-browser`,
+  `chrome-headless-shell` and `open`, and a spawn that says its sandbox cannot
+  start Chrome (`AGENTPROTO_CHROME_BLOCKED`, set by the harness from the
+  adapter's own confinement) makes each of them answer one line naming the
+  daemon tool to call instead — `page_render` — and exit 75. The journal records
+  the name alone, never the arguments, and the refusal holds in `observe` mode
+  too: no wait, no slot, no operator exception.
+
+  `app` (a spawn the daemon confines) refuses the Chrome app bundles and leaves
+  the downloaded `chrome-headless-shell` runnable; `all` (an adapter that
+  confines its own commands) refuses the headless shell too and points
+  `AGENTPROTO_CHROME_PATH`, `CHROME_PATH`, `PUPPETEER_EXECUTABLE_PATH` and
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` at the guard's refusing shim, so a
+  browser driver gets that message instead of a process that dies.
+
+  Every other session gets the real binary, with no journal line: a session that
+  can start Chrome and the browser the operator opens are untouched, and no
+  Chrome shim is installed off macOS. A full path typed by hand, a driver's
+  "installed Chrome" channel and a Chromium browser under another name are not
+  seen by a PATH shim; those still abort at launch inside a sandbox.
+
+- acecea5: A claude-code session on your own Claude login now runs the `claude` program you installed, not the copy bundled with the Agent SDK (`CLAUDE_CODE_EXECUTABLE`). If it is missing or older than 2.1.327, the start fails and says what to run. API keys, stored tokens, gateways, confined sessions, remote boxes and sessions without built-in tools keep the bundled copy. The session descriptor's new `program` field says which one runs, and why.
+
+  Adapter manifests can declare this with `userProgram`.
+
+- 4f277bd: Handoff drops MCP servers the target harness cannot carry.
+
+  - Declare supported MCP transports in harness capabilities (`mcpTransports`); `codex` declares `stdio` and `http` (no `sse`).
+  - Before handoff, filter mounted and carried native MCP servers whose transport the target harness does not support, list them as warnings, and refuse only when `strictMcp` is requested.
+  - Expose `--strict-mcp` on `agentproto sessions handoff`.
+
+- c96b589: Agent cards can declare `metadata.agentproto.nativeTools: web-search`, keeping web search as the session's only built-in tool. Claude Code starts with `tools: ["WebSearch"]` (not `WebFetch`, files, shell or sub-agents), allows `WebSearch` in its settings so no permission prompt stops an unattended session, and keeps `strictMcpConfig: true`; every other harness refuses the mode with `native_tools_unenforceable`. The restriction stays with the session across restart, resume, continuation and handoff, and a child of a `none` session stays `none`. Older daemons refuse the new value as `agent_native_tools_invalid`.
+- e22e165: Keep sandboxed sessions off the macOS Chrome app. The daemon's Seatbelt profile now refuses to exec the Chrome app bundles (Google Chrome and its channels, Chrome for Testing, Chromium) with "Operation not permitted" instead of letting them abort in `_RegisterApplication` and pop a crash dialog. Adapters that confine their own commands (`ownSandbox`, set for codex) now also get the headless-shell env vars and a short instruction naming the binary to use (run outside the sandbox, since codex's own profile kills even the headless shell), and a warning is logged when no `chrome-headless-shell` is installed.
+
+  A confined headless-browser session on macOS now mounts `chrome-headless-shell` instead of system Chrome, which the profile refuses.
+
+### Patch Changes
+
+- 9dfc93a: Bump the opencode adapter pin to `@opencode/cli` 2.7.0, and record that running without built-in tools was proven on that version. Re-measure the built-in agents permission table on 2.7.0 (`explore` also allows `execute`; `plan` also denies `opencode_api`) so `OPENCODE_BUILTIN_VERSION` follows the pin.
+- f4bac7b: Send a macOS session that sandboxes its own commands to `page_render`, in one
+  sentence, instead of handing it a browser path and a flag list.
+
+  The guidance such a session was given named the headless shell and the flags of
+  a screenshot or a PDF, and told the agent to run the command outside its
+  sandbox. Nothing called Chrome runs there, and the command guard now refuses
+  the launch with the same instruction, so the prompt and the refusal pointed in
+  opposite directions: the prompt described a launch the shell rejects.
+
+  The `ownSandbox` branch now states the ban (never launch Chrome or any Chrome
+  app bundle, by name or by path) and sends the session to the daemon tool
+  `page_render`, with its `source`, `format` and `out` arguments. It names no
+  binary, no path and no flag, and it presents the tool as a condition the agent
+  checks against its own tool list — "if it is in your tool list" — with "if it
+  is not, or it answers `render:unavailable`, say so and stop". The harness
+  cannot see that session's tool surface, so the instruction never claims a
+  capability the session may not have.
+
+  The branch for a spawn the daemon confines is unchanged: the headless shell it
+  exports does run inside that profile, so it keeps its path and flags.
+
+- bc5b2d8: Doctor now falls back to the shell's `AGENTPROTO_AGENT_ENV_FILTER` value when a daemon reports agent env status without a `forced` field, so the suggested fix still points at the right place for older daemons. `applyAgentEnvFilter` also documents that filter mode resolution follows `processEnv`, not the ambient record being filtered.
+- 820f261: A permission request the daemon refuses without asking (claude-code in `auto` mode) no longer reads to the agent as "User refused permission to run tool". The answer is a JSON-RPC error whose message says that nobody was asked, whether the auto mode classifier or another permission check raised the request, and what to do next; the call still does not run. Each refusal writes one line to the daemon's log with its cause, tool and session, never the call's input. `refusePermission` of `createAcpClient` now returns that text, or `undefined` to let the request through, instead of a boolean.
+- 4e6578a: A claude-code session in `auto` mode no longer gets an automatic "yes". Claude Code hands a call over as a permission request once its classifier has refused three in a row, or when it cannot check it, and the daemon approved it, undoing the refusal. Such a request is now refused at once, with no card and no wait, and so is a request raised by an `ask` setting of your own. The mode is read when the request comes, and an unknown or absent mode counts as `auto`.
+
+  Unchanged: requests a permission rule speaks about, sessions that hold their requests, other modes, other adapters, and the requests outside a rule on a tool for which the daemon had to write an `ask` line on the whole tool (only those Claude Code raises with no reason of its own). `createAcpClient` takes a new `refusePermission` option.
+
+- Updated dependencies [7e04f12]
+- Updated dependencies [329aa6a]
+- Updated dependencies [af618fc]
+- Updated dependencies [820f261]
+- Updated dependencies [4e6578a]
+- Updated dependencies [e22e165]
+  - @agentproto/acp@0.19.0
+  - @agentproto/command-sandbox@0.7.1
+
 ## 4.9.0
 
 ### Minor Changes

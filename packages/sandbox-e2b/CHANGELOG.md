@@ -1,5 +1,35 @@
 # @agentproto/sandbox-e2b
 
+## 0.14.0
+
+### Minor Changes
+
+- 10c391f: Define a host-only sandbox egress credential capability with a typed refusal and support GitHub credential attachment, rotation, and revocation with E2B randomized placeholders.
+
+### Patch Changes
+
+- 19ff781: The daemon auth token of a new E2B box is now always a fresh random secret, independent of the box's traffic-access token. `network.allowPublicTraffic` is forwarded when a box is created (omitted keeps E2B's default). When a box's public traffic is closed, the `e2b-traffic-access-token` header is sent on the provider's own calls, on the runtime's box and served-app probes, and returned in `authHeaders` (also for a resumed box with no stored daemon token). Requests that carry these credentials no longer follow redirects. A box created earlier keeps working: its stored token is read back, verified and reused; if the daemon is restarted anyway and that token equals the traffic token, it is replaced by a fresh one, and a plain resume logs a notice without the value.
+- 0b86764: Fix e2b provider conformance test mock to return a real Response and restore AGENTPROTO_HOME after the test.
+- b273496: Record the proven stable workstation template bake metadata (`agentproto-workstation`, CLI 1.31.0 and the current adapter/tool pins). The image now configures a writable user npm prefix at `/usr/local` via `~/.npmrc` while keeping baked packages in the system npm tree.
+- c8c0304: Add host-managed GitHub App grants for one repository per sandbox, including CLI commands, credential renewal, durable revocation, and an audit journal. Allow E2B to recover from an interrupted credential attachment.
+- 70536fd: `SandboxProvider.probe()` now reports a provider-neutral `SandboxStatus`
+  (`running`, `paused`, `stopped`, `failed`, `gone`) next to the verbatim
+  `state`, plus optional `endsAt` / `onTimeout` (filled by e2b). The box
+  provider gains a `probe()`, so the runtime can now tell whether a box sandbox
+  still exists. The conformance suite checks the new status.
+- Updated dependencies [df431a7]
+- Updated dependencies [1c55e02]
+- Updated dependencies [fb66f34]
+- Updated dependencies [bbfd90c]
+- Updated dependencies [5151bc0]
+- Updated dependencies [10c391f]
+- Updated dependencies [c8c0304]
+- Updated dependencies [70536fd]
+- Updated dependencies [ca76392]
+- Updated dependencies [989b37b]
+- Updated dependencies [9ef9da3]
+  - @agentproto/sandbox@1.2.0
+
 ## 0.13.0
 
 ### Minor Changes

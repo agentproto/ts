@@ -1,5 +1,103 @@
 # @agentproto/catalog-sync
 
+## 0.14.0
+
+### Minor Changes
+
+- 478dd51: Two ways to read a per-host price audit without re-measuring it:
+
+  - `audit-endpoints --report <saved.json>` renders a report a previous run saved
+    instead of fetching again. A scheduled job can now take one live pass over the
+    routes and still print both the machine report and the human one, and the two
+    cannot disagree about what was measured.
+  - `audit-outcome <saved.json> <exit-code>` prints what the run **proved**:
+    `clean`, `breach`, `incomplete` or `did-not-run`. The exit code alone is not
+    evidence — a crash, a missing build or an unreadable report leaves a non-zero
+    status too — so the verdict is read from the report on disk, and a status that
+    contradicts it is reported as "did not run" rather than as moved prices.
+
+- 5e9749b: `catalog-sync audit-endpoints` answers the question publishing a price panel
+  raises: is what we shipped still what the router charges?
+
+  - Compares each route's committed per-host rows against the live public panel,
+    host by host keyed on the routing tag, and flags a move past a factor (2x by
+    default) OR a relative change (20 %), plus a host that published no price and
+    bills one now.
+  - Ages the panels it compares, from the ledger they are stamped in — the same
+    `endpointsAsOf` dates the catalog surfaces print — and reports the routes past
+    `--max-age-days`. A panel with no date is reported as unknown, never as fresh.
+    Per-host ledgers from another sync are not read here: their dates stay visible
+    through `endpointsAsOf`, and ageing panels this command never compares would
+    mix scopes.
+  - Never mistakes a check it could not make for a clean one: a 200 with no
+    readable host, a route with no published priced host, a half-read panel and a
+    missing age ledger are each named in the report (and in `--json`), with the
+    row counts that make the blind spot visible.
+  - Exits 1 when a price moved or a panel went stale, 2 when the run was
+    incomplete, 0 when everything it could check is clean — a scheduled job can
+    tell "we are fine" from "we could not tell". `--json` for machines.
+  - Ships the `ledger` directory with the package: the age half reads it at
+    runtime, so a published copy can age panels instead of finding nothing.
+
+- 4119b17: LLM pricing is now exact by default, including route variants and published text capabilities.
+
+  - `createModelCatalogPriceBook()` resolves LLM ids only by exact catalog key/alias or canonical route-table reference by default. Substring matches such as `my-gpt-4o` no longer silently price as another model, route refs such as `opencode/gpt-5.4` or `vendor/product@requesty` price from their own route tables, and route resolution that only falls back to `DEFAULT_PRICING` for an unpriced product (e.g. a custom route with no pricing row or override) stays unpriced unless `unpricedLlm: "default-rate"` is set; pass `{ allowFuzzyLlm: true }` to restore the legacy substring lookup.
+  - OpenRouter route resolution now includes a routing variant (`:free`, `:batch`, `:nitro`, `:tee`, …) in its lookup key. A variant with its own row prices from that row and a variant without one has no price instead of falling back to the base model. An inference-provider pin (e.g. `:azure`) continues to resolve the base model row.
+  - `llmProviderCost` and its `LLMProviderCost` type are exported from the package root and the `llm` subpath; the helper computes provider cost for one usage line from a pricing row, applying prompt-length tiers and cache rates.
+  - LLM pricing rows now publish source-reported `supportsTools`, `supportsImageInput` and `reasoning` fields. `llmTextCapabilities(row)` and `resolveLlmTextCapabilities(modelId)` expose them through the public API, and the OpenRouter, Requesty and HuggingFace generators emit the fields from their pinned snapshots without inferring values from model ids.
+
+- ad8f80d: Per-hosting-provider prices reach the surfaces a caller reads. The catalog has
+  carried `LLMPricing.endpoints[]` (provider, routing tag, input/output price,
+  cache multipliers, quantization, availability) since #3584, but nothing exposed
+  them, and nothing said how old they were.
+
+  - `LLMPricing.endpointsAsOf` is the ISO date those rows were last observed to
+    CHANGE, stamped per route through the existing `fetched-at` ledger
+    (`catalog-sync` gains `ledger/llm-openrouter-endpoints.json`). A refresh that
+    reads the same rates keeps the committed date, so the value reports the age of
+    the panel instead of the date of the last sync run.
+  - `GET /catalog/models?providers=true`, the `catalog_models` MCP tool's
+    `providers: true`, and `agentproto models --providers` now return those rows
+    per route: `endpoints[]` (`provider`, `tag`?, `inPer1M`, `outPer1M`,
+    `quantization`?, `available`) plus `endpointsAsOf`. Off by default, so every
+    existing payload is unchanged.
+  - Generic: whatever source fills `endpoints[]` for a route shows up in all three
+    surfaces, and a route with no per-host panel omits the fields.
+  - `catalog_models` keeps working for ids an adapter spells as
+    `<router>/<vendor>/<product>`: `resolveRoutePricingRow` resolves that form (and
+    the canonical `vendor/product@route` one) to the pricing row, so the CLI can
+    print the hosts of an id exactly as the adapter declares it.
+
+- 415e1d1: Hugging Face Inference Providers' per-host rates reach the catalog as
+  `LLMPricing.endpoints[]`, so a Hugging Face route answers the same per-host view
+  as an OpenRouter one (tool, HTTP and CLI) with no provider special case.
+
+  - `llm:huggingface` now keeps the fields its public keyless `/v1/models` panel
+    publishes per host: `providerName` (the human name, alongside the slug already
+    used as the `:slug@huggingface` pin), `cacheReadMultiplier` (the host's
+    cache-read rate as a ratio of its own input) and `quantization`. It also
+    stamps `fetchedAt` per wire id through the `fetched-at` ledger
+    (`ledger/llm-huggingface.json`), hashed over the rows themselves — the date
+    those prices last CHANGED, not the date of the sync run.
+  - `route-identity` projects every priced live host onto `LLMPricing.endpoints[]`
+    (`providerName`, `tag` = the pin slug, prices, cache ratio, quantization,
+    `available`) plus `endpointsAsOf` from that stamp.
+  - Requesty is documented as publishing no per-host breakdown: its public
+    `/v1/models` has one price per route and no provider, and its per-model routes 404. No rows are invented for it; its route-level retention/training/geo
+    fields are per route, not per host.
+
+### Patch Changes
+
+- 95c5305: Record the charges an OpenRouter route bills besides its token rates: the sync now emits `surcharges` (per search, per request, per image / audio / internal-reasoning token) and keeps a price key it does not model as `kind: "unknown"` instead of dropping it, so a cost bounded from the catalog is not under-estimated.
+- Updated dependencies [76a6214]
+- Updated dependencies [9e39c3f]
+- Updated dependencies [0af3623]
+- Updated dependencies [4119b17]
+- Updated dependencies [ad8f80d]
+- Updated dependencies [415e1d1]
+- Updated dependencies [95c5305]
+  - @agentproto/model-catalog@0.23.0
+
 ## 0.13.2
 
 ### Patch Changes

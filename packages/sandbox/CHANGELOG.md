@@ -1,5 +1,50 @@
 # @agentproto/sandbox
 
+## 1.2.0
+
+### Minor Changes
+
+- 1c55e02: Add `requireAuth` and `beforeConfigure` options to the shared `bootstrapDaemon` helper, and use the helper for `@agentproto/sandbox-box`'s CLI install, 0600 env file, systemd unit, setup commands, start and health probe. Box keeps its unauthenticated daemon and `box host` ordering, and env secrets now travel through Box's file API instead of exec command strings.
+- fb66f34: Add `bootstrapDaemon`, a shared daemon-bootstrap helper for sandbox providers: install the agentproto CLI, write the auth token to a 0600 env file, install a `systemd` or detached-loop supervisor, probe `/health`, and return the MCP URL with typed errors.
+- bbfd90c: Pass the daemon token through a file: before starting `agentproto serve`, the
+  shared bootstrap and the `computer` provider write it to `daemon.authToken` in
+  the box's `config.json` (mode 0600). `@agentproto/sandbox` exports
+  `daemonAuthConfigCommand` for providers that start the daemon themselves.
+
+  `buildServeCommand` from `@agentproto/sandbox-computer` no longer takes a `token`:
+  the box makes it and the provider reads it from its file.
+
+- 5151bc0: Add a `detached-process` supervisor strategy to the shared `bootstrapDaemon` helper (provider-managed process handle, env passed directly, no env file, `requireAuth: false`) and use the helper for `@agentproto/sandbox-daytona`'s CLI install, setup commands and health probes. Daytona keeps its SDK `process.start` daemon handle, preview-URL exposure and persistent sandbox lifecycle; provider behavior is unchanged.
+- 10c391f: Define a host-only sandbox egress credential capability with a typed refusal and support GitHub credential attachment, rotation, and revocation with E2B randomized placeholders.
+- 70536fd: `SandboxProvider.probe()` now reports a provider-neutral `SandboxStatus`
+  (`running`, `paused`, `stopped`, `failed`, `gone`) next to the verbatim
+  `state`, plus optional `endsAt` / `onTimeout` (filled by e2b). The box
+  provider gains a `probe()`, so the runtime can now tell whether a box sandbox
+  still exists. The conformance suite checks the new status.
+- ca76392: Add a shared sandbox provider conformance suite (`@agentproto/sandbox/conformance`) that checks the `SandboxProvider`/`BootedSandbox` contract (boot, exec, file round-trip, stop idempotency, quota error mapping, teardown, and capability-gated pause/connect/expose). Wire it into the instabox, box, and daytona provider test suites with their existing fakes, and document an env-gated integration template.
+
+### Patch Changes
+
+- df431a7: Publishing a local app no longer reports an address that does not answer.
+
+  - `agentproto app serve` inside an E2B sandbox prints its `https://<port>-<sandboxId>.e2b.app/` address. On the default loopback bind, E2B publishes the page but tool calls are refused there, so it also prints the command with `--host 0.0.0.0` and where the access token is. The default bind is unchanged.
+  - A quick tunnel is `active` only once its public URL has answered an HTTP request. A URL not answering within 40 s comes back `starting` and turns `active` when it does, or `error` after 10 more minutes. `remote_status` says `pending` meanwhile.
+
+- c8c0304: Add host-managed GitHub App grants for one repository per sandbox, including CLI commands, credential renewal, durable revocation, and an audit journal. Allow E2B to recover from an interrupted credential attachment.
+- 989b37b: The sandbox work archive leaves the box daemon's own files, at the root of the
+  box's home, out, and any `app-serve.token`. The box daemon's `config.json` is replaced atomically. A failed
+  `computer` boot writes its diagnostics to the boot log, no longer into the error.
+- 9ef9da3: Require an auth token when starting the daemon on a non-loopback bind address, and raise the minimum `ws` dependency to `^8.23.4`. Box and Daytona sandboxes created by an earlier version have no daemon token, so reconnecting to them is now refused: recreate them (nothing is deleted automatically).
+- Updated dependencies [10b8b9d]
+- Updated dependencies [32ef6af]
+- Updated dependencies [c96b589]
+- Updated dependencies [e34144d]
+- Updated dependencies [abf2e9e]
+- Updated dependencies [8a36b4a]
+  - @agentproto/worktree@0.32.0
+  - @agentproto/workflow-runtime@0.27.0
+  - @agentproto/secrets@2.7.1
+
 ## 1.1.0
 
 ### Minor Changes

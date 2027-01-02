@@ -1,5 +1,12 @@
 # @agentproto/adapter-knowledge-qdrant
 
+## 0.3.21
+
+### Patch Changes
+
+- Updated dependencies [b65741a]
+  - @agentproto/provider-kit@0.9.1
+
 ## 0.3.20
 
 ### Patch Changes

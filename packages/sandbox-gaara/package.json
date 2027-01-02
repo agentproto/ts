@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/sandbox-gaara",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "@agentproto/sandbox-gaara: Gaara `SandboxProvider` for @agentproto/sandbox. Boots a Gaara VM, runs the agentproto daemon in it behind a public port address, and exposes its MCP endpoint so any AgentSessionHost consumer can run a coding-agent step inside the sandbox.",
   "keywords": [
     "agentproto",

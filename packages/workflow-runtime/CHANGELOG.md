@@ -1,5 +1,16 @@
 # @agentproto/workflow-runtime
 
+## 0.27.0
+
+### Minor Changes
+
+- c96b589: Agent cards can declare `metadata.agentproto.nativeTools: web-search`, keeping web search as the session's only built-in tool. Claude Code starts with `tools: ["WebSearch"]` (not `WebFetch`, files, shell or sub-agents), allows `WebSearch` in its settings so no permission prompt stops an unattended session, and keeps `strictMcpConfig: true`; every other harness refuses the mode with `native_tools_unenforceable`. The restriction stays with the session across restart, resume, continuation and handoff, and a child of a `none` session stays `none`. Older daemons refuse the new value as `agent_native_tools_invalid`.
+- 8a36b4a: A workflow step whose agent says `model: auto` is resolved by the same selection as `app_run`: the first connected harness that is installed here and reads no model from its AGENT.md. The step then carries what `app_run` hands its spawn for that choice: the access profile (a candidate's own, or the one named by the default preset), the login or key (`auth`, resolved at session start like `agent_start.auth`), the preset's model and its turn-retry settings. They are `AgentRefResolution.access` / `.auth` / `.hostModel` / `.turnRetry`, applied only while the step spawns the adapter the host chose and never over a step's own `access`, `adapter`, `model` or `turnRetry` (a step's `turnRetry: null` opt-out is kept). A choice whose profile or login cannot be applied fails the step; nothing falls back to ambient auth or to another account. The choice is reported in the step's warnings. When no harness is usable the step fails with the same guidance as `app_run`. An unusable `model: auto` agent that no step is known to use (a workflow with a subworkflow step resolves every agent of the app) no longer fails the launch: only a step that uses it does (`AgentRefResolution.unavailable`). A step cannot try a candidate's start at compile time, so a candidate that is installed but fails to start is not replaced by the next one, as `app_run` does.
+
+### Patch Changes
+
+- 32ef6af: A tool step's `timeout_ms` is now the host call ceiling of its dispatch: `runTool` receives it and the tightest of it, the tool contract's `timeoutMs` and the driver's override wins, where before the step's value only bounded the step's wall clock and the contract's tighter bound cut the call underneath. That is how the repo-maintenance `maintain` workflow died at `worktreeGcPlan` with "tool 'worktree_gc' timed out after 30000 ms": its passthrough contract is fixed at 30 s. The workflow's `worktree_gc`, `branch_gc` and `sandbox_checkpoint_gc` steps (plans, the verify re-plan, the applies and the leftovers pass) now declare a 570 s ceiling of their own, under the workflow's 600 s run bound, so a `wait: true` plan finishes instead of failing.
+
 ## 0.26.1
 
 ### Patch Changes

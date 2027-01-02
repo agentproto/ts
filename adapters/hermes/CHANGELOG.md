@@ -1,5 +1,33 @@
 # @agentproto/adapter-hermes
 
+## 0.7.4
+
+### Patch Changes
+
+- Updated dependencies [9dfc93a]
+- Updated dependencies [81e4ee5]
+- Updated dependencies [8370638]
+- Updated dependencies [efe3afa]
+- Updated dependencies [f4bac7b]
+- Updated dependencies [acecea5]
+- Updated dependencies [b65741a]
+- Updated dependencies [76a6214]
+- Updated dependencies [9e39c3f]
+- Updated dependencies [0af3623]
+- Updated dependencies [bc5b2d8]
+- Updated dependencies [4119b17]
+- Updated dependencies [ad8f80d]
+- Updated dependencies [4f277bd]
+- Updated dependencies [415e1d1]
+- Updated dependencies [820f261]
+- Updated dependencies [c96b589]
+- Updated dependencies [95c5305]
+- Updated dependencies [4e6578a]
+- Updated dependencies [e22e165]
+  - @agentproto/harness@4.10.0
+  - @agentproto/provider-kit@0.9.1
+  - @agentproto/model-catalog@0.23.0
+
 ## 0.7.3
 
 ### Patch Changes

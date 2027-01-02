@@ -1,5 +1,12 @@
 # @agentproto/reach-chat-sdk
 
+## 0.1.8
+
+### Patch Changes
+
+- Updated dependencies [8aef758]
+  - @agentproto/reach@0.6.1
+
 ## 0.1.7
 
 ### Patch Changes

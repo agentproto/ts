@@ -1,5 +1,24 @@
 # @agentproto/pair-client
 
+## 1.7.0
+
+### Minor Changes
+
+- 0cbff8c: Give a pairing handshake timeout its own error code, `handshake_timeout`, distinct from a rendezvous dial failure (`offline`), while keeping the connection state `offline` and retrying with backoff.
+
+  The pair-page status screen now counts consecutive handshake-timeout attempts. After three it says the computer may be off or may no longer know this pairing, and offers "Pair again" and "Forget this computer" next to "Retry now". A successful connection resets the count, retries keep backing off, and forgetting one daemon's pairing removes only that daemon's credential in this browser after a confirmation step.
+
+### Patch Changes
+
+- 9ef9da3: Require an auth token when starting the daemon on a non-loopback bind address, and raise the minimum `ws` dependency to `^8.23.4`. Box and Daytona sandboxes created by an earlier version have no daemon token, so reconnecting to them is now refused: recreate them (nothing is deleted automatically).
+- Updated dependencies [7e04f12]
+- Updated dependencies [329aa6a]
+- Updated dependencies [af618fc]
+- Updated dependencies [820f261]
+- Updated dependencies [4e6578a]
+  - @agentproto/acp@0.19.0
+  - @agentproto/secrets@2.7.1
+
 ## 1.6.0
 
 ### Minor Changes

@@ -1,5 +1,60 @@
 # @agentproto/apps
 
+## 0.33.2
+
+### Patch Changes
+
+- f94846a: A card's button opens the page that can answer it, by role and only once the setting is on.
+
+  A card whose request has to be read on a page carries a button to that page, and the address came from a hand-written base that named whatever app's page the owner had typed — a page with no code of its own, so the button led nowhere useful. The page that answers now has a role instead of an address.
+
+  - `@agentproto/approval-page` is the approval page app: one request, and its two answers, served by the daemon itself (`/apps/@agentproto/approval-page/ui`) and reserved — an installed app can never take its id.
+  - The page shows nothing at all until the opener's signed proof has been traded for a session bound to the act; it reads no list, no rules, no settings, and never the request directly, so an address alone reveals nothing.
+  - While `approvals.pageDecides` is off, nothing changes: the page role stays the configured page and a card's button stays what it was. Turned on, the role is the page app, and the button's address names it — same origin and device route as the configured base, only the app segment changes. A base that names no app page is refused, and the request goes out in full where it can be answered instead of behind a dead button.
+  - A card's button reads both settings once, at the moment it is built: the app the button names and the app the exchange accepts cannot disagree when the owner changes `approvals.uiBaseUrl` or `approvals.pageDecides` while the daemon runs, and an unreadable setting carries no button at all.
+
+- 8cc98e3: A card's page can answer the request it shows, behind a switch that stays off.
+
+  A request that must be reviewed on the page reached the chat as its whole text, with no way to answer it there. The page that
+  names it read the act and stopped there. With `approvals.pageDecides` on, a card whose request needs the page carries a Mini App
+  button, in a private chat only; the page presents the opener's signed identity in a request body, the daemon hands back the act's
+  hash and a session bound to it, and a decision names that hash — so a request that moved is refused rather than answered blind.
+  One proof serves one request, one session carries one decision, and somebody outside Telegram is told where the answer belongs
+  instead of being shown a button that cannot work. Off, nothing changes: the daemon answers exactly what it answered before.
+
+- 085dde7: The page a card opens on a phone takes its proof from the address, and only the person the card reached can spend the answer.
+
+  A page opened from a Mini App button cannot ask the app who opened it, so the proof Telegram puts in the address is read before
+  anything cleans it, kept for the exchange, and loaded from no other host. Each card carries a value drawn when it was sent: the
+  receipt keeps it, the button's address carries it, and an exchange that names another card's value is refused. An exchange is
+  charged to the person the card reached, while attempts that get nowhere are counted by request and for the route, so tries that
+  never reach a card cannot spend someone else's answer, and a proof already served is recognised before any allowance is spent. The
+  daemon hands back the request with the act and its hash, so the page shows what it was given instead of reading the request with no
+  token — the one read a tunnel refuses; the request shown must be the act the session answers, and no request handed back means no
+  button. The setting is read when a decision arrives and when an exchange runs, so turning it off closes both doors at once.
+
+  Everything stays behind `approvals.pageDecides`, off by default. Off, the daemon answers exactly what it answered before.
+
+- 10b8b9d: `worktree gc` now says why it keeps each worktree. Every held plan entry and apply outcome carries `heldBecause` (open PR, uncommitted changes, commits beyond the merged PR, unmerged commits, and so on), where most used to be a bare `held`. A worktree locked with `git worktree lock` is now held as `locked`, with the reason given to git, instead of ending as `failed`; the reviewed and leftover passes leave it alone too.
+- 34cf8c6: Tighten app install by showing a clear trust notice and source details before an app is installed. The CLI, the app install approval card, and the store panel all show the same notice and the install source (publisher marked as declared, not verified, plus the package, file, or git address) before the install goes ahead. Updates that add new UI tools or access to other apps also report what is new.
+- 32ef6af: A tool step's `timeout_ms` is now the host call ceiling of its dispatch: `runTool` receives it and the tightest of it, the tool contract's `timeoutMs` and the driver's override wins, where before the step's value only bounded the step's wall clock and the contract's tighter bound cut the call underneath. That is how the repo-maintenance `maintain` workflow died at `worktreeGcPlan` with "tool 'worktree_gc' timed out after 30000 ms": its passthrough contract is fixed at 30 s. The workflow's `worktree_gc`, `branch_gc` and `sandbox_checkpoint_gc` steps (plans, the verify re-plan, the applies and the leftovers pass) now declare a 570 s ceiling of their own, under the workflow's 600 s run bound, so a `wait: true` plan finishes instead of failing.
+- d65ba07: Media Viewer: a failed folder read now shows an error with Retry in place of the empty-folder message.
+- 840f116: Require operator proof or an already paired device to confirm a pending daemon pairing by default. The Config page shows how to confirm from the daemon's terminal or a paired device. If you wrote your own `defaults.identity.anonymousOperator.refuse` list, it replaces the default one: add `device_pairing` to it to get this check. A list that already names `host_exec_and_auth` or `unclassified` includes it on its own.
+- f7394f3: A card's "Voir" opens the request it names, and a "later" that outlives it is not offered.
+
+  A link that carries `?approval=<id>` was appended to whatever base the owner configured, and no page read that parameter: the approvals panel listed the inbox and ignored it, so a person who followed the link saw the list — or nothing, when the list was empty or the base named another app. A request whose content was on the page could therefore be unreadable at the one moment it mattered.
+
+  - The approvals panel now reads the request a link names (`GET /approvals/<id>`) and says what became of it: waiting, approved, refused, expired, withdrawn, missing from this daemon, refused to this reader, or unreadable. It never decides, and never shows an empty list where it was asked for one request.
+  - The panel's own origin may read that one route, on an id-shaped single segment: narrower than the inbox list it already reads.
+  - A card no longer offers a "later" that lands after the request expires (a day, three days, a week on a request that dies in ten minutes): only the delays that still fit are shown, with "Drop it" always there.
+  - A request that has to be read in full and has no page that can show it (every MCP server start) reaches the chat as the
+    whole request, in successive messages, with no decision button and a closing line saying where it is answered -- instead
+    of a notice that named the request, carried none of it, and pointed at a page address to configure.
+
+- Updated dependencies [34cf8c6]
+- Updated dependencies [9f5ae99]
+  - @agentproto/app@2.16.0
+
 ## 0.33.1
 
 ### Patch Changes

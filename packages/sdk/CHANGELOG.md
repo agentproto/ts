@@ -1,5 +1,17 @@
 # @agentproto/sdk
 
+## 0.2.0
+
+### Minor Changes
+
+- Release the packages that carry another released package.
+
+  - `@agentproto/sdk` (minor): it bundles @agentproto/acp, @agentproto/adapter-browser, @agentproto/adapter-browser-chrome, @agentproto/app, @agentproto/apps, @agentproto/auth, @agentproto/cli, @agentproto/command-sandbox, @agentproto/harness, @agentproto/inference-endpoint, @agentproto/model-catalog, @agentproto/pairing-host, @agentproto/provider-kit, @agentproto/rendezvous, @agentproto/sandbox, @agentproto/sandbox-box, @agentproto/sandbox-computer, @agentproto/sandbox-daytona, @agentproto/sandbox-e2b, @agentproto/sandbox-gaara, @agentproto/sandbox-instabox, @agentproto/sentinel, @agentproto/session-presets, @agentproto/voice, @agentproto/workflow-runtime, @agentproto/worktree.
+
+### Patch Changes
+
+- 9ef9da3: Require an auth token when starting the daemon on a non-loopback bind address, and raise the minimum `ws` dependency to `^8.23.4`. Box and Daytona sandboxes created by an earlier version have no daemon token, so reconnecting to them is now refused: recreate them (nothing is deleted automatically).
+
 ## 0.1.4
 
 ### Patch Changes

@@ -1,5 +1,307 @@
 # @agentproto/cli
 
+## 2.4.0
+
+### Minor Changes
+
+- 26da287: Access model: `agentproto access` writes and reads the access registry at the machine (`init`, `show`, `explain`, `bind`, `deny`, `remove`, `identity`, `withdraw`, `repair`), through one locked, journalled writer that never takes an unreadable journal for an empty one and restores only a copy the journal's digest vouches for, exported as `@agentproto/runtime/access`. Every command that writes needs the operator's proof and a typed confirmation. Nothing reads the registry yet; `withdraw` also removes the account from `apps.ownerOpening.telegramIds`.
+- 5b49034: Add `agentproto mcp add-local <alias> --from <config> [--allow-tools ...]` to import a local loopback MCP config using a managed `host-file:<alias>` credential file. Expose `resolveImportConnection` via a runtime subpath export for package-boundary-safe tests.
+- 81e4ee5: The agent env filter now also covers the commands a session runs (`sessions.spawn`, `sessions.spawnPty`) and the local sandbox daemon: they inherit the ordinary variables, the worktree session env and the declared env, and no other secret-looking name, following the same `on` / `observe` / `off` setting. The daemon reports, over its authenticated `/daemon/env-status`, how many secret-looking variables its own environment holds (names and the filter mode, never values), and `agentproto doctor` shows that count instead of its own shell's.
+- 8370638: An agent started by the daemon no longer inherits every secret-looking variable of the daemon's environment: it keeps the ordinary variables and the key of its own model route, and what a session needs on top is declared (`agent_start` secrets, project settings). The filter has three modes, `on`, `observe` (logs the names it would remove, removes nothing) and `off`, set with `AGENTPROTO_AGENT_ENV_FILTER` or `~/.agentproto/agent-env-filter.json`; a fresh install starts in `on`, an install that already ran sessions in `observe`. Only names are ever logged. `agentproto doctor` reports how many unneeded keys the environment would carry to an agent.
+- 14342b4: `agentproto approvals confirm <id>` also answers an ordinary approval request at the terminal, and an approval refusal names that command with the request's id.
+- 5b19594: `agentproto approvals propose <rules.json>` (and `POST /approvals/rules/request`) lets the operator open a proposal for the approval rules, a first set included. Opening writes nothing: the rules are sealed only by `agentproto approvals confirm <id>` or the owner's answer. The command is refused inside an agent session and without a terminal, and the terminal display now writes out more invisible characters.
+- df40741: `agentproto auth profile rotate <id> [--endpoint <e>] [--credential-file <f> |
+--credential-env <VAR>]` replaces a profile's stored secret **in place**.
+
+  `auth profile create` refuses an id that already exists, so the only way to
+  re-key a profile used to be delete-then-create. That loses everything the
+  profile carries (label, curated `models`, `routes`, `disabled`, a `subaccount`
+  pin), and a failing re-create leaves the machine with no profile at all.
+  Rotation writes the credential slot the profile already points at and touches
+  no metadata, so the profile keeps its identity and can never be left
+  half-created.
+
+  Refusals, before anything is written: an unknown id (never silently created), a
+  profile with no stored slot of its own (`source`-backed, or linked to a key
+  another tool owns), and an `--endpoint` that is not the profile's (the key
+  would be spent on a billing endpoint it was not issued for). The secret stays
+  INPUT-only: it is read from stdin, `--credential-file` or `--credential-env`,
+  never from an argument, and only its one-way fingerprint and `last4` come back.
+
+- 9c2a2df: Command guard: the environment variable `AGENTPROTO_COMMAND_GUARD_ALLOW` is now
+  ignored. An exception is granted by the operator with
+  `agentproto host guard-exception --session <id> --reason <why>`, is limited in
+  time, applies only to that session's processes, and is journaled when granted or
+  revoked. Scripts that set the variable must be changed. The guard's other
+  environment settings are unchanged and are still read.
+- c06d9d9: One lock for the writers of `config.json` (`updateConfig`, `withConfigLock`), held by the operating system through a SQLite exclusive transaction on `<config>.lock`: it is dropped when its holder exits, however it exits, so nothing is ever stale. The phone connection `allow`/`revoke`, the `config_set` tool, `agentproto config set|unset` and the account-slot swap and prefer take it, so one never writes back an old copy over another's change; `config_set` also refuses to write over a change made to the file between its read and its write. A writer waits up to 5 seconds, then refuses without writing, and without `node:sqlite` it refuses too. `config_set` gains the error code `write_failed` (HTTP 503) for those refusals.
+- c356e9c: `maxCostUsd` now covers the whole chain of a session: a fresh continuation (context limit, handoff) keeps the cap with what was already spent, instead of starting the count again from zero. When the cap stops a session, its parent always gets a message with the total spent and how to raise the cap. `session_restart`, `POST /sessions/:id/restart` and `agentproto sessions restart --max-cost-usd` take a new ceiling for the total and resume the conversation. Only a restart or fresh continuation asked for by the operator or the parent grants a spent cap again: a daemon restart, a schedule, a follow, a restart after a crash or a prompt keeps the spend already made.
+- 6adffcc: `create_agent` and `agentproto agent create` take this installation's default model when none is given: the model role `agent.default` (`agentproto config set models.agent.default <model-id>`), else the model the default harness presets agree on, else `claude-sonnet-5` — the model earlier versions stamped — with a warning saying what to set. `create_agent` returns the warning in `warnings`; the CLI prints it on stderr and still succeeds. Nothing breaks on upgrade.
+
+  A `create_tool` refusal now gives the operator's commands: create an agent with `--grant create_tool`, start the session with that agent, and expect each call of the created tool to ask for approval. No right is added.
+
+- 8ed3d4f: Apply configured daemon environment variables on Linux and when running serve directly. Protect systemd unit files, restart the service on changed installs, and report names of stale variables through authenticated daemon status.
+- 4e14d7a: Daemon command targets now resolve the same way `agentproto serve` does: an explicit `--port` or `AGENTPROTO_DAEMON_PORT` wins, then the home's configured `daemon.port`, then the default 18790. The daemon's `/health` reports which agentproto home it serves, and CLI writes now refuse to modify a daemon that serves another home unless the caller explicitly targeted it. The same check now covers tool calls forwarded by `mcp-bridge`, `app serve`, `app dev` and `mcp-app`; a tool the daemon declares read-only is never refused, and only a tool of unknown access is treated as a write. Read-only CLI verbs and an explicitly named remote target are not checked. An invalid `AGENTPROTO_DAEMON_PORT` prints a one-line error instead of a stack trace.
+- ad8f80d: Per-hosting-provider prices reach the surfaces a caller reads. The catalog has
+  carried `LLMPricing.endpoints[]` (provider, routing tag, input/output price,
+  cache multipliers, quantization, availability) since #3584, but nothing exposed
+  them, and nothing said how old they were.
+
+  - `LLMPricing.endpointsAsOf` is the ISO date those rows were last observed to
+    CHANGE, stamped per route through the existing `fetched-at` ledger
+    (`catalog-sync` gains `ledger/llm-openrouter-endpoints.json`). A refresh that
+    reads the same rates keeps the committed date, so the value reports the age of
+    the panel instead of the date of the last sync run.
+  - `GET /catalog/models?providers=true`, the `catalog_models` MCP tool's
+    `providers: true`, and `agentproto models --providers` now return those rows
+    per route: `endpoints[]` (`provider`, `tag`?, `inPer1M`, `outPer1M`,
+    `quantization`?, `available`) plus `endpointsAsOf`. Off by default, so every
+    existing payload is unchanged.
+  - Generic: whatever source fills `endpoints[]` for a route shows up in all three
+    surfaces, and a route with no per-host panel omits the fields.
+  - `catalog_models` keeps working for ids an adapter spells as
+    `<router>/<vendor>/<product>`: `resolveRoutePricingRow` resolves that form (and
+    the canonical `vendor/product@route` one) to the pricing row, so the CLI can
+    print the hosts of an id exactly as the adapter declares it.
+
+- e2701b4: `agentproto install codex` no longer prints a misleading version-check warning when the OpenAI Codex CLI is missing and about to be installed. `agentproto app install` now prints a short summary with the installed app version, data directory and open address; pass `--json` for the full install record. The React app template now renders agent start errors as readable alerts instead of raw JSON.
+- 4f277bd: Handoff drops MCP servers the target harness cannot carry.
+
+  - Declare supported MCP transports in harness capabilities (`mcpTransports`); `codex` declares `stdio` and `http` (no `sse`).
+  - Before handoff, filter mounted and carried native MCP servers whose transport the target harness does not support, list them as warnings, and refuse only when `strictMcp` is requested.
+  - Expose `--strict-mcp` on `agentproto sessions handoff`.
+
+- 7be7c77: A home other than the default one now keeps its credentials in slots of its own, and creating a profile no longer replaces a credential already stored at its slot.
+
+  - With `AGENTPROTO_HOME` set to another directory, the macOS Keychain and the Linux Secret Service entries it writes, tests and deletes carry a stable suffix derived from that directory's real path. The default home keeps the names it has always used. A slot a profile already records in another home still resolves for reading.
+  - `createAuthProfile` fails with a clear error when the slot is occupied, for a derived slot and for an explicit `credentialRef`. Pass `overwriteExisting` (`--overwrite-credential` on `agentproto auth profile create`) to replace it on purpose. Updating a stored key and signing in again are unchanged.
+
+  A profile's recorded slot is still read from the shared store when the home's own slot is empty; plain reads, checks and deletes only see the home's own slot.
+
+  Upgrade note for a home other than the default one that already holds secrets: app secrets, imported MCP secrets and connections, and workspace git tokens saved before this change sit in the shared slot, which that home no longer reads. When one is missing and an entry of that name exists in the shared slot, the error says so (existence only, never the value): store the secret again, or sign in again for an MCP connection. Nothing is copied automatically, so a single-use refresh token is never shared between two homes. Deleting a profile whose key only exists in the shared slot leaves that entry alone and says it is still there. A read that fails on the home's own slot (timeout, locked keychain) is an error and never falls through to the shared one.
+
+  A workspace remote's git token is likewise read only from the home's own slot, so a token stored in the default home must be stored again from another home (the error says so). The daemon HTTP `POST /auth/profiles` route and the `auth_profile_create` tool accept `overwriteExisting`.
+
+- 8c82bd5: `agentproto mcp add <name> -- <command> <args…>` (or `--url <address>`) imports an MCP server without a `.mcp.json` or a registered workspace. It shows the exact command and package version, warns when an `npx` package is not pinned, starts the server and lists its tools, and saves nothing if it does not start. `--env` and `--header` values go to the OS keychain, and a secret found in the server arguments or the URL is refused. `agentproto mcp list` and `agentproto mcp remove <name>` complete the set.
+
+  Writes to the imports file now take the system lock of the configuration writers, so the CLI and the daemon cannot overwrite each other's imports.
+
+- b994fab: Open MCP library: `agentproto mcp search <words>` looks in the official MCP registry (exported as `@agentproto/runtime/mcp-library`), ranks the results, and tests the best ones from this machine before showing them, to public addresses only, with no registration, no token and never the search words. `agentproto mcp add --read-only` allows only the actions the server declares read-only at that moment, and refuses a server that lists an action named with a pattern character. `agentproto mcp add` now needs an interactive terminal, with or without `--read-only`. `public-fetch` can now POST. `ExternalConnectorMcp` gains an optional `transport` ("http" or "sse"). The check also refuses a process started by the daemon, even on a terminal, because that is not a person; `mcp add-local`, `mcp login --url` when it would create an import, `mcp login --allow-tool` (which now names the actions it adds), `mcp mount-default`, and `settings import` of a bundle that adds an MCP server or sets what sessions run or mount or who approves (capability bundles, the browser import, `daemonMount`, `acpAgents`, `approvals`, `sudo`) follow the same rule. The `settings import` plan now names each address, program and key it adds.
+- 8f5f881: `agentproto mcp login` can connect to a service that requires your own OAuth client: `--client-file` (client id and secret from the downloaded JSON, secret kept only in the keychain and reused on reconnection), explicit scopes, `--auth-param` extra authorization parameters and `--allow-tool` allow-list set in the same locked write. `mcp remove` also deletes the stored client; `mcp logout` keeps it.
+- 0b80e30: `sessions migrate` (CLI, HTTP, MCP) now refuses with `uncommitted_not_delivered` when the latest checkpoint reports uncommitted files that never reached the remote, names the files, and leaves the old sandbox box running; pass `--discard-uncommitted` (or `discardUncommitted: true`) to migrate with only the pushed commits. When the snapshot is not pushed, the host saves it as a private 0600 patch and reports the real path or that no copy was saved. Sessions that die at start now record a readable `lastError`, and turn-retry's skip reason includes it.
+- c96b589: Agent cards can declare `metadata.agentproto.nativeTools: web-search`, keeping web search as the session's only built-in tool. Claude Code starts with `tools: ["WebSearch"]` (not `WebFetch`, files, shell or sub-agents), allows `WebSearch` in its settings so no permission prompt stops an unattended session, and keeps `strictMcpConfig: true`; every other harness refuses the mode with `native_tools_unenforceable`. The restriction stays with the session across restart, resume, continuation and handoff, and a child of a `none` session stays `none`. Older daemons refuse the new value as `agent_native_tools_invalid`.
+- b5c9902: Phone connection, owner access (interfaces only, no route or page yet): the `accounts.phoneConnect` setting (closed by default, never writable by `config_set` or an agent tool), the proof-to-page-key chain bound to bot, account and opening with a live withdrawal check, a content-free audit, and `agentproto auth phone-connect allow|revoke|status`.
+- e34144d: Worktrees can leave as soon as their pull request ends. Set `worktrees.gcOnPrEnd` to `true` (default `false`) and, when a watched PR is merged or closed, the daemon runs `worktree gc` on the worktree of that PR's head branch only. Every gc guard applies (never `salvageDirty`, never a forced removal), plus a 2 h idle floor and an open-file check (`lsof`); any error keeps the worktree, and one retry follows after the idle window. The scheduled sweep stays the catch-all.
+
+  `worktree_gc` and `POST /worktrees/gc` accept `onlyBranches` to restrict a run to the worktrees on those branches. The gc engine also takes `refuseRemoval`, a last veto before a removal, and the sentinel runtime an `onEvent` observer.
+
+  Every daemon gc run (the scheduled sweep included), `agentproto worktree gc` and the session-exit reclaim now keep a worktree an installed app runs from. An `apps.json` that is there but unreadable stops the removal, with the reason.
+
+- 2739393: Add `@agentproto/sandbox-daytona`, a real Daytona sandbox provider (persistent sandbox, daemon behind a preview URL, pause/resume, exec, file transfer, exposed ports), wired into the sandbox catalog, the registry (`DAYTONA_API_KEY`, capabilities) and the CLI's bundled providers. Box is now called boat (boat.dev): labels and docs say so, `BOAT_API_KEY` is accepted as an alias of `BOX_API_KEY`, and the `box` slug, package and legacy API URL are unchanged.
+- a8c696c: Add Gaara as a sandbox provider (`provider: "gaara"`, `GAARA_API_KEY`): boot, exec, binary-safe files, exposed ports, pause/reconnect, probe and teardown. The public address of a new VM can answer 404 for about 3 minutes, so a first boot can take that long.
+- c8c0304: Add host-managed GitHub App grants for one repository per sandbox, including CLI commands, credential renewal, durable revocation, and an audit journal. Allow E2B to recover from an interrupted credential attachment.
+- f0bf8ea: Add a person, and answer whether they may speak to an agent
+
+  `@agentproto/runtime/access` gains `speak()`: for one person, one agent and the
+  account a channel proved, it answers yes or no through the same decision the host
+  enforces, on `agent.message.send` and on `host/agents/<agent>`, and it says apart
+  when the records cannot be read at all.
+
+  `agentproto access person add` creates a person held by one channel account,
+  `access speak grant|revoke` gives or takes the right away once the operator has
+  typed yes on the act itself, and `access ask` prints the answer for one person
+  and one agent.
+
+- 58bcf80: Let the local operator enable the Telegram access registry check while creating the first owner record, or toggle it separately with `agentproto access door telegram on|off`. Preview the setting and affected Telegram accounts before confirmation, and report door health in `access show`.
+- 3fdd261: For a bot that answers approvals, creating, changing or deleting its Telegram inbound entry and `telegram_bot_set_webhook` take the operator proof or a paired device by default, and the approval bridge takes a button press only from an entry set with it. An existing entry is taken over with `agentproto approvals secure-webhook`. The bot token protection now also applies when only `approvals.permissionTelegramUserIds` names who answers. Changing `ingress.publicUrl` now takes the operator proof.
+- 7d5eddd: Add owner-side voice provider setup. The voice registry reads a persistent local credential store with environment-variable transition fallback, the daemon exposes diagnostic voice provider status, and the CLI adds `agentproto voice setup`, `list`, `status`, and `prefs` for credential entry from stdin, file, or environment variable with bounded access verification. Failed rotations keep the existing valid profile, and secrets are never passed as command arguments or returned by tools.
+
+### Patch Changes
+
+- d41cebc: `agentproto access` says more before it asks and checks more before it writes: a file the journal did not write is printed in full, with its roles, groups, agents and the reader's warnings, before it can be accepted; input typed before a question is discarded, and Ctrl-C, Ctrl-D or an input that ends writes nothing; `repair` exits 0 only if this machine then gets in; `withdraw` names every place the account may still be, the copy `repair` would restore included; more invisible characters and spaces are written as codes. In `@agentproto/runtime/access`, the writer's `acceptDrift` is no longer a boolean: it takes the drift that was shown (`inspectAccessDrift`) and refuses if it has changed.
+- 7e04f12: The ACP client now advertises `clientCapabilities.session.notices`, so an agent's own messages (a hook's `systemMessage`, a model fallback) arrive as a `notice` stream event instead of being written into the reply text. The daemon keeps them as `[notice]` lines and transcript records, the chat route sends them as a `data-notice` part and the VS Code conversation shows them on their own line. An agent that follows the notice contract may not send its `info`-level messages at all.
+- ae4e156: One invalid entry in `auth-profiles.json` no longer empties the profile list, and the next write no longer drops every other profile.
+
+  - An entry that cannot be read is skipped with a warning naming the profile and the fields, and is written back unchanged. `auth_profile_create` does not replace it, and the credential slot it points at is neither deleted nor re-keyed.
+  - A file that cannot be read at all is never rewritten: writes fail with the reason, and the file is copied aside.
+  - Writes replace the file by rename, with mode 0600.
+
+- 3141ef0: Say what a refused revoke leaves, and what would bring the agent back
+
+  `speakCard()` no longer announces a removal that decides nothing: when another
+  line still gives the person the agent, it refuses and names that line and its
+  right, with the command that removes it and the advice to run the revoke again.
+
+  When the removal goes through but something would later give the agent back on
+  its own — a suspended account, a disabled person, or a deny that ends — the act
+  carries a note naming every such line, and a revoke with nothing to take away
+  says the same instead of "no line gives it this agent". `agentproto access speak
+revoke` prints that note before asking for the yes.
+
+- b6cc2c3: Make the `app` command family resolve one daemon target, display the targeted daemon identity, refuse mismatched daemon homes before HTTP calls, and honor explicit `--daemon <url|port>` selection.
+- b65741a: New tunnel provider `cloudflare-token`: runs a Cloudflare tunnel created outside the daemon with its connector token, read from an owner-only `0600` file configured through `setup_tunnel_provider` (owner proof only). The token is passed to `cloudflared` via `TUNNEL_TOKEN` only and is never stored in the credentials file, echoed by a tool or logged. The tunnel refuses to start while the daemon's own fixed bearer token (`--auth-token` / `daemon.authToken`) is not active. Multi-field setup tools now declare their fields as optional in the shared schema and enforce requiredness per provider once the slug is known.
+- c30a22a: Harden the command guard against session-supplied environment overrides.
+
+  Security: the command guard shim no longer reads its settings from the command's environment. A session or child process could previously set `AGENTPROTO_COMMAND_GUARD=off` (or redirect `AGENTPROTO_COMMAND_GUARD_HOME` to a forged config) to disable the guard, or export `SLOTS`, `BROAD`, `HEAVY_PACKAGES`, `LOAD`/`MEMORY` to defeat saturation refusal, slot limits, broad-command refusal and package classification. Mode, home, slots, broad policy, heavy packages and the load/memory facts now come from the daemon's host-owned config files only, so nothing a command can set changes a decision.
+
+  The three wait settings are the exception, and only in one direction: `AGENTPROTO_COMMAND_GUARD_TOP_WAIT`, `_MAX_WAIT` and `_HOST_WAIT` are read as CEILINGS. A caller may ask for a shorter wait than the host allows — a session's own command has to end before its harness's tool timeout, an app UI build before its own timeout — and the shim keeps the smaller value. Asking for a longer one has no effect, so a session cannot use those variables to keep its command waiting past what the host permits.
+
+  The `AGENTPROTO_COMMAND_GUARD_ALLOW` environment variable was already ignored by the shim. Operator unblocking continues to work through `agentproto host guard-exception`, which writes a host-owned, pid-bound exception file in the daemon home.
+
+  Nested-command admission is proven from host-side state (a live slot/overflow holder, or a shim-written admission record under the baked home) instead of trusting the `AGENTPROTO_COMMAND_GUARD_ADMITTED` environment marker. An admission record now carries the process start time of the command it describes and is only accepted while that pid still has it, so a recycled pid cannot inherit an admission inside the record's 24-hour window; stale write temporaries are swept. Ancestry and slot reclamation come from an absolute `ps` (or, on hosts without one, from `/proc`),
+  never from a `ps` found on `PATH`: a forged one could report a live holder's process group as
+  empty, get its slot reclaimed by the next command, and let one heavy command too many run.
+
+  Terminals now follow the host `mode` file like any other guarded session (session env can no longer
+  pin them to observe). `agentproto hook command-guard` no longer writes the ignored
+  `AGENTPROTO_COMMAND_GUARD=observe` line and removes it from a block written by an older version:
+  the shim takes its mode from the host config file, so the variable was a knob in appearance only.
+  Both `--mode` values are still accepted, for hooks already installed.
+
+  Behaviour change: broad policy is a host-level decision now. A command that spans the workspace — an app UI build, a worktree `pnpm build` bootstrap — is queued when the host `broad` file says `queue` and refused when it says `deny` (the default). The per-command `BROAD` override the daemon used to pass in the environment is gone, because a command that could ask for `queue` would lift the refusal for itself.
+
+- e6a8845: The CLI writers of `config.json` that were left out take the configuration lock too, and write only over the bytes they read: `acp add|rm`, `devices share-inference|allow-spawn`, `tool-modes set|unset`, `mcp mount-default`, `settings import` (its config keys), the adapter helpers (`adapters`, `install`, `auth provider set`) and `config edit` (the file it creates before opening the editor). A writer that cannot get the lock within a few seconds says so and writes nothing.
+- b5e640f: The phone connection setting writer reads `config.json` with the shared strict loader (`loadConfigStrictWithRaw`), `approval_rules_propose` no longer repeats the parser's message when the configuration is unreadable, and `settings import` re-reads the configuration right before writing its keys.
+- 209a2a6: `agentproto config set|unset|edit`, `tool-modes set`, `devices share-inference|spawn-allow`, `acp add|rm`, `mcp mount-default`, `adapters add|rm`, `install` and `auth provider set` (the adapter helpers), the settings import, the `config_set` and `tool_modes_set` tools and the approval routing write now refuse to start from a `config.json` that exists but cannot be read (cut file, invalid JSON, a JSON array or any non-object): they say so, without printing the file's content, and change nothing. They used to start from `{}` and replace the whole file, silently dropping every other setting. An absent file is still created. The adapter helpers now write through the runtime's atomic writer, so a `config.json` that was 0600 stays 0600 instead of becoming 0644. `mcp mount-default` reads the file before it creates its bundle. The VS Code extension's knob editor does the same strict read and an atomic 0600 write. `tool_modes_set` answers with a structured `invalid_config` refusal instead of throwing; `settings import` reads the file before it writes anything else and reports one clean line; the account slot swap and prefer writers read strictly, so an unreadable file is reported as such and not as a slot that changed.
+- dc0878d: A `prompt-session` cron job now follows a named agent across sessions. A session id of a named agent (a root session with an operator label that has been relaunched, handed over or is permanent) is recorded as that agent's label on create and update, and the answer says which target was kept. Older jobs follow the declared successor of their session, then the only live session of the agent; two live holders fail the run instead of guessing. A job's owner is followed the same way. A failed `prompt-session` run is now told to the job's recipient, or marked `unaddressed` for the operator webhook.
+- a4bfba8: `agentproto serve` stops when the disk holding its code or its workspace goes away (an external volume that drops and comes back), instead of holding its port without ever answering. It writes one `[disk-watch] disk lost` line and exits with code 75, so launchd or systemd starts a fresh daemon. If the workspace's volume is not mounted yet at boot, the daemon waits for it, checking every 2 seconds at first and every minute at most.
+- 1002b51: The daemon now starts a stdio MCP server only when it has it on record. What is
+  in place at the first start (stored imports and harness configs; editor configs
+  such as Cursor's apart) is recorded without asking and logged by name, except a
+  server whose environment changes what runs: the operator imports that one. After
+  that, an import made with the operator's proof, outside a workflow step and not
+  from an app's page, is recorded, and any other new or changed command asks the
+  owner once, on a card (on Telegram, a link to the approval page only) that shows the whole command,
+  cwd and environment (secrets hidden, and said to be). A start too long to show
+  whole is refused. Nobody is offered a card that
+  would hide the value of a variable that changes what runs; only the operator is
+  offered one that shows such a variable, hides a secret-looking value under an
+  ordinary name (by its name, so read it) or whose command reads a hidden value
+  back. Once on record, sessions may use the server, and the files such a variable
+  names are not bound. After the update, an existing server whose environment sets
+  such a variable (PATH and HOME are the likely ones) is not taken on its own: the
+  daemon log names it, and sessions are refused until the owner imports it again
+  or starts it and says yes. Discovery and import answers
+  name a server's variables and flag those that change what runs. An http or sse
+  server that is the daemon itself, from an import or a config file, answers the
+  operator and paired devices only, outside a workflow step and not from an
+  app's page.
+
+  A process the daemon starts no longer presents the operator proof: it carries
+  `AGENTPROTO_DAEMON_PID`. This protects confined sessions; a program of the same
+  operating-system user that is not confined is outside its scope.
+
+- bc5b2d8: Doctor now falls back to the shell's `AGENTPROTO_AGENT_ENV_FILTER` value when a daemon reports agent env status without a `forced` field, so the suggested fix still points at the right place for older daemons. `applyAgentEnvFilter` also documents that filter mode resolution follows `processEnv`, not the ambient record being filtered.
+- 10b8b9d: `worktree gc` now says why it keeps each worktree. Every held plan entry and apply outcome carries `heldBecause` (open PR, uncommitted changes, commits beyond the merged PR, unmerged commits, and so on), where most used to be a bare `held`. A worktree locked with `git worktree lock` is now held as `locked`, with the reason given to git, instead of ending as `failed`; the reviewed and leftover passes leave it alone too.
+- 78bd27f: Host guard: the busy-session count no longer makes the host CRIT on its own. A high number of sessions mid-turn now caps at WARN and only contributes to CRIT together with a real resource signal (load per core at the critical limit, or the combined memory-pressure check). This prevents idle-session reaping and workflow-start blocks when the host has free memory and normal load but many sessions are waiting on a remote model. Host health thresholds can also be configured in `~/.agentproto/config.json` under `hostGuard.health` (validated; precedence: command flag > config > default), and the CRIT marker / workflow refusal message keeps the real blocking reasons.
+- 141aa22: When `agentproto install` or a CLI app build is terminated by a signal (commonly SIGKILL / status 137 from the OOM killer), report that the npm/build child was killed, the machine's free memory, and what to run next instead of treating it as an ordinary exit or missing binary. `agentproto app install` now checks the daemon pidfile and per-port process record, so an unreachable daemon that is still starting is reported as starting rather than not running.
+- 34cf8c6: Tighten app install by showing a clear trust notice and source details before an app is installed. The CLI, the app install approval card, and the store panel all show the same notice and the install source (publisher marked as declared, not verified, plus the package, file, or git address) before the install goes ahead. Updates that add new UI tools or access to other apps also report what is new.
+- 1c51e1f: On macOS, swap no longer gates memory pressure: the command guard and `agentproto host health` use the free-memory percentage reported by `memory_pressure` (with the load average for the command guard) and keep swap as a reported number. Linux keeps its combined swap-and-available-RAM limit. Refusal messages now name only the measure that caused the refusal.
+- 2807333: Share MCP secret-URL detection between `/mcps/login` and `mcp add`, check the import before the keychain store, and narrow failed-login rollback to the fields that login changed.
+- a0784fe: A program launched for a newly imported stdio MCP server, including one registered by the local browser plugin, gets a basic set (PATH, HOME, locale, temporary folder), the daemon home and the variables its entry declares, not the daemon's whole environment. The daemon home is the daemon's own: a declared `AGENTPROTO_HOME` is ignored and logged. The launch card says which environment the program receives. A yes to a launch now also covers the environment the card announces, and a yes for the daemon's whole environment covers the basic one. It is not started when its entry refers to a variable that is not set, and the error names the variable. `agentproto mcp add` starts a stdio server under the same rule. Imports accepted before keep the whole environment and log a warning that names variables only. For MCP import proposals, a consented value holding a `${NAME}` placeholder is refused, and the cards sent over an hour are bounded.
+- 6e29c56: `agentproto pair exec` now also resolves hosts registered with `devices add`, so one `pair offer --host` offer serves both. `agentproto pair revoke` run on the accepting machine now removes that machine's half of the pairing when the local daemon doesn't own it, and says what to run on the offering machine.
+- 61731b2: Isolate test runs from the developer's own `~/.agentproto` (temp HOME per test file, fs guard, run-scoped temp root).
+- df431a7: Publishing a local app no longer reports an address that does not answer.
+
+  - `agentproto app serve` inside an E2B sandbox prints its `https://<port>-<sandboxId>.e2b.app/` address. On the default loopback bind, E2B publishes the page but tool calls are refused there, so it also prints the command with `--host 0.0.0.0` and where the access token is. The default bind is unchanged.
+  - A quick tunnel is `active` only once its public URL has answered an HTTP request. A URL not answering within 40 s comes back `starting` and turns `active` when it does, or `error` after 10 more minutes. `remote_status` says `pending` meanwhile.
+
+- 9f5ae99: Add an optional app manifest link route and host link policy. The policy defaults to disabled. When enabled, Telegram owner access and existing signed-link exchanges follow the app's current route and host overrides. Requests to mint new signed app links, bearer phone links, and external approval console links direct the owner to the paired browser.
+
+  Existing signed-link sessions also follow the current policy. An invalid policy temporarily withholds access and is preserved by daemon and extension config writes until the owner corrects it.
+
+- 61266f5: `agentproto settings export` / `import` now carry an imported MCP server's `allowTools` (an empty list included). Importing a bundle written by an older version adds its imports as before and warns that their allowed tools are unknown.
+- 9ef9da3: Require an auth token when starting the daemon on a non-loopback bind address, and raise the minimum `ws` dependency to `^8.23.4`. Box and Daytona sandboxes created by an earlier version have no daemon token, so reconnecting to them is now refused: recreate them (nothing is deleted automatically).
+- abf2e9e: The daemon's tools that write at a path their caller chose (file tools, app data, data dir placement, `review_export`, `workflow_publish`, the doctype verbs) refuse the host's access records, their journal, and `config.json` with its lock, and any removal or move of a folder that contains them. `worktree_gc` keeps a worktree that holds them. `createMcpServer` takes an `assertWritable` option for the doctype verbs.
+- Updated dependencies [7e04f12]
+- Updated dependencies [9dfc93a]
+- Updated dependencies [8f1f1ec]
+- Updated dependencies [15c3bd6]
+- Updated dependencies [81e4ee5]
+- Updated dependencies [8370638]
+- Updated dependencies [f94846a]
+- Updated dependencies [8cc98e3]
+- Updated dependencies [085dde7]
+- Updated dependencies [df40741]
+- Updated dependencies [ae4e156]
+- Updated dependencies [efe3afa]
+- Updated dependencies [f4bac7b]
+- Updated dependencies [acecea5]
+- Updated dependencies [b65741a]
+- Updated dependencies [76a6214]
+- Updated dependencies [9e39c3f]
+- Updated dependencies [0af3623]
+- Updated dependencies [19ff781]
+- Updated dependencies [bc5b2d8]
+- Updated dependencies [4119b17]
+- Updated dependencies [ad8f80d]
+- Updated dependencies [e2701b4]
+- Updated dependencies [10b8b9d]
+- Updated dependencies [4f277bd]
+- Updated dependencies [7be7c77]
+- Updated dependencies [415e1d1]
+- Updated dependencies [8236559]
+- Updated dependencies [470a436]
+- Updated dependencies [34cf8c6]
+- Updated dependencies [329aa6a]
+- Updated dependencies [32ef6af]
+- Updated dependencies [af618fc]
+- Updated dependencies [d65ba07]
+- Updated dependencies [820f261]
+- Updated dependencies [c96b589]
+- Updated dependencies [95c5305]
+- Updated dependencies [840f116]
+- Updated dependencies [9595725]
+- Updated dependencies [0b86764]
+- Updated dependencies [61731b2]
+- Updated dependencies [9f5ae99]
+- Updated dependencies [4e6578a]
+- Updated dependencies [e34144d]
+- Updated dependencies [b273496]
+- Updated dependencies [1c55e02]
+- Updated dependencies [bbfd90c]
+- Updated dependencies [5151bc0]
+- Updated dependencies [2739393]
+- Updated dependencies [10c391f]
+- Updated dependencies [38ddc60]
+- Updated dependencies [a8c696c]
+- Updated dependencies [c8c0304]
+- Updated dependencies [70536fd]
+- Updated dependencies [ca76392]
+- Updated dependencies [e22e165]
+- Updated dependencies [989b37b]
+- Updated dependencies [4019fd5]
+- Updated dependencies [9ef9da3]
+- Updated dependencies [abf2e9e]
+- Updated dependencies [a7a099e]
+- Updated dependencies [7d5eddd]
+- Updated dependencies [4ad456e]
+- Updated dependencies [37c791d]
+- Updated dependencies [79a81b3]
+- Updated dependencies [f7394f3]
+  - @agentproto/acp@0.19.0
+  - @agentproto/harness@4.10.0
+  - @agentproto/voice@1.0.0
+  - @agentproto/apps@0.33.2
+  - @agentproto/auth@2.5.0
+  - @agentproto/provider-kit@0.9.1
+  - @agentproto/model-catalog@0.23.0
+  - @agentproto/sandbox-e2b@0.14.0
+  - create-agentproto-app@0.6.1
+  - @agentproto/worktree@0.32.0
+  - @agentproto/inference-endpoint@1.1.0
+  - @agentproto/sandbox-instabox@0.3.0
+  - @agentproto/app@2.16.0
+  - @agentproto/pairing-host@0.7.1
+  - @agentproto/rendezvous@0.2.8
+  - @agentproto/sentinel@0.11.0
+  - @agentproto/sandbox-box@0.3.0
+  - @agentproto/sandbox-computer@0.10.0
+  - @agentproto/sandbox-daytona@0.1.0
+  - @agentproto/sandbox-gaara@0.1.0
+  - @agentproto/adapter-browser@0.9.15
+  - @agentproto/secrets@2.7.1
+
 ## 2.3.0
 
 ### Minor Changes

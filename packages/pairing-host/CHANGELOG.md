@@ -1,5 +1,20 @@
 # @agentproto/pairing-host
 
+## 0.7.1
+
+### Patch Changes
+
+- 329aa6a: Keep early frames until a pair is joined: the rendezvous broker buffers a parked socket's first frames (bounded) and flushes them in order on splice, the WebSocket frame adapter holds frames until the first subscriber and remembers an early close, and the pairing dial adapts inside the open handler so a flushed handshake hello is not dropped.
+- af618fc: treat a malformed handshake frame as a failed handshake and refuse a malformed request instead of failing
+- 9ef9da3: Require an auth token when starting the daemon on a non-loopback bind address, and raise the minimum `ws` dependency to `^8.23.4`. Box and Daytona sandboxes created by an earlier version have no daemon token, so reconnecting to them is now refused: recreate them (nothing is deleted automatically).
+- Updated dependencies [7e04f12]
+- Updated dependencies [329aa6a]
+- Updated dependencies [af618fc]
+- Updated dependencies [820f261]
+- Updated dependencies [4e6578a]
+  - @agentproto/acp@0.19.0
+  - @agentproto/secrets@2.7.1
+
 ## 0.7.0
 
 ### Minor Changes

@@ -1,5 +1,32 @@
 # @agentproto/sandbox-instabox
 
+## 0.3.0
+
+### Minor Changes
+
+- 470a436: Use the shared `bootstrapDaemon` helper from `@agentproto/sandbox` for the CLI install, 0600 env file, systemd unit, start and health probe, keeping the provider behavior unchanged. This removes the duplicated root helper exports `buildCliInstallCommand`, `environmentFileContents` and `writeDaemonUnitCommand` (no workspace package imported them); the shared helper owns that behavior. Env keys that are not valid shell identifiers and multi-line env values are now rejected by the shared helper's validation.
+
+### Patch Changes
+
+- 70536fd: `SandboxProvider.probe()` now reports a provider-neutral `SandboxStatus`
+  (`running`, `paused`, `stopped`, `failed`, `gone`) next to the verbatim
+  `state`, plus optional `endsAt` / `onTimeout` (filled by e2b). The box
+  provider gains a `probe()`, so the runtime can now tell whether a box sandbox
+  still exists. The conformance suite checks the new status.
+- ca76392: Add a shared sandbox provider conformance suite (`@agentproto/sandbox/conformance`) that checks the `SandboxProvider`/`BootedSandbox` contract (boot, exec, file round-trip, stop idempotency, quota error mapping, teardown, and capability-gated pause/connect/expose). Wire it into the instabox, box, and daytona provider test suites with their existing fakes, and document an env-gated integration template.
+- Updated dependencies [df431a7]
+- Updated dependencies [1c55e02]
+- Updated dependencies [fb66f34]
+- Updated dependencies [bbfd90c]
+- Updated dependencies [5151bc0]
+- Updated dependencies [10c391f]
+- Updated dependencies [c8c0304]
+- Updated dependencies [70536fd]
+- Updated dependencies [ca76392]
+- Updated dependencies [989b37b]
+- Updated dependencies [9ef9da3]
+  - @agentproto/sandbox@1.2.0
+
 ## 0.2.29
 
 ### Patch Changes

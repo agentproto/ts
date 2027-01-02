@@ -1,5 +1,25 @@
 # @agentproto/sentinel
 
+## 0.11.0
+
+### Minor Changes
+
+- e34144d: Worktrees can leave as soon as their pull request ends. Set `worktrees.gcOnPrEnd` to `true` (default `false`) and, when a watched PR is merged or closed, the daemon runs `worktree gc` on the worktree of that PR's head branch only. Every gc guard applies (never `salvageDirty`, never a forced removal), plus a 2 h idle floor and an open-file check (`lsof`); any error keeps the worktree, and one retry follows after the idle window. The scheduled sweep stays the catch-all.
+
+  `worktree_gc` and `POST /worktrees/gc` accept `onlyBranches` to restrict a run to the worktrees on those branches. The gc engine also takes `refuseRemoval`, a last veto before a removal, and the sentinel runtime an `onEvent` observer.
+
+  Every daemon gc run (the scheduled sweep included), `agentproto worktree gc` and the session-exit reclaim now keep a worktree an installed app runs from. An `apps.json` that is there but unreadable stops the removal, with the reason.
+
+- 4019fd5: `sentinel_watch` asks the provider whether it can watch before it answers. With `gh` missing or logged out of github.com, `local-gh` now refuses with `provider_not_ready` and says to run `gh auth login`, instead of recording an `active` watch that never delivers. The same holds for a webhook-target `POST /sentinels`.
+
+  The automatic watch on a session's PR is still recorded, but listed `awaiting_login` (with what to run) and turns `active` by itself once `gh` is logged in.
+
+### Patch Changes
+
+- a7a099e: A turn or message received over HTTP or MCP is attributed to the human only on a proven request: an operator or paired-device proof, or a session link obtained with the owner key. A session token attests the sending session; anything else is shown as unknown origin (new `unknown` relation and prompt source), and does not count as the operator where an operator is required. A message or prompt from a human established by device or account says so (`via`) in the envelope the agent reads and on the recorded prompt. A tool call made for a job is attributed to the session that created it, else unknown. Content blocks, a session prompting itself, and text that starts with `/` without being an advertised command carry the sender envelope. `via` is for display only and changes no permission decision. `POST /sessions/:id/messages` applies the session ACL to a token-proven sender. A job records at creation whether the operator was proven and carries that proof to its calls, so a job without a proven operator identity is not treated as the daemon for reserved compaction; a chat link from one of the owner's Telegram accounts and bots is the owner. Refused compaction prompts and structured answers answer HTTP 403 with a clear sentence. The VS Code extension presents the operator proof on its prompt and MCP calls.
+- Updated dependencies [b65741a]
+  - @agentproto/provider-kit@0.9.1
+
 ## 0.10.2
 
 ### Patch Changes

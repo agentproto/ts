@@ -1,5 +1,12 @@
 # @agentproto/adapter-knowledge-files
 
+## 0.5.16
+
+### Patch Changes
+
+- Updated dependencies [b65741a]
+  - @agentproto/provider-kit@0.9.1
+
 ## 0.5.15
 
 ### Patch Changes

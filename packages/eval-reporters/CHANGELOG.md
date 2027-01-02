@@ -1,5 +1,14 @@
 # @agentproto/eval-reporters
 
+## 0.2.47
+
+### Patch Changes
+
+- Updated dependencies [b65741a]
+  - @agentproto/provider-kit@0.9.1
+  - @agentproto/eval@1.1.8
+  - @agentproto/telemetry-langfuse@0.2.45
+
 ## 0.2.46
 
 ### Patch Changes

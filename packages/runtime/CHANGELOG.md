@@ -1,5 +1,680 @@
 # @agentproto/runtime
 
+## 9.0.0
+
+### Major Changes
+
+- 7d5eddd: Add owner-side voice provider setup. The voice registry reads a persistent local credential store with environment-variable transition fallback, the daemon exposes diagnostic voice provider status, and the CLI adds `agentproto voice setup`, `list`, `status`, and `prefs` for credential entry from stdin, file, or environment variable with bounded access verification. Failed rotations keep the existing valid profile, and secrets are never passed as command arguments or returned by tools.
+
+### Minor Changes
+
+- 26da287: Access model: `agentproto access` writes and reads the access registry at the machine (`init`, `show`, `explain`, `bind`, `deny`, `remove`, `identity`, `withdraw`, `repair`), through one locked, journalled writer that never takes an unreadable journal for an empty one and restores only a copy the journal's digest vouches for, exported as `@agentproto/runtime/access`. Every command that writes needs the operator's proof and a typed confirmation. Nothing reads the registry yet; `withdraw` also removes the account from `apps.ownerOpening.telegramIds`.
+- d41cebc: `agentproto access` says more before it asks and checks more before it writes: a file the journal did not write is printed in full, with its roles, groups, agents and the reader's warnings, before it can be accepted; input typed before a question is discarded, and Ctrl-C, Ctrl-D or an input that ends writes nothing; `repair` exits 0 only if this machine then gets in; `withdraw` names every place the account may still be, the copy `repair` would restore included; more invisible characters and spaces are written as codes. In `@agentproto/runtime/access`, the writer's `acceptDrift` is no longer a boolean: it takes the drift that was shown (`inspectAccessDrift`) and refuses if it has changed.
+- 81e4ee5: The agent env filter now also covers the commands a session runs (`sessions.spawn`, `sessions.spawnPty`) and the local sandbox daemon: they inherit the ordinary variables, the worktree session env and the declared env, and no other secret-looking name, following the same `on` / `observe` / `off` setting. The daemon reports, over its authenticated `/daemon/env-status`, how many secret-looking variables its own environment holds (names and the filter mode, never values), and `agentproto doctor` shows that count instead of its own shell's.
+- cc51936: `approval_cancel` also lets a session on the declared `succeededBy` chain of an ended session withdraw that session's pending request when both carry the same agent identity, the card names no operator and every middle link's current or frozen identity matches. Lineage succession now freezes the source agent identity as `succeededByAgentId`. Consume, decisions and the operator override are unchanged.
+- 1cd8f0d: `approval_request` now accepts `supersedes`: the new pending request closes the old card it replaces, after checking the old one with the same right as `approval_cancel`, and returns `superseded` or `supersedeFailed`. `approval_cancel` writes the cancelled record to disk before updating memory, so a failed write leaves the card pending in memory and on disk with no event emitted.
+- 5b19594: `agentproto approvals propose <rules.json>` (and `POST /approvals/rules/request`) lets the operator open a proposal for the approval rules, a first set included. Opening writes nothing: the rules are sealed only by `agentproto approvals confirm <id>` or the owner's answer. The command is refused inside an agent session and without a terminal, and the terminal display now writes out more invisible characters.
+- 0fab0b6: add Drive upload companion for imported local-file actions, exported as `./drive-upload-companion`. Every `send`-mode local-file companion now also receives `--expectSize` and `--expectSha256`.
+- d1005be: Once `approvals.humanTelegramIds` names an owner, storing the token of a bot the approval settings use takes the operator's proof. A new alias is registered as before. Bot alias names are now limited to letters, digits, `.`, `_` and `-`.
+- 9977ae1: Refuse callers that present a name the daemon reserves for itself
+- acecea5: A claude-code session on your own Claude login now runs the `claude` program you installed, not the copy bundled with the Agent SDK (`CLAUDE_CODE_EXECUTABLE`). If it is missing or older than 2.1.327, the start fails and says what to run. API keys, stored tokens, gateways, confined sessions, remote boxes and sessions without built-in tools keep the bundled copy. The session descriptor's new `program` field says which one runs, and why.
+
+  Adapter manifests can declare this with `userProgram`.
+
+- b65741a: New tunnel provider `cloudflare-token`: runs a Cloudflare tunnel created outside the daemon with its connector token, read from an owner-only `0600` file configured through `setup_tunnel_provider` (owner proof only). The token is passed to `cloudflared` via `TUNNEL_TOKEN` only and is never stored in the credentials file, echoed by a tool or logged. The tunnel refuses to start while the daemon's own fixed bearer token (`--auth-token` / `daemon.authToken`) is not active. Multi-field setup tools now declare their fields as optional in the shared schema and enforce requiredness per provider once the slug is known.
+- 9c2a2df: Command guard: the environment variable `AGENTPROTO_COMMAND_GUARD_ALLOW` is now
+  ignored. An exception is granted by the operator with
+  `agentproto host guard-exception --session <id> --reason <why>`, is limited in
+  time, applies only to that session's processes, and is journaled when granted or
+  revoked. Scripts that set the variable must be changed. The guard's other
+  environment settings are unchanged and are still read.
+- c06d9d9: One lock for the writers of `config.json` (`updateConfig`, `withConfigLock`), held by the operating system through a SQLite exclusive transaction on `<config>.lock`: it is dropped when its holder exits, however it exits, so nothing is ever stale. The phone connection `allow`/`revoke`, the `config_set` tool, `agentproto config set|unset` and the account-slot swap and prefer take it, so one never writes back an old copy over another's change; `config_set` also refuses to write over a change made to the file between its read and its write. A writer waits up to 5 seconds, then refuses without writing, and without `node:sqlite` it refuses too. `config_set` gains the error code `write_failed` (HTTP 503) for those refusals.
+- c356e9c: `maxCostUsd` now covers the whole chain of a session: a fresh continuation (context limit, handoff) keeps the cap with what was already spent, instead of starting the count again from zero. When the cap stops a session, its parent always gets a message with the total spent and how to raise the cap. `session_restart`, `POST /sessions/:id/restart` and `agentproto sessions restart --max-cost-usd` take a new ceiling for the total and resume the conversation. Only a restart or fresh continuation asked for by the operator or the parent grants a spent cap again: a daemon restart, a schedule, a follow, a restart after a crash or a prompt keeps the spend already made.
+- 6adffcc: `create_agent` and `agentproto agent create` take this installation's default model when none is given: the model role `agent.default` (`agentproto config set models.agent.default <model-id>`), else the model the default harness presets agree on, else `claude-sonnet-5` — the model earlier versions stamped — with a warning saying what to set. `create_agent` returns the warning in `warnings`; the CLI prints it on stderr and still succeeds. Nothing breaks on upgrade.
+
+  A `create_tool` refusal now gives the operator's commands: create an agent with `--grant create_tool`, start the session with that agent, and expect each call of the created tool to ask for approval. No right is added.
+
+- 8ed3d4f: Apply configured daemon environment variables on Linux and when running serve directly. Protect systemd unit files, restart the service on changed installs, and report names of stale variables through authenticated daemon status.
+- 1002b51: The daemon now starts a stdio MCP server only when it has it on record. What is
+  in place at the first start (stored imports and harness configs; editor configs
+  such as Cursor's apart) is recorded without asking and logged by name, except a
+  server whose environment changes what runs: the operator imports that one. After
+  that, an import made with the operator's proof, outside a workflow step and not
+  from an app's page, is recorded, and any other new or changed command asks the
+  owner once, on a card (on Telegram, a link to the approval page only) that shows the whole command,
+  cwd and environment (secrets hidden, and said to be). A start too long to show
+  whole is refused. Nobody is offered a card that
+  would hide the value of a variable that changes what runs; only the operator is
+  offered one that shows such a variable, hides a secret-looking value under an
+  ordinary name (by its name, so read it) or whose command reads a hidden value
+  back. Once on record, sessions may use the server, and the files such a variable
+  names are not bound. After the update, an existing server whose environment sets
+  such a variable (PATH and HOME are the likely ones) is not taken on its own: the
+  daemon log names it, and sessions are refused until the owner imports it again
+  or starts it and says yes. Discovery and import answers
+  name a server's variables and flag those that change what runs. An http or sse
+  server that is the daemon itself, from an import or a config file, answers the
+  operator and paired devices only, outside a workflow step and not from an
+  app's page.
+
+  A process the daemon starts no longer presents the operator proof: it carries
+  `AGENTPROTO_DAEMON_PID`. This protects confined sessions; a program of the same
+  operating-system user that is not confined is outside its scope.
+
+- 4e14d7a: Daemon command targets now resolve the same way `agentproto serve` does: an explicit `--port` or `AGENTPROTO_DAEMON_PORT` wins, then the home's configured `daemon.port`, then the default 18790. The daemon's `/health` reports which agentproto home it serves, and CLI writes now refuse to modify a daemon that serves another home unless the caller explicitly targeted it. The same check now covers tool calls forwarded by `mcp-bridge`, `app serve`, `app dev` and `mcp-app`; a tool the daemon declares read-only is never refused, and only a tool of unknown access is treated as a write. Read-only CLI verbs and an explicitly named remote target are not checked. An invalid `AGENTPROTO_DAEMON_PORT` prints a one-line error instead of a stack trace.
+- 30efabb: In an agentproto home, the daemon's tools now read, copy and write only what is named open. They write below `app-data/`, `app-state/`, `runs/`, `worktrees/` and the data folders of installed apps, never a run's journal or, in place, an app's ledger. They read a short list of records and folders. A symbolic link is judged by where it leads, and what a home links one of its entries to is judged as the folder of that name. An app data dir is never in `runs/` or `app-state/`, and ledgers are closed at any depth below `app-state/`, and as `state/events.jsonl` below `app-data/`. `createMcpServer` takes an `assertReadable` option for the `load_*`, `list_*` and `resolve_*` verbs. The audit of app data locations at boot does not look at protected places yet. `docs/reference/protected-files.md` says what is open and what stops working.
+- ad8f80d: Per-hosting-provider prices reach the surfaces a caller reads. The catalog has
+  carried `LLMPricing.endpoints[]` (provider, routing tag, input/output price,
+  cache multipliers, quantization, availability) since #3584, but nothing exposed
+  them, and nothing said how old they were.
+
+  - `LLMPricing.endpointsAsOf` is the ISO date those rows were last observed to
+    CHANGE, stamped per route through the existing `fetched-at` ledger
+    (`catalog-sync` gains `ledger/llm-openrouter-endpoints.json`). A refresh that
+    reads the same rates keeps the committed date, so the value reports the age of
+    the panel instead of the date of the last sync run.
+  - `GET /catalog/models?providers=true`, the `catalog_models` MCP tool's
+    `providers: true`, and `agentproto models --providers` now return those rows
+    per route: `endpoints[]` (`provider`, `tag`?, `inPer1M`, `outPer1M`,
+    `quantization`?, `available`) plus `endpointsAsOf`. Off by default, so every
+    existing payload is unchanged.
+  - Generic: whatever source fills `endpoints[]` for a route shows up in all three
+    surfaces, and a route with no per-host panel omits the fields.
+  - `catalog_models` keeps working for ids an adapter spells as
+    `<router>/<vendor>/<product>`: `resolveRoutePricingRow` resolves that form (and
+    the canonical `vendor/product@route` one) to the pricing row, so the CLI can
+    print the hosts of an id exactly as the adapter declares it.
+
+- 61e29a6: Add the operator setting `apps.framed` (off by default): the screen of each listed installed app runs inside a sandboxed frame at its usual address, and the frame calls the daemon only through the app's own tools. A framed screen is a single HTML file, without browser storage, cross-app calls or owner openings.
+- 4f277bd: Handoff drops MCP servers the target harness cannot carry.
+
+  - Declare supported MCP transports in harness capabilities (`mcpTransports`); `codex` declares `stdio` and `http` (no `sse`).
+  - Before handoff, filter mounted and carried native MCP servers whose transport the target harness does not support, list them as warnings, and refuse only when `strictMcp` is requested.
+  - Expose `--strict-mcp` on `agentproto sessions handoff`.
+
+- 7be7c77: A home other than the default one now keeps its credentials in slots of its own, and creating a profile no longer replaces a credential already stored at its slot.
+
+  - With `AGENTPROTO_HOME` set to another directory, the macOS Keychain and the Linux Secret Service entries it writes, tests and deletes carry a stable suffix derived from that directory's real path. The default home keeps the names it has always used. A slot a profile already records in another home still resolves for reading.
+  - `createAuthProfile` fails with a clear error when the slot is occupied, for a derived slot and for an explicit `credentialRef`. Pass `overwriteExisting` (`--overwrite-credential` on `agentproto auth profile create`) to replace it on purpose. Updating a stored key and signing in again are unchanged.
+
+  A profile's recorded slot is still read from the shared store when the home's own slot is empty; plain reads, checks and deletes only see the home's own slot.
+
+  Upgrade note for a home other than the default one that already holds secrets: app secrets, imported MCP secrets and connections, and workspace git tokens saved before this change sit in the shared slot, which that home no longer reads. When one is missing and an entry of that name exists in the shared slot, the error says so (existence only, never the value): store the secret again, or sign in again for an MCP connection. Nothing is copied automatically, so a single-use refresh token is never shared between two homes. Deleting a profile whose key only exists in the shared slot leaves that entry alone and says it is still there. A read that fails on the home's own slot (timeout, locked keychain) is an error and never falls through to the shared one.
+
+  A workspace remote's git token is likewise read only from the home's own slot, so a token stored in the default home must be stored again from another home (the error says so). The daemon HTTP `POST /auth/profiles` route and the `auth_profile_create` tool accept `overwriteExisting`.
+
+- 8794396: A `gate` rule of `.agentproto/hooks.json` only hardens. A failing command still denies the request; a passing command no longer approves it, the request stays held for an answer and the session says so. To approve such requests without an answer, write an `allow` in `approvals.rules`, limited to the same command (an `allow` on the whole tool would approve its other calls too): the gate's command still has to pass.
+- 42e3527: The owner launcher takes the value of the host's own button: `POST /owner-launcher/exchange` accepts `button`, made for the launcher's app, and the apps started from that grant count as opened from the button, so a session can be opened from there. Without a value nothing changes; a value that is not valid is refused (`button_invalid`) and leaves the proof unused.
+- f80d303: Add local file transfer support for imported MCP actions: an import can declare actions handled by a companion program, with file size and SHA-256 computed before approval, path containment checks, and a fresh OAuth access token passed only through an isolated environment.
+- f36a2dc: macOS privacy denials that block an agent now open one owner approval card per (program, service), of the daemon-reserved kind `os-permission`. Only the owner can answer it. Approve opens the matching System Settings pane on the Mac and tells the blocked agents; Refuse tells them to find another way. Nothing is ever granted by the daemon.
+- 91244e6: On macOS the daemon now notices when the system's privacy protection refuses something that blocks an agent, and tells that agent. It reads the privacy daemon's log lines (read-only, no permission asked, one `log stream` child), finds the agent session from the process tree, and raises a notice only when the session also shows a "not permitted" tool result within 10 seconds. Updaters, system background jobs and services with no visible effect are only counted for a daily digest line. Set `AGENTPROTO_OS_DENIALS=off` to turn it off; other platforms are untouched.
+- 8c82bd5: `agentproto mcp add <name> -- <command> <args…>` (or `--url <address>`) imports an MCP server without a `.mcp.json` or a registered workspace. It shows the exact command and package version, warns when an `npx` package is not pinned, starts the server and lists its tools, and saves nothing if it does not start. `--env` and `--header` values go to the OS keychain, and a secret found in the server arguments or the URL is refused. `agentproto mcp list` and `agentproto mcp remove <name>` complete the set.
+
+  Writes to the imports file now take the system lock of the configuration writers, so the CLI and the daemon cannot overwrite each other's imports.
+
+- 24641b4: Discover MCP servers through a source registry, redact credentials from discovered and imported MCP tool and HTTP answers, and limit harness launch approval to Claude Code and Codex.
+- 9575942: Add `POST /mcps/imports/propose`, off unless `approvals.mcpImportProposals` is true: the operator or a daemon session proposes an MCP import (names of variables and headers only, never a value), and the single declared owner gets a personal Telegram card showing the whole canonical content with its SHA-256. Nothing is saved, started or contacted, and approving the card does not add the server yet.
+- f9f599b: Confirm a Google Drive share with the daemon owner. When `share_file` on the bound official Drive import (`mcp.driveShare`, endpoint `drivemcp.googleapis.com/mcp/v1`) is answered with `input_required`, the daemon shows the act and the service's question on a personal Telegram card, and only that owner's one-off decision sends the single confirmation. The relay covers a file or folder id (letters, digits, `-` and `_`), a plain ASCII email address (letters, digits, `.`, `_`, `+`, `-` and `@`), a reader, commenter or writer role and an optional RFC 3339 expiration; other shapes are refused before sending. Local rules and approvals apply first and are read again before the confirmation is sent: a change while the card is open asks the owner again, and a new login of the import closes the attempt. The wait ends after ten minutes or with the call. A completion counts as a success only when the result carries the documented `shareableLink` (or a permission identifier), no `error` field and no free text. A completion without a question, or a first call whose answer is never read, also closes `share_file` until the daemon restarts, and the owner is told on Telegram which file and address; that message is kept on disk until it is sent. First calls to the service go one at a time; a first call left unread by a stopped daemon closes `share_file` at the next start. An HTTP 400, 401, 403, 404 or 429 from the service means nothing was shared, and `share_file` stays open. The `mcp-input-required` approval kind can only be opened by the daemon. `share_file` on that endpoint is refused on every other path. Uncertain outcomes return `effect: "unknown"` with no retransmit. A question from any other import, or on `resources/read`, is refused and not relayed.
+- b994fab: Open MCP library: `agentproto mcp search <words>` looks in the official MCP registry (exported as `@agentproto/runtime/mcp-library`), ranks the results, and tests the best ones from this machine before showing them, to public addresses only, with no registration, no token and never the search words. `agentproto mcp add --read-only` allows only the actions the server declares read-only at that moment, and refuses a server that lists an action named with a pattern character. `agentproto mcp add` now needs an interactive terminal, with or without `--read-only`. `public-fetch` can now POST. `ExternalConnectorMcp` gains an optional `transport` ("http" or "sse"). The check also refuses a process started by the daemon, even on a terminal, because that is not a person; `mcp add-local`, `mcp login --url` when it would create an import, `mcp login --allow-tool` (which now names the actions it adds), `mcp mount-default`, and `settings import` of a bundle that adds an MCP server or sets what sessions run or mount or who approves (capability bundles, the browser import, `daemonMount`, `acpAgents`, `approvals`, `sudo`) follow the same rule. The `settings import` plan now names each address, program and key it adds.
+- 2807333: Share MCP secret-URL detection between `/mcps/login` and `mcp add`, check the import before the keychain store, and narrow failed-login rollback to the fields that login changed.
+- f9e07db: Allow `/mcps/login` to start an OAuth MCP connection from a URL without a prior import, with optional scope, tool allow-list, authorization params, and client settings.
+- 160c754: Connect an imported OAuth MCP server without a terminal. New tools `mcp_login_start`, `mcp_login_complete` and `mcp_login_cancel`, and operator routes `POST /mcps/login`, `POST /mcps/login/:id/complete`, `DELETE /mcps/login/:id`: start returns the authorization link and a `loginId`; the connection ends through the loopback redirect or the address the person pasted. A session is time-limited, single-use, cancellable, and independent of any other; no code, state or token appears in a response or a log. When an imported server is not connected, `auth_required` (MCP app host) and `mcp_imported_status` now carry the alias and a sentence telling the agent to ask the person to connect it.
+- 8f5f881: `agentproto mcp login` can connect to a service that requires your own OAuth client: `--client-file` (client id and secret from the downloaded JSON, secret kept only in the keychain and reused on reconnection), explicit scopes, `--auth-param` extra authorization parameters and `--allow-tool` allow-list set in the same locked write. `mcp remove` also deletes the stored client; `mcp logout` keeps it.
+- a0784fe: A program launched for a newly imported stdio MCP server, including one registered by the local browser plugin, gets a basic set (PATH, HOME, locale, temporary folder), the daemon home and the variables its entry declares, not the daemon's whole environment. The daemon home is the daemon's own: a declared `AGENTPROTO_HOME` is ignored and logged. The launch card says which environment the program receives. A yes to a launch now also covers the environment the card announces, and a yes for the daemon's whole environment covers the basic one. It is not started when its entry refers to a variable that is not set, and the error names the variable. `agentproto mcp add` starts a stdio server under the same rule. Imports accepted before keep the whole environment and log a warning that names variables only. For MCP import proposals, a consented value holding a `${NAME}` placeholder is refused, and the cards sent over an hour are bounded.
+- 0b80e30: `sessions migrate` (CLI, HTTP, MCP) now refuses with `uncommitted_not_delivered` when the latest checkpoint reports uncommitted files that never reached the remote, names the files, and leaves the old sandbox box running; pass `--discard-uncommitted` (or `discardUncommitted: true`) to migrate with only the pushed commits. When the snapshot is not pushed, the host saves it as a private 0600 patch and reports the real path or that no copy was saved. Sessions that die at start now record a readable `lastError`, and turn-retry's skip reason includes it.
+- c96b589: Agent cards can declare `metadata.agentproto.nativeTools: web-search`, keeping web search as the session's only built-in tool. Claude Code starts with `tools: ["WebSearch"]` (not `WebFetch`, files, shell or sub-agents), allows `WebSearch` in its settings so no permission prompt stops an unattended session, and keeps `strictMcpConfig: true`; every other harness refuses the mode with `native_tools_unenforceable`. The restriction stays with the session across restart, resume, continuation and handoff, and a child of a `none` session stays `none`. Older daemons refuse the new value as `agent_native_tools_invalid`.
+- 92729e7: Only the owner answers an approval or a permission request.
+
+  **Behaviour change.** When `defaults.identity.anonymousOperator` is absent, the
+  acts `approval_card_decision` and `permission_answer` now take the operator's
+  proof or a paired device's.
+
+  - `permission_answer` covers `permissions_respond`, `POST /permissions/:id`,
+    `workflow_escalation_resolve`, `POST /workflows/:id/escalation/resolve` and the
+    answer to an MCP 2026-07-28 form (including `tasks/update`).
+  - `approval_card_decision` covers the approval cards, `approval_cancel`, the
+    `web_click` route and `POST /approvals/:id/cancel`.
+  - An agent session is refused on these unless it supervises the request's
+    session through its delegation (`/mcp/orchestrator`), or cancels a request of
+    its own with `approval_cancel`. On `/mcp`, a session that presents its token
+    is treated as that session.
+  - An app opened from a Telegram link answers, for its own session or approval,
+    when the account is in `approvals.humanTelegramIds` and was verified by the
+    approval bot or a bot of `approvals.linkAnswerBots`. A link opened before this
+    version must be opened again.
+  - The daemon says so at start when an explicit setting leaves answering open.
+  - This stops a caller that proves nothing, not a program running under the same
+    system account.
+  - Unaffected: a Telegram tap, a paired device, the approval cards in Claude
+    Desktop (the MCP bridge) and the `agentproto` CLI on the daemon's machine.
+  - The refusal says why and where to answer. An explicit `anonymousOperator`
+    value is respected as before.
+  - The VS Code extension now proves itself when it answers a permission request;
+    update it with the daemon.
+
+- 8c6afb7: The daemon now tells a page what its caller may do. The owner-opening `key` and `session-link` answers, `link-auth` and a new
+  `POST /apps/:appId/open/telegram/capabilities` route carry a `capabilities` list computed by the same functions that judge real calls, and the page
+  bridge exposes `window.McpApp.capabilities()`. The list is display information only: every call is judged as before.
+- 6fe7095: Owner opening can answer some imported tools, only when the operator agrees in the daemon's configuration: `apps.ownerOpening.importedOpen` lists, per app, an import alias and exact tool names (no wildcard, no prefix). The app's manifest cannot create or widen that agreement and can still remove a tool with `ui.remote.close`; the alias must be bound to the opening app, the host's closed set keeps its priority, and the agreement is read again at every call. With no entry, every imported tool stays closed as before. A wrong form makes the setting invalid and closes the opening. The imported-call guard now knows a call comes from an owner's key: it is judged for `owner-opening:<account>`, anything that would ask a human is refused, a `bypass` line never applies, and a tool announcing `x-client-resolve` is refused to the key.
+- 51f8159: Let the Telegram access registry grant an active app owner access to its page tools. Require a menu opening for calls outside the known reads, recheck access after approval, and return guidance for actions that belong on an approval card or in the paired browser.
+- 9d2817f: An app opened by its owner from a chat keeps working when it moves to another of its own pages, and the Telegram back button returns to the page before. The page bridge does it for ordinary links and reloads, offers `navigate(url)` for browsers that cannot intercept them (those need it to keep access), and tells the page with `McpApp.ownerOpening` that calls must go through the bridge.
+- 28a300f: An app opened by its owner from a chat can now open one agent session of the session app. A new route trades the owner's key of that app for the same link-session token the link in a chat message yields (same tool scope, same reads of that one session), bound to the key: it stops with the key (account, bot, app switch or app list withdrawn; host restart), its live stream is closed, it lasts 30 minutes at most, only agent sessions by exact id are accepted, and each issue and refusal is audited with the client's address and limited per account. The page bridge gains `openSession(sessionId)`, which returns the token without exposing the key.
+- 4e66b39: `page_render` renders a page to a PNG or a PDF outside the agent's sandbox: the daemon launches its own `chrome-headless-shell`, with a throwaway profile it deletes when the call ends, and moves the file into the calling session's working directory. A sandboxed agent therefore needs neither a browser path nor a flag — the launch that used to abort inside its own sandbox and make the user's machine show a crash dialog is no longer the way to take a screenshot.
+
+  The tool takes a source (an HTML file in the session's working directory, or an http(s) URL), a format, and an output file name. It refuses rather than guesses, with named errors: a path outside the working directory, a credential folder, a file the caller's node scope hides, a page that is not HTML, a page over 5 MB, an address that is local or private, credentials in a URL, a port 22/23/6379, a URL a session confined without a network would reach, an existing output file, a rendered file over 20 MB, a timeout. The daemon resolves every name itself and follows the page's HTTP redirects before the browser starts, refusing a chain that lands on a private address. Each hop of that walk connects to the address it cleared — the name travels in `Host` and in `servername` — so a name that answers publicly to the check and locally to the request reaches nothing, and the addresses it cleared are pinned for the launch. The loads the page makes on its own are checked one by one before they are fetched; that check runs ahead of Chrome's own resolution, which is the one limit stated in the tool's docs.
+
+  One render at a time per session (a second waits, then `render:busy`) and ten per minute (`render:rate_limited`). Two operator settings, in `defaults.render`: `allowPrivateUrls` (false) to render pages a development server on this machine serves, and `disabled` (false) to leave the tool out entirely.
+
+- b5c9902: Phone connection, owner access (interfaces only, no route or page yet): the `accounts.phoneConnect` setting (closed by default, never writable by `config_set` or an agent tool), the proof-to-page-key chain bound to bot, account and opening with a live withdrawal check, a content-free audit, and `agentproto auth phone-connect allow|revoke|status`.
+- 8616d4b: Accepting a policy's commit is the owner's: `policy_ack` and `POST /policies/:id/ack` take the operator proof or a paired device by default, and so does attaching a policy with `commit.requireHumanAck: false` (chained `next` rules included). Agent sessions are refused. `agentproto policy ack` and `policy attach --no-ack` on the daemon's machine work as before. The help of `approvals.linkAnswerBots` now says those bots' links also serve approval cards. A call the daemon makes itself (a scheduled job, a routine, a resumed run) carries no proof and is now refused for the answering acts. An app's key no longer stands for the operator when answering, even where those acts were opened explicitly.
+- 08d961d: Queue: deliver several waiting prompts as one turn. `session_queue_deliver` accepts `queueIds` (instead of `queueId`), and `POST /sessions/:id/queue/deliver` takes `{ ids }`. At most one interrupt, queue order, each typed message keeps its envelope, each session-sent prompt its sender, and attachments stay. The answer lists `delivered`, `remaining` (with a reason) and `gone`; a batch whose turn cannot start goes back to the queue whole. Both deliver-now forms are now refused while a harness compacts its context on its own.
+- 1cec2e1: Allow launches and presets to require approval for automatic changes to metered or unverified billing access.
+- 9f5ae99: Add an optional app manifest link route and host link policy. The policy defaults to disabled. When enabled, Telegram owner access and existing signed-link exchanges follow the app's current route and host overrides. Requests to mint new signed app links, bearer phone links, and external approval console links direct the owner to the paired browser.
+
+  Existing signed-link sessions also follow the current policy. An invalid policy temporarily withholds access and is preserved by daemon and extension config writes until the owner corrects it.
+
+- e34144d: Worktrees can leave as soon as their pull request ends. Set `worktrees.gcOnPrEnd` to `true` (default `false`) and, when a watched PR is merged or closed, the daemon runs `worktree gc` on the worktree of that PR's head branch only. Every gc guard applies (never `salvageDirty`, never a forced removal), plus a 2 h idle floor and an open-file check (`lsof`); any error keeps the worktree, and one retry follows after the idle window. The scheduled sweep stays the catch-all.
+
+  `worktree_gc` and `POST /worktrees/gc` accept `onlyBranches` to restrict a run to the worktrees on those branches. The gc engine also takes `refuseRemoval`, a last veto before a removal, and the sentinel runtime an `onEvent` observer.
+
+  Every daemon gc run (the scheduled sweep included), `agentproto worktree gc` and the session-exit reclaim now keep a worktree an installed app runs from. An `apps.json` that is there but unreadable stops the removal, with the reason.
+
+- 2739393: Add `@agentproto/sandbox-daytona`, a real Daytona sandbox provider (persistent sandbox, daemon behind a preview URL, pause/resume, exec, file transfer, exposed ports), wired into the sandbox catalog, the registry (`DAYTONA_API_KEY`, capabilities) and the CLI's bundled providers. Box is now called boat (boat.dev): labels and docs say so, `BOAT_API_KEY` is accepted as an alias of `BOX_API_KEY`, and the `box` slug, package and legacy API URL are unchanged.
+- a8c696c: Add Gaara as a sandbox provider (`provider: "gaara"`, `GAARA_API_KEY`): boot, exec, binary-safe files, exposed ports, pause/reconnect, probe and teardown. The public address of a new VM can answer 404 for about 3 minutes, so a first boot can take that long.
+- c8c0304: Add host-managed GitHub App grants for one repository per sandbox, including CLI commands, credential renewal, durable revocation, and an audit journal. Allow E2B to recover from an interrupted credential attachment.
+- be39dc6: The daemon now keeps `keepAlive` sandbox boxes up: it renews their lease,
+  resumes one the provider paused, and emits `sandbox:unexpected-pause`.
+- 15d788b: Sandbox providers now declare `wake`, `timeoutAction` and `maxSessionMs`.
+  `list_sandbox_providers` returns them with the other capabilities, and the
+  `setup_sandbox_provider` hint states them.
+- 8e54f0c: Approval rules accept a `server.identity` condition on imported MCP tools. The identity of each import is shown by
+  `mcp_imported_list` and `GET /mcps/imports`.
+- f0bf8ea: Add a person, and answer whether they may speak to an agent
+
+  `@agentproto/runtime/access` gains `speak()`: for one person, one agent and the
+  account a channel proved, it answers yes or no through the same decision the host
+  enforces, on `agent.message.send` and on `host/agents/<agent>`, and it says apart
+  when the records cannot be read at all.
+
+  `agentproto access person add` creates a person held by one channel account,
+  `access speak grant|revoke` gives or takes the right away once the operator has
+  typed yes on the act itself, and `access ask` prints the answer for one person
+  and one agent.
+
+- bdf75d3: Add the `access.doors.telegram` setting, off by default. Set to `"registry"`, an owner opening from Telegram (opening, key, every call, launcher and session link) also needs the access registry to allow the account `app.screen.open` on the app, on top of the `apps.ownerOpening` checks; a missing or invalid registry, a registry or `config.json` that takes more than 5 seconds to read, a duplicate key, or any other value of the setting refuses the entry. While it is set, a refused account gets the same answer whether the app is installed, closed or unknown. `config_set` refuses everything under `access`. In a file with an `access` section, a key written twice makes every writer of `config.json` stop, and `accounts.phoneConnect` read as invalid. A failed or slow read refuses a session link without dropping its key. No button value is made for an account the registry refuses. The tools a call may run are the same either way.
+
+  With or without the setting: removing a bot from `apps.ownerOpening.telegramBotIds` now also closes, at the next check, the keys, unswapped codes and session links opened through it (only launcher grants did before). A session link opened with an owner key runs tools on the installed app that was checked, not on another installed id of the same app. Each check reads `config.json` once. The entry page shows the sentence an answer carries, when it carries one.
+
+- 58bcf80: Let the local operator enable the Telegram access registry check while creating the first owner record, or toggle it separately with `agentproto access door telegram on|off`. Preview the setting and affected Telegram accounts before confirmation, and report door health in `access show`.
+- 3fdd261: For a bot that answers approvals, creating, changing or deleting its Telegram inbound entry and `telegram_bot_set_webhook` take the operator proof or a paired device by default, and the approval bridge takes a button press only from an entry set with it. An existing entry is taken over with `agentproto approvals secure-webhook`. The bot token protection now also applies when only `approvals.permissionTelegramUserIds` names who answers. Changing `ingress.publicUrl` now takes the operator proof.
+- 2875d4a: A page shown in a chat window now gets one shared header brick, `window.AgentprotoWindow`, instead of writing its own. On a client of 8.0 and up it asks for fullscreen and for the safe area and content safe area, follows `fullscreen_changed` / `fullscreen_failed` into `data-tg-fullscreen` and the two events into the `--tg-safe-area-inset-*` and `--tg-content-safe-area-inset-*` variables on `<html>`, and on an older client it asks for nothing. `AgentprotoWindow.backButton = { show(), hide(), onPress(fn) }` builds on the history the page bridge already keeps: the bridge takes the press while a step back exists, and the app's handler runs only when none is left. The same source is served at `GET /apps/<appId>/open/telegram/window.js` for a page the host does not rewrite, as a constant answer built from no request: public, with no key, no token, no account and no address of the host in it. Display only: the version it judges is the page's own word, and nothing here grants or widens a right.
+- 66fefeb: Add a configurable repeated-tool-failure notice: when the same tool fails with the same error class several times in a row in one turn, the session records the streak, emits a session event, and sends one notice telling the agent to change approach instead of retrying.
+- abf2e9e: The daemon's tools that write at a path their caller chose (file tools, app data, data dir placement, `review_export`, `workflow_publish`, the doctype verbs) refuse the host's access records, their journal, and `config.json` with its lock, and any removal or move of a folder that contains them. `worktree_gc` keeps a worktree that holds them. `createMcpServer` takes an `assertWritable` option for the doctype verbs.
+- 11cca83: Turn-end errors now say why wherever a person or parent reads them: the `session:turn-end` event, the `session:turn-retry` not-retrying notice, the derived session outcome and parent `[child-done]`/`[child-crashed]`/follow notices carry a short redacted `{ kind, message }` detail (`quota`, `authentication`, `network`, `model` or `unknown`), with an explicit "the harness gave no reason" fallback when the adapter reported no message. Credentials, authorization headers and query-bearing URLs are stripped, and ordinary retry decisions are unchanged.
+- 9cb0774: Local-file actions on imported MCP servers: a call may only carry the path argument; the agreement card shows the configured companion command (secrets masked and marked with the local key), which is covered by the approval and refused when too long to be shown in full, and an optional `destination` declared by the import; `localFiles` entries with an unreadable destination or a reserved path argument are refused; an app page may not call a local-file action; a send that starts and fails is reported as an unknown outcome.
+- 37c791d: Add `voice_speak` to the daemon: an agent or a UI hands over a text, the host synthesizes it with a configured voice provider and gets back a playable audio file plus the usage data. The provider is resolved from the call, then from the owner's voice preferences (`synthesis`), then from a fixed order that keeps the cloud providers first and the on-device voice last as the no-key fallback; a provider that is not ready is answered with the exact command or variable that configures it, and nothing is synthesized. The text ceiling is explicit (4000 characters per call), the destination must sit inside the caller's own roots and is refused before any provider call, protected host paths are refused before writing, and the tool never retries a failed synthesis. Raw `audio/pcm` is wrapped in a WAVE container so every result is a file a player opens. Cost reports `measured`, `estimated` or `unknown`, never a zero for an unknown price: `TtsResult` gains an optional vendor-reported `costUsd`, which the local provider sets to a real zero. `toSpokenText` gains a `writtenForms` option so a host that cannot name the content language still strips markdown and links without reading digits with another language's rules.
+- 79a81b3: Add file-path transcription support to `voice_transcribe`: keep the existing extract mode unchanged, accept an authorized local file path, resolve symlinks and check path permissions before reading, and stream the file to providers that support file-path input (Groq, OpenAI, AssemblyAI, ElevenLabs and Mistral wired) without loading the whole file into memory. Provider-declared max file sizes are enforced before upload with a clear error that names configured providers that can accept the file. File jobs are tracked (state, progress, result, cancel, resume id, retry once a job failed or was cancelled), persisted for restart safety, and report provider/model/processed duration/cost with an explicit measured, estimated, or unknown cost status.
+- 8a36b4a: A workflow step whose agent says `model: auto` is resolved by the same selection as `app_run`: the first connected harness that is installed here and reads no model from its AGENT.md. The step then carries what `app_run` hands its spawn for that choice: the access profile (a candidate's own, or the one named by the default preset), the login or key (`auth`, resolved at session start like `agent_start.auth`), the preset's model and its turn-retry settings. They are `AgentRefResolution.access` / `.auth` / `.hostModel` / `.turnRetry`, applied only while the step spawns the adapter the host chose and never over a step's own `access`, `adapter`, `model` or `turnRetry` (a step's `turnRetry: null` opt-out is kept). A choice whose profile or login cannot be applied fails the step; nothing falls back to ambient auth or to another account. The choice is reported in the step's warnings. When no harness is usable the step fails with the same guidance as `app_run`. An unusable `model: auto` agent that no step is known to use (a workflow with a subworkflow step resolves every agent of the app) no longer fails the launch: only a step that uses it does (`AgentRefResolution.unavailable`). A step cannot try a candidate's start at compile time, so a candidate that is installed but fails to start is not replaced by the next one, as `app_run` does.
+
+### Patch Changes
+
+- aaad45c: Access model, first step: the format of the access registry (`<agentproto home>/access/registry.json`), its strict reader and the decision engine built on `@agentproto/policy`. Nothing calls it yet, so no behaviour changes.
+- 7e04f12: The ACP client now advertises `clientCapabilities.session.notices`, so an agent's own messages (a hook's `systemMessage`, a model fallback) arrive as a `notice` stream event instead of being written into the reply text. The daemon keeps them as `[notice]` lines and transcript records, the chat route sends them as a `data-notice` part and the VS Code conversation shows them on their own line. An agent that follows the notice contract may not send its `info`-level messages at all.
+- 9dfc93a: Bump the opencode adapter pin to `@opencode/cli` 2.7.0, and record that running without built-in tools was proven on that version. Re-measure the built-in agents permission table on 2.7.0 (`explore` also allows `execute`; `plan` also denies `opencode_api`) so `OPENCODE_BUILTIN_VERSION` follows the pin.
+- 5b49034: Add `agentproto mcp add-local <alias> --from <config> [--allow-tools ...]` to import a local loopback MCP config using a managed `host-file:<alias>` credential file. Expose `resolveImportConnection` via a runtime subpath export for package-boundary-safe tests.
+- 15c3bd6: Add `@agentproto/voice-mistral`: Voxtral 3.1 file transcription and speech generation, with the provider listed in the voice catalogue.
+- 3519d01: Two optional seams on an app tool call (`AppToolCallDeps`); a call that supplies neither behaves as before.
+
+  - `recheckBeforeRun` is asked once a person's yes was used for the call (waited for, or already held). It is the last step awaited before the call is handed over: for a bundled tool that is the run itself; an imported tool still connects to its server after it, and a daemon tool still reaches the in-process server. It covers an app's own tool, a cross-app `approve` tool and a daemon tool an approval rule holds. A refusal or a throw runs nothing and answers `errorCode: "access_withdrawn"`; the yes is spent.
+  - `importedCallSubject` gives the imported-call guard an identity without judging the app's own tools as an unidentified caller.
+
+  A call that supplies either seam is not handed to a daemon tool that would reach an import or an app tool without them: `mcp_imported_call`, `mcp_app_tool_call`, `app_module_call`, `created_tool_call`, or the MCP name of an installed app's `exposes.tools` entry. An imported tool under `recheckBeforeRun` also needs an identity, or it is refused. Under either seam, a blank `importedCallSubject` or `unidentifiedCaller` is refused.
+
+- 175557e: The app data marker is written through a temp file with an unpredictable name, created exclusively, so a link left at a guessable name is never followed.
+- 827a300: `app_data_write` checks where a new file would really land: for a path that does not exist yet, the nearest existing parent is resolved and must stay inside the app's data folder; a link that points nowhere is refused; the check is repeated just before the write.
+- 7189ba3: `app_install` accepts a catalog entry's `source.archiveSha256` (and any other catalog source descriptor) forwarded as is, instead of refusing it as an extra source field. Catalog source descriptors are now derived from the catalog source schema so new fields do not break store installs.
+- 5f221e2: `app_run` now gives the sessions it starts the same AGENT.md opt-in as `agent_start`, so a `write` or `approve` tool an app exposes under a name its agent lists is visible to that agent. Nothing else widens: an undeclared name stays refused and an opted-in write tool still needs its approval.
+- 1ad11f5: An app service's durable log no longer drops output that arrives on one stream after the other has closed: stdout and stderr share the log file, which used to be ended by whichever stream closed first.
+- cbf4c96: Startup re-sync of changed local APP.md files now reconciles app service owners like `app_install` and `app_resync`: services removed from the manifest are stopped and dropped, unchanged ones keep running, and new ones are started. Install/resync results now report stopped services in `services.removed`.
+- 8cc98e3: Find the approval page's phone address by app role instead of a hand-written setting.
+
+  `approvalPageAddress` takes the app that plays the approval-page role and the host wiring every app link already uses, and
+  either returns the address a phone opens or names why there is none. An app served on its own origin (the approvals panel)
+  is refused instead of linked: the edge keeps it on this machine, so a card built from such an address would offer a button
+  to nothing.
+
+  Nothing calls it yet: the page it names does not decide yet, so no card gains a button from this change.
+
+  The address is judged by the product's own link rule (`publicHttpsUrl`, `links/rule.ts`), which is now exported for it: https, a
+  public host name, no port, no query, no fragment. A local name (`localhost`, `127.0.0.1`, `192.168.x`, `*.local`), a quick tunnel
+  (`*.trycloudflare.com`) or a sandbox's raw port address is refused, because none of them is an address a phone can open.
+
+  A link decision can also be held to what the page displayed: with `approvalsPageDecides` set by the host, a decision that
+  does not name the act it showed (its `viewedPayloadHash`) is refused with `act_not_shown` instead of being applied to a
+  request that may have moved since. Nothing sets it yet, so every host decides exactly as it does today.
+
+  A page session can also be bound to what the page showed: `pageSessionBinding` decides, before any token is minted, whether the
+  request the page asks for is the one its link names and whether the act it displayed is the act the request holds now. It mints
+  nothing and is not wired yet: the route that would use it, the page and the card's button come in their own commits.
+
+  The page's dedicated route also carries its own brake and its own identity rule: `pageAttempts` spends the route's and a
+  request's allowance before any proof (behind a tunnel no address is trustworthy, so nothing is counted by one) and an
+  identity's only once the exchange proved it; `pageIdentityRefusal` requires the identity the card was SENT to, from the
+  receipt, and that the owner still lists them. Both are pure and unwired until the route exists.
+
+- f94846a: A card's button opens the page that can answer it, by role and only once the setting is on.
+
+  A card whose request has to be read on a page carries a button to that page, and the address came from a hand-written base that named whatever app's page the owner had typed — a page with no code of its own, so the button led nowhere useful. The page that answers now has a role instead of an address.
+
+  - `@agentproto/approval-page` is the approval page app: one request, and its two answers, served by the daemon itself (`/apps/@agentproto/approval-page/ui`) and reserved — an installed app can never take its id.
+  - The page shows nothing at all until the opener's signed proof has been traded for a session bound to the act; it reads no list, no rules, no settings, and never the request directly, so an address alone reveals nothing.
+  - While `approvals.pageDecides` is off, nothing changes: the page role stays the configured page and a card's button stays what it was. Turned on, the role is the page app, and the button's address names it — same origin and device route as the configured base, only the app segment changes. A base that names no app page is refused, and the request goes out in full where it can be answered instead of behind a dead button.
+  - A card's button reads both settings once, at the moment it is built: the app the button names and the app the exchange accepts cannot disagree when the owner changes `approvals.uiBaseUrl` or `approvals.pageDecides` while the daemon runs, and an unreadable setting carries no button at all.
+
+- 8cc98e3: A card's page can answer the request it shows, behind a switch that stays off.
+
+  A request that must be reviewed on the page reached the chat as its whole text, with no way to answer it there. The page that
+  names it read the act and stopped there. With `approvals.pageDecides` on, a card whose request needs the page carries a Mini App
+  button, in a private chat only; the page presents the opener's signed identity in a request body, the daemon hands back the act's
+  hash and a session bound to it, and a decision names that hash — so a request that moved is refused rather than answered blind.
+  One proof serves one request, one session carries one decision, and somebody outside Telegram is told where the answer belongs
+  instead of being shown a button that cannot work. Off, nothing changes: the daemon answers exactly what it answered before.
+
+- 085dde7: The page a card opens on a phone takes its proof from the address, and only the person the card reached can spend the answer.
+
+  A page opened from a Mini App button cannot ask the app who opened it, so the proof Telegram puts in the address is read before
+  anything cleans it, kept for the exchange, and loaded from no other host. Each card carries a value drawn when it was sent: the
+  receipt keeps it, the button's address carries it, and an exchange that names another card's value is refused. An exchange is
+  charged to the person the card reached, while attempts that get nowhere are counted by request and for the route, so tries that
+  never reach a card cannot spend someone else's answer, and a proof already served is recognised before any allowance is spent. The
+  daemon hands back the request with the act and its hash, so the page shows what it was given instead of reading the request with no
+  token — the one read a tunnel refuses; the request shown must be the act the session answers, and no request handed back means no
+  button. The setting is read when a decision arrives and when an exchange runs, so turning it off closes both doors at once.
+
+  Everything stays behind `approvals.pageDecides`, off by default. Off, the daemon answers exactly what it answered before.
+
+- bd98abf: Keep existing Telegram approval webhooks working across upgrades and rollbacks. The operator can optionally secure a carried-over webhook with `agentproto approvals secure-webhook`.
+- 14342b4: `agentproto approvals confirm <id>` also answers an ordinary approval request at the terminal, and an approval refusal names that command with the request's id.
+- ab451f4: Apply an import's allowed tools to calls made from apps: `mcp_app_tool_call` to an imported server now gets the same decision as `mcp_imported_call` (the import's `allowTools`, then the call guard, for the session that makes the call), and `mcp_app_ui_index` / `mcp_app_ui_read` only show the allowed tools.
+- 51d28db: Apps and imports: an import's decision (`allowTools`, then the call guard) also covers a configured server with its name or address; `mcp_app_ui_index`, `mcp_app_ui_read` and `mcp_app_tool_call` require a calling session to be allowed to drive the session it names; an import called by its id is judged under its alias; and a call is sent to the import that was decided.
+- bcf1933: An HTML, SVG or XML artifact opened as a document at an address that carries `?token=` or `?et=` is shown inside a sandboxed frame, after that parameter is removed from the address. Reads by `fetch` and `<img>` are unchanged.
+- 68ec3a4: An artifact opened with a credential in its address is now decoded with the character encoding its type declares, instead of always as UTF-8.
+- ae4e156: One invalid entry in `auth-profiles.json` no longer empties the profile list, and the next write no longer drops every other profile.
+
+  - An entry that cannot be read is skipped with a warning naming the profile and the fields, and is written back unchanged. `auth_profile_create` does not replace it, and the credential slot it points at is neither deleted nor re-keyed.
+  - A file that cannot be read at all is never rewritten: writes fail with the reason, and the file is copied aside.
+  - Writes replace the file by rename, with mode 0600.
+
+- 3141ef0: Say what a refused revoke leaves, and what would bring the agent back
+
+  `speakCard()` no longer announces a removal that decides nothing: when another
+  line still gives the person the agent, it refuses and names that line and its
+  right, with the command that removes it and the advice to run the revoke again.
+
+  When the removal goes through but something would later give the agent back on
+  its own — a suspended account, a disabled person, or a deny that ends — the act
+  carries a note naming every such line, and a revoke with nothing to take away
+  says the same instead of "no line gives it this agent". `agentproto access speak
+revoke` prints that note before asking for the yes.
+
+- efe3afa: Refuse Chrome launches in sandboxed sessions instead of letting them abort.
+
+  On macOS a session whose commands run under an OS sandbox cannot start Chrome:
+  the launch aborts inside the sandbox and the machine shows the operator a crash
+  dialog. The command guard's shim directory now also holds `google-chrome`,
+  `google-chrome-stable`, `chrome`, `chromium`, `chromium-browser`,
+  `chrome-headless-shell` and `open`, and a spawn that says its sandbox cannot
+  start Chrome (`AGENTPROTO_CHROME_BLOCKED`, set by the harness from the
+  adapter's own confinement) makes each of them answer one line naming the
+  daemon tool to call instead — `page_render` — and exit 75. The journal records
+  the name alone, never the arguments, and the refusal holds in `observe` mode
+  too: no wait, no slot, no operator exception.
+
+  `app` (a spawn the daemon confines) refuses the Chrome app bundles and leaves
+  the downloaded `chrome-headless-shell` runnable; `all` (an adapter that
+  confines its own commands) refuses the headless shell too and points
+  `AGENTPROTO_CHROME_PATH`, `CHROME_PATH`, `PUPPETEER_EXECUTABLE_PATH` and
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` at the guard's refusing shim, so a
+  browser driver gets that message instead of a process that dies.
+
+  Every other session gets the real binary, with no journal line: a session that
+  can start Chrome and the browser the operator opens are untouched, and no
+  Chrome shim is installed off macOS. A full path typed by hand, a driver's
+  "installed Chrome" channel and a Chromium browser under another name are not
+  seen by a PATH shim; those still abort at launch inside a sandbox.
+
+- 059dbed: One invalid entry in `bundles.json` or `llm-endpoint-links.json` no longer gets other entries, or itself, dropped at the next write.
+
+  - An entry that cannot be read is skipped with a warning naming it, and is written back unchanged. `bundle_create` does not replace such a bundle; `bundle_delete`, and setting or clearing a link, still act on the one you name.
+  - A file that cannot be read at all is never rewritten: writes fail with the reason, and the file is copied aside.
+  - Writes replace the file by rename, with mode 0600.
+
+- 1673cc7: Reuse parsed app tool inputs across MCP requests while checking for file changes and applying each caller's permissions on every request.
+- 641572c: Close a Telegram card as soon as its request has no effect any more. A permission card used to be closed only on its `session:permission-resolved` event: a request answered elsewhere, cancelled with its session, or gone while the daemon was down left the message with its Allow / Reject buttons for ever. The open permission cards are now written beside the daemon's state and reconciled against the pending-permissions inbox at `start()` and on a 30 s sweep, and a card whose message was deleted in the chat is dropped instead of retried. Approval cards gain the same sweep, so one whose expiry event never reached the bridge is closed too. A tap on a card that is no longer answerable answers `No longer pending.` and decides nothing.
+- fdf596e: A Codex session that calls the daemon through the stdio bridge keeps its identity after a restart. The restarted session and the one it replaced both carry the Codex thread id, so the daemon treated the caller as an unknown external chat: no parent for `message_parent`, `session_restart` and `session_adopt` refused on its own children, wake-ups sent to an inbox it never reads. The claim now goes to the session that took over, once the replaced one is known to have stopped, and stays external when the succession is not clear. Sessions in the cold history count too, and resuming one now links it to the session that continues it. A session restarted before this version stays external while the row it replaced is kept, and restarting it again does not change that.
+- 2f85d57: Lookups over past sessions no longer read every session directory of the store. The daemon keeps a catalog of its sessions in one file (`.session-catalog.jsonl` in the sessions directory), built once from the sidecars and kept up to date as sessions are written, forgotten or removed. A `session_list` whose `q` matches nothing live, `session_search`, `GET /sessions?includeCold=true`, the session report and the usage rollup read that file instead of one sidecar per session, and a conversation read by session id (`GET /transcripts/turns`, `transcript_read`) reads only that session and its lineage. On a store of 3,000 sessions, each of these calls touched about 6,300 files once its 30 s cache had expired; it now touches 2 to 4.
+- c30a22a: Harden the command guard against session-supplied environment overrides.
+
+  Security: the command guard shim no longer reads its settings from the command's environment. A session or child process could previously set `AGENTPROTO_COMMAND_GUARD=off` (or redirect `AGENTPROTO_COMMAND_GUARD_HOME` to a forged config) to disable the guard, or export `SLOTS`, `BROAD`, `HEAVY_PACKAGES`, `LOAD`/`MEMORY` to defeat saturation refusal, slot limits, broad-command refusal and package classification. Mode, home, slots, broad policy, heavy packages and the load/memory facts now come from the daemon's host-owned config files only, so nothing a command can set changes a decision.
+
+  The three wait settings are the exception, and only in one direction: `AGENTPROTO_COMMAND_GUARD_TOP_WAIT`, `_MAX_WAIT` and `_HOST_WAIT` are read as CEILINGS. A caller may ask for a shorter wait than the host allows — a session's own command has to end before its harness's tool timeout, an app UI build before its own timeout — and the shim keeps the smaller value. Asking for a longer one has no effect, so a session cannot use those variables to keep its command waiting past what the host permits.
+
+  The `AGENTPROTO_COMMAND_GUARD_ALLOW` environment variable was already ignored by the shim. Operator unblocking continues to work through `agentproto host guard-exception`, which writes a host-owned, pid-bound exception file in the daemon home.
+
+  Nested-command admission is proven from host-side state (a live slot/overflow holder, or a shim-written admission record under the baked home) instead of trusting the `AGENTPROTO_COMMAND_GUARD_ADMITTED` environment marker. An admission record now carries the process start time of the command it describes and is only accepted while that pid still has it, so a recycled pid cannot inherit an admission inside the record's 24-hour window; stale write temporaries are swept. Ancestry and slot reclamation come from an absolute `ps` (or, on hosts without one, from `/proc`),
+  never from a `ps` found on `PATH`: a forged one could report a live holder's process group as
+  empty, get its slot reclaimed by the next command, and let one heavy command too many run.
+
+  Terminals now follow the host `mode` file like any other guarded session (session env can no longer
+  pin them to observe). `agentproto hook command-guard` no longer writes the ignored
+  `AGENTPROTO_COMMAND_GUARD=observe` line and removes it from a block written by an older version:
+  the shim takes its mode from the host config file, so the variable was a knob in appearance only.
+  Both `--mode` values are still accepted, for hooks already installed.
+
+  Behaviour change: broad policy is a host-level decision now. A command that spans the workspace — an app UI build, a worktree `pnpm build` bootstrap — is queued when the host `broad` file says `queue` and refused when it says `deny` (the default). The per-command `BROAD` override the daemon used to pass in the environment is gone, because a command that could ask for `queue` would lift the refusal for itself.
+
+- 66adc42: `config set` / `config unset` no longer loosen a `config.json` that is stricter than 0600 (for example 0400): its mode is kept. A wider file is still tightened to 0600, and a new one is created 0600.
+- f4bb678: The daemon's other writers that could give back an access that was withdrawn now take the configuration lock too: the `tool_modes_set` tool (new error code `write_failed`), the approval routing write (HTTP 503 `write_failed` when the lock is not had) and the rules-change write. Each writes only over the bytes it read.
+- b5e640f: The phone connection setting writer reads `config.json` with the shared strict loader (`loadConfigStrictWithRaw`), `approval_rules_propose` no longer repeats the parser's message when the configuration is unreadable, and `settings import` re-reads the configuration right before writing its keys.
+- 209a2a6: `agentproto config set|unset|edit`, `tool-modes set`, `devices share-inference|spawn-allow`, `acp add|rm`, `mcp mount-default`, `adapters add|rm`, `install` and `auth provider set` (the adapter helpers), the settings import, the `config_set` and `tool_modes_set` tools and the approval routing write now refuse to start from a `config.json` that exists but cannot be read (cut file, invalid JSON, a JSON array or any non-object): they say so, without printing the file's content, and change nothing. They used to start from `{}` and replace the whole file, silently dropping every other setting. An absent file is still created. The adapter helpers now write through the runtime's atomic writer, so a `config.json` that was 0600 stays 0600 instead of becoming 0644. `mcp mount-default` reads the file before it creates its bundle. The VS Code extension's knob editor does the same strict read and an atomic 0600 write. `tool_modes_set` answers with a structured `invalid_config` refusal instead of throwing; `settings import` reads the file before it writes anything else and reports one clean line; the account slot swap and prefer writers read strictly, so an unreadable file is reported as such and not as a slot that changed.
+- e687518: Phone connection door: a connector that was started is always recorded, so the next start can stop it if the daemon is killed. On Linux its identity could still be unreadable right after the spawn, and the record was then skipped without a word. It is now read again for a moment, and a connector that cannot be recorded is stopped at once and the opening fails. Where the daemon cannot identify any process, not even itself, the door still opens as before and says that the connector will not be cleaned up.
+- a709d5f: Reading a label's conversation with a start time (`GET /transcripts/turns?label=&since=`, `transcript_read` with `label` and `fromTime`) no longer reads the sidecar of every session on disk: it reads only the sessions whose transcript may hold something since then. A transcript copied or restored with an old modification date is no longer skipped by the window. `sessions` in the answer may leave out sessions that are only on disk and were not written since the start. The full scan of the session store is now reused for 30 seconds after it ends, so a scan slower than that is reused too.
+- 3d577c5: Record the scheduled slot and trigger for cron runs. Each run now stores `scheduledAt` and jobs expose `lastScheduledAt` and `lastTrigger` so a catch-up fire after downtime can be distinguished from an on-time or manual run.
+- dc0878d: A `prompt-session` cron job now follows a named agent across sessions. A session id of a named agent (a root session with an operator label that has been relaunched, handed over or is permanent) is recorded as that agent's label on create and update, and the answer says which target was kept. Older jobs follow the declared successor of their session, then the only live session of the agent; two live holders fail the run instead of guessing. A job's owner is followed the same way. A failed `prompt-session` run is now told to the job's recipient, or marked `unaddressed` for the operator webhook.
+- d8c71b3: A command cron job saved with a working folder outside the workspace keeps running after the daemon is updated (only a new or changed folder is refused), and the daemon logs a warning at start for each such job. Editing such a job without touching its command (pause, rename, new schedule) no longer fails. A failed `onFailure` command job now tells its `notifyTo`, owner or creator session, and when there is nobody to tell, the failure is sent to the global notify URL instead of being lost.
+- a7a099e: Every prompt the daemon sends by itself (nudge, judge, conversation turn, review follow-up, routed inbound message) names its source. A prompt that names none is of unknown origin unless the request behind it proves the human. A session whose policy reserves compaction to the operator is decided on the call's proof: a proven operator request and the daemon's own compaction keep it, while a compaction prompt from a session (or a job it created) or from an unverified/anonymous caller is refused on every entry point. On a session that reserves compaction, only a proven human (or the operator's own job) answers a parked structured question; elsewhere an unproven caller keeps the previous rule, while a session or its job never answers. A refused answer or compaction prompt answers HTTP 403 with one clear sentence, and the option word never becomes an ordinary prompt.
+- 19ff781: The daemon auth token of a new E2B box is now always a fresh random secret, independent of the box's traffic-access token. `network.allowPublicTraffic` is forwarded when a box is created (omitted keeps E2B's default). When a box's public traffic is closed, the `e2b-traffic-access-token` header is sent on the provider's own calls, on the runtime's box and served-app probes, and returned in `authHeaders` (also for a resumed box with no stored daemon token). Requests that carry these credentials no longer follow redirects. A box created earlier keeps working: its stored token is read back, verified and reused; if the daemon is restarted anyway and that token equals the traffic token, it is replaced by a fresh one, and a plain resume logs a notice without the value.
+- 62eaa0c: Sandbox spawns now have end-to-end regression coverage proving that a session launched in a box receives its host parent relay block at spawn and can deliver `message_parent` reports back to the host parent.
+- c98bce7: Searching past sessions is faster on a large store, above all when several agents search at once. `session_search`, `session_list` and `GET /sessions?includeCold=true` now test each row against the caller's query first, and re-check on disk only the rows that match.
+- 5b2d7a2: The protected login service may refuse a relayed decision as final.
+- 906b5a6: A follow or a sentinel no longer reopens a session stopped by a limit or a policy (`cost-cap-exceeded`, `context-hard-stop`, ...) or already replaced through `agent_start.succeeds`: the notice goes to the live successor, else to the live parent, else it is parked. `maxCostUsd` is now kept across a daemon restart and a session restart; after a cost-cap stop, an explicit restart grants the same amount again, counted from the cost at the restart.
+- 9e0d8c0: Tighten workspace file tool path confinement to require the resolved destination to stay inside the workspace root.
+- e6dbd67: A gateway created with `persist: false` now removes, on `stop()`, the throwaway temp directories it created for its approvals, follow-ups, reach, reach-connect, MRTR and MCP task stores. Only the paths it created itself are removed; before, each test gateway left them behind in the OS temp dir.
+- 10b8b9d: `worktree gc` now says why it keeps each worktree. Every held plan entry and apply outcome carries `heldBecause` (open PR, uncommitted changes, commits beyond the merged PR, unmerged commits, and so on), where most used to be a bare `held`. A worktree locked with `git worktree lock` is now held as `locked`, with the reason given to git, instead of ending as `failed`; the reviewed and leftover passes leave it alone too.
+- e30c003: Require a durable workspace reservation before sending legacy GitHub credentials into a reused sandbox, and preserve the existing workspace owner during concurrent launches.
+- 0d4b4f5: Harness presets are no longer wiped by a bad file. One invalid entry used to make the whole file read as empty, and the next write dropped every preset. Now an invalid entry is skipped with a warning that names it and is written back untouched, a file that cannot be read at all is never rewritten (the write is refused and a copy is left next to it), and writes are atomic.
+- 7c7fce5: `GET /health` now returns only `status` and `version` to a request that is not proven local and carries no valid token (for example one arriving through the public tunnel). The full detail (workspace path, `PATH`, `pid`, instance id, and the rest) stays available to loopback requests and to requests authenticated with the daemon token.
+- 73bb339: The daemon's `[heap]` log line now names the requests that are open (`openRequests=`, by route), and one is written at once when the heap left after a major collection rises by 512 MB since the last line, instead of up to five minutes later. A slow request whose client left before the answer is logged too, with `aborted=true`.
+- 3a046b3: Past half of its heap limit, the daemon writes its `[heap]` log line every 10 seconds instead of every 5 minutes, until it is back under 40 %. The line also gives the age of the oldest open request of each route (`openRequestsOldestSec=`). A daemon that runs out of memory now leaves a trail of what it was doing.
+- 78bd27f: Host guard: the busy-session count no longer makes the host CRIT on its own. A high number of sessions mid-turn now caps at WARN and only contributes to CRIT together with a real resource signal (load per core at the critical limit, or the combined memory-pressure check). This prevents idle-session reaping and workflow-start blocks when the host has free memory and normal load but many sessions are waiting on a remote model. Host health thresholds can also be configured in `~/.agentproto/config.json` under `hostGuard.health` (validated; precedence: command flag > config > default), and the CRIT marker / workflow refusal message keeps the real blocking reasons.
+- 5f0453a: A session's message, prompt or `deliverWithin` (`auto` / `steer`) no longer injects into or interrupts a turn a human opened: it stays queued and runs in its own turn afterwards. A human follow-up still steers in, an explicit allowed `interrupt` still cancels the turn, and a turn opened by an agent keeps steering as before.
+- 240484a: Ignore an unknown `parentSessionId` hint when the spawn comes from an attested caller session, keep the attested caller as the parent, and return a warning naming the ignored field. A known session id, a `cc:` reference, a remote parent, and operator or CLI calls with no attested caller keep their current behaviour.
+- 0526e91: Serve external app blobs as inert data: every file of `GET /apps/:appId/external-blob` is sent with `nosniff` and, except PDF, a sandboxing Content-Security-Policy. Images, audio, video, PDF, text, JSON and CSV are still shown in place; other types, HTML included, are sent as a download.
+- 1b2e8fc: Serve session files with stricter response headers. Attachments are sent with `nosniff` and, except PDF, a sandboxing Content-Security-Policy. The raw artifact route keeps its policy and adds `sandbox` (scripts still run, on an opaque origin, so an HTML artifact has no browser storage). The raw session export is sent with `nosniff`.
+- 115aef7: A session that spawns a child on the same harness and machine, with no model, access, direct key or route given (by the caller, a favorite, a harness default preset, the agent manifest or daemon config), now passes on its model and access profile. A parent without a profile passes on its model only when the harness's own login paid, not a direct key or a route. The spawn response names what was inherited and from which session. The parent is the session the daemon proved (session token or orchestrator scope), never an id from the request; by default only `claude-code` and `hermes` sessions carry a token.
+- 34cf8c6: Tighten app install by showing a clear trust notice and source details before an app is installed. The CLI, the app install approval card, and the store panel all show the same notice and the install source (publisher marked as declared, not verified, plus the package, file, or git address) before the install goes ahead. Updates that add new UI tools or access to other apps also report what is new.
+- 1ba3634: A job acts with its own rights, however it is started. `cron_run`, `POST /cron/:id/run`, `routine_trigger`, `POST /routine-defs/:id/trigger`, a manual heartbeat tick and a reaction to an event emitted by a request (event routines, `on:` bindings) no longer carry the proof of the owner, a paired device, a session, an orchestrator scope or an app into the run. Who may fire a job is unchanged. A routine of an isolated app is fired by hand from that app only.
+- ea15e7d: Add one rule that turns "this target, for this person" into a link on a single route, or into a refusal with a stable reason and next step. Nothing calls it yet: no tool, route, button or setting changes behaviour.
+- d3f0594: An `imported:` tool reached through a link-session token's `ui.toolScope` is now judged as a call from a phone, not as the operator at the machine. This acts today on every app that lists an imported tool in its `toolScope`. The call reaches the imported-call guard as `app-link:<account>` (`owner-opening:<account>` when the token was obtained with an owner key): an `ask` (approvals rules, hooks, `tools.modes`) is refused instead of opened, a `bypass` line never applies and `x-client-resolve` is not used, so where `approvals.rules` exists with no rule for such a tool, its buttons are now refused. The alias must be bound to the app of the token in the imports file, `mcp_imported_call` and `mcp_app_tool_call` are refused under any link token, and a token obtained with an owner key also needs the operator's `apps.ownerOpening.importedOpen` agreement for that exact tool. A tool pinned on a claim such as `$link.instance` with no rule still runs.
+- 1c51e1f: On macOS, swap no longer gates memory pressure: the command guard and `agentproto host health` use the free-memory percentage reported by `memory_pressure` (with the load average for the command guard) and keep swap as a reported number. Linux keeps its combined swap-and-available-RAM limit. Refusal messages now name only the measure that caused the refusal.
+- 00d8285: An agent manifest's bare `agentproto/<name>` tool entry now admits the daemon tool `<name>`. Before, a list written that way admitted no daemon tool, so the session had no `message_parent` or `message_send`.
+- 24ded9d: Make imported MCP OAuth failures truthful: an explicit refresh-token refusal is reported as disconnected and requiring sign-in, while a transient token-endpoint failure keeps the stored tokens and reports the service as temporarily unavailable.
+- 0fd1a6b: Preserve HTTP status codes in imported MCP transport error messages so 401s are recognized even with an empty response body, and treat HTTP 403 as a refused action on a kept connection instead of an authentication or connection failure (including naming a missing scope when the response advertises `insufficient_scope`).
+- c5f64c5: Preserve a working imported MCP OAuth access when a new sign-in attempt is cancelled, refused, times out, or is interrupted before completion.
+- 36710c8: `mcp_imported_status` now carries `authRequired` (the alias and the sentence asking the person to connect it) for an OAuth import that holds no login yet, even before any connection attempt, instead of a silent `pending`.
+- 8c48582: Add an internal MCP 2026-07-28 drive client adapter for manual `share_file` confirmation rounds. The adapter is not wired into production paths yet.
+- 10c9125: A server the daemon accepted once starts again without asking, as long as its identity holds.
+
+  An import accepted by the daemon (its own `POST /mcps/imports`, or the first record taken at boot) used to be recognised
+  only by the digest of the connection it resolved to. Two things moved that digest while the server itself had not changed:
+  a secret rotated under the same reference (the resolved value entered the digest), and the two ways the same entry is read
+  (an import snapshot versus a live read). The owner then got a card for a server he had already accepted, unchanged.
+
+  Each acceptance now also records which import it was made for and the identity of the connection that was SHOWN — the
+  one the card accepted, never a source read again later (`server-identity.ts`, HMAC under a key of this installation). A start is covered when that identity recomputes both from
+  the entry as it is now and from the connection being started: a rotated secret leaves it unchanged because a reference
+  enters the identity as itself, while a changed command, argument, folder or reference does not. An entry no acceptance
+  names, an unknown identity, and a start whose environment value is not the one the secret store holds all keep the card. An
+  entry removed from the store asks again unless its earlier acceptance still matches by digest — the digest path stays as it
+  was for existing records, so no file is migrated.
+
+- f66c644: A gateway that keeps nothing (`persist: false`) no longer sends anything outside itself, and no longer waits on a question nobody can answer. Its approvals, its follow-up ledger and its reach state live in throwaway directories, so a Telegram card, a reminder or a transmission it sent outlived the process while the request behind it did not: the card could be neither answered nor closed, and the page behind its link was served by a daemon that never held the request. Such a gateway now starts neither the approval nor the permission card bridge, re-presents no follow-up and routes no reach tell, and refuses an unrecorded MCP start outright (`… this gateway keeps nothing, so a start cannot be approved here; nothing was run.`) instead of leaving a card pending. The rule is stated once, in `approvals/gateway-outbound.ts`, and every sender uses it.
+- fe8fd93: Allow an owner or ancestor session to recover orphaned children by declaring a successor and adopting them.
+
+  - `session_adopt` can be used by an owner/ancestor of the replaced session (not only the human operator) to name a successor (`to`) and re-parent live children.
+  - Succession/adoption authority checks accept an owner/ancestor in the session tree, while still refusing unrelated sessions.
+  - Existing handoff/continue-fresh lineage handover remains unchanged.
+
+  This covers the case where a supervisor stops (for example on cost cap) and its replacement is started later by an ancestor: the ancestor can adopt the live children onto the replacement so the replacement can reach them.
+
+- 3e96607: Owner opening: the session link and imported tools need a key opened from the host's own button. The button carries `?button=<value>`, made by the operator with `POST /owner-opening/button-value` (operator proof only; app, account, bot, at most 30 days); `apps.ownerOpening.buttonEpoch` withdraws every value. A button without a value keeps opening apps for reads.
+- 9be2668: A call made from an app's page under the owner's session key that fails now leaves the shape of the reason in the daemon's journal instead of the single word `call_failed`: the code the tool gave (`auth_profile_denied`), a `<tool>: no <thing>` refusal read as `agent_start:refused/auth_profile`, or `tool_error` when the answer cannot be read as either. Paths, addresses, secret-looking runs of characters and the call's arguments still never reach it, and the page keeps the same stable code. The page bridge also says that a call failed when it has no sentence of its own left to show, instead of staying silent.
+- 4546c9d: A failed call made from an app's page under the owner's session key now tells the page which surface the person can act on — `action: "sign_in"`, `"choose_account"`, `"choose_model"` or `"daemon_package"` — one of exactly four, read from the whole words of the same shape (the code it gave, or its `<tool>: no <thing>` form) and never from its text. An answer that cannot be read as either carries no `action`, so nothing is invented, and it keeps the journal's `call_failed:tool_error`. The page's `message` and the bridge's small notice say that surface's own sentence, in the page's language, instead of the one every failure shared; the stable code is unchanged, and no tool text crosses.
+- 9d2817f: A page opened by its owner from a chat can start a session with an origin, in a worktree, in a named sandbox or as an orchestrator. Their detailed settings, such as the base branch, stay on the paired browser.
+- 3a28447: One Telegram proof serves one use: the owner entry page with or without a button value, the launcher, or `link-auth`. Unless the owner opening is off, `link-auth` records the proof for the link it opens: it refuses a proof already put to another use, another link included (403), and one whose use cannot be recorded (503). A link of another app than the route's is refused before anything is recorded. `link-auth` also refuses a proof with a line break inside a parameter or a parameter named twice, whether the opening is on or off.
+- 4132bb3: Owner opening: what an owner key reads never carries a signed link token or a button value in clear, whole or cut. Whatever ran, what is found in a string or an object key of the answer is replaced by `[removed]`; a run followed by a dot and 64 hex characters is removed too, whatever it is.
+- 840f116: Require operator proof or an already paired device to confirm a pending daemon pairing by default. The Config page shows how to confirm from the daemon's terminal or a paired device. If you wrote your own `defaults.identity.anonymousOperator.refuse` list, it replaces the default one: add `device_pairing` to it to get this check. A list that already names `host_exec_and_auth` or `unclassified` includes it on its own.
+- 10b83d4: Revoke sandbox parent-relay grants whose public origin is no longer proven. A relay grant minted from the proven public-origin fallback (env, `ingress.publicUrl` or tunnel) is now bound to that exact origin and persisted with it; when the ingress proof is lost, the address changes or disappears, or the proof expires, the grant is revoked immediately and by the sweep instead of being renewed, and further relay requests are refused. Explicit `AGENTPROTO_PARENT_RELAY_URL` grants keep their existing opt-in behavior.
+- cf9c1f6: Harden parent-relay grant handling around ingress restarts: an `unready` ingress proof (not yet computed) no longer revokes persisted public-origin grants; delivery and renewal fail closed while unready, and the grant works again once the same origin is re-proven. Normal expiry pruning still applies. Legacy grants persisted before public-origin binding (no `publicOrigin`, origin not attributable to an explicit `AGENTPROTO_PARENT_RELAY_URL` opt-in) are revoked at the first definitive ingress verdict (fail closed) instead of remaining unbound.
+- 2e76c44: Every held permission request and question gets its own daemon id (`perm_<uuid>`), never given again, whatever id its driver uses; the driver's id is kept aside and only used to answer that driver. `permissions_list`, `permissions_respond`, `/permissions`, events and transcripts carry the daemon's id.
+- a6069b9: The phone-connect connector record retries reading the connector and daemon identities for a bounded time after spawn, when the first read returns nothing. Nothing is written for a process that ended or was replaced, and an identity that stays unreadable logs one warning without secrets.
+- 0280f80: Add the phone-connect door: a loopback listener on a port of its own (exact public `Host`, every other route a 404, never a daemon port), a public address on a dedicated `cloudflare-provisioned` tunnel opened by a gesture and closed on success, cancel, withdrawal, 30 minutes, a connector that stays down, or a pause of the machine, and a trial page that opens the official sign-in pages in the system browser without collecting anything. A quick tunnel is never used. The provisioned tunnel PUT now accepts an optional `leaseSeconds` (`TunnelIdentity.leaseSeconds`) so the service can expire a reservation the machine could not delete. The door only opens once its public address has answered a random challenge, serves nothing past the end of its lease, follows no redirect from the service, and stops at the next start a connector left by a killed daemon.
+- da19eb6: Extend the fake OAuth MCP test bench with per-endpoint call counts, refresh-token revocation, token-endpoint failure injection, and access-token invalidation helpers, plus tests covering each scenario.
+- 8875e4d: Deflake runtime tests: wait for the child exec before verifying legacy pid cmdline, and poll for checkpoint-namespace API calls instead of fixed flushes.
+- 356b1f6: Pin system time in the cron scheduler one-shot catch-up test so its `yesterday` assertion no longer depends on the current calendar year crossing a year boundary.
+- 61731b2: Isolate test runs from the developer's own `~/.agentproto` (temp HOME per test file, fs guard, run-scoped temp root).
+- be96c63: The `model-answers` sandbox preflight now sees a refusal from opencode, and asks with the session's own access. opencode retries a refused call without printing anything, so the probe timed out as `unknown` and the session started anyway: it now runs opencode with `--print-logs`, stops it before its own timeout, and reports the logged error. A spawn's API key is given to that one command's environment and scrubbed from its output; when the session's access cannot be reproduced in a command, the probe is skipped with a warning.
+- df431a7: Publishing a local app no longer reports an address that does not answer.
+
+  - `agentproto app serve` inside an E2B sandbox prints its `https://<port>-<sandboxId>.e2b.app/` address. On the default loopback bind, E2B publishes the page but tool calls are refused there, so it also prints the command with `--host 0.0.0.0` and where the access token is. The default bind is unchanged.
+  - A quick tunnel is `active` only once its public URL has answered an HTTP request. A URL not answering within 40 s comes back `starting` and turns `active` when it does, or `error` after 10 more minutes. `remote_status` says `pending` meanwhile.
+
+- 9fa2c02: `agent_start` no longer answers a deduplicated spawn with a session that has since died, and no longer replaces a live same-label session silently. A dedupe hit re-checks its target against the registry at the moment of returning and spawns a fresh session when that target is killed, exited or reaped; two concurrent retries on a dead target still yield one session, not two. A spawn that lands while a live session carries the same label now carries a `superseded` warning naming it. The label itself only moves to the new session when the spawn owns the label exclusively (`exclusiveLabel`) and the holder has not taken a turn yet or is idle between turns; a holder in the middle of a turn is never stopped and keeps its label, and the warning says so.
+- 05424f0: Session registry files are now serialized row by row into off-heap bytes, so a write no longer builds the whole file as JavaScript strings, and the cached text of unchanged history rows is no longer dropped for registries above 32 MB (ceiling now 128 MB). Near the heap limit the daemon also logs `[heap-top]` lines naming the code that allocated what is still live (`AGENTPROTO_HEAP_SAMPLING=0` turns it off).
+- a69950d: Relayed text (message bodies, structured data, sender labels and follow digest excerpts) is rendered as plain words: an at-sign reference in it no longer attaches a file on the receiving side. E-mail addresses are unchanged, and stored messages keep the original text.
+
+  Text from messaging contacts is handled the same way. What a proven person types is left as written.
+
+  Behaviour change: an `@path` written by one session to another no longer attaches the file by itself.
+
+- a2af3df: Relayed replay and recording videos are served as `video/<subtype>` or `application/octet-stream`, with `Content-Security-Policy: sandbox allow-same-origin`. The relayed live stream carries `Content-Security-Policy: sandbox`.
+- 78aef5c: Document `page_render` in the runtime README: when to call it instead of the
+  browser relay (a file is wanted, or the session sandboxes its own commands and
+  a launch would abort), what it refuses with a named code, and what to do when
+  the host has no headless shell installed — say so and stop, rather than
+  falling back to the launch the sandbox refuses.
+- cbd8261: Refuse a session row registered under a caller name the daemon reserves for itself (`POST /sessions/:id/touch` and `/opened-prs`).
+- dc1279b: Normalize forwarded HTTP request diagnostics to route labels instead of raw request paths, and show generic status-only app UI placeholder pages on public routes while keeping detailed diagnostics on local or authenticated routes.
+- d96b2f2: Mask more credential shapes in the sandbox boot lines and failure messages a
+  session shows.
+- d926d97: A cancelled sandbox boot no longer records its box as `stopped` unless the
+  teardown is confirmed. The runtime removes a new box (pauses a reused one) and,
+  when that fails, keeps the row for `sandbox gc`. A failed stop or pause after a
+  failed boot no longer records `stopped` or `paused` either.
+- 38ddc60: Gaara: wait up to 15 minutes for a new VM's public address, and say so while it
+  does not answer. A sandbox session still `starting` now shows the provider's
+  boot lines as notices. Credential-shaped text is masked in them, and
+  in a failed boot's message on the session and in a failed restart's. Box boot
+  diagnostics are not kept in either. Cancelling a boot stops the wait at once and deletes the box.
+- 70536fd: `SandboxProvider.probe()` now reports a provider-neutral `SandboxStatus`
+  (`running`, `paused`, `stopped`, `failed`, `gone`) next to the verbatim
+  `state`, plus optional `endsAt` / `onTimeout` (filled by e2b). The box
+  provider gains a `probe()`, so the runtime can now tell whether a box sandbox
+  still exists. The conformance suite checks the new status.
+- e22e165: Keep sandboxed sessions off the macOS Chrome app. The daemon's Seatbelt profile now refuses to exec the Chrome app bundles (Google Chrome and its channels, Chrome for Testing, Chromium) with "Operation not permitted" instead of letting them abort in `_RegisterApplication` and pop a crash dialog. Adapters that confine their own commands (`ownSandbox`, set for codex) now also get the headless-shell env vars and a short instruction naming the binary to use (run outside the sandbox, since codex's own profile kills even the headless shell), and a warning is logged when no `chrome-headless-shell` is installed.
+
+  A confined headless-browser session on macOS now mounts `chrome-headless-shell` instead of system Chrome, which the profile refuses.
+
+- 6bdb3ee: A sandboxed session's relay now starts a turn at the record that opens the
+  turn its own prompt started, instead of at whatever the box's transcript holds
+  past the cursor. The box can hold a whole turn no host turn ever read (a typed
+  message it ran on its own, a turn whose relay an interrupt cut), and the next
+  prompt replayed it: `agent_prompt` answered `delivered`, then the host turn
+  closed ~1s later on that older turn's `turn-end`, reporting the older turn's
+  thoughts and tool calls as the prompt's answer while the prompt's real turn ran
+  on inside the box and was consumed by the turn after it. The relay skips those
+  records (its `turn-end` included) and waits for its own turn; a stream that
+  begins mid-turn, with no prompt record to identify it by, still relays as
+  before.
+
+  Identifying that turn is strict on purpose: a prompt shorter than 24 characters
+  matches only by equality (plain or envelope-escaped), and containment — the path
+  that covers a fused batch embedding the ask inside a composed header — needs
+  BOTH sides to carry at least that much text, so a one-word prompt ("go") can
+  never latch onto a stale turn that merely contains it, nor onto a short stale
+  prompt the new one happens to contain. A turn-start record that carries no text
+  at all is no longer taken as the prompt's turn either: it identifies nothing
+  about which turn it opens, and taking it is the same stale replay. A box that
+  writes such a record loses that turn's relay instead — the turn relays nothing
+  and is retried, which beats answering with another turn's work.
+
+- 989b37b: The sandbox work archive leaves the box daemon's own files, at the root of the
+  box's home, out, and any `app-serve.token`. The box daemon's `config.json` is replaced atomically. A failed
+  `computer` boot writes its diagnostics to the boot log, no longer into the error.
+- 4019fd5: `sentinel_watch` asks the provider whether it can watch before it answers. With `gh` missing or logged out of github.com, `local-gh` now refuses with `provider_not_ready` and says to run `gh auth login`, instead of recording an `active` watch that never delivers. The same holds for a webhook-target `POST /sentinels`.
+
+  The automatic watch on a session's PR is still recorded, but listed `awaiting_login` (with what to run) and turns `active` by itself once `gh` is logged in.
+
+- 4a8e9bd: `session_list` and `GET /sessions` with `ids` no longer read the whole session store when one of the named sessions is not in memory: only the named sessions' files are read. On a store of 100k sessions the call took 25 to 50 seconds.
+- dd07709: When a session cannot be opened from an owner opening, the bridge no longer adds its own notice: the session app gets the reason in the error and says it once.
+- d08a1a1: Security: `sessions.json` files are now created owner-only (0600), and existing
+  ones (with their tmp and quarantined copies) are narrowed to 0600 without
+  touching their content. MCP mount `env` / `headers` values and `args`, mount
+  URLs carrying credentials or a query, and `ptyResumeEnv` values are now sealed
+  (AES-256-GCM) with a 0600 key at `<home>/keys/sessions-seal.key`, and opened
+  again at boot so restart and resume keep working. Existing plaintext rows are
+  sealed at the next write of their bucket. The frozen pre-partition
+  `~/.agentproto/sessions.json` is not rewritten; only its permissions change. A
+  daemon older than this release cannot open sealed values.
+- edaa10f: Security follow-up on the `sessions.json` sealing (#4390): each sealed value now
+  uses a fresh random IV, so two sessions carrying the same secret no longer carry
+  the same ciphertext and equality between secrets is not observable in the file.
+  The key file at `<home>/keys/sessions-seal.key` is narrowed to 0600 when it is
+  found wider, a symlinked key is refused instead of followed, and the cached key
+  is revalidated against the file so a rotated or deleted key takes effect on the
+  next read. A bucket tmp file is opened `wx`, so a stale one left by a crashed
+  process can never be renamed into place with its old mode. A value that is
+  already well-formed as a sealed blob is left as-is, even when this key cannot
+  open it, so a rotated or lost key remains recoverable; the trade-off is that a
+  secret whose own value is itself a well-formed sealed blob is stored unchanged.
+  An unreadable sealed value warns once per key path instead of once per process.
+- c110b01: `agent_start` no longer repeats a `tool_help` pointer on every field; the tool
+  description states it once. No parameter was removed or renamed. Its
+  declaration is about 6 KB smaller, restoring headroom under the tool-list
+  budgets of clients that cap them.
+- 9ef9da3: Require an auth token when starting the daemon on a non-loopback bind address, and raise the minimum `ws` dependency to `^8.23.4`. Box and Daytona sandboxes created by an earlier version have no daemon token, so reconnecting to them is now refused: recreate them (nothing is deleted automatically).
+- ca70277: Tunnel starts retry reading the connector process identity for a bounded time, save a late identity when it arrives, and never adopt or signal a process without a recorded identity or whose recorded identity does not match.
+- d477be1: Turn retry no longer cancels itself, replays the instruction it was asked to run, and stops silently.
+
+  - An interruption the retry performed itself (the cut before a continuation, a rotate or a migration) is labelled on the turn-end (`interruptedBy: "turn-retry"`), so it no longer reads as an operator's Stop: the retry proceeds instead of skipping with "turn was interrupted". An interruption from anyone else still stops it. The controller also stops mistaking its own cut for "the stalled turn recovered".
+  - A turn that produced nothing (`no-output-stall`) now re-sends the instruction the caller wrote — kept on the row as `lastPrompt` — instead of a generic "continue" that no work was ever started for, and so does a box migration (a fresh box is a new conversation, never a continuation of one). The replay reuses the prompt's own identity (`dedupeKey`), so a second stall in the same episode continues instead of delivering the same instruction twice. Prompts the retry sends itself never replace `lastPrompt`.
+  - When the retries are over and the instruction was never answered, the session that sent it is told: a typed `notice` into its inbox naming the failure class, the instruction and the fact that nothing will re-run it, instead of the delivery's earlier `delivered` and then silence. Delivery is best-effort and never throws — a sender with no parent session, a parent no longer live, or a refused inbox leaves the transcript notice as the record.
+
+- a7a099e: A turn or message received over HTTP or MCP is attributed to the human only on a proven request: an operator or paired-device proof, or a session link obtained with the owner key. A session token attests the sending session; anything else is shown as unknown origin (new `unknown` relation and prompt source), and does not count as the operator where an operator is required. A message or prompt from a human established by device or account says so (`via`) in the envelope the agent reads and on the recorded prompt. A tool call made for a job is attributed to the session that created it, else unknown. Content blocks, a session prompting itself, and text that starts with `/` without being an advertised command carry the sender envelope. `via` is for display only and changes no permission decision. `POST /sessions/:id/messages` applies the session ACL to a token-proven sender. A job records at creation whether the operator was proven and carries that proof to its calls, so a job without a proven operator identity is not treated as the daemon for reserved compaction; a chat link from one of the owner's Telegram accounts and bots is the owner. Refused compaction prompts and structured answers answer HTTP 403 with a clear sentence. The VS Code extension presents the operator proof on its prompt and MCP calls.
+- d528cd7: Usage rollups that arrive together on a cold cache read the usage journal once. Each used to parse and hold its own copy of every record, so a handful of simultaneous rollups on a large journal could fill the daemon's heap.
+- 69e21ba: Enforce exact GitHub App permissions at mint time, revoke rejected tokens regardless of their reported expiry, and reject tokens that approach expiry before sandbox attachment.
+- f7394f3: A card's "Voir" opens the request it names, and a "later" that outlives it is not offered.
+
+  A link that carries `?approval=<id>` was appended to whatever base the owner configured, and no page read that parameter: the approvals panel listed the inbox and ignored it, so a person who followed the link saw the list — or nothing, when the list was empty or the base named another app. A request whose content was on the page could therefore be unreadable at the one moment it mattered.
+
+  - The approvals panel now reads the request a link names (`GET /approvals/<id>`) and says what became of it: waiting, approved, refused, expired, withdrawn, missing from this daemon, refused to this reader, or unreadable. It never decides, and never shows an empty list where it was asked for one request.
+  - The panel's own origin may read that one route, on an id-shaped single segment: narrower than the inbox list it already reads.
+  - A card no longer offers a "later" that lands after the request expires (a day, three days, a week on a request that dies in ten minutes): only the delays that still fit are shown, with "Drop it" always there.
+  - A request that has to be read in full and has no page that can show it (every MCP server start) reaches the chat as the
+    whole request, in successive messages, with no decision button and a closing line saying where it is answered -- instead
+    of a notice that named the request, carried none of it, and pointed at a page address to configure.
+
+- Updated dependencies [7e04f12]
+- Updated dependencies [9dfc93a]
+- Updated dependencies [8f1f1ec]
+- Updated dependencies [15c3bd6]
+- Updated dependencies [81e4ee5]
+- Updated dependencies [8370638]
+- Updated dependencies [8aef758]
+- Updated dependencies [f94846a]
+- Updated dependencies [8cc98e3]
+- Updated dependencies [085dde7]
+- Updated dependencies [df40741]
+- Updated dependencies [ae4e156]
+- Updated dependencies [efe3afa]
+- Updated dependencies [f4bac7b]
+- Updated dependencies [acecea5]
+- Updated dependencies [641572c]
+- Updated dependencies [b65741a]
+- Updated dependencies [30efabb]
+- Updated dependencies [76a6214]
+- Updated dependencies [9e39c3f]
+- Updated dependencies [0af3623]
+- Updated dependencies [bc5b2d8]
+- Updated dependencies [4119b17]
+- Updated dependencies [ad8f80d]
+- Updated dependencies [10b8b9d]
+- Updated dependencies [4f277bd]
+- Updated dependencies [7be7c77]
+- Updated dependencies [415e1d1]
+- Updated dependencies [8236559]
+- Updated dependencies [34cf8c6]
+- Updated dependencies [329aa6a]
+- Updated dependencies [32ef6af]
+- Updated dependencies [af618fc]
+- Updated dependencies [9575942]
+- Updated dependencies [f9f599b]
+- Updated dependencies [b994fab]
+- Updated dependencies [a0784fe]
+- Updated dependencies [d65ba07]
+- Updated dependencies [820f261]
+- Updated dependencies [c96b589]
+- Updated dependencies [ba5c93c]
+- Updated dependencies [95c5305]
+- Updated dependencies [840f116]
+- Updated dependencies [61731b2]
+- Updated dependencies [df431a7]
+- Updated dependencies [9f5ae99]
+- Updated dependencies [4e6578a]
+- Updated dependencies [e34144d]
+- Updated dependencies [1c55e02]
+- Updated dependencies [fb66f34]
+- Updated dependencies [bbfd90c]
+- Updated dependencies [5151bc0]
+- Updated dependencies [10c391f]
+- Updated dependencies [c8c0304]
+- Updated dependencies [70536fd]
+- Updated dependencies [ca76392]
+- Updated dependencies [e22e165]
+- Updated dependencies [989b37b]
+- Updated dependencies [4019fd5]
+- Updated dependencies [9c81480]
+- Updated dependencies [9ef9da3]
+- Updated dependencies [abf2e9e]
+- Updated dependencies [a7a099e]
+- Updated dependencies [7d5eddd]
+- Updated dependencies [4ad456e]
+- Updated dependencies [37c791d]
+- Updated dependencies [79a81b3]
+- Updated dependencies [f7394f3]
+- Updated dependencies [8a36b4a]
+  - @agentproto/acp@0.19.0
+  - @agentproto/harness@4.10.0
+  - @agentproto/voice@1.0.0
+  - @agentproto/reach@0.6.1
+  - @agentproto/reach-telegram@0.5.0
+  - @agentproto/apps@0.33.2
+  - @agentproto/auth@2.5.0
+  - @agentproto/provider-kit@0.9.1
+  - @agentproto/mcp-server@0.12.0
+  - @agentproto/model-catalog@0.23.0
+  - @agentproto/inference-endpoint@1.1.0
+  - @agentproto/app@2.16.0
+  - @agentproto/pairing-host@0.7.1
+  - @agentproto/workflow-runtime@0.27.0
+  - @agentproto/connector@0.2.0
+  - @agentproto/plugin-local-browser@0.3.20
+  - @agentproto/sandbox@1.2.0
+  - @agentproto/sentinel@0.11.0
+  - @agentproto/command-sandbox@0.7.1
+  - @agentproto/adapter-browser@0.9.15
+  - @agentproto/mcp-app-host@0.3.0
+  - @agentproto/secrets@2.7.1
+  - @agentproto/billing@2.0.1
+  - @agentproto/driver-browser@0.4.13
+  - @agentproto/eval-reporters@0.2.47
+  - @agentproto/providers-store@0.4.25
+  - @agentproto/review@1.0.10
+  - @agentproto/run@0.6.3
+  - @agentproto/secrets-broker-local@0.3.4
+  - @agentproto/workspace-brain@0.7.16
+  - @agentproto/telemetry-langfuse@0.2.45
+
 ## 8.0.0
 
 ### Major Changes

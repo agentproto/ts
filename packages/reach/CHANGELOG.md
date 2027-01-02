@@ -1,5 +1,11 @@
 # @agentproto/reach
 
+## 0.6.1
+
+### Patch Changes
+
+- 8aef758: Approval cards show every field of the request, or say that part of it is missing.
+
 ## 0.6.0
 
 ### Minor Changes

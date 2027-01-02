@@ -1,5 +1,24 @@
 # @agentproto/voice
 
+## 1.0.0
+
+### Major Changes
+
+- 7d5eddd: Add owner-side voice provider setup. The voice registry reads a persistent local credential store with environment-variable transition fallback, the daemon exposes diagnostic voice provider status, and the CLI adds `agentproto voice setup`, `list`, `status`, and `prefs` for credential entry from stdin, file, or environment variable with bounded access verification. Failed rotations keep the existing valid profile, and secrets are never passed as command arguments or returned by tools.
+
+### Minor Changes
+
+- 4ad456e: Add optional rich file transcription to the AssemblyAI STT provider: speaker separation and multilingual code-switching request flags, segment/word/model/duration result fields, and explicit failures when a requested feature is missing instead of silent downgrades or resubmission.
+- 37c791d: Add `voice_speak` to the daemon: an agent or a UI hands over a text, the host synthesizes it with a configured voice provider and gets back a playable audio file plus the usage data. The provider is resolved from the call, then from the owner's voice preferences (`synthesis`), then from a fixed order that keeps the cloud providers first and the on-device voice last as the no-key fallback; a provider that is not ready is answered with the exact command or variable that configures it, and nothing is synthesized. The text ceiling is explicit (4000 characters per call), the destination must sit inside the caller's own roots and is refused before any provider call, protected host paths are refused before writing, and the tool never retries a failed synthesis. Raw `audio/pcm` is wrapped in a WAVE container so every result is a file a player opens. Cost reports `measured`, `estimated` or `unknown`, never a zero for an unknown price: `TtsResult` gains an optional vendor-reported `costUsd`, which the local provider sets to a real zero. `toSpokenText` gains a `writtenForms` option so a host that cannot name the content language still strips markdown and links without reading digits with another language's rules.
+- 79a81b3: Add file-path transcription support to `voice_transcribe`: keep the existing extract mode unchanged, accept an authorized local file path, resolve symlinks and check path permissions before reading, and stream the file to providers that support file-path input (Groq, OpenAI, AssemblyAI, ElevenLabs and Mistral wired) without loading the whole file into memory. Provider-declared max file sizes are enforced before upload with a clear error that names configured providers that can accept the file. File jobs are tracked (state, progress, result, cancel, resume id, retry once a job failed or was cancelled), persisted for restart safety, and report provider/model/processed duration/cost with an explicit measured, estimated, or unknown cost status.
+
+### Patch Changes
+
+- 8f1f1ec: Add `@agentproto/voice-local`: a generic on-device text-to-speech provider driven by model cards and pluggable engine adapters, shipped with the `ptts` engine and the `gradium/phonon-40m-fr` card (no bundled weights), and registered in the voice catalogue.
+- 15c3bd6: Add `@agentproto/voice-mistral`: Voxtral 3.1 file transcription and speech generation, with the provider listed in the voice catalogue.
+- Updated dependencies [b65741a]
+  - @agentproto/provider-kit@0.9.1
+
 ## 0.5.2
 
 ### Patch Changes

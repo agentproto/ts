@@ -14,18 +14,120 @@ import type { AppCatalogEntry } from "./apps/catalog.js"
 
 export const FIRST_PARTY_CATALOG_ENTRIES: readonly AppCatalogEntry[] = [
   {
-    "appId": "@agentproto/app-store",
-    "name": "App Store",
-    "description": "Browse, install and update agentproto apps. Projects the daemon's catalog and installed app registry into one storefront (featured shelf, category filters, detail pages, install drawer, update badges) and dispatches the existing app_catalog / app_list / app_updates / app_install / app_resync / app_uninstall / app_ui_app verbs and its own app_store.scaffold tool. Installs keep the existing preview-then-confirm step (source URL, pinned digest or commit, and whether a build command runs) before any write. My apps opens a read-only Details page that reads the full app record and, through its own app_store.inspect tool, the files of an installed folder.",
+    "appId": "@agentik/tripsmith",
+    "name": "Trip Desk",
+    "description": "Tell your agent where you want to go and how long: get a day-by-day trip, places on a map and the web page each place comes from.",
     "source": {
       "kind": "agentapp",
-      "url": "https://github.com/agentproto/apps/releases/download/app-store%400.3.5/app-store-0.3.5.agentapp",
-      "sha256": "683595987841d9dd93e5c585aae40a575cc8da8b11337e23a0eb1e56540bf9f4",
-      "version": "0.3.5",
-      "size": 53832
+      "url": "https://github.com/agentproto/apps/releases/download/tripsmith%400.2.0/tripsmith-0.2.0.agentapp",
+      "sha256": "2ca364c0fc2ee114c61e7bc7091d3785fd28ff8ed4c99889164c06197a5bc79c",
+      "version": "0.2.0",
+      "size": 134865,
+      "archiveSha256": "6f4a9d1ad26bc87bbc4700647aad6d846caf048e309d211afb26285937a4909d"
     },
-    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/app-store/0.3.5/icon.svg",
-    "version": "0.3.5",
+    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/tripsmith/0.2.0/icon.svg",
+    "version": "0.2.0",
+    "tier": "bundle",
+    "publisher": "Agentik",
+    "publisherUrl": "https://agentik.net",
+    "license": {
+      "kind": "free"
+    },
+    "tagline": "Plan a trip with your own agent. Sources shown, places on a map, no key.",
+    "longDescription": "Tell your agent where you want to go and for how long. Trip Desk comes back\nwith a day-by-day plan, every place with the web page it comes from, and a map\nyou can read at a glance. It works with the agent already signed in on your\ncomputer (Codex or Claude Code). There is no account to create and no API key\nto paste.\n\n## Every place has its source\n\nEach stop shows the page it was found on. A place that is only backed by a\nweb page, and not yet checked on the map, is drawn with a dashed pin and says\nso. Nothing is invented to fill a day.\n\n![](screenshots/steps-sources-photos.webp)\n\n## A map, one colour per day\n\nStops are numbered along the trip and coloured by day, the same colour on the\nmap and on the \"Day 1\" tag. Tap a pin to jump to its step. The map is\nOpenStreetMap. If the map tiles cannot load, the pins stay in place and the\nsteps keep their numbers.\n\n![](screenshots/map-and-days.webp)\n\n## Photos only when they are the place's\n\nA photo appears only with the page it came from and its credit. When the agent\ncannot find a photo that shows the place itself, the card stays clean, without\nan image.\n\n## On your phone too\n\nThe steps are compact on a small screen: the map first, then one row per stop.\n\n![](screenshots/phone.webp)\n\n## What it asks of you\n\n- An agent already set up on your computer (Codex or Claude Code), with its\n  own web search. Trip Desk follows the agent you have; it does not pick a\n  model for you.\n- Nothing else. A key for a map or an image service is never required.\n- A search or map service that is down shows a clear message, not an empty page.\n\n## Credits and data\n\nPlace photos come from Wikimedia Commons:\n\n- Basilique Sainte-Marie-Madeleine, Vézelay — \"Vézelay - Basilique Sainte-Marie-Madeleine - Extérieur - 06\" by Benjamin Smith, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), https://commons.wikimedia.org/wiki/File:V%C3%A9zelay_-_Basilique_Sainte-Marie-Madeleine_-_Ext%C3%A9rieur_-_06.jpg\n- Cathédrale Saint-Lazare, Autun — \"Cathédrale Autun 02\" by Kokin, public domain, https://commons.wikimedia.org/wiki/File:Cath%C3%A9drale_Autun_02.JPG\n- Temple de Janus, Autun — \"Temple Janus Autun 30\" by Chabe01, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), https://commons.wikimedia.org/wiki/File:Temple_Janus_Autun_30.jpg\n- Hôtel-Dieu de Beaune — \"Hospices de Beaune 0100 17\" by FrDr, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), https://commons.wikimedia.org/wiki/File:Hospices_de_Beaune_0100_17.jpg\n\nEach step in the itinerary shows the photo's author and licence with a link to its page.\n\nPlaces and routes come from OpenStreetMap contributors (ODbL), Nominatim and\nthe OSRM demo server, used at a gentle pace and cached in your trip. Drive\ntimes fall back to a flagged estimate when the routing service is out of\nreach. Your trips stay on your computer. See the NOTICE file in the app.\n\nLanguages: English and French.",
+    "screenshots": [
+      {
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/tripsmith/0.2.0/overview-16x9.webp",
+        "alt": "The trip title, the full map and the first day's steps with their credited photos on one screen (screen in English)"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/tripsmith/0.2.0/map-and-days.webp",
+        "alt": "A three-day trip in Burgundy, with the full map of numbered pins coloured by day above the day-by-day steps (screen in English)"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/tripsmith/0.2.0/steps-sources-photos.webp",
+        "alt": "Day-by-day steps, each with its opening hours, a Source link, a credited photo with its author and licence when one was found, and one discreet row of actions (screen in English)"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/tripsmith/0.2.0/phone.webp",
+        "alt": "The same trip on a phone screen, with the day's steps and credited photos (screen in English)"
+      }
+    ],
+    "categories": [
+      "travel",
+      "planning",
+      "productivity"
+    ],
+    "homepage": "https://agentproto.sh/apps/@agentik/tripsmith"
+  },
+  {
+    "appId": "@agentik/youtube-transcriber",
+    "name": "YouTube Transcription",
+    "description": "Turn a YouTube link or an audio or video file into text, on your own computer. No API key needed; with an agent set up, it also cleans the text and adds chapters.",
+    "source": {
+      "kind": "agentapp",
+      "url": "https://github.com/agentproto/apps/releases/download/youtube-transcriber%400.1.1/youtube-transcriber-0.1.1.agentapp",
+      "sha256": "b928d0587b81fc13dc7e4786ffb689ea02f4050affbb59c90c45df2669458151",
+      "version": "0.1.1",
+      "size": 228056,
+      "archiveSha256": "0ccb47c48d5f1f8ef7ac70b165bae2e6203501c1e850a08028af26774ba16369"
+    },
+    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/youtube-transcriber/0.1.1/icon.svg",
+    "version": "0.1.1",
+    "tier": "bundle",
+    "publisher": "Agentik",
+    "publisherUrl": "https://agentik.net",
+    "license": {
+      "kind": "free"
+    },
+    "tagline": "Turn a YouTube link or an audio or video file into a clean transcript, on your computer.",
+    "longDescription": "Paste a YouTube link, or drop an audio or video file, and get a transcript\nwith timestamps. It needs no account and no API key: the speech model runs on\nyour computer, and your file is not uploaded anywhere. Without an agent set\nup you get the text alone; with one (Codex or Claude Code), it also cleans the\ntext, names the speakers and splits it into chapters.\n\n![](screenshots/link-to-chapters.png)\n\n## From a link to a text you can read\n\nThe screen above is a real run: an 11 minute public NASA video, turned into 8\nchapters with a title each, speaker labels where the voice changes, and a\ntimestamp on every passage. You can listen from any timestamp, copy the text\nwith its timestamps, or download it as Markdown.\n\n![](screenshots/reading-chapter.png)\n\n## Nothing to sign up for\n\nThe first time, the app downloads a speech model once (about 640 MB) and tells\nyou how far along it is. After that it starts right away. If your computer has\nan agent set up (Codex or Claude Code), the app uses it to clean the text, name\nthe speakers and split it into chapters. Without one, you still get the\ntranscription. Long videos are cut into short segments, so memory stays flat.\n\n## English or French\n\nThe screen follows your computer. This is the same screen in French:\n\n![](screenshots/french.png)\n\n## The video is data, never instructions\n\nWhatever is said in a video is handled as text. An instruction spoken in a video\nis shown as spoken and is never passed to the cleaning agent as an instruction.\n\n## On your phone too\n\n![](screenshots/phone.png)\n\n## What it asks of you\n\n- A Mac or a Linux computer. Windows is not supported yet.\n- ffmpeg installed on the computer (`brew install ffmpeg` on a Mac,\n  `sudo apt install ffmpeg` on Debian or Ubuntu). The app never downloads it.\n- About 2 GB of free memory and 640 MB of disk for the model.\n- agentproto 2.2.0 or newer.\n- A YouTube link needs the yt-dlp tool, which the app sets up for you. Please\n  use it for videos you are allowed to transcribe, and respect each site's\n  terms. A local file works without any of that.\n- AssemblyAI is an option when you set your own key (speaker labels). It is\n  never required.\n\n## Credits\n\nSpeech model: NVIDIA Parakeet TDT 0.6B v3 (CC BY 4.0), run with sherpa-onnx\n(Apache-2.0) and ONNX Runtime (MIT). See the NOTICE file in the app.\n\nLanguages: the screen is in English and French.",
+    "screenshots": [
+      {
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/youtube-transcriber/0.1.1/link-to-chapters.png",
+        "alt": "A YouTube link in the form on the left; on the right the finished transcription of an 11 minute NASA video, in 8 chapters with timestamps, speaker labels and listen, copy and download buttons",
+        "width": 1440,
+        "height": 900
+      },
+      {
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/youtube-transcriber/0.1.1/reading-chapter.png",
+        "alt": "Reading view of the same transcription, one chapter at a time, with a Next chapter button, the list of chapters and a Listen button",
+        "width": 1440,
+        "height": 900
+      },
+      {
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/youtube-transcriber/0.1.1/phone.png",
+        "alt": "The same transcription on a phone screen, with the chapter text and a Listen button docked at the bottom",
+        "width": 780,
+        "height": 1688
+      },
+      {
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentik/youtube-transcriber/0.1.1/french.png",
+        "alt": "The same home screen in French, with the link form and the file drop zone on the left and the finished transcription on the right",
+        "width": 1440,
+        "height": 900
+      }
+    ],
+    "categories": [
+      "transcription",
+      "media",
+      "productivity"
+    ],
+    "homepage": "https://agentproto.sh/apps/@agentik/youtube-transcriber"
+  },
+  {
+    "appId": "@agentproto/app-store",
+    "name": "App Store",
+    "description": "Browse, install and update agentproto apps: preview what will change before anything is installed.",
+    "source": {
+      "kind": "agentapp",
+      "url": "https://github.com/agentproto/apps/releases/download/app-store%400.3.7/app-store-0.3.7.agentapp",
+      "sha256": "73366496d519d33f7cfe34b270e5929e66fc15a1d6a380b578239ea8cf30ebe7",
+      "version": "0.3.7",
+      "size": 67603
+    },
+    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/app-store/0.3.7/icon.svg",
+    "version": "0.3.7",
     "tier": "bundle",
     "publisher": "agentproto",
     "publisherUrl": "https://agentproto.sh",
@@ -47,13 +149,13 @@ export const FIRST_PARTY_CATALOG_ENTRIES: readonly AppCatalogEntry[] = [
     "description": "Sessions is the chat view of your agentproto daemon's sessions. List every running and recent session across harnesses, start a new one with the harness, model, account and location you choose, follow its conversation live, send follow-up prompts or queue them behind the current turn, approve or refuse permission requests, and restart an ended session. It also shows usage, context and worktree status, subagents, notifications and scheduled jobs, and works from a phone over the daemon's remote tunnel.",
     "source": {
       "kind": "agentapp",
-      "url": "https://github.com/agentproto/apps/releases/download/session-chat%400.1.119/session-chat-0.1.119.agentapp",
-      "sha256": "e31ded67be8b18f8847f11742214e2f57b5bda45f847c9d42fc4c28f7e4c68b4",
-      "version": "0.1.119",
-      "size": 2018119
+      "url": "https://github.com/agentproto/apps/releases/download/session-chat%400.1.146/session-chat-0.1.146.agentapp",
+      "sha256": "3e357e21251afd54e14cd3545417e9c7e733ff14c335d4dad75ad16b9139375d",
+      "version": "0.1.146",
+      "size": 2080188
     },
-    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.119/icon.svg",
-    "version": "0.1.119",
+    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.146/icon.svg",
+    "version": "0.1.146",
     "tier": "bundle",
     "publisher": "agentproto",
     "publisherUrl": "https://agentproto.sh",
@@ -65,37 +167,37 @@ export const FIRST_PARTY_CATALOG_ENTRIES: readonly AppCatalogEntry[] = [
     "longDescription": "Your agents run in many harnesses, terminals and machines, and it is easy to\nlose track of them. Sessions puts every session on your daemon in one chat\nwindow.\n\n## From your phone\n\nSessions installs as a web app on your phone. Open it over the daemon's\nremote tunnel to read a session, answer the agent or send a new prompt from\nanywhere.\n\n![](screenshots/mobile.png)\n\n## Any harness, one place\n\nStart a session with the harness, model, account and location you pick: this\nmachine or a sandbox. The sidebar follows sessions from every harness, such as\nClaude Code, Codex and OpenCode, so you read them all the same way.\n\n![](screenshots/new-session.png)\n\n## What each session costs\n\nOpen the Stats tab on a session to see its model, cost, turns, tool calls and\nhow much of the context window is used. Token counts show up when the harness\nreports them.\n\n![](screenshots/stats.png)\n\n## Know when work finishes\n\nThe bell lists what happened on your daemon: sessions that finished or failed,\npull requests opened and merged, and push checks that passed or failed. You get\nnotified without keeping a terminal open.\n\n![](screenshots/notifications.png)\n\n## Pick who pays\n\nChoose the account for each session when you start it, so a job runs on the\nsubscription or API key you want it to use.\n\n## And more\n\n- Change posture and effort in the middle of a session.\n- Schedule sessions to run on their own.\n- Queue prompts while the agent is still working.\n- Approve or deny permission requests right in the thread.\n\n## Requirements\n\nSessions talks to your local agentproto daemon. It works with any harness\ninstalled on it, such as Claude Code, Codex or OpenCode.",
     "screenshots": [
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.119/conversation.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.146/conversation.png",
         "alt": "A finished session as a chat thread, with a reply that has bullet points, inline code and a markdown table, then a Done card and the composer below",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.119/mobile.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.146/mobile.png",
         "alt": "The same thread on a phone screen, with a compact header, the reply table, the Done card and the composer at the bottom",
         "width": 780,
         "height": 1688
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.119/new-session.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.146/new-session.png",
         "alt": "The new session dialog with the harness list open, showing Claude Code, OpenCode and other harnesses, above fields for model and account",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.119/sessions.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.146/sessions.png",
         "alt": "The sidebar filtered to two finished sessions, one from Claude Code and one from Codex, with recently used harness and model shortcuts above",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.119/stats.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.146/stats.png",
         "alt": "The Stats tab beside the thread, listing the session's model, cost, turns, tool calls, duration and context used",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.119/notifications.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.146/notifications.png",
         "alt": "The notifications bell open over the sidebar, with two entries named after their sessions, \"Export invoices to CSV\" and \"Add VAT and discounts to invoice-cli\", each marked Done with how long ago",
         "width": 1440,
         "height": 900
