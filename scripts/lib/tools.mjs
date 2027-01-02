@@ -759,9 +759,10 @@ function allTools(ctx) {
         let stampedBody = body
         // Lazy — see the top-of-file note: loading these statically would crash
         // every tools.mjs consumer that runs without a built @agentproto/runtime.
-        const { buildFooter, MARKER } = await import('./provenance-footer.mjs')
-        if (!body.includes(MARKER)) {
-          try {
+        // The branch is already pushed: a missing build must not stop the PR.
+        try {
+          const { buildFooter, MARKER } = await import('./provenance-footer.mjs')
+          if (!body.includes(MARKER)) {
             const { computeProvenance } = await import('../../packages/worktree/dist/index.mjs')
             const provInfo = await computeProvenance(ROOT)
             const sessions = provInfo?.sessions ?? []
@@ -780,9 +781,9 @@ function allTools(ctx) {
               const footer = buildFooter({ prov, authMode: primary.authMode, sha, kind: 'PR' })
               stampedBody = `${body}${footer}`
             }
-          } catch (err) {
-            console.warn(`[gh_open_pr] provenance footer skipped: ${err instanceof Error ? err.message : String(err)}`)
           }
+        } catch (err) {
+          console.warn(`[gh_open_pr] provenance footer skipped: ${err instanceof Error ? err.message : String(err)}`)
         }
         const url = execFileSync('gh', [
           'pr', 'create', '--base', target, '--head', branch, '--title', title, '--body', stampedBody,

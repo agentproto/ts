@@ -179,6 +179,14 @@ Comment any of these (slash-command, or \`${config.botMention} <verb> …\`):
 
 You can also just \`${config.botMention} <free-text request>\` and I'll interpret it.`
 
+// A PR opened here runs in CI with the repository's secrets before anyone reads it.
+const WRITES_CODE = ['pr', 'implement', 'freeform']
+const ISSUE_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(process.env.ISSUE_ASSOCIATION)
+if (ISSUE_NUMBER && !PR_NUMBER && WRITES_CODE.includes(parsed.verb) && !ISSUE_TRUSTED) {
+  postComment('This command does not write code from an issue opened by someone outside the project. A member can open an issue that restates the request.')
+  process.exit(0)
+}
+
 switch (parsed.verb) {
   case 'help': {
     postComment(HELP)
