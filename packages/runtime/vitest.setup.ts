@@ -1,8 +1,7 @@
 // First: nothing may resolve a home before this replaces it.
-import "../../vitest.isolate-home"
+import { runTmp } from "../../vitest.isolate-home"
 import { afterEach, beforeEach } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setDataLocationTempRoots } from "./src/apps/data-temp-roots.js"
 import { initDataRoot } from "./src/apps/data-markers.js"
@@ -43,7 +42,7 @@ beforeEach(async () => {
   // run without the shim; command-guard-shim.test.ts drives it explicitly.
   prevCommandGuard = process.env.AGENTPROTO_COMMAND_GUARD
   process.env.AGENTPROTO_COMMAND_GUARD = "off"
-  home = await mkdtemp(join(tmpdir(), "agp-runtime-test-home-"))
+  home = await mkdtemp(join(runTmp, "agp-runtime-test-home-"))
   process.env.HOME = home
   // AIP-53 markers: the default data root (`~/.agentproto/app-data`) and
   // state root (`~/.agentproto/app-state`) resolve under this per-test HOME,

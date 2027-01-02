@@ -78,7 +78,9 @@ if (!installed.takeHomeViolations) {
 const take = (): string[] => violations.splice(0)
 installed.takeHomeViolations = take
 
-const home = fs.mkdtempSync(join(tmpdir(), "agp-test-home-"))
+/** Where this run makes its temporary homes (`vitest.tmp-root.ts`). */
+export const runTmp = process.env.AGENTPROTO_TEST_TMP_ROOT || tmpdir()
+const home = fs.mkdtempSync(join(runTmp, "agp-test-home-"))
 process.env.HOME = home
 process.env.USERPROFILE = home
 delete process.env.AGENTPROTO_HOME
