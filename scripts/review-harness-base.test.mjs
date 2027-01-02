@@ -222,7 +222,7 @@ test("instruction files in subfolders come from the default branch and stay out 
 
   const script = new URL("default-instructions.sh", import.meta.url).pathname
   const run = () => execFileSync("bash", [script, "main"], { cwd: repo })
-  const report = () => execFileSync("bash", [script, "--report"], { cwd: repo, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "" } })
+  const report = (actions = "") => execFileSync("bash", [script, "--report"], { cwd: repo, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: actions } })
   assert.equal(report(), "", "nothing was set aside yet")
   run()
   run()
@@ -244,6 +244,7 @@ test("instruction files in subfolders come from the default branch and stay out 
   write("pkg/AGENTS.md", "edited")
   write("pkg/sub dir/CLAUDE.md", "recreated")
   assert.deepEqual(report().trim().split("\n").sort(), ["pkg/AGENTS.md", "pkg/sub dir/CLAUDE.md"].map(p => `NOT DELIVERED (instruction file in a subfolder): ${p}`))
+  assert.deepEqual(report("true").trim().split("\n").sort(), ["pkg/AGENTS.md", "pkg/sub dir/CLAUDE.md"].map(p => `::warning::NOT DELIVERED (instruction file in a subfolder): ${p}`))
   git("add", "-A", "--", ".", ":(exclude)AGENTS.md")
   git("commit", "--quiet", "-m", "fix")
   assert.equal(git("show", "--name-only", "--format=", "HEAD"), "pkg/x.ts")
