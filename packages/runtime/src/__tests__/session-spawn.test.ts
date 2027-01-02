@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { createMemoryGuard, installMemoryGuard, MEMORY_GUARD_DEFAULTS } from "../host/memory-guard.js"
 import { spawnFailureStatus } from "../http/http-spawn-args.js"
+import { buildSpawnSessionHttpArgs } from "../http/http-server.js"
 
 // Control the providers.json api-key lookup deterministically (the resolver's
 // api-key store source), so these tests never read the real ~/.agentproto file.
@@ -9607,8 +9608,7 @@ describe("spawnAgentSession - spawn proof gate", () => {
     expect(stdioMountReport("observe").counts.no_caller).toBe(0)
   })
 
-  it("(m4) a request body cannot set callerCredentialSessionId", async () => {
-    const { buildSpawnSessionHttpArgs } = await import("../http/http-server.js")
+  it("(m4) a request body cannot set callerCredentialSessionId", () => {
     const args = buildSpawnSessionHttpArgs(
       { adapter: "mock", cwd: "/tmp", callerCredentialSessionId: "sess_evil" },
       "mock",
