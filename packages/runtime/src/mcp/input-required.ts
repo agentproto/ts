@@ -488,6 +488,10 @@ export interface DriveShareRelayDeps {
   getPolicyFingerprint: (alias: string, toolName: string, entry: ImportedMcpEntry) => Promise<string>
   /** The caller's workspace/cwd for hook resolution. */
   workspaceForCaller?: (callerSessionId: string | undefined) => string | undefined
+  /** Endpoint override for tests; defaults to the official Drive endpoint. */
+  endpoint?: string
+  /** Client factory override for tests. */
+  createClient?: typeof createDriveModernClient
   log?: (line: string) => void
   now?: () => number
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
@@ -670,8 +674,8 @@ export class DriveShareRelay {
 
     try {
       // Build client.
-      const client = createDriveModernClient({
-        url: DRIVE_SHARE_ENDPOINT,
+      const client = (this.deps.createClient ?? createDriveModernClient)({
+        url: this.deps.endpoint ?? DRIVE_SHARE_ENDPOINT,
         prepareHeaders: async () => ({ authorization: `Bearer ${currentToken}` }),
       })
 
