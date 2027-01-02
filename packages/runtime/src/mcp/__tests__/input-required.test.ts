@@ -20,6 +20,7 @@ import { done, driveServer as fakeDriveServer, question, type Rpc, type Script }
 import { DRIVE_SHARE_DEFAULT_DEADLINE_MS, DriveShareRelay, type DriveShareAuthorityNow, type DriveShareRelayDeps } from "../input-required.js"
 import { createDriveModernClient } from "../modern/drive-client.js"
 import type { DriveShareBinding } from "../modern/drive-share.js"
+import type { ShareNotice } from "../modern/share-notice.js"
 import { IMPORTED_MCPS_PATH, type ImportedMcpEntry } from "../imports.js"
 import { importShape, McpProxyRegistry } from "../proxy.js"
 import { McpClientPool, PooledMcpClient } from "../client-pool.js"
@@ -343,7 +344,7 @@ describe("Drive share relay", () => {
   it("sends_first_calls_one_at_a_time_so_one_unasked_share_closes_the_rest", async () => {
     const { engine } = mkEngine()
     const drive = await driveServer({ first: async () => { await new Promise(r => setTimeout(r, 100)); return done } })
-    const told: string[] = []
+    const told: ShareNotice[] = []
     const relay = mkRelay(engine, drive.url, { tellOwner: async m => void told.push(m) })
     const outcomes = await Promise.all(Array.from({ length: 8 }, (_, i) => share(relay, { args: { ...ARGS, emailAddress: `p${i}@b.com` } })))
     expect(drive.calls()).toHaveLength(1)

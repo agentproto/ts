@@ -4,6 +4,7 @@ import { createApprovalsEngine } from "../../approvals/engine.js"
 import { createSessionEventBus } from "../../sessions/event-bus.js"
 import { ownerProofFromHumans } from "../../approvals/owner-proof.js"
 import { applyReachAnswer } from "../answer.js"
+import { newOperationId } from "../../approvals/request-intake/index.js"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -34,7 +35,7 @@ function makeRecord(engine: ReturnType<typeof mkEngine>["engine"]) {
     },
     payload: { relay: "drive-share", argsHash: "abc" },
     channels: [CHANNEL],
-    intake: { personal: true },
+    intake: { personal: true, operationId: newOperationId() },
   }, { sessionId: "sess_caller" })
 }
 
@@ -76,7 +77,7 @@ describe("drive share decision (Telegram)", () => {
   })
 
   it("service_text_is_sent_inside_a_pre_entity_without_links", async () => {
-    const { engine, dir } = mkEngine()
+    const { engine, dir, sessionEvents } = mkEngine()
     const record = makeRecord(engine)
     const calls: Array<{ url: string; body: any }> = []
     const fetchImpl = vi.fn(async (url: string, init?: any) => {
@@ -85,6 +86,7 @@ describe("drive share decision (Telegram)", () => {
     })
     const bridge = createApprovalTelegramBridge({
       engine,
+      events: sessionEvents,
       telegramCreds: { read: async () => ({ token: "tok" }) } as any,
       alias: "default",
       chatId: "100",
@@ -112,7 +114,7 @@ describe("drive share decision (Telegram)", () => {
   })
 
   it("renders_full_act_and_separate_service_text_on_telegram", async () => {
-    const { engine, dir } = mkEngine()
+    const { engine, dir, sessionEvents } = mkEngine()
     const record = makeRecord(engine)
     const calls: Array<{ url: string; body: any }> = []
     const fetchImpl = vi.fn(async (url: string, init?: any) => {
@@ -121,6 +123,7 @@ describe("drive share decision (Telegram)", () => {
     })
     const bridge = createApprovalTelegramBridge({
       engine,
+      events: sessionEvents,
       telegramCreds: { read: async () => ({ token: "tok" }) } as any,
       alias: "default",
       chatId: "100",
