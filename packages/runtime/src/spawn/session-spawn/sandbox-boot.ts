@@ -1268,13 +1268,14 @@ export async function bootSandboxAgentSession(opts: {
     }
     const errMsg = err instanceof Error ? err.message : String(err)
     const missingCwd =
-      opts.explicitCwd && providerSlug !== "local"
+      (opts.explicitCwd || opts.boxCwdRequest !== undefined) && providerSlug !== "local"
         ? errMsg.match(/cwd '([^']+)' does not exist/)
         : null
     if (missingCwd) {
       const dir = missingCwd[1] ?? boxCwd
-      const defaultNote = handle.defaultCwd
-        ? ` Omit \`cwd\` to use the sandbox's default workspace directory (${handle.defaultCwd}).`
+      const defaultDir = workspacePlan?.checkoutDir ?? tarTarget?.dir ?? handle.defaultCwd
+      const defaultNote = defaultDir
+        ? ` Omit \`cwd\` to use the sandbox's default workspace directory (${defaultDir}).`
         : handle.omitCwdWhenImplicit
           ? " Omit `cwd` to use the provider's default workspace directory."
           : " Omit `cwd` to use the sandbox's default workspace directory."

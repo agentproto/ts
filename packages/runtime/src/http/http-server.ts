@@ -77,7 +77,7 @@ import {
 import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "../git/gc-jobs.js"
 import type { BackgroundJobProgress } from "../automation/background-jobs.js"
 import { resolveCodexThreadClaim } from "../codex-caller-claim.js"
-import { promptRefusal } from "./prompt-refusal.js"
+import { promptRefusal } from "./prompt-refusal.js"; import { sendAndReadTurnError } from "./prompt-turn-error.js"
 import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire } from "../sessions/sessions.js"
 import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
 import { parseCallerSessionIdHeader, parseCallerSessionIdQuery, reservedCallerClaim } from "./caller-claims.js"
@@ -6783,7 +6783,8 @@ code { color: #9ad; }
         // not to get. Both arms now honour it identically. `queue`/`force`
         // are NOT supported here — a blocking caller can't be told "your
         // prompt is waiting" without a second read; use ?wait=false.
-        const prevErroredAt = registry.get(id)?.lastTurnErroredAt; await registry.sendPrompt(id, prompt, { interrupt, coldWakeGuard: true, ...(forceResume ? { forceResume: true } : {}), ...promptAttribution({ registry, targetId: id, prompt, claimedId: resolveCallerSessionIdFor?.(req) }) }); const d = registry.get(id), freshTurnError = d?.lastTurnErrorMessage && d.lastTurnErroredAt && d.lastTurnErroredAt !== prevErroredAt ? { message: d.lastTurnErrorMessage, ...(d.lastTurnErrorDetail ? { detail: d.lastTurnErrorDetail } : {}) } : undefined; json(200, { ok: true, id, ...(freshTurnError ? { turnError: freshTurnError } : {}) })
+        const outcome = await sendAndReadTurnError(registry, id, () => registry.sendPrompt(id, prompt, { interrupt, coldWakeGuard: true, ...(forceResume ? { forceResume: true } : {}), ...promptAttribution({ registry, targetId: id, prompt, claimedId: resolveCallerSessionIdFor?.(req) }) }))
+        json(200, { ok: true, id, ...outcome })
       }
     } catch (err) {
       const refused = promptRefusal(err)

@@ -833,10 +833,14 @@ already-running session. Default is fire-and-forget and queued behind any
 in-flight turn — the reply is not printed; read it back with
 [`story`](#story-id-or-name) or [`export`](#export-id-or-name).
 
+Over HTTP, the blocking form answers `200` once the prompt was delivered and
+its turn is over, even when the turn itself failed. The body then carries
+`turnError: { message, detail? }`: check it, not only the status.
+
 | Flag | Purpose |
 |------|---------|
 | `--prompt <text>`, `-p` | Message to send (required). |
-| `--wait` | Block until the turn this prompt starts has drained. |
+| `--wait` | Block until the turn this prompt starts has drained. Exits 1 when that turn ended in an error. |
 | `--interrupt` | Cancel the in-flight turn and dispatch immediately instead of queuing. |
 | `--force` | Jump the prompt queue (only meaningful without `--wait`). |
 | `--json` | Emit the raw server response as JSON. |
