@@ -5298,7 +5298,7 @@ export async function startHttpServer(
           const linkAuthMatch = path.match(/^\/apps\/(.+)\/link-auth$/)
           if (linkAuthMatch && req.method === "POST") {
             if (!isSameOriginRequest(req) && guardBrowserOrigin(req, res)) return
-            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry, { actorIds: opts.approvalsHumanTelegramIds ?? [], botAliases: opts.appToolCallDeps?.linkOwner?.botAliases ?? ["default"], channelWired: opts.approvals !== undefined && opts.approvalsLinkChannel !== undefined })
+            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry, { actorIds: opts.approvalsHumanTelegramIds ?? [], botAliases: opts.appToolCallDeps?.linkOwner?.botAliases ?? ["default"], channelWired: opts.approvals !== undefined && opts.approvalsLinkChannel !== undefined }, ...(opts.approvalsPageDecides && opts.approvals ? { pageDecides: { read: (id: string) => opts.approvals?.get(id) } } : {}))
             return
           }
           // Binary sibling of the app_external_read MCP tool — streams a

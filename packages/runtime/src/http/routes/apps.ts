@@ -12,6 +12,8 @@ import { handleModuleRoleCall } from "./module-role-call.js"
 import type { WorkflowRunner } from "../../orchestration/workflow-runner.js"
 import { errorResult } from "../../apps/install/tool-result.js"
 import { authorizeAppLink, type AuthorizeAppLinkInput } from "../../apps/link-auth.js"
+import { verifyAppLinkToken } from "../../apps/link-token.js"
+import { pageSessionBinding } from "../../approvals/page-session-binding.js"
 import { linkCapabilities, type LinkApprovalFacts } from "../../apps/owner-opening/capabilities.js"
 import { currentApprovalPageApp } from "../../apps/link-gate.js"
 import { verifyAppLinkSessionToken } from "../../apps/link-token.js"
@@ -242,6 +244,12 @@ export async function handleAppLinkAuth(
   useProof?: AuthorizeAppLinkInput["useProof"],
   registry?: AppRegistry,
   approvals?: Omit<LinkApprovalFacts, "pageApp">,
+  /** Set only when the host says the approval page decides: the exchange is then bound to the request and the act the
+   *  page displayed, before a session token is minted. Absent: this exchange is exactly what it was. */
+  pageDecides?: {
+    /** The request as the daemon holds it, or undefined when it does not. */
+    read: (approvalId: string) => { id: string; payloadHash?: string } | undefined
+  },
 ): Promise<void> {
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
@@ -251,11 +259,35 @@ export async function handleAppLinkAuth(
     json(501, { ok: false, error: "link-auth is not enabled on this daemon (no Telegram bot credential store wired)." })
     return
   }
-  const body = (await readJsonBody(req)) as { linkToken?: unknown; initData?: unknown } | null
+  const body = (await readJsonBody(req)) as
+    | { linkToken?: unknown; initData?: unknown; approvalId?: unknown; viewedPayloadHash?: unknown }
+    | null
   if (operatorProofMissing(req)) return refuseNoProof(res)
   if (!body || typeof body.linkToken !== "string" || typeof body.initData !== "string") {
     json(400, { ok: false, error: 'body must be `{ "linkToken": string, "initData": string }`.' })
     return
+  }
+  // A page decides what it displayed: the request its link names, and the act it showed. Asked before a token exists, so a
+  // refusal leaves no session behind.
+  let extraClaims: Record<string, string> | undefined
+  if (pageDecides) {
+    const verifiedLink = verifyAppLinkToken(body.linkToken, keyPath)
+    if (!verifiedLink.ok) {
+      json(401, { ok: false, error: `invalid link token: ${verifiedLink.error}` })
+      return
+    }
+    const claimed = verifiedLink.payload.claims.approvalId
+    const binding = pageSessionBinding({
+      claimedApprovalId: claimed,
+      askedApprovalId: typeof body.approvalId === "string" ? body.approvalId : undefined,
+      viewedPayloadHash: typeof body.viewedPayloadHash === "string" ? body.viewedPayloadHash : undefined,
+      approval: claimed === undefined ? undefined : pageDecides.read(claimed),
+    })
+    if (!binding.ok) {
+      json(403, { ok: false, error: binding.reason })
+      return
+    }
+    extraClaims = binding.claims
   }
   const result = await authorizeAppLink({
     linkToken: body.linkToken,
@@ -265,6 +297,7 @@ export async function handleAppLinkAuth(
     ...(registry ? { registry } : {}),
     ...(keyPath ? { keyPath } : {}),
     ...(useProof ? { useProof } : {}),
+    ...(extraClaims ? { extraClaims } : {}),
     ...(req.socket.remoteAddress ? { ip: req.socket.remoteAddress } : {}),
     ...(typeof req.headers["user-agent"] === "string" ? { userAgent: req.headers["user-agent"] } : {}),
   })
