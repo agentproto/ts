@@ -166,22 +166,43 @@ describe("complete convention cards", () => {
 })
 
 describe("a page-required request with no page address", () => {
-  it("webview: a notice only, no Approve or Refuse anywhere", async () => {
-    const rec = record({ presentation: "webview", summary: "Short", sections: [{ title: "Mail", text: "Hello" }] })
+  it("webview: the whole request reaches the chat, no button, and it says where to answer", async () => {
+    const rec = record({ presentation: "webview", summary: "Short", sections: [{ title: "Mail", text: "Hello from the invented request" }] })
     const { bridge, sent } = setup(rec)
     expect(await bridge.announce(rec.id)).toEqual({ posted: true, fallback: "approval-page-required" })
-    expect(sent).toHaveLength(1)
+    const all = htmlToPlain(sent.map(m => m.text).join("\n"))
+    // The defect this pins: the card announced the request and named no page, while the request itself never arrived.
+    expect(all).toContain("Hello from the invented request")
     expect(decisionButtons(sent)).toEqual([])
-    expect(sent[0]!.text).toContain("Cannot be decided from Telegram")
-    expect(sent[0]!.text).toContain("approvals.uiBaseUrl")
+    expect(sent.flatMap(m => labels(m.keyboard))).toEqual([])
+    expect(all).toContain("shown here in full")
+    expect(all).toContain("the window that asked for it")
+    // Nothing tells the owner to configure a page that is not the answer any more.
+    expect(all).not.toContain("approvals.uiBaseUrl")
   })
 
-  it("files the chat does not receive: the same notice, no decision button", async () => {
+  it("a refused page address: the act goes out in full too, with the reason and no button", async () => {
+    const rec = record({
+      presentation: "webview",
+      summary: "Starting a program",
+      sections: [{ title: "Program", text: "invented-program --serve --port 0" }],
+    })
+    const { bridge, sent } = setup(rec, { pageUrl: { refusal: "the page of that app cannot show this request" } })
+    expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+    const all = htmlToPlain(sent.map(m => m.text).join("\n"))
+    expect(all).toContain("invented-program --serve --port 0")
+    expect(all).toContain("the page of that app cannot show this request")
+    expect(all).toContain("shown here in full")
+    expect(decisionButtons(sent)).toEqual([])
+  })
+
+  it("files the chat does not receive: the full text as well, no decision button", async () => {
     const rec = record({ summary: "Short", attachments: ["/tmp/invented-a.pdf"] })
     const { bridge, sent } = setup(rec)
     const result = await bridge.announce(rec.id)
     expect(result).toEqual({ posted: true, fallback: "approval-page-required" })
     expect(decisionButtons(sent)).toEqual([])
+    expect(htmlToPlain(sent.map(m => m.text).join("\n"))).toContain("shown here in full")
   })
 
   it("with a page address: only Voir (unchanged)", async () => {

@@ -432,7 +432,7 @@ export function cardPageRefusal(uiBaseUrl: string | undefined): string | undefin
   try {
     const id = APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]
     if (id === undefined || id === "") return undefined
-    return `approvals.uiBaseUrl names the page of ${id}, which cannot show this request and cannot decide it here: this request is sent in full instead`
+    return `approvals.uiBaseUrl names the page of ${id}, which cannot show this request: it is sent here in full, and is answered where it was opened`
   } catch {
     return undefined
   }
