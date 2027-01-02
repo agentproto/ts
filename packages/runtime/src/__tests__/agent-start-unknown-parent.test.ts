@@ -224,7 +224,7 @@ describe("agent_start parentSessionId hint", () => {
     }
   })
 
-  it("fixes parentage two levels deep (child spawns grandchild with unknown parent)", async () => {
+  it("fixes parentage two levels deep; grandparent can stop grandchild and the whole branch", async () => {
     const registry = createSessionsRegistry({ persist: false })
     const root = registry.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: fakeSession(), adapterSlug: "mock" })
     const asRoot = await connect(registry, { callerSessionId: root.id })
@@ -238,10 +238,14 @@ describe("agent_start parentSessionId hint", () => {
     const grandchild = registry.get(grandBody.id)!
     expect(grandchild.parentSessionId).toBe(child.id)
 
-    // Root can stop its direct child; grandchild remains correctly parented to child.
-    const stop = await asRoot.client.callTool({ name: "agent_kill", arguments: { sessionId: child.id } }) as { isError?: boolean }
-    expect(stop.isError).toBeFalsy()
+    // Grandparent has the right to stop the grandchild (ancestor in the spawn tree).
+    const stopGrandchild = await asRoot.client.callTool({ name: "agent_kill", arguments: { sessionId: grandchild.id } }) as { isError?: boolean }
+    expect(stopGrandchild.isError).toBeFalsy()
+    expect(registry.get(grandchild.id)?.status).toBe("killed")
+
+    // Stopping the whole branch: stop each remaining session in the tree.
+    const stopChild = await asRoot.client.callTool({ name: "agent_kill", arguments: { sessionId: child.id } }) as { isError?: boolean }
+    expect(stopChild.isError).toBeFalsy()
     expect(registry.get(child.id)?.status).toBe("killed")
-    expect(registry.get(grandchild.id)?.parentSessionId).toBe(child.id)
   })
 })
