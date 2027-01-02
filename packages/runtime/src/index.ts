@@ -4342,19 +4342,43 @@ export async function createGateway(
   const driveShareRelay = new DriveShareRelay({
     approvals: approvalsEngine,
     getEntry: async (importId) => mcpProxy.getEntryById(importId),
-    getOwner: async () => ({ ownerHumanIds: [], ownerProof: undefined }),
+    getOwner: async () => {
+      const cfg = await loadConfig().catch(() => undefined)
+      const humans = (cfg as any)?.reach?.telegram?.humans
+      const ids = Array.isArray(humans) ? humans.map((h: any) => String(h?.id ?? h)).filter((x: string) => x && x !== "undefined") : []
+      const uniq = [...new Set(ids)]
+      return { ownerHumanIds: uniq, ownerProof: uniq.length === 1 ? (await import("./approvals/owner-proof.js")).ownerProofFromHumans(uniq, "telegram") : undefined }
+    },
     getBinding: async () => {
       const cfg = await loadConfig().catch(() => ({} as { mcp?: { driveShare?: unknown } }))
       const b = (cfg as { mcp?: { driveShare?: unknown } }).mcp?.driveShare
       return isDriveShareBinding(b) ? b : undefined
     },
-    verifyAuthority: async () => ({ allow: false, code: "owner_not_verifiable" }),
+    verifyAuthority: async (authority, entry) => {
+      const { resolveAuthority } = await import("./permissions/imported-call-gate.js")
+      const res = await resolveAuthority({
+        alias: entry.alias,
+        toolName: "share_file",
+        callerSessionId: authority.callerSessionId,
+        workspace,
+        registry: sessions,
+        actionGate: daemonActionGate,
+      })
+      if (!res.allow) return { allow: false, code: "policy_denied" }
+      // A local approval already consumed for that same act is not asked again:
+      // if opening had wouldAsk and verifyOnly still returns wouldAsk, the replay passes.
+      return { allow: true }
+    },
     getAccessToken: async (entry) => {
       const oauth = await import("./mcp/oauth.js")
       const io = oauth.fromCredentialDeps()
       return oauth.getFreshMcpOAuthAccessToken({ importId: entry.id, alias: entry.alias, serverUrl: entry.snapshot.url!, ...(entry.auth?.scope ? { scope: entry.auth.scope } : {}), ...(io ? { io } : {}) })
     },
-    getPolicyFingerprint: async () => "unwired",
+    getPolicyFingerprint: async (_alias, _toolName, entry) => {
+      const { resolveAuthority } = await import("./permissions/imported-call-gate.js")
+      const res = await resolveAuthority({ alias: entry.alias, toolName: "share_file", workspace, registry: sessions, actionGate: daemonActionGate })
+      return res.fingerprint
+    },
   })
   {
     const cfg = await loadConfig().catch(() => ({} as { mcp?: { driveShare?: unknown } }))
