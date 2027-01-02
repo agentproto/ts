@@ -303,7 +303,11 @@ describe("page qui decide", () => {
   })
   it("10. les essais d'un etranger sur une demande bloquent le proprietaire une minute (frein actuel, corrige dans la suite)", () => on(async base => {
     const a = requestApproval(); card(a.id)
-    for (let i = 0; i < 12; i++) await open(base, a.id, "faux")
-    expect((await open(base, a.id)).status).toBe(429)
+    // A stranger's attempts run out on an allowance of their own, and not one of them is charged to the answer of the human this
+    // card reached: the page still opens for them, however many strangers tried.
+    let refusedToStranger = false
+    for (let i = 0; i < 40 && !refusedToStranger; i++) refusedToStranger = (await open(base, a.id, "faux")).status === 429
+    expect(refusedToStranger).toBe(true)
+    expect((await open(base, a.id)).status).toBe(200)
   }))
 })

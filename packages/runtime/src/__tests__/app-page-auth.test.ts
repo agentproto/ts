@@ -54,7 +54,7 @@ function deps(overrides: Partial<AppPageAuthDeps> = {}) {
     receiptOf: () => RECEIPT,
     botTokenOf: async () => "123456:the-secret",
     ownerIds: ["42"],
-    attempts: createPageAttempts({ perRequest: 50, global: 500, perIdentity: 50, windowMs: 60_000, maxRequests: 50 }, () => 0),
+    attempts: createPageAttempts({ perRequest: 50, perIdentity: 50, unprovenPerRequest: 500, unprovenWhole: 500, windowMs: 60_000, maxRequests: 50 }, () => 0),
     mint: input => {
       minted.push(input)
       return { token: "page-session", exp: 1 }

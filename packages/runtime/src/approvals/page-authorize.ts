@@ -1,10 +1,11 @@
 /**
  * The one exchange a page opened from a card may make, in the order it must happen.
  *
- * Everything a stranger can spend is spent first: the route's own allowance and this request's, counted before any proof is
- * looked at. Only then is the proof verified — against the bot that actually sent THIS card, named by the receipt the daemon
- * wrote at send time, never against a bot the opener names — and only once an identity is proven does that identity's own
- * allowance get spent.
+ * The proof is verified against the bot that actually sent THIS card, named by the receipt the daemon wrote at send time, never
+ * against a bot the opener names. Being provable is not being the person the card reached, though: anyone the channel vouches for who speaks
+ * to that bot can prove an identity, so the allowances a legitimate opener needs are spent only once the exchange has ACCEPTED
+ * the identity, and an attempt that gets nowhere is charged to an allowance of its own. That is what keeps a stranger from
+ * closing the answer of the person the card went to.
  *
  * The act is never returned by a refusal: a page that cannot prove who opened it learns nothing about the request, not even
  * whether it exists. Outward, every refusal below is one code and one sentence; the precise reason stays in the local log.
@@ -46,8 +47,9 @@ export type PageAuthReason =
   | "act_unknown"
   /** The page displayed an act that is no longer the request's. */
   | "act_changed"
-  /** The route's or this request's allowance is spent. */
-  | "too_many_here"
+  /** Repeated failures: the allowance for attempts that prove nothing is spent. */
+  | "too_many_unproven"
+  /** This request's allowance is spent, counted for the identity the page proved and the exchange accepted. */
   | "too_many_for_this_request"
   /** This identity's allowance is spent (counted only once the identity is proven). */
   | "too_many_for_you"
@@ -98,12 +100,17 @@ const cleaned = (value: string | undefined): string | undefined => {
   return trimmed === undefined || trimmed === "" ? undefined : trimmed
 }
 
+/**
+ * An attempt that got nowhere: refused as one, charged to an allowance of its own — never to the one the card's human answers
+ * this request with, which is why a stranger's patience cannot close their page.
+ */
+function refusedAttempt(input: PageAuthInput, asked: string | undefined, reason: PageAuthReason): PageAuthResult {
+  const spent = input.attempts.afterFailedProof(asked)
+  return spent === undefined ? { ok: false, reason, status: PAGE_REFUSAL.status } : { ok: false, reason: spent, status: PAGE_TOO_MANY.status }
+}
+
 export async function authorizePageExchange(input: PageAuthInput): Promise<PageAuthResult> {
   const asked = cleaned(input.askedApprovalId)
-  // Counted first, on the string the page sent: a stranger can spend this, and nothing else.
-  const spent = input.attempts.beforeProof(asked)
-  if (spent === "too_many_here") return { ok: false, reason: "too_many_here", status: PAGE_TOO_MANY.status }
-  if (spent === "too_many_for_this_request") return { ok: false, reason: "too_many_for_this_request", status: PAGE_TOO_MANY.status }
   if (asked === undefined) return { ok: false, reason: "no_request", status: PAGE_REFUSAL.status }
   const approval = input.approval
   if (approval === undefined || approval.id !== asked) return { ok: false, reason: "request_unknown", status: PAGE_REFUSAL.status }
@@ -122,17 +129,19 @@ export async function authorizePageExchange(input: PageAuthInput): Promise<PageA
   if (cleaned(input.resolvedBotId) !== botId) return { ok: false, reason: "another_bot_now", status: PAGE_REFUSAL.status }
 
   const proven = await input.verify(receipt)
-  if (!proven.ok) return { ok: false, reason: "identity_unproven", status: PAGE_REFUSAL.status }
+  if (!proven.ok) return refusedAttempt(input, asked, "identity_unproven")
   const identityId = cleaned(proven.identityId)
-  if (identityId === undefined) return { ok: false, reason: "identity_unproven", status: PAGE_REFUSAL.status }
+  if (identityId === undefined) return refusedAttempt(input, asked, "identity_unproven")
 
-  // This identity's own allowance, only now that it is proven.
-  const perIdentity = input.attempts.afterProof(identityId)
-  if (perIdentity === "too_many_for_you") return { ok: false, reason: "too_many_for_you", status: PAGE_TOO_MANY.status }
-
+  // Who opened the page is judged before any allowance is spent: a proof says this identity is real, not that it is the human
+  // this card reached, and only the human it did may spend the answer to it.
   if (pageIdentityRefusal({ verifiedIdentityId: identityId, receipt: { ...(holder ? { identityId: holder } : {}) }, ownerIds: input.ownerIds }) !== undefined) {
-    return { ok: false, reason: "identity_refused", status: PAGE_REFUSAL.status }
+    return refusedAttempt(input, asked, "identity_refused")
   }
+
+  // This request's allowance and this identity's, now that the exchange accepted the identity they belong to.
+  const spent = input.attempts.afterProof(identityId, asked)
+  if (spent !== undefined) return { ok: false, reason: spent, status: PAGE_TOO_MANY.status }
 
   // The act it may see and decide is the one the daemon holds now; a page that names another one showed something else.
   const binding = pageSessionBinding({

@@ -1,16 +1,23 @@
 /**
- * The page route's brake: spent before the proof, and by identity only once the proof holds.
+ * The page route's brake, and the one thing it must never do: let a stranger close the door of the person a card reached.
  *
- * The regression this pins: behind a tunnel nothing about the connection is trustworthy, so an allowance counted by address
- * would be either useless or a way to lock the owner out. Here a stranger can spend the route's and a request's allowance —
- * never an identity's, since an identity is only counted once the exchange proved it.
+ * Behind a tunnel nothing about the connection is trustworthy, so nothing is counted by address; and a proof only says an
+ * identity is real, not that it is the human this card went to. So the allowances an accepted identity needs are spent by that
+ * identity alone, and everything that gets nowhere is charged to an allowance of its own.
  */
 
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { createPageAttempts, PAGE_ATTEMPT_LIMITS, type PageAttemptLimits } from "../approvals/page-attempts.js"
 
-const LIMITS: PageAttemptLimits = { perRequest: 3, global: 10, perIdentity: 2, windowMs: 1_000, maxRequests: 4 }
+const LIMITS: PageAttemptLimits = {
+  perRequest: 3,
+  perIdentity: 2,
+  unprovenPerRequest: 4,
+  unprovenWhole: 8,
+  windowMs: 1_000,
+  maxRequests: 4,
+}
 
 let at: number
 beforeEach(() => {
@@ -19,61 +26,55 @@ beforeEach(() => {
 const clock = (): number => at
 
 describe("the page's brake", () => {
-  it("refuses a request that spends its own allowance", () => {
-    const brake = createPageAttempts(LIMITS, clock)
-    expect(brake.beforeProof("apr_1")).toBeUndefined()
-    expect(brake.beforeProof("apr_1")).toBeUndefined()
-    expect(brake.beforeProof("apr_1")).toBeUndefined()
-    expect(brake.beforeProof("apr_1")).toBe("too_many_for_this_request")
+  it("refuses the accepted identity that spends this request's allowance", () => {
+    const brake = createPageAttempts({ ...LIMITS, perIdentity: 50 }, clock)
+    for (let i = 0; i < LIMITS.perRequest; i++) expect(brake.afterProof("42", "apr_1")).toBeUndefined()
+    expect(brake.afterProof("42", "apr_1")).toBe("too_many_for_this_request")
   })
 
-  it("refuses everyone once the route's allowance is spent", () => {
-    const brake = createPageAttempts(LIMITS, clock)
-    const ids = Array.from({ length: LIMITS.global + 1 }, (_, i) => `apr_${i}`)
-    const answers = ids.map(id => brake.beforeProof(id))
-    expect(answers.slice(0, LIMITS.global).every(answer => answer === undefined)).toBe(true)
-    expect(answers[LIMITS.global]).toBe("too_many_here")
+  it("refuses the accepted identity that spends its own allowance, on any request", () => {
+    const brake = createPageAttempts({ ...LIMITS, perRequest: 50 }, clock)
+    for (let i = 0; i < LIMITS.perIdentity; i++) expect(brake.afterProof("42", `apr_${i}`)).toBeUndefined()
+    expect(brake.afterProof("42", "apr_9")).toBe("too_many_for_you")
   })
 
-  it("never spends an identity's allowance for an attempt that proved nothing", () => {
-    const brake = createPageAttempts(LIMITS, clock)
-    for (let i = 0; i < LIMITS.perRequest; i++) brake.beforeProof("apr_1")
-    // The same identity's allowance is untouched: the exchange never proved anyone here.
-    expect(brake.afterProof("42")).toBeUndefined()
-    expect(brake.afterProof("42")).toBeUndefined()
-    expect(brake.afterProof("42")).toBe("too_many_for_you")
+  it("never spends the request's or the identity's allowance on an attempt that got nowhere", () => {
+    const brake = createPageAttempts({ ...LIMITS, perRequest: 1, perIdentity: 1 }, clock)
+    for (let i = 0; i < 50; i++) brake.afterFailedProof("apr_1")
+    // Both allowances are still whole for the human this card reached.
+    expect(brake.afterProof("42", "apr_1")).toBeUndefined()
   })
 
-  it("lets a proof through after strangers spent their allowance elsewhere", () => {
-    const brake = createPageAttempts(LIMITS, clock)
-    // A stranger hammers one request until the route is nearly spent.
-    for (let i = 0; i < LIMITS.global - 1; i++) brake.beforeProof(`stranger_${i % 3}`)
-    // The owner's own exchange is still counted, and its identity's allowance is whole.
-    expect(brake.beforeProof("apr_owner")).toBeUndefined()
-    expect(brake.afterProof("42")).toBeUndefined()
+  it("caps repeated failures on an allowance of their own, by request and for the route", () => {
+    const byRequest = createPageAttempts({ ...LIMITS, unprovenWhole: 1_000 }, clock)
+    let perRequest: string | undefined
+    for (let i = 0; i < 20 && perRequest === undefined; i++) perRequest = byRequest.afterFailedProof("apr_1")
+    expect(perRequest).toBe("too_many_unproven")
+
+    const routeWide = createPageAttempts(LIMITS, clock)
+    let forTheRoute: string | undefined
+    for (let i = 0; i < 50 && forTheRoute === undefined; i++) forTheRoute = routeWide.afterFailedProof(`apr_${i}`)
+    expect(forTheRoute).toBe("too_many_unproven")
   })
 
-  it("frees the allowance again once the window has passed", () => {
+  it("frees both allowances again once the window has passed", () => {
     const brake = createPageAttempts(LIMITS, clock)
-    for (let i = 0; i < LIMITS.perRequest; i++) brake.beforeProof("apr_1")
-    expect(brake.beforeProof("apr_1")).toBe("too_many_for_this_request")
-    at += LIMITS.windowMs
-    expect(brake.beforeProof("apr_1")).toBeUndefined()
+    for (let i = 0; i < LIMITS.perRequest; i++) brake.afterProof("42", "apr_1")
+    expect(brake.afterProof("42", "apr_1")).toBe("too_many_for_this_request")
+    at += LIMITS.windowMs + 1
+    expect(brake.afterProof("42", "apr_1")).toBeUndefined()
   })
 
   it("keeps a bounded table of the keys strangers hand it", () => {
-    const brake = createPageAttempts({ ...LIMITS, global: 1_000, maxRequests: 4 }, clock)
-    // Fifty keys pass through a table that remembers four: the newest is still counted where it matters, and the oldest is
-    // forgotten rather than kept for ever on a stranger's say-so.
-    for (let i = 0; i < 50; i++) brake.beforeProof(`key_${i}`)
-    for (let i = 0; i < LIMITS.perRequest - 1; i++) brake.beforeProof("key_49")
-    expect(brake.beforeProof("key_49")).toBe("too_many_for_this_request")
-    expect(brake.beforeProof("key_0")).toBeUndefined()
+    const brake = createPageAttempts({ ...LIMITS, unprovenWhole: 1_000, maxRequests: 4 }, clock)
+    // A stranger naming a new request every time fills the table, and the oldest key makes room rather than the table growing.
+    for (let i = 0; i < 50; i++) expect(brake.afterFailedProof(`apr_${i}`)).toBeUndefined()
+    expect(brake.afterProof("42", "apr_1")).toBeUndefined()
   })
 
-  it("ships default limits that are finite and small", () => {
-    for (const value of [PAGE_ATTEMPT_LIMITS.perRequest, PAGE_ATTEMPT_LIMITS.global, PAGE_ATTEMPT_LIMITS.perIdentity, PAGE_ATTEMPT_LIMITS.windowMs, PAGE_ATTEMPT_LIMITS.maxRequests]) {
-      expect(Number.isFinite(value) && value > 0).toBe(true)
-    }
+  it("ships allowances sized for a route facing the open network", () => {
+    expect(PAGE_ATTEMPT_LIMITS.perRequest).toBeGreaterThan(1)
+    expect(PAGE_ATTEMPT_LIMITS.perIdentity).toBeGreaterThan(PAGE_ATTEMPT_LIMITS.perRequest)
+    expect(PAGE_ATTEMPT_LIMITS.unprovenWhole).toBeGreaterThan(PAGE_ATTEMPT_LIMITS.unprovenPerRequest)
   })
 })

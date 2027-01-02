@@ -11,7 +11,14 @@ import { describe, expect, it } from "vitest"
 import { authorizePageExchange, PAGE_REFUSAL, PAGE_TOO_MANY, type PageAuthInput, type PageReceipt } from "../approvals/page-authorize.js"
 import { createPageAttempts, type PageAttemptLimits } from "../approvals/page-attempts.js"
 
-const LIMITS: PageAttemptLimits = { perRequest: 3, global: 100, perIdentity: 2, windowMs: 60_000, maxRequests: 50 }
+const LIMITS: PageAttemptLimits = {
+  perRequest: 3,
+  perIdentity: 2,
+  unprovenPerRequest: 100,
+  unprovenWhole: 1_000,
+  windowMs: 60_000,
+  maxRequests: 50,
+}
 
 const RECEIPT: PageReceipt = { botId: "123456", chatId: "42", alias: "default" }
 const OWNER = ["42"]
@@ -76,7 +83,7 @@ describe("the page's exchange", () => {
     // One answer outside, whatever the reason inside: the status and the shape are the same, so the reader cannot tell the two
     // cases apart — and neither result carries the act.
     expect(stranger).toMatchObject({ ok: false, reason: "identity_refused", status: PAGE_REFUSAL.status })
-    expect(unknown).toMatchObject({ ok: false, status: PAGE_REFUSAL.status })
+    expect(unknown).toMatchObject({ ok: false, reason: "request_unknown", status: PAGE_REFUSAL.status })
     expect(JSON.stringify(stranger)).not.toContain("act-now")
   })
 
@@ -85,14 +92,34 @@ describe("the page's exchange", () => {
     expect(result).toEqual({ ok: false, reason: "identity_refused", status: PAGE_REFUSAL.status })
   })
 
-  it("looks at no proof before the brake allows it", async () => {
-    const attempts = createPageAttempts({ ...LIMITS, global: 1 }, () => 0)
+  it("counts a stranger's attempts without ever refusing the owner", async () => {
+    const attempts = createPageAttempts({ ...LIMITS, perRequest: 1, perIdentity: 1 }, () => 0)
     const { base, verifications } = input({ attempts })
-    await authorizePageExchange(base) // spends the route's one attempt
-    const refused = await authorizePageExchange(base)
-
-    expect(refused).toEqual({ ok: false, reason: "too_many_here", status: PAGE_TOO_MANY.status })
+    // A stranger who proves nothing, over and over: the door stays open for the person the card was sent to.
+    for (let i = 0; i < 5; i++) await authorizePageExchange(input({ attempts, verify: async () => ({ ok: false }) }).base)
+    expect(await authorizePageExchange(base)).toMatchObject({ ok: true })
     expect(verifications).toHaveLength(1)
+  })
+
+  it("caps repeated failures on an allowance of their own", async () => {
+    const attempts = createPageAttempts({ ...LIMITS, unprovenPerRequest: 2 }, () => 0)
+    let last: unknown
+    for (let i = 0; i < 40 && !(last as { reason?: string })?.reason?.startsWith("too_many"); i++) {
+      last = await authorizePageExchange(input({ attempts, verify: async () => ({ ok: false }) }).base)
+    }
+    expect(last).toMatchObject({ ok: false, status: PAGE_TOO_MANY.status })
+    // Still nothing taken from the owner.
+    expect(await authorizePageExchange(input({ attempts }).base)).toMatchObject({ ok: true })
+  })
+
+  it("spends nothing of the request's allowance on a real identity the card was not sent to", async () => {
+    const attempts = createPageAttempts({ ...LIMITS, perRequest: 1, perIdentity: 1 }, () => 0)
+    // Any Telegram user who speaks to the bot can prove an identity: none of them may close the page of the human it reached.
+    for (let i = 0; i < 10; i++) {
+      const stranger = await authorizePageExchange(input({ attempts, verify: async () => ({ ok: true, telegramUserId: "99" }) }).base)
+      expect(stranger).toMatchObject({ ok: false, reason: "identity_refused" })
+    }
+    expect(await authorizePageExchange(input({ attempts }).base)).toMatchObject({ ok: true })
   })
 
   it("spends nothing on an identity it has not proven", async () => {
@@ -106,7 +133,7 @@ describe("the page's exchange", () => {
   })
 
   it("stops an identity that spends its own allowance", async () => {
-    const attempts = createPageAttempts({ ...LIMITS, perIdentity: 1 }, () => 0)
+    const attempts = createPageAttempts({ ...LIMITS, perRequest: 50, perIdentity: 1 }, () => 0)
     expect(await authorizePageExchange(input({ attempts }).base)).toMatchObject({ ok: true })
     expect(await authorizePageExchange(input({ attempts }).base)).toEqual({
       ok: false,
