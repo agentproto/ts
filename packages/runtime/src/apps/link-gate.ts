@@ -415,6 +415,29 @@ export const BUILTIN_APPROVAL_PAGE_APP = "@agentproto/session-chat"
 const APP_PAGE_PATH_RE = /^(?:\/d\/[^/]+)?\/apps\/(@[^/]+\/[^/]+|[^/@][^/]*)\/ui(?:\/|$)/
 
 /** The app that serves the approval page: the one `approvals.uiBaseUrl` names (`/apps/<id>/ui`, or `/d/<route>/apps/<id>/ui`), else the built-in one (also when the setting is absent or unreadable). */
+/**
+ * Why a card must not carry a `?approval=<id>` link: the address does not open the request in a way the person can act on,
+ * so the button would be a button to nowhere while the request waits. Three cases, one rule: no dead link.
+ *
+ * - Any app's page: an app page is served on this machine only unless the app was made for a phone, none of them shows a
+ *   request with its act today, and none decides — a card that sent someone there would leave the request unanswerable.
+ *   The approvals panel reads one request, but it is served on this machine only and does not decide either.
+ * - No app page at all (an external console the operator configured): left alone; that is the operator's own page, and
+ *   nothing here can judge what it shows.
+ *
+ * An unreadable address is not judged here: the caller refuses it on its own terms.
+ */
+export function cardPageRefusal(uiBaseUrl: string | undefined): string | undefined {
+  if (uiBaseUrl === undefined) return undefined
+  try {
+    const id = APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]
+    if (id === undefined || id === "") return undefined
+    return `approvals.uiBaseUrl names the page of ${id}, which cannot show this request: it is sent here in full, and is answered where it was opened`
+  } catch {
+    return undefined
+  }
+}
+
 export function approvalPageAppOf(uiBaseUrl: string | undefined): string {
   try {
     const id = uiBaseUrl === undefined ? undefined : APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]

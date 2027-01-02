@@ -162,6 +162,7 @@ export {
   getAuthProfile,
   addAuthProfile,
   removeAuthProfile,
+  unreadableSlotUsers,
   type AuthProfilesFile,
 } from "./profile-store.js"
 export {
@@ -183,6 +184,7 @@ export {
   type RotateAuthProfileCredentialInput,
   type DeletedAuthProfile,
   type CredentialIdentity,
+  type SlotUser,
   type ProfileProvisionDeps,
   type ValidatedCreateInput,
   type UpdateAuthProfileInput,

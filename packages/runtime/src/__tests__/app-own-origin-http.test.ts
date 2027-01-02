@@ -19,12 +19,14 @@ import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { labelOfApp, readIsolationSetting } from "../apps/isolated/settings.js"
+import { APPROVALS_PANEL_APP_ID } from "@agentproto/apps"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../operator-proof/client.js"
 import { mintSessionToken, clearSessionCredentials } from "../sessions/credentials.js"
 import { SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { installIsolation, installRoutines, installRunApps } from "../apps/isolated/reach.js"
 import { withReservedActCounting } from "../operator-proof/reserved-acts.js"
 import { isolationInputOf, isolatedIdsOf, serveEdge, type IsolationInput } from "../http/edge.js"
+import { OWN_ORIGIN_PANEL_READ_PATTERNS } from "../apps/builtin-apps.js"
 const isolatedInput = (reg: Parameters<typeof isolationInputOf>[0], i: IsolationInput): IsolationInput => isolationInputOf(reg, i)
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
@@ -945,6 +947,40 @@ describe("the reads a required panel declares are the only thing served on its h
       expect(items.find(i => i.id === ids.mine)!.approval.title).toBeUndefined()
       expect(items.find(i => i.id === ids.other)!.approval.title).toBe("SECRET-TITLE")
     })
+  })
+  it("a read whose path carries an id is served for the panel that declares it, one segment of plain characters, GET only", async () => {
+    const pathPattern = /^\/approvals\/apr_[a-z0-9]{1,64}$/
+    // A card's link names one request: the panel reads it on its own host, and nothing wider opens with it.
+    await withApprovals(withPanel([], { readPatterns: { [PANEL]: [pathPattern] } }), async (rig, ids) => {
+      const a = await onPanel(rig, `/approvals/${ids.other}`)
+      expect(a.status, a.body).toBe(200)
+      expect(JSON.parse(a.body).id).toBe(ids.other)
+      for (const p of ["/approvals/", "/approvals/a/b", `/approvals/${ids.other}/decision`, `/approvals/${ids.other}/attachments`, "/approvals/rules/preview", "/sessions"]) {
+        expect(refusedAt(await onPanel(rig, p)), p).toBe(true)
+      }
+      expect(refusedAt(await onPanel(rig, `/approvals/${ids.other}`, { method: "POST", body: "{}" })), "POST").toBe(true)
+      expect(refusedAt(await rig.call(`/approvals/${ids.other}`, { host: rig.label(PANEL), headers: { "sec-fetch-site": "cross-site" } })), "cross-site").toBe(true)
+      // Another host answers its own refusal (a host check, not the isolate rule): still a 403, never the request.
+      const elsewhere = await rig.call(`/approvals/${ids.other}`, { host: rig.label(OTHER), headers: same })
+      expect(elsewhere.status, elsewhere.body).toBe(403)
+    })
+    // Declared reads alone never open it, and a declaration for an app that is not a required panel is never read.
+    await withApprovals(withPanel([]), async (rig, ids) => {
+      expect(refusedAt(await onPanel(rig, `/approvals/${ids.other}`))).toBe(true)
+    })
+    await withApprovals(withPanel([], { readPatterns: { "@acme/not-required": [pathPattern] } }), async (rig, ids) => {
+      expect(refusedAt(await onPanel(rig, `/approvals/${ids.other}`))).toBe(true)
+    })
+  })
+  it("the default declaration opens one request for the approvals panel alone", async () => {
+    // `OWN_ORIGIN_PANEL_READ_PATTERNS` names the built-in approvals panel: no other id gets the pattern by default.
+    expect(Object.keys(OWN_ORIGIN_PANEL_READ_PATTERNS)).toEqual([APPROVALS_PANEL_APP_ID])
+    for (const path of ["/approvals/apr_1", "/approvals/apr_0f1d55b6f0e0499e9520d5"]) {
+      expect(OWN_ORIGIN_PANEL_READ_PATTERNS[APPROVALS_PANEL_APP_ID]!.some(re => re.test(path)), path).toBe(true)
+    }
+    for (const path of ["/approvals/", "/approvals/a/b", "/approvals/apr_1/decision", "/approvals/apr_1?decided=true", "/approvals/Rules", "/approvals/APR_1", "/approvals/apr_" + "a".repeat(65)]) {
+      expect(OWN_ORIGIN_PANEL_READ_PATTERNS[APPROVALS_PANEL_APP_ID]!.some(re => re.test(path)), path).toBe(false)
+    }
   })
   it("the list is for the app of the host: another isolated app's host, a required panel without a declaration, and an unlisted host read nothing", async () => {
     await withApprovals(withPanel([RULES]), async rig => {

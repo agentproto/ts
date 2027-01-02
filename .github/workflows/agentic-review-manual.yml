@@ -20,6 +20,9 @@ permissions:
   contents: write
   pull-requests: write
 
+env:
+  REVIEW_CONFIG_PATHS: .agents .claude .opencode .agentproto AGENTS.md CLAUDE.md agentproto.json opencode.json opencode.jsonc .mcp.json .npmrc
+
 jobs:
   free-review:
     name: Review with OpenCode free model
@@ -69,6 +72,12 @@ jobs:
           git checkout --quiet --no-overwrite-ignore --detach FETCH_HEAD
           git fetch --quiet origin "$DEFAULT_BRANCH"
           git restore --source=FETCH_HEAD --worktree -- .github scripts
+          # The project config the agent and its tools read from this folder.
+          for p in $REVIEW_CONFIG_PATHS; do
+            if [ -n "$(git ls-tree --name-only FETCH_HEAD -- "$p"; git ls-files -- "$p")" ]; then
+              git restore --source=FETCH_HEAD --worktree -- "$p"
+            fi
+          done
 
       - name: Resolve review inputs
         id: review
@@ -188,6 +197,12 @@ jobs:
           git checkout --quiet --no-overwrite-ignore --detach FETCH_HEAD
           git fetch --quiet origin "$DEFAULT_BRANCH"
           git restore --source=FETCH_HEAD --worktree -- .github scripts
+          # The project config the agent and its tools read from this folder.
+          for p in $REVIEW_CONFIG_PATHS; do
+            if [ -n "$(git ls-tree --name-only FETCH_HEAD -- "$p"; git ls-files -- "$p")" ]; then
+              git restore --source=FETCH_HEAD --worktree -- "$p"
+            fi
+          done
 
       - name: Verify cloud credentials are configured
         run: |

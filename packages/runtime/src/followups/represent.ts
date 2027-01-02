@@ -769,8 +769,13 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
       const f = ledger.get(waitId)
       if (!f || f.state === "closed") return []
       const snoozesLeft = (f.represent?.snoozes ?? 0) < config.maxSnoozes
+      // A "later" that lands after the subject is gone would re-present a card that can no longer be answered: it is not
+      // offered, so the human is never asked to put off a request that dies before the delay is over.
+      const expires = f.subjectExpiresAt !== undefined ? Date.parse(f.subjectExpiresAt) : Number.NaN
+      const fits = (iso: string): boolean =>
+        !Number.isFinite(expires) || now() + (parseIsoDurationMs(iso) ?? 0) <= expires
       return [
-        ...(snoozesLeft ? config.snoozes.map(c => ({ id: `snooze:${c.id}`, label: c.label })) : []),
+        ...(snoozesLeft ? config.snoozes.filter(c => fits(c.in)).map(c => ({ id: `snooze:${c.id}`, label: c.label })) : []),
         { id: "drop", label: config.dropLabel },
       ]
     },

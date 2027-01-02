@@ -24,6 +24,16 @@ function carriesCredential(req: IncomingMessage): boolean {
   return CREDENTIAL_PARAMS.some((name) => params.has(name))
 }
 
+/** The artifact as text, in the encoding its type declares; UTF-8 when it declares none, or one that is not known. */
+function decodeArtifact(contentType: string, bytes: Buffer): string {
+  const charset = /;\s*charset=([\w.-]+)/i.exec(contentType)?.[1] ?? "utf-8"
+  try {
+    return new TextDecoder(charset).decode(bytes)
+  } catch {
+    return bytes.toString("utf8")
+  }
+}
+
 /** The page's script runs before any byte of the artifact: if the address cannot be rewritten, it throws and shows nothing. */
 export function buildArtifactWrapper(document: string): string {
   const data = JSON.stringify(document).replaceAll("<", "\\u003c")
@@ -49,7 +59,7 @@ export function buildArtifactWrapper(document: string): string {
 export function sendArtifact(req: IncomingMessage, res: ServerResponse, contentType: string, bytes: Buffer): void {
   const headers = artifactHeaders(contentType)
   if (SCRIPTABLE_RE.test(headers["content-type"]!) && carriesCredential(req) && isDocumentLoad(req)) {
-    const page = Buffer.from(buildArtifactWrapper(bytes.toString("utf8")), "utf8")
+    const page = Buffer.from(buildArtifactWrapper(decodeArtifact(headers["content-type"]!, bytes)), "utf8")
     // `...headers` keeps the CSP `sandbox` on the wrapper on purpose: this response never runs on the daemon's origin. Keep it: it does
     // not block the wrapper's `history.replaceState`, which changes only query and fragment (the URL rewrite rule compares URL parts, not
     // origins). session-artifact-browser.test.ts proves it under these headers, in the real Chrome CI runs.

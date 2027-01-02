@@ -276,11 +276,25 @@ describe("gateway assembly characterization", () => {
       [process.cwd(), "<cwd>"],
     ])
     const client = new Client({ name: "gateway-assembly-characterization", version: "0.0.1" })
+    // One connection can build more than one server, and they do not finish together: the first answers while another is
+    // still registering (measured: 435 ms of schema setup on the first, a few ms on the next). Recording is cut only once
+    // every sequence has the same length, so a half-built server is waited for instead of being snapshotted — and the wait
+    // has a deadline that fails the test rather than hiding a real difference.
+    const settle = async (): Promise<void> => {
+      const until = Date.now() + 30_000
+      for (;;) {
+        const lengths = [...registrations.values()].map(calls => calls.length)
+        if (lengths.length > 0 && lengths.every(n => n === lengths[0])) return
+        if (Date.now() > until) throw new Error(`the servers never finished registering together (lengths: ${lengths.join(", ")})`)
+        await new Promise(done => setTimeout(done, 50))
+      }
+    }
     recording = true
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp`)))
       tools = (await client.listTools()).tools
     } finally {
+      await settle()
       recording = false
       await client.close()
     }

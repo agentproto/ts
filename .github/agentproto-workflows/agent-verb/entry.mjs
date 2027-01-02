@@ -105,11 +105,13 @@ const deliveryBlock = (bindings) => {
     fixBranchSha = "",
   } = bindings.input
   if (verb === "fix") {
+    // A sandboxed /fix checks out the PR head: see the bootstrap's `defaultTools`.
+    const pinned = sandboxRefFor(cfgOf(bindings), verb) !== undefined && Boolean(repo)
     if (fixDeliveryOf(cfgOf(bindings)) === "commit") {
       return [
         `## Phase 3: Deliver`,
         ``,
-        commitDeliveryBlock({ branch: headRef || `pr-${prNumber}-head`, expectedSha: headSha }),
+        commitDeliveryBlock({ branch: headRef || `pr-${prNumber}-head`, expectedSha: headSha, pinned, repo, prNumber }),
         headRef
           ? ""
           : `   (Resolve the PR head branch first: \`curl -sS -H "Authorization: Bearer \${GITHUB_TOKEN}" "https://api.github.com/repos/${repo}/pulls/${prNumber}"\` → \`.head.ref\`.)`,
@@ -124,6 +126,8 @@ const deliveryBlock = (bindings) => {
         base: headRef || baseRef,
         titleHint: `PR #${prNumber}'s review`,
         expected: fixBranchSha ? { sha: fixBranchSha } : { absent: true },
+        pinned,
+        prNumber,
       }),
     ].join("\n")
   }
@@ -155,7 +159,7 @@ const verbPrompt = (bindings) => {
       ? `Your job: apply the latest review's requested changes on PR #${prNumber} and deliver them.`
       : `Your job: implement the requested change end-to-end and deliver it as a pull request.`,
     ``,
-    sandboxed ? bootstrapBlock({ repo, baseRef, prNumber: verb === "fix" ? prNumber : undefined }) : "",
+    sandboxed ? bootstrapBlock({ repo, baseRef, prNumber: verb === "fix" ? prNumber : undefined, defaultTools: true }) : "",
     skillsBlock(cfg, verb),
     taskBlock(bindings),
     ``,
