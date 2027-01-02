@@ -5,7 +5,7 @@
  * the same `applyReachAnswer` path a real tap takes.
  */
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createServer, type ServerResponse } from "node:http"
+import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -16,7 +16,8 @@ import { ownerProofFromHumans } from "../../approvals/owner-proof.js"
 import { applyReachAnswer } from "../../reach/answer.js"
 import { resolveAuthority } from "../../permissions/imported-call-gate.js"
 import { toolDenyGrants } from "@agentproto/operator"
-import { DriveShareRelay, type DriveShareAuthorityNow, type DriveShareRelayDeps } from "../input-required.js"
+import { done, driveServer as fakeDriveServer, question, type Rpc, type Script } from "./drive-fake.js"
+import { DRIVE_SHARE_DEFAULT_DEADLINE_MS, DriveShareRelay, type DriveShareAuthorityNow, type DriveShareRelayDeps } from "../input-required.js"
 import { createDriveModernClient } from "../modern/drive-client.js"
 import type { DriveShareBinding } from "../modern/drive-share.js"
 import { IMPORTED_MCPS_PATH, type ImportedMcpEntry } from "../imports.js"
@@ -36,63 +37,7 @@ afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn()
 })
 
-// ---- the fake Drive endpoint ------------------------------------------------
-
-interface Rpc { id?: unknown; method?: string; params?: Record<string, any> }
-
-const question = (over: { state?: unknown; message?: string; choices?: string[]; key?: string } = {}) => ({
-  resultType: "input_required",
-  ...(over.state === undefined ? {} : { requestState: over.state }),
-  inputRequests: {
-    [over.key ?? "approval_choice"]: {
-      method: "elicitation/create",
-      params: {
-        mode: "form",
-        message: over.message ?? "Confirm share",
-        requestedSchema: {
-          type: "object",
-          properties: { approval_choice: { type: "string", enum: over.choices ?? ["ALLOW_ONCE", "DENY_ONCE", "ALLOW_TOOL_ALWAYS"] } },
-          required: ["approval_choice"],
-        },
-      },
-    },
-  },
-})
-const done = { resultType: "complete", content: [{ type: "text", text: "shared" }] }
-
-interface Script {
-  discover?: (res: ServerResponse) => boolean
-  first?: () => unknown
-  second?: (res: ServerResponse) => unknown
-}
-
-async function driveServer(script: Script = {}) {
-  const posts: Rpc[] = []
-  const server = createServer(async (req, res) => {
-    let text = ""
-    for await (const part of req) text += part
-    const body = (text ? JSON.parse(text) : {}) as Rpc
-    posts.push(body)
-    const send = (result: unknown) => {
-      res.writeHead(200, { "content-type": "application/json" })
-      res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }))
-    }
-    if (body.method === "server/discover") {
-      if (script.discover?.(res)) return
-      return send({ resultType: "complete", ttlMs: 0, cacheScope: "private", supportedVersions: ["2026-07-28"], capabilities: { tools: {} }, serverInfo: { name: "drive", version: "0" } })
-    }
-    if (body.method !== "tools/call") return send({ resultType: "complete" })
-    if (body.params?.inputResponses === undefined) return send(await (script.first ?? (() => question({ state: "STATE_1" })))())
-    const answer = await (script.second ?? (() => done))(res)
-    if (answer !== undefined) send(answer)
-  })
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-  cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`
-  const calls = () => posts.filter(p => p.method === "tools/call")
-  const replays = () => calls().filter(p => p.params?.inputResponses !== undefined)
-  return { url, posts, calls, replays }
-}
+const driveServer = (script: Script = {}) => fakeDriveServer(cleanups, script)
 
 // ---- engine, relay and owner ------------------------------------------------
 
@@ -231,7 +176,7 @@ describe("Drive share relay", () => {
     await expect(pooled.readResource("x://y")).rejects.toThrow(/input_required, which is not relayed/)
     // A tool question from another import is not relayed either, and its state is not handed back.
     const tool = await proxy.callTool("other", "ping", {})
-    expect(tool).toMatchObject({ ok: false, error: expect.stringContaining("does not relay") })
+    expect(tool).toMatchObject({ ok: false, error: expect.stringMatching(/asked a question[\s\S]*cannot display[\s\S]*Do not retry/) })
     expect(JSON.stringify(tool)).not.toContain("OTHER_STATE")
     expect(cards(engine).filter(r => r.status === "pending")).toHaveLength(0)
   })
@@ -295,6 +240,67 @@ describe("Drive share relay", () => {
     const echo = await driveServer({ first: () => question({ state: "ECHOED", message: "state is ECHOED" }) })
     expect(await share(mkRelay(engine, echo.url))).toMatchObject({ ok: false, effect: "closed" })
     expect(cards(engine)).toHaveLength(1)
+  })
+
+  it("refuses_a_state_that_is_not_text_before_any_card", async () => {
+    const { engine } = mkEngine()
+    for (const sse of [false, true]) {
+      for (const state of [7, null, { a: 1 }, ["x"], true]) {
+        const drive = await driveServer({ sse, first: () => ({ ...question(), requestState: state }) })
+        const started = Date.now()
+        expect(await share(mkRelay(engine, drive.url))).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("not text") })
+        expect(Date.now() - started).toBeLessThan(3_000)
+        expect(drive.replays()).toHaveLength(0)
+      }
+    }
+    expect(cards(engine)).toHaveLength(0)
+  })
+
+  it("ends_at_the_default_deadline_when_no_timeout_is_configured", async () => {
+    const { engine } = mkEngine()
+    // The card carries the ten minutes when nothing is configured.
+    expect(DRIVE_SHARE_DEFAULT_DEADLINE_MS).toBe(600_000)
+    const drive = await driveServer()
+    const opened = Date.now()
+    const pending = share(mkRelay(engine, drive.url))
+    const record = await card(engine)
+    expect(Date.parse(record.expiresAt!) - opened).toBeGreaterThan(590_000)
+    await decide(engine, record.id, "deny")
+    await pending
+    // And the wait ends there, both on the owner and on a service that never answers.
+    const short = await driveServer()
+    expect(await share(mkRelay(engine, short.url, { defaultDeadlineMs: 500 }))).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("expired") })
+    expect(short.replays()).toHaveLength(0)
+    const silent = await driveServer({ first: () => undefined })
+    expect(await share(mkRelay(engine, silent.url, { defaultDeadlineMs: 500 }))).toMatchObject({ ok: false, effect: "unknown" })
+    expect(silent.calls()).toHaveLength(1)
+  })
+
+  it("counts_an_unasked_completion_as_success_only_with_a_permission_id", async () => {
+    const { engine } = mkEngine()
+    const proofs = [
+      { ...done, structuredContent: { permissionId: "perm-1" } },
+      { ...done, structuredContent: { permission: { id: "perm-1" } } },
+      { resultType: "complete", content: [{ type: "text", text: JSON.stringify({ permissionId: "perm-1" }) }] },
+    ]
+    for (const result of proofs) {
+      const drive = await driveServer({ first: () => result })
+      const out = (await share(mkRelay(engine, drive.url))) as any
+      expect(out.ok).toBe(true)
+      expect(JSON.stringify(out.result)).toContain("perm-1")
+    }
+    const without = [
+      done,
+      { ...done, structuredContent: { shareableLink: "https://drive.google.com/x" } },
+      { ...done, structuredContent: { permissionId: "" } },
+      { ...done, isError: true, structuredContent: { permissionId: "perm-1" } },
+    ]
+    for (const result of without) {
+      const drive = await driveServer({ first: () => result })
+      expect(await share(mkRelay(engine, drive.url))).toMatchObject({ ok: false, effect: "unknown" })
+      expect(drive.calls()).toHaveLength(1)
+    }
+    expect(cards(engine)).toHaveLength(0)
   })
 
   it("consumes_one_personal_decision_for_one_post", async () => {
@@ -399,8 +405,6 @@ describe("Drive share relay", () => {
     const base: DriveShareAuthorityNow = { allow: true, wouldAsk: false, fingerprint: "fp" }
     const changes: Array<(state: { rules: DriveShareAuthorityNow | Error; origin?: string; bound: boolean; entry: ImportedMcpEntry; recheck: boolean }) => void> = [
       s => { s.rules = { ...base, allow: false } },
-      s => { s.rules = { ...base, wouldAsk: true } },
-      s => { s.rules = { ...base, fingerprint: "other" } },
       s => { s.rules = new Error("unreadable") },
       s => { s.origin = "https://elsewhere.example" },
       s => { s.origin = undefined },
@@ -423,6 +427,27 @@ describe("Drive share relay", () => {
       await decide(engine, record.id)
       expect(await pending).toMatchObject({ ok: false, effect: "closed" })
       expect(drive.replays()).toHaveLength(0)
+    }
+
+    // A change that still admits the call voids the decision and asks again.
+    for (const next of [{ ...base, wouldAsk: true }, { ...base, fingerprint: "other" }]) {
+      const again = await driveServer()
+      let rules = base
+      const pending = share(mkRelay(engine, again.url, { resolveAuthority: async () => rules }))
+      const first = await card(engine)
+      rules = next
+      await decide(engine, first.id)
+      const second = await vi.waitFor(async () => {
+        const opened = await card(engine)
+        expect(opened.id).not.toBe(first.id)
+        return opened
+      })
+      expect(again.replays()).toHaveLength(0)
+      expect(second.preview).toMatchObject({ act: expect.stringContaining("Shown again") })
+      await decide(engine, second.id)
+      expect(await pending).toMatchObject({ ok: true })
+      expect(again.replays()).toHaveLength(1)
+      expect([engine.get(first.id)?.status, engine.get(second.id)?.status]).toEqual(["approved", "consumed"])
     }
 
     // A change made while the token is refreshed is still seen: the checks come after it.

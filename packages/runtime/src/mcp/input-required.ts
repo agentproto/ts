@@ -30,12 +30,12 @@ import {
   type DriveShareArgs,
   type DriveShareAuthority,
   type DriveShareBinding,
-  type DriveShareRecheck,
 } from "./modern/drive-share.js"
 
 export const MCP_INPUT_REQUIRED_KIND = "mcp-input-required"
 
-const LOCAL_TEN_MIN_MS = 10 * 60 * 1000
+/** The wait always ends: ten minutes, or sooner when the call itself ends sooner. */
+export const DRIVE_SHARE_DEFAULT_DEADLINE_MS = 10 * 60 * 1000
 const MAX_REGISTRY = 1000
 /** Telegram's limit for one message, in UTF-16 units. */
 const TELEGRAM_TEXT_LIMIT = 4096
@@ -61,7 +61,7 @@ export interface DriveShareRelayDeps {
   getOwner: () => Promise<{ ownerHumanIds: string[]; ownerProof?: OwnerProof | undefined }>
   getBinding: () => Promise<DriveShareBinding | undefined>
   resolveAuthority: (
-    authority: Pick<DriveShareAuthority, "callerSessionId">,
+    authority: Pick<DriveShareAuthority, "callerSessionId" | "args">,
     entry: ImportedMcpEntry,
     calledAs: string,
   ) => Promise<DriveShareAuthorityNow>
@@ -74,6 +74,8 @@ export interface DriveShareRelayDeps {
   /** Client factory override for tests. */
   createClient?: typeof createDriveModernClient
   now?: () => number
+  /** Override for tests of the default deadline. */
+  defaultDeadlineMs?: number
 }
 
 export interface DriveShareCall {
@@ -88,6 +90,36 @@ export interface DriveShareCall {
   recheck?: (() => Promise<void>) | undefined
   /** The end of the call, when a timeout is configured for it. */
   callTimeoutMs?: number | undefined
+}
+
+type Revalidation =
+  | { outcome: "same" }
+  /** The rules, grants or pin changed and the call is still admitted: the owner is asked again. */
+  | { outcome: "changed"; rules: DriveShareAuthorityNow }
+  | { outcome: "refused"; why: string }
+
+const SHOWN_AGAIN = "Shown again: the local rules changed while the previous card was open."
+
+/** What the service returns for a share it applied: the permission it created. */
+function permissionIdOf(result: unknown): string | undefined {
+  const read = (value: unknown): string | undefined => {
+    const v = value as { permissionId?: unknown; permission?: { id?: unknown } } | null | undefined
+    const id = v?.permissionId ?? v?.permission?.id
+    return typeof id === "string" && id.length > 0 ? id : undefined
+  }
+  const r = result as { structuredContent?: unknown; content?: Array<{ type?: unknown; text?: unknown }> } | null
+  const structured = read(r?.structuredContent)
+  if (structured !== undefined) return structured
+  for (const block of Array.isArray(r?.content) ? r.content : []) {
+    if (block?.type !== "text" || typeof block.text !== "string") continue
+    try {
+      const id = read(JSON.parse(block.text))
+      if (id !== undefined) return id
+    } catch {
+      // not JSON: no proof in this block
+    }
+  }
+  return undefined
 }
 
 /** A held reservation, then an open continuation. Owned by the call that created it. */
@@ -203,7 +235,8 @@ export class DriveShareRelay {
       if (s.aborted) onRequester()
       else s.addEventListener("abort", onRequester, { once: true })
     }
-    const lifetime = Math.min(LOCAL_TEN_MIN_MS, call.callTimeoutMs ?? LOCAL_TEN_MIN_MS)
+    const fallback = this.deps.defaultDeadlineMs ?? DRIVE_SHARE_DEFAULT_DEADLINE_MS
+    const lifetime = Math.min(fallback, call.callTimeoutMs ?? fallback)
     const deadline = this.now() + lifetime
     const timer = setTimeout(() => slot.controller.abort("deadline" satisfies DriveShareInterrupt), lifetime)
     timer.unref?.()
@@ -237,13 +270,13 @@ export class DriveShareRelay {
     const { callerSessionId } = slot
     const signal = slot.controller.signal
 
-    const initial = await this.deps.resolveAuthority({ callerSessionId }, entry, alias)
+    const initial = await this.deps.resolveAuthority({ callerSessionId, args }, entry, alias)
     if (!initial.allow) return closed("share_file is not allowed by the current rules; nothing was sent.")
     const origin = await this.deps.getOAuthOrigin(entry)
     if (origin === undefined || origin !== new URL(DRIVE_SHARE_ENDPOINT).origin) {
       return closed("the stored Google Drive login cannot be verified for this import; nothing was sent.")
     }
-    const authority: DriveShareAuthority = Object.freeze({
+    let authority: DriveShareAuthority = Object.freeze({
       callerSessionId,
       importId: entry.id,
       importFingerprint: importFingerprintOf(entry),
@@ -282,66 +315,86 @@ export class DriveShareRelay {
     if (first.kind === "not-sent") {
       return signal.aborted ? interrupted(signal, "nothing was sent.") : closed("share_file was not sent; nothing was sent.")
     }
-    if (first.kind === "unknown") return unknown("share_file may or may not have been applied")
+    if (first.kind === "unusable-state") {
+      return closed("the service question carries a state that is not text; no confirmation response was sent.")
+    }
+    if (first.kind === "unknown") {
+      return signal.aborted
+        ? unknown("the call ended before the service answered, so share_file may or may not have been applied")
+        : unknown("share_file may or may not have been applied")
+    }
     if (first.kind === "complete") {
+      // Applied without a question: a success only with the permission it created.
+      if (!isErrorResult(first.result) && permissionIdOf(first.result) !== undefined) return { ok: true, result: first.result }
       return unknown(
         isErrorResult(first.result)
           ? "the service returned an error instead of asking for confirmation"
-          : "the service completed share_file without asking for confirmation",
+          : "the service completed share_file without asking for confirmation and returned no permission identifier",
       )
     }
     if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")
 
-    const rawState = (first.result as { requestState?: unknown }).requestState
-    if (rawState !== undefined && typeof rawState !== "string") {
-      return closed("the service question carries an unusable state; no confirmation response was sent.")
-    }
+    // A non-string state was already refused by the client, on the wire.
+    const rawState = (first.result as { requestState?: string }).requestState
     const decoded = decodeDriveShareForm(first.result, rawState)
     if (!decoded.ok) {
       return closed("the service asked a question the relay cannot safely represent; no confirmation response was sent.")
     }
     const serviceText = [decoded.form.title, decoded.form.message].filter(Boolean).join("\n\n")
     const act = renderDriveShareAct(args)
-    if (!serviceText || `${act}\n\nService question:\n${serviceText}`.length > TELEGRAM_TEXT_LIMIT) {
+    if (!serviceText || `${act}\n${SHOWN_AGAIN}\n\nService question:\n${serviceText}`.length > TELEGRAM_TEXT_LIMIT) {
       return closed("the service question could not be shown in full; no confirmation response was sent.")
     }
 
-    const payload = { relay: "drive-share", argsHash: authority.argsHash, authority }
     const requester = { sessionId: callerSessionId }
-    const approval = this.deps.approvals.request(
-      {
-        kind: MCP_INPUT_REQUIRED_KIND,
-        title: "Approve Google Drive share",
-        preview: { act, serviceText },
-        payload,
-        approver: "human",
-        channels: ["telegram"],
-        intake: { operationId: newOperationId(), personal: true },
-        expiresAt: new Date(deadline).toISOString(),
-        target: `mcp:${entry.id}/${DRIVE_SHARE_TOOL}`,
-      },
-      requester,
-    )
-    slot.approvalId = approval.id
-    if (approval.personal !== true || approval.channels.length !== 1 || approval.channels[0] !== "telegram") {
-      return closed("a personal Telegram card could not be opened; no confirmation response was sent.")
-    }
-
+    let wouldAskAtOpening = initial.wouldAsk
+    let shown = act
+    let approvalId: string
+    let payload: { relay: "drive-share"; argsHash: string; authority: DriveShareAuthority }
+    // One card per reading of the rules. A change while it is open discards the decision and asks again.
     for (;;) {
       if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")
-      const status = this.deps.approvals.get(approval.id)?.status
-      if (status === "approved") break
-      if (status === "denied") return closed("the owner refused the share; no confirmation response was sent.")
-      if (status === "expired") return closed("the share approval expired; no confirmation response was sent.")
-      if (status !== "pending") return closed("the share approval was cancelled; no confirmation response was sent.")
-      await sleep(100, signal)
-    }
+      payload = { relay: "drive-share", argsHash: authority.argsHash, authority }
+      const approval = this.deps.approvals.request(
+        {
+          kind: MCP_INPUT_REQUIRED_KIND,
+          title: "Approve Google Drive share",
+          preview: { act: shown, serviceText },
+          payload,
+          approver: "human",
+          channels: ["telegram"],
+          intake: { operationId: newOperationId(), personal: true },
+          expiresAt: new Date(deadline).toISOString(),
+          target: `mcp:${entry.id}/${DRIVE_SHARE_TOOL}`,
+        },
+        requester,
+      )
+      approvalId = approval.id
+      slot.approvalId = approvalId
+      if (approval.personal !== true || approval.channels.length !== 1 || approval.channels[0] !== "telegram") {
+        return closed("a personal Telegram card could not be opened; no confirmation response was sent.")
+      }
 
-    // Every asynchronous preparation comes first; the checks then run right before the commit.
-    await call.recheck?.()
-    token = await this.deps.getAccessToken(entry)
-    const now = await this.revalidate(authority, alias, binding, initial.wouldAsk)
-    if (!now.allow) return closed("the authority for this share changed while it was waiting; no confirmation response was sent.")
+      for (;;) {
+        if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")
+        const status = this.deps.approvals.get(approvalId)?.status
+        if (status === "approved") break
+        if (status === "denied") return closed("the owner refused the share; no confirmation response was sent.")
+        if (status === "expired") return closed("the share approval expired; no confirmation response was sent.")
+        if (status !== "pending") return closed("the share approval was cancelled; no confirmation response was sent.")
+        await sleep(100, signal)
+      }
+
+      // Every asynchronous preparation comes first; the checks then run right before the commit.
+      await call.recheck?.()
+      token = await this.deps.getAccessToken(entry)
+      const now = await this.revalidate(authority, alias, binding, wouldAskAtOpening)
+      if (now.outcome === "same") break
+      if (now.outcome === "refused") return closed(`${now.why}; no confirmation response was sent.`)
+      authority = Object.freeze({ ...authority, policyFingerprint: now.rules.fingerprint })
+      wouldAskAtOpening = now.rules.wouldAsk
+      shown = `${act}\n${SHOWN_AGAIN}`
+    }
 
     const response = buildContinuationResponse(rawState) as DriveContinuationResponse
     const second = await client.resume(args, response, {
@@ -352,7 +405,7 @@ export class DriveShareRelay {
         if (signal.aborted) throw new Error("aborted_before_post")
         if (this.now() >= deadline) throw new Error("deadline_before_post")
         if (slot.consumed) throw new Error("already_consumed")
-        this.deps.approvals.consume(approval.id, requester, payload)
+        this.deps.approvals.consume(approvalId, requester, payload)
         slot.consumed = true
       },
     })
@@ -374,22 +427,22 @@ export class DriveShareRelay {
     calledAs: string,
     opened: DriveShareBinding,
     wouldAskAtOpening: boolean,
-  ): Promise<DriveShareRecheck> {
+  ): Promise<Revalidation> {
+    const refused = (why: string): Revalidation => ({ outcome: "refused", why })
+    const changed = refused("the import or its binding changed while the card was open")
     const binding = await this.deps.getBinding()
-    if (!binding || binding.importId !== opened.importId || binding.endpoint !== DRIVE_SHARE_ENDPOINT) {
-      return { allow: false, code: "binding_changed" }
-    }
+    if (!binding || binding.importId !== opened.importId || binding.endpoint !== DRIVE_SHARE_ENDPOINT) return changed
     const current = await this.deps.getEntry(authority.importId)
-    if (!current) return { allow: false, code: "import_missing" }
-    if (current.snapshot.url !== DRIVE_SHARE_ENDPOINT) return { allow: false, code: "url_changed" }
-    if (importFingerprintOf(current) !== authority.importFingerprint) return { allow: false, code: "import_changed" }
+    if (!current || current.snapshot.url !== DRIVE_SHARE_ENDPOINT) return changed
+    if (importFingerprintOf(current) !== authority.importFingerprint) return changed
     if ((await this.deps.getOAuthOrigin(current)) !== new URL(DRIVE_SHARE_ENDPOINT).origin) {
-      return { allow: false, code: "origin_changed" }
+      return refused("the stored Google Drive login can no longer be verified")
     }
     const rules = await this.deps.resolveAuthority(authority, current, calledAs)
-    if (!rules.allow) return { allow: false, code: "policy_denied" }
-    if (rules.wouldAsk && !wouldAskAtOpening) return { allow: false, code: "card_now_required" }
-    if (rules.fingerprint !== authority.policyFingerprint) return { allow: false, code: "policy_changed" }
-    return { allow: true }
+    if (!rules.allow) return refused("the local rules now refuse this share")
+    if (rules.fingerprint !== authority.policyFingerprint || (rules.wouldAsk && !wouldAskAtOpening)) {
+      return { outcome: "changed", rules }
+    }
+    return { outcome: "same" }
   }
 }

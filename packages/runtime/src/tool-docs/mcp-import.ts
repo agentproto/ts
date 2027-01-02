@@ -103,7 +103,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
         "The daemon does not validate `args`; the upstream does, and its error comes back as the result.",
         "A tool outside `allowTools`, an unknown alias or a connection failure is returned as a tool error naming the alias and tool.",
         "A registry owner's app page calls under its owner-opening account. The import guard refuses approvals and local file resolution on that route.",
-        "On the official Google Drive HTTP import (drivemcp.googleapis.com/mcp/v1), `share_file` runs only through the relay, and only when `mcp.driveShare` binds that import: local rules apply first, then the daemon owner confirms the service's question on Telegram (one decision) before the single confirmation response is sent. The relay covers only emailAddress + role reader|commenter|writer + optional expirationTime on a file/folder id; other shapes are refused before sending.",
+        "On the official Google Drive HTTP import (drivemcp.googleapis.com/mcp/v1), `share_file` runs only through the relay, and only when `mcp.driveShare` binds that import: local rules apply first, then the daemon owner confirms the service's question on Telegram (one decision) before the single confirmation response is sent; if the local rules, grants or pin change while the card is open, a new card is opened. A completion without a question is a success only when the result carries a permission identifier. The relay covers only emailAddress + role reader|commenter|writer + optional expirationTime on a file/folder id; other shapes are refused before sending.",
         "If a share_file outcome is uncertain (`effect: \"unknown\"`), do not retry. Check with the person before a further action.",
       ],
     },

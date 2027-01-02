@@ -1066,7 +1066,7 @@ export class McpProxyRegistry {
       )
       // A question from any other import is not relayed, and its opaque state is not handed to the caller.
       if ((result as { resultType?: unknown }).resultType === "input_required") {
-        return { ok: false, error: `import "${target.entry.alias}" asked for a confirmation this daemon does not relay; no confirmation response was sent.`, answered: true }
+        return { ok: false, error: `the server "${target.entry.alias}" asked a question before running "${toolName}", and this daemon cannot display that question yet, so nothing was confirmed. Do not retry the call: tell the person that "${toolName}" on "${target.entry.alias}" needs a confirmation that cannot be shown or answered from here.`, answered: true }
       }
       // The SDK surfaces an unknown tool as an `isError` result rather than
       // a thrown error; either way, drop the cache so the next read re-lists.

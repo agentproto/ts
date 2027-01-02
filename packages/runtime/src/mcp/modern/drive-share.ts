@@ -35,10 +35,6 @@ export interface DriveShareAuthority {
   argsHash: string
 }
 
-export type DriveShareRecheck =
-  | { allow: true }
-  | { allow: false; code: string }
-
 /** The admin binding comes from config; nothing else. */
 export function isDriveShareBinding(value: unknown): value is DriveShareBinding {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false

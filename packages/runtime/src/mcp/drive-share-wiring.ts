@@ -3,6 +3,7 @@
  * read from. Installed once on the imported-MCP proxy.
  */
 
+import type { CallGate } from "../approvals/call-gate/index.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import { loadConfig } from "../config/config.js"
 import { resolveAuthority } from "../permissions/imported-call-gate.js"
@@ -13,6 +14,7 @@ import { DriveShareRelay } from "./input-required.js"
 import { DRIVE_SHARE_TOOL, isDriveShareBinding } from "./modern/drive-share.js"
 import { fromCredentialDeps, getFreshMcpOAuthAccessToken, mcpOAuthRef } from "./oauth.js"
 import type { McpProxyRegistry } from "./proxy.js"
+import { importIdentity } from "./server-identity.js"
 
 export function installDriveShareRelay(opts: {
   proxy: McpProxyRegistry
@@ -22,6 +24,7 @@ export function installDriveShareRelay(opts: {
   workspace: string
   registry: Pick<SessionsRegistry, "get">
   actionGate: ActionGate
+  callGate: CallGate
   exposedNames: (alias: string, toolName: string) => readonly string[]
 }): void {
   const { proxy } = opts
@@ -42,17 +45,23 @@ export function installDriveShareRelay(opts: {
       const binding = (await loadConfig().catch(() => undefined))?.mcp?.driveShare
       return isDriveShareBinding(binding) ? binding : undefined
     },
-    resolveAuthority: ({ callerSessionId }, entry, calledAs) => resolveAuthority({
-      alias: entry.alias,
-      calledAs,
-      toolName: DRIVE_SHARE_TOOL,
-      callerSessionId,
-      workspace: opts.workspace,
-      registry: opts.registry,
-      exposedNames: opts.exposedNames,
-      actionGate: opts.actionGate,
-      readOnlyHint: proxy.cachedReadOnlyHint(entry.alias, DRIVE_SHARE_TOOL),
-    }),
+    resolveAuthority: async ({ callerSessionId, args }, entry, calledAs) => {
+      const serverIdentity = await importIdentity(entry)
+      return resolveAuthority({
+        alias: entry.alias,
+        calledAs,
+        toolName: DRIVE_SHARE_TOOL,
+        args,
+        ...(serverIdentity !== undefined ? { serverIdentity } : {}),
+        callerSessionId,
+        workspace: opts.workspace,
+        registry: opts.registry,
+        exposedNames: opts.exposedNames,
+        actionGate: opts.actionGate,
+        callGate: opts.callGate,
+        readOnlyHint: proxy.cachedReadOnlyHint(entry.alias, DRIVE_SHARE_TOOL),
+      })
+    },
     getOAuthOrigin: async entry => {
       const raw = await fromCredentialDeps()?.read(mcpOAuthRef(entry.id))
       return raw ? (JSON.parse(raw) as { serverOrigin?: string }).serverOrigin : undefined
