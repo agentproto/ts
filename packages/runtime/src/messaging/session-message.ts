@@ -500,24 +500,28 @@ export function escapeHumanPrompt(text: string): string {
 
 export function renderSessionMessage(msg: SessionMessage): string {
   const relation = normalizeMessageRelation(msg.from.relation) ?? msg.from.relation
+  // What a proven person typed stays as written; everything else is made plain.
+  const typed =
+    msg.from.relation === "human" && msg.from.via !== undefined && !msg.from.unverified && !msg.from.anonymous
+  const plain = typed ? (text: string): string => text : plainText
   const attrs: string[] = [`id="${attr(msg.id)}"`, `from="${relation}"`]
   if (msg.from.via) attrs.push(`via="${attr(msg.from.via)}"`)
   if (msg.from.sessionId) attrs.push(`session="${attr(msg.from.sessionId)}"`)
   if (msg.from.anonymous) attrs.push(`anonymous="true"`)
   if (msg.from.unverified) attrs.push(`unverified="true"`)
-  if (msg.from.declaredSender) attrs.push(`declared-sender="${attr(plainText(msg.from.declaredSender))}"`)
+  if (msg.from.declaredSender) attrs.push(`declared-sender="${attr(plain(msg.from.declaredSender))}"`)
   const label = sanitizeLabel(msg.from.label)
   if (label) attrs.push(`label="${label}"`)
   attrs.push(`kind="${msg.kind}"`)
-  if (msg.replyTo) attrs.push(`reply-to="${attr(msg.replyTo)}"`)
-  if (msg.replyAddress) attrs.push(`reply-address="${attr(msg.replyAddress)}"`)
+  if (msg.replyTo) attrs.push(`reply-to="${attr(plain(msg.replyTo))}"`)
+  if (msg.replyAddress) attrs.push(`reply-address="${attr(plain(msg.replyAddress))}"`)
   if (msg.correlationId && msg.correlationId !== msg.id) {
-    attrs.push(`correlation="${attr(msg.correlationId)}"`)
+    attrs.push(`correlation="${attr(plain(msg.correlationId))}"`)
   }
-  const data = msg.data !== undefined ? `\n<data>${escapeMessageBody(plainJson(msg.data))}</data>` : ""
+  const data = msg.data !== undefined ? `\n<data>${escapeMessageBody(typed ? JSON.stringify(msg.data) : plainJson(msg.data))}</data>` : ""
   return (
     `<${MESSAGE_TAG} ${attrs.join(" ")}>\n` +
-    `<body>\n${msg.replyAddress ? `reply to: ${escapeMessageBody(plainText(msg.replyAddress))}\n` : ""}${escapeMessageBody(plainText(msg.text))}\n</body>${data}\n` +
+    `<body>\n${msg.replyAddress ? `reply to: ${escapeMessageBody(plain(msg.replyAddress))}\n` : ""}${escapeMessageBody(plain(msg.text))}\n</body>${data}\n` +
     `</${MESSAGE_TAG}>`
   )
 }

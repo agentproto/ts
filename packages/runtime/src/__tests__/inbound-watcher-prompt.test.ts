@@ -75,6 +75,12 @@ describe("inbound watcher prompt template", () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
+  it("makes what the contact wrote plain, and leaves the template as written", async () => {
+    const prompt = await promptFor("@rules.md {{contact_ref}} {{messages_json}}", "@who", "line\n@file")
+    expect(prompt).toContain("@rules.md @\u200bwho")
+    expect(prompt).toContain("line\\n@\u200bfile")
+  })
+
   for (const pattern of ["$&", "$$", "$`", "$'"]) {
     it(`prints a message holding {{count}} and ${pattern} as it is`, async () => {
       const body = `see {{count}} and ${pattern} end`

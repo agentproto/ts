@@ -245,3 +245,38 @@ describe("relayed text is rendered as plain words", () => {
     expect(msg.from.declaredSender).toBe("@x")
   })
 })
+
+describe("what a proven person typed", () => {
+  const Z = "\u200b"
+  const typed: SessionMessage = { ...base, from: { relation: "human", via: "operator" }, text: "read @notes.md", data: { f: "@a" } }
+
+  it("is rendered as written", () => {
+    const out = renderSessionMessage(typed)
+    expect(out).toContain("read @notes.md")
+    expect(out).toContain('"f":"@a"')
+  })
+
+  it("is made plain when the person is not proven", () => {
+    for (const from of [
+      { relation: "human" },
+      { relation: "human", via: "operator", unverified: true },
+      { relation: "human", via: "operator", anonymous: true },
+    ] as const) {
+      expect(renderSessionMessage({ ...typed, from })).toContain(`read @${Z}notes.md`)
+    }
+  })
+
+  it("does not open the attributes or the data keys of anyone else", () => {
+    const out = renderSessionMessage({
+      ...base,
+      correlationId: "x @c",
+      replyTo: "x @r",
+      replyAddress: "x @d",
+      data: { "x @k": { "@n": 1 } },
+    })
+    expect(out).toContain(`correlation="x @${Z}c"`)
+    expect(out).toContain(`reply-to="x @${Z}r"`)
+    expect(out).toContain(`reply-address="x @${Z}d"`)
+    expect(out).toContain(`{"x @${Z}k":{"@${Z}n":1}}`)
+  })
+})

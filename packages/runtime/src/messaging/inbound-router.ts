@@ -10,6 +10,7 @@
  *   - skip (no binding, routing-only mode).
  */
 
+import { plainPrompt } from "./plain-text.js"
 import { PERSON_INBOUND_PROVIDERS } from "./inbound-adapters.js"
 import type { TransmitterBindingStore } from "./transmitter-bindings.js"
 import { SessionRetiredError } from "../sessions/contract.js"
@@ -136,7 +137,7 @@ export async function routeInboundMessage(
     // Queue when the session is mid-turn instead of rejecting — an
     // inbound message must never be dropped just because the bound
     // session is still working on its previous turn.
-    await deps.enqueuePrompt(sessionId, attributeInboundText(msg), { queue: true, source: inboundSource(msg.surface) })
+    await deps.enqueuePrompt(sessionId, plainPrompt(attributeInboundText(msg)), { queue: true, source: inboundSource(msg.surface) })
     deps.bindings.upsert({
       alias: binding.alias,
       source: binding.source,

@@ -62,6 +62,22 @@ function makeDeps(overrides?: Partial<InboundRouterDeps>): InboundRouterDeps {
 // ── Tests ─────────────────────────────────────────────────────────────
 
 describe("routeInboundMessage", () => {
+  it.each([
+    ["see @notes.md", "see @\u200bnotes.md"],
+    ["  /compact", "\u200b  /compact"],
+  ])("hands what came from a messaging contact as plain words: %s", async (text, expected) => {
+    const { store } = makeBindingStore({
+      alias: "agentpush",
+      source: "+33600000000",
+      contactRef: "alice",
+      sessionId: "sess_1",
+    })
+    const enqueuePrompt = vi.fn()
+    const deps = makeDeps({ bindings: store, enqueuePrompt })
+    await routeInboundMessage(deps, { ...makeMsg(), text }, "route")
+    expect(enqueuePrompt).toHaveBeenCalledWith("sess_1", expected, { queue: true, source: "inbound" })
+  })
+
   it('mode "spawn" always spawns, regardless of any existing binding', async () => {
     const { store } = makeBindingStore({
       alias: "agentpush",

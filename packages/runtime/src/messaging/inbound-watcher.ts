@@ -22,6 +22,7 @@
  * + sync flush at shutdown), matching the supervisor.ts pattern.
  */
 
+import { plainJson, plainText } from "./plain-text.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { resolve, dirname } from "node:path"
@@ -270,8 +271,8 @@ export function createInboundWatcher(opts: {
   ): Promise<void> => {
     const prompt = renderPrompt(state.input.promptTemplate, {
       source: state.input.source,
-      contact_ref: contactRef,
-      messages_json: JSON.stringify(events),
+      contact_ref: plainText(contactRef),
+      messages_json: plainJson(events),
       count: events.length,
     })
 
@@ -421,8 +422,8 @@ export function createInboundWatcher(opts: {
             contactRef: ref,
             text: renderPrompt(state.input.promptTemplate, {
               source: state.input.source,
-              contact_ref: ref,
-              messages_json: JSON.stringify(evs),
+              contact_ref: plainText(ref),
+              messages_json: plainJson(evs),
               count: evs.length,
             }),
             messages: evs,
