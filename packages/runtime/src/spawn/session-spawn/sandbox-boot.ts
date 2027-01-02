@@ -725,12 +725,16 @@ export async function bootSandboxAgentSession(opts: {
       if (typeof boxId === "string" && boxId !== "" && !retainedPauseFailed && !shared) {
         const provider = failedBootProvider(err, providerSlug)
         const concrete = provider === providerSlug ? handle : await opts.resolveSandboxProvider(provider).catch(() => null)
+        // No handle for the box's own provider: ask no other one, which would
+        // answer "unknown box" and pass for gone.
         markFailedBootLedger({
           sandboxId: boxId,
           provider,
           state: isSandboxRetained(boxId)
             ? "paused"
-            : await settleCancelledBox((concrete ?? handle).provider, boxId, reuseSandboxId !== undefined),
+            : concrete
+              ? await settleCancelledBox(concrete.provider, boxId, reuseSandboxId !== undefined)
+              : "booted",
           ...(opts.sessionId ? { originSessionId: opts.sessionId } : {}),
           ...(opts.label ? { label: opts.label } : {}),
           ...(boxCwd ? { cwd: boxCwd } : {}),

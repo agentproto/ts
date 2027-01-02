@@ -394,6 +394,26 @@ describe("failed-boot sandbox reaping", () => {
     expect(row("sbx_c2")?.originSessionId).toBeTruthy()
   })
 
+  it("a cancelled boot never asks another provider about an unresolved provider's box", async () => {
+    const removed: string[] = []
+    // The composite provider tags the concrete one, which does not resolve.
+    const composite: SandboxProvider = {
+      async boot() {
+        throw Object.assign(new SandboxBootCancelledError("sandbox boot cancelled", "sbx_c5"), { provider: "other" })
+      },
+      remove: async id => {
+        removed.push(id)
+        throw new Error("sandbox not found")
+      },
+    }
+    await spawnAgentSession(
+      { ...deps, resolveSandboxProvider: async slug => (slug === "fake" ? makeHandle(composite) : null) },
+      { adapter: "anything", cwd: workspace, sandbox: "fake" },
+    )
+    expect(removed).toEqual([])
+    expect(row("sbx_c5")).toMatchObject({ provider: "other", state: "booted" })
+  })
+
   it("a cancelled reconnect pauses the box it may have woken", async () => {
     recordSandboxBoot({ sandboxId: "sbx_c3", provider: "fake", state: "paused" })
     const paused: string[] = []
