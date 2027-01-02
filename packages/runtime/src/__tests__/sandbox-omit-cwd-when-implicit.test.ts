@@ -162,7 +162,7 @@ describe("bootSandboxAgentSession — omitCwdWhenImplicit (device sandbox)", () 
     expect(args.cwd).toBe("/explicit/box/path")
   })
 
-  it("omitCwdWhenImplicit unset (default false) + no explicit cwd: cwd IS forwarded — today's behavior for every other provider is unchanged", async () => {
+  it("remote provider with no defaultCwd and omitCwdWhenImplicit unset: implicit host cwd is NOT forwarded (box uses its own default)", async () => {
     const result = await spawnAgentSession(makeDeps(registry, false), {
       adapter: "whatever-cli",
       workspaceSlug: "host-repo",
@@ -170,6 +170,45 @@ describe("bootSandboxAgentSession — omitCwdWhenImplicit (device sandbox)", () 
     })
     expect(result.ok).toBe(true)
     const args = startMock.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(args.cwd).toBe("/Users/op/projects/some-repo")
+    // No explicit cwd + remote box => never forward the host's fallback path.
+    expect("cwd" in args).toBe(false)
+  })
+
+  it("explicit cwd that does not exist: surfaces a clear sandbox_cwd_invalid naming the directory and the sandbox default (no npx noise)", async () => {
+    startMock.mockRejectedValueOnce(
+      new Error("agent-cli 'claude-code': cwd '/nope/missing' does not exist. Pass a valid working directory, or omit `cwd` to use the default."),
+    )
+    const result = await spawnAgentSession({
+      ...makeDeps(registry, false),
+      resolveSandboxProvider: vi.fn(async (slug: string): Promise<SandboxProviderHandle | null> => {
+        if (slug !== "remote-box") return null
+        return {
+          provider: {
+            async boot() {
+              return { mcpUrl: "http://127.0.0.1:0/mcp", sandboxId: "sbx_fake", async stop() {} }
+            },
+          },
+          slug: "remote-box",
+          name: "Remote box",
+          version: "test",
+          description: "test",
+          requiresSetup: false,
+          capabilities: { networkEgress: false, mounts: false, lifecyclePause: false, readOnly: false },
+          defaultCwd: "/home/user",
+          async check() { return true },
+        }
+      }),
+    }, {
+      adapter: "whatever-cli",
+      cwd: "/nope/missing",
+      sandbox: "remote-box",
+    })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe("sandbox_cwd_invalid")
+    expect(result.message).toContain("/nope/missing")
+    expect(result.message).toContain("/home/user")
+    expect(result.message).not.toContain("npx")
+    expect(result.message).not.toContain("ENOENT")
   })
 })

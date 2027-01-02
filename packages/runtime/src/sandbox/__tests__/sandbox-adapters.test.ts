@@ -453,3 +453,54 @@ describe("setup_sandbox_provider tool", () => {
     expect(res.isError).toBe(true)
   })
 })
+
+describe("stored sandbox provider creds survive a fresh registry", () => {
+  const CRED_PROVIDERS = [
+    { slug: "e2b", envVar: "E2B_API_KEY", exportName: "e2bSandboxProvider" },
+    { slug: "box", envVar: "BOX_API_KEY", exportName: "boxSandboxProvider" },
+    { slug: "computer", envVar: "COMPUTER_CONTROLLER_TOKEN", exportName: "computerSandboxProvider" },
+    { slug: "instabox", envVar: "INSTABOX_API_KEY", exportName: "instaboxSandboxProvider" },
+    { slug: "gaara", envVar: "GAARA_API_KEY", exportName: "gaaraSandboxProvider" },
+    { slug: "daytona", envVar: "DAYTONA_API_KEY", exportName: "daytonaSandboxProvider" },
+  ] as const
+
+  it("resolves ready handles from stored creds only (no env, no network)", async () => {
+    const store = makeSandboxCredsStore(home)
+    for (const p of CRED_PROVIDERS) {
+      await store.write(p.slug, { apiKey: `stored-${p.slug}-key` })
+    }
+
+    const saved: Record<string, string | undefined> = {}
+    for (const p of CRED_PROVIDERS) {
+      saved[p.envVar] = process.env[p.envVar]
+      delete process.env[p.envVar]
+    }
+    try {
+      const resolver = makeSandboxResolver(makeSandboxCredsStore(home), {
+        importPackage: async (packageName: string) => {
+          const match = CRED_PROVIDERS.find((p) => packageName === `@agentproto/sandbox-${p.slug}`)
+          if (!match) return { [packageName]: {} }
+          return {
+            [match.exportName]: {
+              boot: async () => ({ mcpUrl: "https://fake/mcp", sandboxId: "sbx_fake", stop: async () => {} }),
+            },
+          }
+        },
+      })
+      for (const p of CRED_PROVIDERS) {
+        const handle = await resolver(p.slug)
+        expect(handle).not.toBeNull()
+        expect(handle?.slug).toBe(p.slug)
+        expect(await handle!.check()).toBe(true)
+        // The stored key is applied for the provider SDK, but never printed.
+        expect((process.env[p.envVar] ?? "").length > 0).toBe(true)
+        expect(process.env[p.envVar] === `stored-${p.slug}-key`).toBe(true)
+      }
+    } finally {
+      for (const p of CRED_PROVIDERS) {
+        if (saved[p.envVar] === undefined) delete process.env[p.envVar]
+        else process.env[p.envVar] = saved[p.envVar]!
+      }
+    }
+  })
+})

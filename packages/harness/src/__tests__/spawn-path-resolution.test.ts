@@ -180,7 +180,7 @@ describe("start() — child PATH always reaches the running node's bin dir", () 
 })
 
 describe("spawn ENOENT — missing cwd is disambiguated from a missing binary", () => {
-  it("names the nonexistent cwd instead of the PATH hint", async () => {
+  it("names the nonexistent cwd clearly without npx spawn noise", async () => {
     nextSpawnError = Object.assign(new Error("spawn npx ENOENT"), {
       code: "ENOENT",
       syscall: "spawn npx",
@@ -193,6 +193,8 @@ describe("spawn ENOENT — missing cwd is disambiguated from a missing binary", 
       /cwd '\/nonexistent-agentproto-cwd-e2e' does not exist/,
     )
     await expect(call).rejects.not.toThrow(/daemon's PATH/)
+    await expect(call).rejects.not.toThrow(/spawn npx ENOENT/)
+    await expect(call).rejects.not.toThrow(/failed to spawn 'npx/)
   })
 
   it("keeps the PATH hint when the cwd exists (genuine missing-binary ENOENT)", async () => {

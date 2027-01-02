@@ -6783,8 +6783,15 @@ code { color: #9ad; }
         // not to get. Both arms now honour it identically. `queue`/`force`
         // are NOT supported here — a blocking caller can't be told "your
         // prompt is waiting" without a second read; use ?wait=false.
+        const prevErroredAt = registry.get(id)?.lastTurnErroredAt
         await registry.sendPrompt(id, prompt, { interrupt, coldWakeGuard: true, ...(forceResume ? { forceResume: true } : {}), ...promptAttribution({ registry, targetId: id, prompt, claimedId: resolveCallerSessionIdFor?.(req) }) })
-        json(200, { ok: true, id })
+        const desc = registry.get(id)
+        const turnError = desc?.lastTurnErrorMessage
+        const turnErroredAt = desc?.lastTurnErroredAt
+        const freshTurnError = turnError && turnErroredAt && turnErroredAt !== prevErroredAt
+          ? { message: turnError, ...(desc?.lastTurnErrorDetail ? { detail: desc.lastTurnErrorDetail } : {}) }
+          : undefined
+        json(200, { ok: true, id, ...(freshTurnError ? { turnError: freshTurnError } : {}) })
       }
     } catch (err) {
       const refused = promptRefusal(err)
