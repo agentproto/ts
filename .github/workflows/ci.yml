@@ -1045,6 +1045,7 @@ jobs:
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.GITHUB_TOKEN }}
           pnpm: 'true'
+          review-only: 'true' # the reviewer runs on this runner and reads PR content
 
       # Nothing of the PR head is installed, built or run by this job's harness:
       # packages are built on the default branch (their output is untracked, so it
