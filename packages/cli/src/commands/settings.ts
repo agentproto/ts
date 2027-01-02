@@ -38,7 +38,7 @@ import {
   type PersonFacts,
 } from "./mcp-add.js"
 import { ConfigUnreadableError } from "@agentproto/runtime/config"
-import { SECRET_NAME } from "@agentproto/runtime/mcp-imports"
+import { SECRET_NAME, redactUrl } from "@agentproto/runtime/mcp-imports"
 
 const USAGE = `agentproto settings — export/import this machine's setup
 
@@ -313,16 +313,26 @@ async function runImport(args: readonly string[], facts: PersonFacts): Promise<n
   return 0
 }
 
+/** An address in the plan: the host always shows, a token in its path, query or fragment does not. */
+const shownUrl = (raw: string): string => redactUrl(hideUrl(raw))
+
+/** The arguments of a program in the plan. What is glued to a short option may be its value. */
+const shownArgs = (args: readonly string[]): string[] =>
+  hideArgs(args).map(a => (/^-[A-Za-z0-9]./.test(a) ? `${a.slice(0, 2)}<hidden>` : a.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, shownUrl)))
+
+/** Environment values and headers hold secrets under any name. */
+const HIDDEN_KEY = /^(env|headers)$/i
+
 /** A config value as the plan shows it. Anything under a secret-like name is left out. */
 function shownValue(value: unknown, word: (s: string) => string): string {
-  if (typeof value === "string") return word(value.includes("://") ? hideUrl(value) : value)
+  if (typeof value === "string") return word(value.includes("://") ? shownUrl(value) : value)
   if (Array.isArray(value)) {
-    if (value.every(v => typeof v === "string")) return hideArgs(value).map(v => shownValue(v, word)).join(" ") || "(empty)"
+    if (value.every(v => typeof v === "string")) return shownArgs(value).map(word).join(" ") || "(empty)"
     return value.map(v => shownValue(v, word)).join("; ")
   }
   if (value !== null && typeof value === "object") {
     return Object.entries(value)
-      .map(([k, v]) => `${printable(k)}=${SECRET_NAME.test(k) ? "<hidden>" : shownValue(v, word)}`)
+      .map(([k, v]) => `${printable(k)}=${SECRET_NAME.test(k) || HIDDEN_KEY.test(k) ? "<hidden>" : shownValue(v, word)}`)
       .join(" ")
   }
   return String(value)
@@ -335,24 +345,22 @@ function addedLines(report: SettingsApplyReport, bundle: SettingsBundle): Record
     .filter(e => report.mcpServers.added.includes(e.id))
     .map(e => {
       const { url, command, args = [] } = e.snapshot
-      // What is glued to a short option may be its value.
-      const shown = hideArgs(args).map(a => (/^-[A-Za-z0-9]./.test(a) ? `${a.slice(0, 2)}<hidden>` : a))
       const what = url
-        ? `address ${word(hideUrl(url))}`
+        ? `address ${word(shownUrl(url))}`
         : command
-          ? `program ${[command, ...shown].map(word).join(" ")}`
+          ? `program ${[command, ...shownArgs(args)].map(word).join(" ")}`
           : "program not in the bundle"
       return `${printable(e.alias)}: ${what}`
     })
   const endpoints = bundle.llmEndpoints
     .filter(e => report.llmEndpoints.added.includes(e.id))
-    .map(e => `${printable(e.id)}: address ${word(hideUrl(e.baseUrl))}`)
+    .map(e => `${printable(e.id)}: address ${word(shownUrl(e.baseUrl))}`)
   // The last spelling of a key is the one written.
   const values = new Map(flattenConfig(bundle.config).map(leaf => [leaf.path, leaf.value]))
   const config = [...new Set(report.config.added)].map(path => {
     const name = printable(path)
     // Ordinary settings are named only; environment values and secrets are never shown.
-    const hidden = path.split(".").some(part => SECRET_NAME.test(part)) || /^acpAgents\.[^.]+\.env\./.test(path)
+    const hidden = path.split(".").some(part => SECRET_NAME.test(part) || HIDDEN_KEY.test(part))
     if (hidden || !SESSION_KEYS.some(r => r.key.test(path))) return name
     return `${name} = ${shownValue(values.get(path), word)}`
   })

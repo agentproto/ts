@@ -171,7 +171,7 @@ describe("settings import plan", () => {
     }
     expect(await runSettings(["import", bundle([remote, local], config), "--dry-run"])).toBe(0)
     for (const line of [
-      "    + demo: address 'https://tool.example/mcp?token=hidden'\n",
+      "    + demo: address 'https://tool.example/mcp?[redacted]'\n",
       "    + local: program npx -y some-server --token '<hidden>'\n",
       "    + titler.model\n",
       "    + acpAgents.mine.bin = some-program\n",
@@ -181,5 +181,43 @@ describe("settings import plan", () => {
       "    + approvals.decisionAdapters = package=some-adapter secret=<hidden>\n",
     ]) expect(out).toContain(line)
     expect(out).not.toMatch(/plainsecret|ordinaryvalue/)
+  })
+})
+
+describe("settings import plan, values that stay out", () => {
+  const value = "q7Hf2mZx9LpTr4Vb8Kd1"
+  const mcpServer = (snapshot: Record<string, unknown>) => ({ ...server, snapshot: { ...server.snapshot, ...snapshot } })
+  const program = (args: string[]) => mcpServer({ type: "stdio", url: undefined, command: "npx", args })
+  const plan = async (mcpServers: unknown[], config: unknown = {}): Promise<string> => {
+    let out = ""
+    vi.mocked(process.stdout.write).mockImplementation(((chunk: string) => {
+      out += String(chunk)
+      return true
+    }) as typeof process.stdout.write)
+    expect(await runSettings(["import", bundle(mcpServers, config), "--dry-run"])).toBe(0)
+    return out
+  }
+
+  for (const [where, mcpServers, config] of [
+    ["an address path", [mcpServer({ url: `https://tool.example/mcp/s/${value}` })], {}],
+    ["an address fragment", [mcpServer({ url: `https://tool.example/mcp#${value}` })], {}],
+    ["an address inside an argument", [program(["some-server", `https://tool.example/mcp?token=${value}`])], {}],
+    ["what is glued to a short option", [program(["some-server", `-p${value}`])], {}],
+    ["a short option of a program", [], { acpAgents: { mine: { bin: "x", bin_args: [`-p${value}`] } } }],
+    ["environment values written as a dotted key", [], { "acpAgents.mine.env": { FOO: value } }],
+    ["environment values of a dotted agent name", [], { acpAgents: { "my.agent": { env: { FOO: value } } } }],
+    ["environment values written as a list", [], { acpAgents: { mine: { env: [`FOO=${value}`] } } }],
+  ] as const) {
+    it(`leaves out ${where}`, async () => {
+      const out = await plan([...mcpServers], config)
+      expect(out).toContain("    + ")
+      expect(out).not.toContain(value)
+    })
+  }
+
+  it("replaces invisible characters", async () => {
+    const out = await plan([program(["a\u200bb\u202e"])])
+    expect(out).toContain("a?b?")
+    expect(out).not.toMatch(/[\u200b\u202e]/)
   })
 })

@@ -96,7 +96,7 @@ function redact(text: string, secrets: ReadonlySet<string>): string {
 }
 
 /** A server chooses its own names: no control characters reach the terminal. */
-export const printable = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?")
+export const printable = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")
 
 const shellQuote = (s: string): string => (/^[A-Za-z0-9_@%+=:,./<>-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
 const commandLine = (command: string, args: readonly string[]): string => [command, ...args].map(shellQuote).join(" ")
