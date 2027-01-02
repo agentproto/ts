@@ -80,6 +80,14 @@ describe("host pairing grants", () => {
     expect(await policy.routeHttp(controller, call("agent_start", { adapter: "test", cwd: child }))).toBeUndefined()
   })
 
+  it("with managed grants disabled, a pairing without a grant keeps legacy dispatch", async () => {
+    enabled = false
+    stored = undefined
+    expect(await policy.authorizeFrame(controller, "spawn")).toBeUndefined()
+    expect(await policy.routeHttp(controller, request("/health"))).toBeUndefined()
+    expect(await policy.routeHttp(controller, call("agent_start", { adapter: "test", cwd: child }))).toBeUndefined()
+  })
+
   it.skipIf(process.platform === "win32")("accepts the device bridge launch, then its prompt, read and stop calls", async () => {
     expect(await policy.routeHttp(controller, request("/device-spawn/mcp", "POST", body({
       jsonrpc: "2.0", id: 0, method: "initialize", params: {
