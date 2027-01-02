@@ -6,6 +6,10 @@ import { setDataLocationTempRoots } from "./src/apps/data-temp-roots.js"
 import { initDataRoot } from "./src/apps/data-markers.js"
 import { agentprotoHome } from "./src/agentproto-home.js"
 
+// The home this run really started from, captured before any test overrides `$HOME`: it is the one directory a test
+// must never resolve to, and the guard below fails the test that does.
+const REAL_HOME = process.env.HOME
+
 // The agent env filter decides from the (hermetic, hence fresh) home: tests that need the ambient
 // environment to reach a child must not depend on that. A test of the filter itself sets its own mode.
 process.env.AGENTPROTO_AGENT_ENV_FILTER ??= "off"
@@ -50,14 +54,14 @@ beforeEach(async () => {
   process.env.AGENTPROTO_COMMAND_GUARD = "off"
   home = await mkdtemp(join(tmpdir(), "agp-runtime-test-home-"))
   process.env.HOME = home
-  // The home is named explicitly, so a suite never depends on how `~` resolves, and
-  // the guard below fails the test that reached the developer's own directory.
-  process.env.AGENTPROTO_HOME = join(home, ".agentproto")
+  // `$AGENTPROTO_HOME` is left unset (dropped once, when this file loaded): the home then follows `$HOME`, which a
+  // suite may change to its own fixture. What must never happen is a test landing back in the directory this run
+  // started from: that is the developer's own state, and reading it makes a suite pass or fail on local leftovers.
   const resolved = agentprotoHome()
-  if (resolved !== join(home, ".agentproto")) {
+  if (REAL_HOME !== undefined && REAL_HOME !== "" && resolved === join(REAL_HOME, ".agentproto")) {
     throw new Error(
-      `a test resolved the agentproto home outside its temporary directory (${resolved}): ` +
-        "set AGENTPROTO_HOME for the suite or fix whatever ignores it",
+      `a test resolved the agentproto home of the machine this run started on (${resolved}): ` +
+        "point the suite at a temporary HOME, or set AGENTPROTO_HOME to one",
     )
   }
   // AIP-53 markers: the default data root (`~/.agentproto/app-data`) and
