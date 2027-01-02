@@ -620,8 +620,7 @@ export const restPostReviewBlock = ({ repo, prNumber }) => [
  * on `#prNumber` as not delivered.
  */
 const commitLines = ({ pinned, repo, prNumber }) => {
-  const commit = `git commit -m "<concise conventional-commit title>"`
-  if (!pinned) return [`   git add -A && ${commit}`]
+  if (!pinned) return []
   const note =
     "**Not delivered:** this run cannot change files under `.github/` or `scripts/`. These changes were left out and need to be made by hand:"
   const script = `const [note,files]=process.argv.slice(1);process.stdout.write(JSON.stringify({body:note+"\\n\\n"+files.split("\\n").map(f=>"- "+f).join("\\n")}))`
@@ -635,15 +634,24 @@ const commitLines = ({ pinned, repo, prNumber }) => {
     `       | curl -fsS -X POST -H "Authorization: Bearer \${GITHUB_TOKEN}" "https://api.github.com/repos/${repo}/issues/${prNumber}/comments" --data-binary @- >/dev/null`,
     `   fi`,
     `   git reset -q -- .github scripts && git add -A -- . ':(exclude).github' ':(exclude)scripts'`,
-    `   git diff --cached --quiet && echo "NOTHING TO DELIVER" || ${commit}`,
   ]
+}
+
+/**
+ * `lines` send the work. With `pinned` the script itself skips all of them when
+ * nothing is staged, rather than leaving that to the model.
+ */
+const sendLines = (pinned, lines) => {
+  const commit = `git commit -m "<concise conventional-commit title>"`
+  if (!pinned) return [`   git add -A && ${commit}`, ...lines]
+  return [`   if git diff --cached --quiet; then echo "NOTHING TO DELIVER"; else`, `   ${commit}`, ...lines, `   fi`]
 }
 
 /** What the model is told around a pinned delivery. */
 const pinnedNotes = (pinned) =>
   pinned
     ? [
-        `   If a requested change is under \`.github/\` or \`scripts/\`, still make it: the commands above leave it out and tell the person. Say the same in your final answer. If they print NOTHING TO DELIVER, stop there: push nothing and open no PR.`,
+        `   If a requested change is under \`.github/\` or \`scripts/\`, still make it: the commands above leave it out and tell the person. Say the same in your final answer. If they print NOTHING TO DELIVER, nothing was pushed or opened: stop there.`,
       ]
     : []
 
@@ -668,11 +676,13 @@ export const restOpenPrBlock = ({
     `   git config user.name "agentproto-bot" && git config user.email "agentproto-bot@users.noreply.github.com"`,
     `   git checkout -b "${branch}"`,
     ...commitLines({ pinned, repo, prNumber }),
-    `   ${push}`,
-    `   node -e 'const fs=require("fs");fs.writeFileSync("pr.json",JSON.stringify({title:process.argv[1],head:"${branch}",base:"${base}",body:fs.readFileSync("pr-body.md","utf8")}))' "<PR title>"`,
-    `   node .github/agentproto-workflows/lib/deliver-artifact.mjs \\`,
-    `     --kind pr --body-file pr.json \\`,
-    `     --url "https://api.github.com/repos/${repo}/pulls"`,
+    ...sendLines(pinned, [
+      `   ${push}`,
+      `   node -e 'const fs=require("fs");fs.writeFileSync("pr.json",JSON.stringify({title:process.argv[1],head:"${branch}",base:"${base}",body:fs.readFileSync("pr-body.md","utf8")}))' "<PR title>"`,
+      `   node .github/agentproto-workflows/lib/deliver-artifact.mjs \\`,
+      `     --kind pr --body-file pr.json \\`,
+      `     --url "https://api.github.com/repos/${repo}/pulls"`,
+    ]),
     `   \`\`\``,
     ...pinnedNotes(pinned),
     ...(freshBranchOnCollision
@@ -716,7 +726,7 @@ export const commitDeliveryBlock = ({ branch, expectedSha, expectAbsent = false,
     `   \`\`\`bash`,
     `   git config user.name "agentproto-bot" && git config user.email "agentproto-bot@users.noreply.github.com"`,
     ...commitLines({ pinned, repo, prNumber }),
-    `   ${push}`,
+    ...sendLines(pinned, [`   ${push}`]),
     `   \`\`\``,
     ...pinnedNotes(pinned),
     `   ${CAS_STOP_RULE}`,

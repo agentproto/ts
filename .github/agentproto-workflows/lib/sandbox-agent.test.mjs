@@ -184,3 +184,52 @@ for (const [mode, delivery] of Object.entries(DELIVERIES)) {
   })
 }
 
+/** Runs a delivery's WHOLE block in the box clone, recording what it would push or open. */
+function deliverAll(block, repo) {
+  const bin = join(repo.dir, "all")
+  mkdirSync(bin, { recursive: true })
+  const log = join(repo.dir, "sent.log")
+  const real = (name) => execFileSync("which", [name], { encoding: "utf8" }).trim()
+  const fake = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  fake("git", `case "$1" in push) echo push >> "${log}"; exit 0 ;; esac\nexec "${real("git")}" "$@"`)
+  fake("node", `case "$1" in *deliver-artifact*) echo open-pr >> "${log}"; exit 0 ;; esac\nexec "${process.execPath}" "$@"`)
+  fake("curl", "cat >/dev/null")
+  const script = block
+    .match(/```bash\n([\s\S]*?)\n\s*```/)[1]
+    .replace(/git config user\.name[^\n]*/, "git config user.name t && git config user.email t@t")
+  const clone = join(repo.dir, "repo")
+  writeFileSync(join(clone, ".git/info/exclude"), "pr.json\npr-body.md\n")
+  writeFileSync(join(clone, "pr-body.md"), "body")
+  const run = spawnSync("bash", ["-c", script], {
+    cwd: clone,
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  })
+  return { run, sent: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] }
+}
+
+for (const [mode, delivery, expected] of [
+  ["commit", DELIVERIES.commit, ["push"]],
+  ["pr", DELIVERIES.pr, ["push", "open-pr"]],
+]) {
+  const boot = () => {
+    const repo = prRepository()
+    assert.equal(runBootstrap(bootstrapBlock({ repo: "o/r", prNumber: 7, defaultTools: true }), repo).status, 0)
+    return repo
+  }
+
+  test(`${mode} delivery: with nothing to deliver, nothing is pushed or opened`, () => {
+    const repo = boot()
+    writeFileSync(join(repo.dir, "repo", "scripts/a.mjs"), "edited")
+    const { run, sent } = deliverAll(delivery(true), repo)
+    assert.match(run.stdout, /NOTHING TO DELIVER/)
+    assert.deepEqual(sent, [])
+  })
+
+  test(`${mode} delivery: a real change is sent`, () => {
+    const repo = boot()
+    writeFileSync(join(repo.dir, "repo", "src.txt"), "fixed")
+    assert.deepEqual(deliverAll(delivery(true), repo).sent, expected)
+  })
+}
+
