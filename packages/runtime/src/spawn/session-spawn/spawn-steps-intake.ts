@@ -57,6 +57,7 @@ import { type AgentMemoryBinding } from "../../memory/stores.js"
 import { spawnAdmissionOutcome } from "./spawn-helpers.js"
 import { commandSandboxWritesProblem } from "./sandbox.js"
 import { resumedSessionCwd } from "./resume-cwd.js"
+import { ignoredParentWarnings } from "./ignored-parent-warnings.js"
 import type { SpawnAgentSessionInput, SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
 import { launchIdentityOf } from "../../approvals/native-lines/launch-identity.js"
@@ -1154,16 +1155,7 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
   // landed instead of discovering it from the descriptor only.
   for (const warning of authIntent.warnings) spawnWarnings.push(`agent_start: ${warning}`)
   if (harnessDefaultPresetNotice) spawnWarnings.push(harnessDefaultPresetNotice)
-  if (ctx.ignoredUnknownParentSessionId) {
-    spawnWarnings.push(
-      `ignored unknown parentSessionId "${ctx.ignoredUnknownParentSessionId}" (not a known session); used the attested caller as parent`,
-    )
-  }
-  if (ctx.ignoredUnknownAttachParent) {
-    spawnWarnings.push(
-      `ignored unknown attach.parent "${ctx.ignoredUnknownAttachParent}" (not a known session); used the attested caller as parent`,
-    )
-  }
+  spawnWarnings.push(...ignoredParentWarnings(ctx))
   // The caller's OWN AIP-42 manifest identity, captured when the spawn names
   // one (`agentId`/`agentPath`). Recorded on the descriptor `meta` below so
   // the gateway can bind a per-caller grant check (`create_tool`/`delete_tool`)
