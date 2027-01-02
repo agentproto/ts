@@ -37,19 +37,16 @@ ignored. Anything that is not a receipt is read as `failed`.
 ## INBOUND (`inbound/v1`)
 
 Inbound human messages with a declared origin, and replies routed back to it. Content and receipts
-are REACH's, unchanged; `ReachCapabilities` is untouched. The draft was first circulated as CONVERSE
-(`converse/v1`).
+are REACH's, unchanged; `ReachCapabilities` is untouched. The draft was first circulated as CONVERSE.
 
-- `InboundMessage`: `{ schema?, origin, content, messageId, inReplyTo?, sentAt }`, where `origin` is
+- `InboundMessage`: `{ origin, content, messageId, inReplyTo?, sentAt }`, where `origin` is
   `{ adapter: { kind, instance }, conversation: { id, kind }, author: { id, name?, verifiedBy } }`.
   `verifiedBy` states what the adapter verified (`none` when nothing); the adapter never assigns trust.
-- `InboundReply`: `{ schema?, to, inReplyTo, content, audience?, dedupeKey }`. The audience defaults to
+- `InboundReply`: `{ to, inReplyTo, content, audience?, dedupeKey }`. The audience defaults to
   `conversation`; a reply never carries an `intent` or an `ask`.
-- `InboundCapabilities`: `{ schema?, inbound, threads, mentions, author }`, declared per instance.
+- `InboundCapabilities`: `{ inbound, threads, mentions, author }`, declared per instance.
 - A refusal is a REACH `undelivered` receipt with a normalized reason (`INBOUND_UNDELIVERED_REASONS`,
   `inboundRefusal`).
 - `parseInboundOrigin`, `parseInboundMessage`, `parseInboundReply`, `parseInboundCapabilities`: strict
   parsers. `inboundOriginMatches` and `checkInboundMessageAgainstCapabilities` check the cross-field rules.
-- The canonical schema id is `inbound/v1`; `converse/v1` is accepted as a legacy alias on read and
-  normalized to `inbound/v1`. The old `CONVERSE` export names remain as deprecated aliases for one
-  release.
+- The old `CONVERSE` export names remain as deprecated aliases for one release.

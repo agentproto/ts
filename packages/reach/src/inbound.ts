@@ -1,21 +1,16 @@
 /**
  * Strict parsing for INBOUND values. Anything malformed is refused with a
  * readable error. Unknown keys are ignored and dropped from the result.
- * The legacy `converse/v1` schema id is accepted on read and normalized to
- * the canonical `inbound/v1` tag.
  */
 
 import { isBareFileName } from "./preview.js"
 import type { ReachContent } from "./types.js"
 import {
-  INBOUND_ACCEPTED_SCHEMA_IDS,
   INBOUND_AUDIENCES,
   INBOUND_CONVERSATION_KINDS,
-  INBOUND_EMITTED_SCHEMA_ID,
   INBOUND_UNVERIFIED,
   type InboundAudience,
   type InboundCapabilities,
-  type InboundEmittedSchemaId,
   type InboundMessage,
   type InboundOrigin,
   type InboundReply,
@@ -47,15 +42,6 @@ function isHttps(url: string): boolean {
 
 function fail<T>(error: string): InboundParseResult<T> {
   return { ok: false, error }
-}
-
-/** Validate an optional schema tag and normalize it to the written id. */
-function parseSchemaTag(v: unknown): InboundParseResult<InboundEmittedSchemaId | undefined> {
-  if (v === undefined) return { ok: true, value: undefined }
-  if (!(INBOUND_ACCEPTED_SCHEMA_IDS as readonly unknown[]).includes(v)) {
-    return fail("schema must be one of " + INBOUND_ACCEPTED_SCHEMA_IDS.join(", "))
-  }
-  return { ok: true, value: INBOUND_EMITTED_SCHEMA_ID }
 }
 
 /** Strict `ReachContent`: a summary, https links only, bare file names only. */
@@ -125,8 +111,6 @@ export function parseInboundMessage(v: unknown): InboundParseResult<InboundMessa
   if (!raw.ok) return raw
   const r = raw.value
   if (!isObj(r)) return fail("inbound must be a JSON object")
-  const schema = parseSchemaTag(r.schema)
-  if (!schema.ok) return schema
   const origin = parseInboundOrigin(r.origin)
   if (!origin.ok) return origin
   const content = parseContent(r.content)
@@ -135,7 +119,6 @@ export function parseInboundMessage(v: unknown): InboundParseResult<InboundMessa
   if (r.inReplyTo !== undefined && !isText(r.inReplyTo)) return fail("inReplyTo must be a non-empty string")
   if (!isIsoDate(r.sentAt)) return fail("sentAt must be an ISO timestamp")
   const value: InboundMessage = { origin: origin.value, content: content.value, messageId: r.messageId, sentAt: r.sentAt }
-  if (schema.value !== undefined) value.schema = schema.value
   if (r.inReplyTo !== undefined) value.inReplyTo = r.inReplyTo as string
   return { ok: true, value }
 }
@@ -145,8 +128,6 @@ export function parseInboundReply(v: unknown): InboundParseResult<InboundReply> 
   if (!raw.ok) return raw
   const r = raw.value
   if (!isObj(r)) return fail("reply must be a JSON object")
-  const schema = parseSchemaTag(r.schema)
-  if (!schema.ok) return schema
   const to = parseInboundOrigin(r.to)
   if (!to.ok) return fail(to.error.replace(/^origin/, "to"))
   const content = parseContent(r.content)
@@ -158,7 +139,6 @@ export function parseInboundReply(v: unknown): InboundParseResult<InboundReply> 
     return fail("audience must be one of " + INBOUND_AUDIENCES.join(", "))
   }
   const value: InboundReply = { to: to.value, inReplyTo: r.inReplyTo, content: content.value, dedupeKey: r.dedupeKey }
-  if (schema.value !== undefined) value.schema = schema.value
   if (r.audience !== undefined) value.audience = r.audience as InboundAudience
   return { ok: true, value }
 }
@@ -168,8 +148,6 @@ export function parseInboundCapabilities(v: unknown): InboundParseResult<Inbound
   if (!raw.ok) return raw
   const r = raw.value
   if (!isObj(r)) return fail("capabilities must be a JSON object")
-  const schema = parseSchemaTag(r.schema)
-  if (!schema.ok) return schema
   for (const key of ["inbound", "threads", "mentions", "author"] as const) {
     if (typeof r[key] !== "boolean") return fail(`${key} must be a boolean`)
   }
@@ -179,7 +157,6 @@ export function parseInboundCapabilities(v: unknown): InboundParseResult<Inbound
     mentions: r.mentions as boolean,
     author: r.author as boolean,
   }
-  if (schema.value !== undefined) value.schema = schema.value
   return { ok: true, value }
 }
 

@@ -28,9 +28,6 @@ import {
 import {
   INBOUND_AUDIENCES,
   INBOUND_CONVERSATION_KINDS,
-  INBOUND_EMITTED_SCHEMA_ID,
-  INBOUND_LEGACY_SCHEMA_IDS,
-  INBOUND_SCHEMA_ID,
   INBOUND_UNDELIVERED_REASONS,
   INBOUND_UNVERIFIED,
   inboundRefusal,
@@ -117,33 +114,6 @@ describe("refusals", () => {
   })
 })
 
-describe("schema id", () => {
-  it("accepts the legacy converse/v1 tag when reading and writes inbound/v1", () => {
-    expect(INBOUND_SCHEMA_ID).toBe("inbound/v1")
-    expect(INBOUND_EMITTED_SCHEMA_ID).toBe("inbound/v1")
-    expect(INBOUND_LEGACY_SCHEMA_IDS).toContain("converse/v1")
-
-    expect(parseInboundMessage({ ...inbound, schema: "converse/v1" })).toEqual({
-      ok: true,
-      value: { ...inbound, schema: "inbound/v1" },
-    })
-    expect(parseInboundMessage({ ...inbound, schema: "inbound/v1" })).toEqual({
-      ok: true,
-      value: { ...inbound, schema: "inbound/v1" },
-    })
-    expect(parseInboundMessage({ ...inbound, schema: "reach/v1" }).ok).toBe(false)
-
-    expect(parseInboundReply({ ...reply, schema: "converse/v1" })).toEqual({
-      ok: true,
-      value: { ...reply, schema: "inbound/v1" },
-    })
-    expect(parseInboundCapabilities({ schema: "converse/v1", inbound: true, threads: false, mentions: true, author: true })).toEqual({
-      ok: true,
-      value: { schema: "inbound/v1", inbound: true, threads: false, mentions: true, author: true },
-    })
-  })
-})
-
 describe("deprecated CONVERSE aliases", () => {
   it("keep the published CONVERSE exports working for one release", () => {
     const legacyOrigin: ConverseOrigin = origin
@@ -152,10 +122,6 @@ describe("deprecated CONVERSE aliases", () => {
     const caps: ConverseCapabilities = { inbound: true, threads: true, mentions: false, author: false }
 
     expect(parseConverseInbound(legacyInbound)).toEqual({ ok: true, value: legacyInbound })
-    expect(parseConverseInbound({ ...legacyInbound, schema: "converse/v1" })).toEqual({
-      ok: true,
-      value: { ...legacyInbound, schema: "inbound/v1" },
-    })
     expect(parseConverseReply(legacyReply).ok).toBe(true)
     expect(parseConverseCapabilities({ ...caps }).ok).toBe(true)
     expect(converseAudienceOf(legacyReply)).toBe("conversation")

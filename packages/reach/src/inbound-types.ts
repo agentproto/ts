@@ -6,27 +6,10 @@
  * An adapter declares what it verified (`verifiedBy`) and never assigns a
  * permission, a trust level or a role: the host decides from the origin.
  *
- * The draft was first circulated as CONVERSE (`converse/v1`). New values
- * carry the canonical `inbound/v1` schema id; readers still accept the
- * legacy `converse/v1` alias for one release.
+ * The draft was first circulated as CONVERSE.
  */
 
 import type { ReachContent, ReachReceiptBody } from "./types.js"
-
-/** Canonical AIP-70 schema id for AIP-84 INBOUND. */
-export const INBOUND_SCHEMA_ID = "inbound/v1" as const
-
-/** Pre-rename schema ids accepted on read paths for one release. */
-export const INBOUND_LEGACY_SCHEMA_IDS = ["converse/v1"] as const
-
-/** Schema id written by this package. */
-export const INBOUND_EMITTED_SCHEMA_ID = INBOUND_SCHEMA_ID
-
-/** Every schema id accepted on read paths. */
-export const INBOUND_ACCEPTED_SCHEMA_IDS = [INBOUND_SCHEMA_ID, ...INBOUND_LEGACY_SCHEMA_IDS] as const
-
-export type InboundSchemaId = (typeof INBOUND_ACCEPTED_SCHEMA_IDS)[number]
-export type InboundEmittedSchemaId = typeof INBOUND_EMITTED_SCHEMA_ID
 
 export type InboundConversationKind = "direct" | "group" | "thread"
 
@@ -49,8 +32,6 @@ export interface InboundOrigin {
 }
 
 export interface InboundMessage {
-  /** Optional schema tag. Writers emit `inbound/v1`; readers also accept `converse/v1`. */
-  schema?: InboundEmittedSchemaId
   origin: InboundOrigin
   content: ReachContent
   /** Unique within the conversation, assigned by the adapter. Opaque. */
@@ -66,8 +47,6 @@ export type InboundAudience = "conversation" | "author" | "principal"
 export const INBOUND_AUDIENCES: readonly InboundAudience[] = ["conversation", "author", "principal"]
 
 export interface InboundReply {
-  /** Optional schema tag. Writers emit `inbound/v1`; readers also accept `converse/v1`. */
-  schema?: InboundEmittedSchemaId
   /** The origin being answered. */
   to: InboundOrigin
   /** The messageId being answered. */
@@ -80,8 +59,6 @@ export interface InboundReply {
 
 /** Declared per adapter instance, separate from `ReachCapabilities`. */
 export interface InboundCapabilities {
-  /** Optional schema tag. Writers emit `inbound/v1`; readers also accept `converse/v1`. */
-  schema?: InboundEmittedSchemaId
   /** Delivers inbound messages from humans. */
   inbound: boolean
   /** Distinguishes threads inside a conversation. */

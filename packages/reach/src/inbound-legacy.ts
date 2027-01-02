@@ -1,8 +1,7 @@
 /**
  * Deprecated pre-rename CONVERSE names, kept as aliases for one release so
  * existing `@agentproto/reach` consumers keep compiling. Use the INBOUND
- * names instead; these aliases and the `converse/v1` schema id are removed
- * in the next breaking release.
+ * names instead; these aliases are removed in the next breaking release.
  */
 
 import {
