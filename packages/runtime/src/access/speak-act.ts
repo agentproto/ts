@@ -65,7 +65,8 @@ export interface SpeakPlanRequest {
   now?: Date
 }
 
-export type SpeakPlan = { card: SpeakCard } | { refused: string }
+/** What the act would do, with what the owner has to know before saying yes. */
+export type SpeakPlan = { card: SpeakCard; note?: string } | { refused: string }
 
 const newBindingId = (): string => `bnd_${randomBytes(6).toString("hex")}`
 
@@ -86,6 +87,12 @@ const lineWords = (line: Binding): string => `binding ${line.id} (${line.role ??
 const decidedLine = (registry: AccessRegistry, decision: { bindingId?: string } | undefined): Binding | undefined => {
   const id = decision?.bindingId
   return id === undefined ? undefined : registry.bindings.find(b => b.id === id)
+}
+
+/** The person as they would be with every account active: what the right would be on reactivation. */
+const asIfActive = (registry: AccessRegistry, person: Person): { registry: AccessRegistry; person: Person } => {
+  const active: Person = { ...person, state: "active", identities: person.identities.map(i => ({ ...i, state: "active" as const })) }
+  return { registry: { ...registry, persons: registry.persons.map(p => (p.id === person.id ? active : p)) }, person: active }
 }
 
 /**
@@ -215,11 +222,23 @@ export function speakCard(registry: AccessRegistry, request: SpeakPlanRequest): 
   if (left !== undefined) {
     return {
       refused:
-        `${lineWords(left)} still lets person "${person.id}" reach this agent: taking this line away would change nothing. ` +
-        `Remove that one instead (agentproto access remove ${left.id})`,
+        `${lineWords(left)} still lets person "${person.id}" reach this agent, so taking the direct line away would change nothing. ` +
+        `Remove that one first (agentproto access remove ${left.id}), then run this revoke again`,
     }
   }
-  return { card }
+  // A suspended account, or a disabled person, says nothing either way: what would come back on reactivation is said, not hidden.
+  const onReactivation = asIfActive(registry, person)
+  const back = decidedLine(registry, stillReaching(onReactivation.registry, onReactivation.person, path, now, card.bindingIds))
+  return {
+    card,
+    ...(back === undefined
+      ? {}
+      : {
+          note:
+            `${lineWords(back)} would give person "${person.id}" this agent again once they are active: ` +
+            "this removal closes their way in only while they hold no active account",
+        }),
+  }
 }
 
 /** Names one card: every field a yes is given for, the name shown and the giver included. */

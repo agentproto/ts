@@ -132,6 +132,9 @@ describe("the act, exactly", () => {
     expect(refused).toMatchObject({ refused: expect.stringMatching(/binding role-host/) })
     expect("refused" in refused && refused.refused).toMatch(/role:\/\/owner/)
     expect("refused" in refused && refused.refused).not.toMatch(/may no longer speak/)
+    // The direct line still gives the agent: removing the other one is not the end of it.
+    expect("refused" in refused && refused.refused).toMatch(/agentproto access remove role-host/)
+    expect("refused" in refused && refused.refused).toMatch(/then run this revoke again/)
   })
 
   it("refuses to take a line away while a role on the agent itself says it", async () => {
@@ -141,6 +144,41 @@ describe("the act, exactly", () => {
     await withAccessLock(a => a.write(c => ({ ...c, bindings: [...c.bindings, role] }), { act: "role", via: "machine", now: NOW }))
     const refused = speakCard(await registry(), { act: "revoke", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
     expect(refused).toMatchObject({ refused: expect.stringMatching(/binding role-coach/) })
+  })
+
+  it("removes the line while every account is suspended, and says what would bring it back", async () => {
+    const granted = await plan("grant")
+    await withAccessLock(a => writeSpeak(a, granted, consentFor(granted), { now: NOW }))
+    const role = binding("role-host", { who: "user://bob" })
+    await withAccessLock(a =>
+      a.write(
+        c => ({
+          ...c,
+          bindings: [...c.bindings, role],
+          persons: c.persons.map(p => (p.id === "bob" ? { ...p, identities: p.identities.map(i => ({ ...i, state: "suspended" as const })) } : p)),
+        }),
+        { act: "suspend", via: "machine", now: NOW },
+      ),
+    )
+    const planned = speakCard(await registry(), { act: "revoke", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
+    expect(planned).toMatchObject({ card: { act: "revoke", bindingIds: granted.bindingIds } })
+    expect("note" in planned && planned.note).toMatch(/binding role-host/)
+    expect("note" in planned && planned.note).toMatch(/once they are active/)
+  })
+
+  it("removes the line while the person is disabled, and says what would bring it back", async () => {
+    const granted = await plan("grant")
+    await withAccessLock(a => writeSpeak(a, granted, consentFor(granted), { now: NOW }))
+    const role = binding("role-host", { who: "user://bob" })
+    await withAccessLock(a =>
+      a.write(
+        c => ({ ...c, bindings: [...c.bindings, role], persons: c.persons.map(p => (p.id === "bob" ? { ...p, state: "disabled" as const } : p)) }),
+        { act: "disable", via: "machine", now: NOW },
+      ),
+    )
+    const planned = speakCard(await registry(), { act: "revoke", person: "bob", agent: "coach", givenBy: "user://ada", now: NOW })
+    expect(planned).toMatchObject({ card: { act: "revoke" } })
+    expect("note" in planned && planned.note).toMatch(/binding role-host/)
   })
 
   it("names the line that gives the agent when that line is above it", async () => {
