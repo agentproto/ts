@@ -441,7 +441,7 @@ async function existingBox(client: GaaraClient, boxId: string): Promise<GaaraSan
 }
 
 /** Bring a paused, stopped or failed box back to running. */
-async function revive(client: GaaraClient, box: GaaraSandbox): Promise<void> {
+async function revive(client: GaaraClient, box: GaaraSandbox, signal?: AbortSignal): Promise<void> {
   if (box.state === "paused") await client.wake(box.id)
   else if (box.state === "stopped" || box.state === "stopping") await client.start(box.id)
   else if (box.state === "failed") {
@@ -450,7 +450,7 @@ async function revive(client: GaaraClient, box: GaaraSandbox): Promise<void> {
     }
     await client.restart(box.id)
   }
-  await waitUntilRunning(client, box.id, READY_TIMEOUT_MS)
+  await waitUntilRunning(client, box.id, READY_TIMEOUT_MS, signal)
 }
 
 /** Gaara's states in the shared vocabulary; transitional ones are left out. */
@@ -539,7 +539,7 @@ export function createGaaraSandboxProvider(baseConfig: GaaraSandboxSpecConfig = 
       const atStop: GaaraAtStop = box.at_stop ?? "delete"
       throwIfCancelled(opts, sandboxId)
       try {
-        await revive(client, box)
+        await unlessCancelled(revive(client, box, opts.signal), opts, sandboxId)
       } catch (err) {
         throw asProviderError(err)
       }

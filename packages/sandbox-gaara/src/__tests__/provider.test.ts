@@ -214,4 +214,20 @@ describe("gaara commands and files", () => {
     expect(api.requests.slice(deleted + 1)).toEqual([])
     expect(unhandled).not.toHaveBeenCalled()
   })
+
+  it("stops a reconnect that is waiting for the box as soon as it is cancelled", async () => {
+    await boot()
+    const box = api.boxes.get("box-1")!
+    box.state = "starting"
+    const cancel = new AbortController()
+    vi.stubGlobal("fetch", (async (input: string | URL, init?: RequestInit) => {
+      setTimeout(() => cancel.abort(), 20)
+      return api.fetch(input, init)
+    }) as typeof fetch)
+    await expect(
+      gaaraSandboxProvider.connect?.("box-1", makeSpec(), { ...makeBootOpts(), signal: cancel.signal }),
+    ).rejects.toMatchObject({ name: "SandboxBootCancelledError" })
+    // The box was not created by this call: it stays.
+    expect(api.boxes.size).toBe(1)
+  }, 5_000)
 })

@@ -64,7 +64,7 @@ export { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEn
 export type { MountImportsContext } from "./session-spawn/mcp-mounts.js"
 export type { SandboxBootResult } from "./session-spawn/sandbox-boot.js"
 export { withSandboxAuthAutoPassthrough, isDeviceTransportError, DeviceSpawnUnreachableError, uploadBoxLoginCopy, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
-export { bootSandboxAgentSession } from "./session-spawn/sandbox-boot.js"
+export { bootSandboxAgentSession, bootFailureText } from "./session-spawn/sandbox-boot.js"
 import { type SandboxLifecyclePolicy, type SandboxProviderChoice, type SandboxSpec } from "@agentproto/sandbox"
 import { buildPreflightRegistry } from "../sandbox/preflight.js"
 import { MAX_AGENT_START_TIMEOUT_MS, formatPlacementAttempts, placementInputSchema, placementRungProblem, resolveLadder, rungOverrides, rungProviderLabel, walkPlacementLadder, type PlacementInput, type SessionPlacement } from "../placement-ladder.js"
