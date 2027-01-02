@@ -113,7 +113,8 @@ export interface ImportedMcpLocalFileAction {
   pathArgument: string
   /** `send` (default) reads a local file; `receive` downloads to the local path. */
   mode?: "send" | "receive"
-  /** Companion program to run (resolved path or command name). */
+  /** Companion program to run (resolved path or command name). It gets `--sourcePath`,
+   *  `--expectSize` and `--expectSha256` (`send`), or `--destinationPath` (`receive`). */
   program: string
   /** Environment variable that receives the fresh access token. */
   accessEnv?: string

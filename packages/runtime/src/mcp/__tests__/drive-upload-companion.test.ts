@@ -300,6 +300,18 @@ describe("drive upload companion", () => {
     expectFailure(await run(source, drive.base), /changed during the transfer.*file-1/)
   })
 
+  it("sends the verified bytes when the source is swapped and restored", async () => {
+    const source = await smallFile()
+    const drive = await fakeDrive(async (seen) => {
+      await writeFile(source, seen.method === "POST" ? "other bytes" : "hello drive")
+      return false
+    })
+    const result = await run(source, drive.base, ["--expectSha256", sha("hello drive")])
+
+    expect(result.code).toBe(0)
+    expect(drive.stored()).toBe(sha("hello drive"))
+  })
+
   it("stops at the deadline against a stalled server", async () => {
     const drive = await fakeDrive((seen) => seen.method === "PUT")
     expectFailure(await run(await smallFile(), drive.base, ["--deadlineMs", "300"]), /before the deadline/)

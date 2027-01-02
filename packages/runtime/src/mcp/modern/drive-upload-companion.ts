@@ -11,10 +11,11 @@
 
 import { createHash } from "node:crypto"
 import { constants, realpathSync } from "node:fs"
-import { open, type FileHandle } from "node:fs/promises"
+import { mkdtemp, open, rm, type FileHandle } from "node:fs/promises"
 import { request as httpRequest, type IncomingHttpHeaders, type OutgoingHttpHeaders } from "node:http"
 import { request as httpsRequest } from "node:https"
-import { basename, extname } from "node:path"
+import { tmpdir } from "node:os"
+import { basename, extname, join } from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { fileURLToPath } from "node:url"
@@ -185,7 +186,8 @@ async function* readRange(handle: FileHandle, start: number, end: number, signal
   }
 }
 
-async function fingerprint(path: string, signal: AbortSignal | undefined): Promise<Fingerprint> {
+/** Size and SHA-256 of the file at `path`; each buffer read is also appended to `copy`. */
+async function fingerprint(path: string, signal: AbortSignal | undefined, copy?: FileHandle): Promise<Fingerprint> {
   const handle = await openRegularFile(path)
   try {
     const hash = createHash("sha256")
@@ -193,6 +195,7 @@ async function fingerprint(path: string, signal: AbortSignal | undefined): Promi
     for await (const buffer of readRange(handle, 0, MAX_FILE_BYTES + 1, signal)) {
       size += buffer.length
       hash.update(buffer)
+      await copy?.writeFile(buffer)
     }
     return { size, sha256: hash.digest("hex") }
   } finally {
@@ -365,23 +368,40 @@ function createdFile(reply: Reply, settings: Settings, size: number, mimeType: s
   }
 }
 
-async function upload(settings: Settings, signal: AbortSignal | undefined, deps: DriveUploadDeps) {
-  const before = await fingerprint(settings.sourcePath, signal)
-  if (
-    (settings.expectSize !== undefined && settings.expectSize !== before.size) ||
-    (settings.expectSha256 !== undefined && settings.expectSha256 !== before.sha256)
-  ) {
-    throw new UploadError("The file does not match the expected size and SHA-256; nothing was sent.")
-  }
-
-  const mimeType = MIME_TYPES[extname(settings.name).toLowerCase()] ?? "application/octet-stream"
-  const handle = await openRegularFile(settings.sourcePath)
-  let reply: Reply
+/**
+ * Copies the file into a private one that is unlinked at once, so the bytes sent
+ * are the bytes fingerprinted here, whatever later happens to the source path.
+ */
+async function stage(path: string, signal: AbortSignal | undefined) {
+  const dir = await mkdtemp(join(tmpdir(), "drive-upload-"))
+  let handle: FileHandle | undefined
   try {
+    handle = await open(join(dir, "staged"), "wx+", 0o600)
+    await rm(dir, { recursive: true, force: true })
+    return { handle, ...(await fingerprint(path, signal, handle)) }
+  } catch (err) {
+    await handle?.close()
+    await rm(dir, { recursive: true, force: true })
+    throw err
+  }
+}
+
+async function upload(settings: Settings, signal: AbortSignal | undefined, deps: DriveUploadDeps) {
+  const before = await stage(settings.sourcePath, signal)
+  let reply: Reply
+  let mimeType: string
+  try {
+    if (
+      (settings.expectSize !== undefined && settings.expectSize !== before.size) ||
+      (settings.expectSha256 !== undefined && settings.expectSha256 !== before.sha256)
+    ) {
+      throw new UploadError("The file does not match the expected size and SHA-256; nothing was sent.")
+    }
+    mimeType = MIME_TYPES[extname(settings.name).toLowerCase()] ?? "application/octet-stream"
     const session = await startSession(settings, before.size, mimeType, signal)
-    reply = await uploadChunks(settings, session, handle, before.size, signal, deps.onBodyBuffer)
+    reply = await uploadChunks(settings, session, before.handle, before.size, signal, deps.onBodyBuffer)
   } finally {
-    await handle.close()
+    await before.handle.close()
   }
   const file = createdFile(reply, settings, before.size, mimeType)
 
