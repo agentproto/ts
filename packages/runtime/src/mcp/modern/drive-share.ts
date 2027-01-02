@@ -39,23 +39,6 @@ export type DriveShareRecheck =
   | { allow: true }
   | { allow: false; code: string }
 
-export interface DriveShareApprovalGate {
-  /** No journal, no card, no consumption. */
-  verifyOnly(authority: DriveShareAuthority): Promise<DriveShareRecheck>
-}
-
-export interface DriveSharePending {
-  id: string
-  authority: DriveShareAuthority
-  deadline: number
-  approvalId: string
-  requestState?: string
-}
-
-export type DriveShareApprovalOutcome =
-  | { kind: "approved"; approvalId: string }
-  | { kind: "denied" | "expired" | "cancelled" }
-
 /** The admin binding comes from config; nothing else. */
 export function isDriveShareBinding(value: unknown): value is DriveShareBinding {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
@@ -73,18 +56,6 @@ export function importFingerprintOf(entry: Pick<ImportedMcpEntry, "id" | "snapsh
     callTimeoutMs: entry.callTimeoutMs,
   })
   return sha256Hex(canonical)
-}
-
-export function policyFingerprintOf(input: {
-  resolveModeLines: unknown
-  hookRefusals: unknown
-  launcherRefusals: unknown
-}): string {
-  return sha256Hex(canonicalPayloadFor({
-    resolveModeLines: input.resolveModeLines,
-    hookRefusals: input.hookRefusals,
-    launcherRefusals: input.launcherRefusals,
-  }))
 }
 
 export function driveShareArgsHash(args: DriveShareArgs): string {
@@ -141,13 +112,14 @@ export function validateDriveShareArgs(raw: unknown): ShareArgsResult {
   }
   // Refuse visual controls in all admitted string fields.
   for (const [name, value] of Object.entries({ fileId, emailAddress, role, ...(exp ? { expirationTime: exp } : {}) })) {
-    if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(value)) {
+    if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) {
       return bad(`${name} contains control characters`)
     }
   }
   const args: DriveShareArgs = exp === undefined
     ? { fileId, emailAddress, role: role as DriveShareRole }
     : { fileId, emailAddress, role: role as DriveShareRole, expirationTime: exp }
+  Object.freeze(args)
   // The full card must fit Telegram limits (checked again at render, but refuse early).
   const card = renderDriveShareAct(args)
   if (card.length > MAX_CARD_CHARS) return bad("the share request is too large to show safely")
@@ -162,6 +134,17 @@ export function renderDriveShareAct(args: DriveShareArgs): string {
     `Role: ${args.role}`,
     `Expiration: ${args.expirationTime ?? "no expiration"}`,
   ].join("\n")
+}
+
+/** Any spelling of the official endpoint: what every other path must refuse for `share_file`. */
+export function isDriveShareEndpoint(url: unknown): boolean {
+  if (typeof url !== "string") return false
+  try {
+    const parsed = new URL(url)
+    return parsed.hostname.replace(/\.$/, "") === "drivemcp.googleapis.com" && parsed.pathname.replace(/\/+$/, "") === "/mcp/v1"
+  } catch {
+    return false
+  }
 }
 
 export function isOfficialDriveShareTarget(
@@ -185,6 +168,16 @@ export function scrubServiceText(input: unknown, max = 500): string {
       return "link"
     }
   })
+  // Any other scheme (tg://, ftp://, mailto:) keeps at most its host.
+  s = s.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"')\]]+/gi, (m) => {
+    try {
+      return new URL(m).hostname || "link"
+    } catch {
+      return "link"
+    }
+  })
+  // A scheme-less link with a path, query or fragment keeps its host only.
+  s = s.replace(/\b((?:[a-z0-9-]+\.)+[a-z]{2,})[/?#][^\s<>"')\]]*/gi, "$1")
   // Also catch bare scheme-less www URLs.
   s = s.replace(/\bwww\.[^\s<>"')\]]+/gi, (m) => {
     try {
@@ -194,11 +187,12 @@ export function scrubServiceText(input: unknown, max = 500): string {
     }
   })
   // Strip @name, #name.
-  s = s.replace(/(^|[\s(])[@#][\p{L}\p{N}_./-]+/gu, "$1")
+  s = s.replace(/(?<![\p{L}\p{N}_])[@#][\p{L}\p{N}_./-]+/gu, "")
   // Strip any digit run longer than eight characters.
   s = s.replace(/\d{9,}/g, "[number removed]")
   // Remove control chars except newline/tab.
   s = s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "")
+  s = s.replace(/\p{Cf}/gu, "")
   // Bound length.
   if (s.length > max) s = `${s.slice(0, max)}...`
   return s.trim()
@@ -231,7 +225,7 @@ const formBad = (message: string): DecodeFormResult => ({ ok: false, code: "unsu
  * the four persistent choices. Refuse duplicates, incoherent enumNames, and fields or
  * constraints whose scope escapes that representation.
  */
-export function decodeDriveShareForm(result: unknown): DecodeFormResult {
+export function decodeDriveShareForm(result: unknown, requestState?: string): DecodeFormResult {
   if (!result || typeof result !== "object" || Array.isArray(result)) return formBad("input_required result is not an object")
   const rec = result as Record<string, unknown>
   // Expect an MCP input_required shape carrying inputRequests.
@@ -241,7 +235,8 @@ export function decodeDriveShareForm(result: unknown): DecodeFormResult {
   }
   const entries = Object.entries(inputRequests as Record<string, unknown>)
   if (entries.length !== 1) return formBad("expected exactly one input request")
-  const [, req] = entries[0]!
+  const [key, req] = entries[0]!
+  if (key !== "approval_choice") return formBad("the input request must be approval_choice")
   if (!req || typeof req !== "object" || Array.isArray(req)) return formBad("input request is not an object")
   const r = req as Record<string, unknown>
   if (r.method !== "elicitation/create") return formBad("input request method must be elicitation/create")
@@ -249,6 +244,9 @@ export function decodeDriveShareForm(result: unknown): DecodeFormResult {
   if (!params || typeof params !== "object" || Array.isArray(params)) return formBad("elicitation params missing")
   const p = params as Record<string, unknown>
   if (p.mode !== "form") return formBad("elicitation mode must be form")
+  for (const k of Object.keys(p)) {
+    if (!["mode", "title", "message", "requestedSchema", "_meta"].includes(k)) return formBad("unsupported elicitation field")
+  }
 
   // Title/message are bounded service text.
   const title = typeof p.title === "string" ? p.title : ""
@@ -313,16 +311,15 @@ export function decodeDriveShareForm(result: unknown): DecodeFormResult {
     return formBad("required must contain only approval_choice")
   }
 
-  // Refuse if scrubbing would prevent representing the question meaningfully? Spec says:
-  // "Drop title and message if they reproduce the opaque state, and refuse the form if scrubbing prevents representing the question."
-  // We can't detect opaque-state reproduction perfectly; we do the safe thing: scrub later, but refuse a message that is only digits/urls after scrub signal? 
-  // We'll handle "scrubbing prevents representing the question" at card-build time by checking scrubbed result.
+  // Service text that reproduces the opaque state is dropped whole.
+  const shown = (text: string, max: number): string =>
+    requestState && text.includes(requestState) ? "" : scrubServiceText(text, max)
 
   return {
     ok: true,
     form: {
-      title: scrubServiceText(title, 200),
-      message: scrubServiceText(message, 500),
+      title: shown(title, 200),
+      message: shown(message, 500),
       acceptValue: "ALLOW_ONCE",
     },
   }

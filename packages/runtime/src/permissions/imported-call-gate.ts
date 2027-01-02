@@ -382,38 +382,48 @@ export interface ResolvedImportedAuthority {
   fingerprint: string
 }
 
-/** Decision for a call without opening a card, consuming, or journaling (verifyOnly). */
+/** Decision for a call without opening a card, consuming, or journaling (verifyOnly). It throws when it cannot tell. */
 export async function resolveAuthority(opts: {
   alias: string
   toolName: string
-  callerSessionId?: string
+  /** The name the caller used for the import, when it is not the alias. */
+  calledAs?: string
+  callerSessionId: string
   workspace: string
-  registry: Pick<SessionsRegistry, "get">
-  toolModes?: Readonly<Record<string, StoredToolModeSetting>>
+  registry: ImportedCallGuardOptions["registry"]
+  exposedNames?: ImportedCallGuardOptions["exposedNames"]
+  toolModes?: ImportedCallGuardOptions["toolModes"]
   actionGate?: ActionGate
   readOnlyHint?: boolean
 }): Promise<ResolvedImportedAuthority> {
-  const { alias, toolName } = opts
-  const caller = opts.callerSessionId ? opts.registry.get(opts.callerSessionId) : undefined
+  const { alias, toolName, callerSessionId } = opts
+  const calledAs = opts.calledAs !== alias ? opts.calledAs : undefined
+  const caller = opts.registry.get(callerSessionId)
+  const scope = callerScopes.resolve(callerSessionId, opts.registry)
+  const inherited = await readInheritedNow(inheritedFor(opts.registry, callerSessionId))
+  const own = caller?.toolDenyGrants ?? []
+  const carries = own.length > 0 || inherited !== undefined
+  const refusal = namesOf(carries ? opts.exposedNames : undefined, alias, toolName, calledAs)
+    .map(n => toolDenyRefusal(grantsForCall({ own, inherited, tool: n, sessionId: callerSessionId }), n, callerSessionId))
+    .find(r => r !== undefined)
   const target = importedTarget(alias, toolName)
   const settings = opts.toolModes ?? (await configuredToolModes())
-  const principal = opts.callerSessionId ?? "owner"
-  const resolved = resolveMode(settings, target, principal)
+  const lines = [target, ...(calledAs !== undefined ? [importedTarget(calledAs, toolName)] : [])].map(t => resolveMode(settings, t, callerSessionId))
+  const resolved = lines.find(line => line?.mode === "approve") ?? lines.find(line => line !== undefined)
   const hookRules = resolved?.mode === undefined ? loadHooksConfig(caller?.cwd ?? opts.workspace) : []
-  const hooks = [toolName, `imported:${alias}/${toolName}`]
+  const hooks = [toolName, ...[alias, ...(calledAs !== undefined ? [calledAs] : [])].map(name => `imported:${name}/${toolName}`)]
     .map(name => decideRule(hookRules, { tool: name }, "allow"))
     .filter(d => d.decision !== "allow")
-  const hookDeny = hooks.find(d => d.decision === "deny")?.rule?.id
-  const hookRefusals = hooks.filter(d => d.decision === "deny").map(d => d.rule?.id ?? d.decision)
-  const action = opts.actionGate?.peek
-    ? opts.actionGate.peek({ site: "imported", tool: target, callerSessionId: opts.callerSessionId, readOnlyHint: opts.readOnlyHint })
-    : undefined
-  const resolveModeLines = { target, mode: resolved?.mode ?? null }
-  const launcherRefusals: string[] = []
-  const fingerprint = sha256Hex(canonicalPayloadFor({ resolveModeLines, hookRefusals, launcherRefusals }))
-  if (hookDeny) return { allow: false, wouldAsk: false, fingerprint }
-  if (action?.verdict === "deny") return { allow: false, wouldAsk: false, fingerprint }
+  if (opts.actionGate && !opts.actionGate.peek) throw new Error("the action gate cannot be read without journaling")
+  const action = opts.actionGate?.peek?.({ site: "imported", tool: target, callerSessionId, grantRefusal: refusal?.reason, readOnlyHint: opts.readOnlyHint })
+  const known = caller !== undefined && scope.kind !== "refused"
+  const fingerprint = sha256Hex(canonicalPayloadFor({
+    resolveModeLines: lines.map(line => line?.mode ?? null),
+    hookRefusals: hooks.map(d => ({ rule: d.rule?.id ?? null, decision: d.decision })),
+    launcherRefusals: refusal ? [refusal.reason] : [],
+  }))
+  const allow = known && refusal === undefined && action?.verdict !== "deny" && !hooks.some(d => d.decision === "deny")
   const forcedAsk = action?.verdict === "ask" && resolved?.mode !== "bypass"
-  const wouldAsk = forcedAsk || hooks.some(d => d.decision !== "allow" && d.decision !== "deny") || resolved?.mode === "approve"
-  return { allow: true, wouldAsk, fingerprint }
+  const wouldAsk = allow && (forcedAsk || hooks.length > 0 || resolved?.mode === "approve")
+  return { allow, wouldAsk, fingerprint }
 }

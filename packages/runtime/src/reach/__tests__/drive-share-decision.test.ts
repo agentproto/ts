@@ -102,6 +102,12 @@ describe("drive share decision (Telegram)", () => {
     expect(pre).toBeTruthy()
     const text: string = body.text
     expect(text.slice(pre.offset, pre.offset + pre.length)).toBe("Confirm sharing on example.com")
+    // Closing the card edits the message: the service text stays in its pre entity, with no preview.
+    await bridge.supersede(record.id)
+    const edit = calls.find(c => c.url.includes("editMessageText"))!.body
+    expect(edit.parse_mode).toBeUndefined()
+    expect(edit.entities).toEqual([{ type: "pre", offset: pre.offset, length: pre.length }])
+    expect(edit.link_preview_options).toEqual({ is_disabled: true })
     rmSync(dir, { recursive: true, force: true })
   })
 

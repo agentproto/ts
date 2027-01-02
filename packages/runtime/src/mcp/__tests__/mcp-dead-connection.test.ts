@@ -71,6 +71,9 @@ function makeClient(opts: FakeClientOptions = {}) {
     readResource:
       opts.readResource ??
       (async () => ({ contents: [{ uri: "ui://x", text: "x" }] })),
+    // `resources/read` goes through `request`, so a question there can be seen and refused.
+    request: (req: { params: { uri: string } }) =>
+      (opts.readResource ?? (async () => ({ contents: [{ uri: "ui://x", text: "x" }] })))(req.params),
     close: opts.close ?? (async () => {}),
     setNotificationHandler: (
       schema: unknown,

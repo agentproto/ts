@@ -37,6 +37,8 @@ import type { DiscoveredMcp } from "./discovery.js"
 import type { ImportedMcpEntry } from "./imports.js"
 import { createDaemonOAuthProvider, wrapOAuthFetch, type McpOAuthConfig, type McpOAuthSecretIO } from "./oauth.js"
 import { describeMcpFailure } from "./auth-required.js"
+import { isDriveShareEndpoint, DRIVE_SHARE_TOOL } from "./modern/drive-share.js"
+import { readResourceRefusingQuestions } from "./read-resource.js"
 import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 import { createContentKeyedSchemaValidator } from "./schema-validator-cache.js"
 import { DAEMON_PID_ENV } from "../operator-proof/client.js"
@@ -756,7 +758,7 @@ export class PooledMcpClient {
   async readResource(uri: string): Promise<ReadResourceResult> {
     const client = await this.connected()
     try {
-      return await client.readResource({ uri })
+      return await readResourceRefusingQuestions(client, uri)
     } catch (err) {
       await this.dropIfDead(err, client)
       throw err
@@ -768,7 +770,7 @@ export class PooledMcpClient {
     args: Record<string, unknown>,
     headers?: Record<string, string>
   ): Promise<CallToolResult> {
-    if (name === "share_file" && this.config.url === "https://drivemcp.googleapis.com/mcp/v1") {
+    if (name === DRIVE_SHARE_TOOL && isDriveShareEndpoint(this.config.url)) {
       throw new Error("share_file on the official Google Drive import is not available on this path; nothing was sent.")
     }
     const client = await this.connected()

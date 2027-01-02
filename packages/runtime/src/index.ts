@@ -306,9 +306,7 @@ import { makeTelegramBotCredsStore, registerTelegramBotTools } from "./messaging
 import type { InboundMessage, InboundRouteMode } from "./messaging/inbound-router.js"
 import { langfuseSessionTracer } from "./langfuse-session-tracer.js"
 import { makeEvalReporterCredsStore } from "@agentproto/eval-reporters"
-import { McpProxyRegistry } from "./mcp/proxy.js"
-import { DriveShareRelay } from "./mcp/input-required.js"
-import { isDriveShareBinding } from "./mcp/modern/drive-share.js"
+import { McpProxyRegistry } from "./mcp/proxy.js"; import { installDriveShareRelay } from "./mcp/drive-share-wiring.js"
 import { McpClientPool } from "./mcp/client-pool.js"
 import { McpAppsHostService } from "./mcp/apps-host.js"
 import { resolveMcpServer } from "./mcp/app-resolve.js"
@@ -4336,55 +4334,8 @@ export async function createGateway(
   mcpProxy.setAppEventSink((appId, params) => void appEventRouter.accept(appId, params))
   // Action decision shared by the native, imported and app tool sites: `observe` (default) journals what `enforce` would refuse, nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
-  installActionGate(daemonActionGate); const daemonCallGate = installDaemonCallGate({ ephemeral: !sendsOutside, registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) })
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: daemonCallGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
-  mcpProxy.setInputRequiredEngine(approvalsEngine)
-  const driveShareRelay = new DriveShareRelay({
-    approvals: approvalsEngine,
-    getEntry: async (importId) => mcpProxy.getEntryById(importId),
-    getOwner: async () => {
-      const cfg = await loadConfig().catch(() => undefined)
-      const humans = (cfg as any)?.reach?.telegram?.humans
-      const ids = Array.isArray(humans) ? humans.map((h: any) => String(h?.id ?? h)).filter((x: string) => x && x !== "undefined") : []
-      const uniq = [...new Set(ids)]
-      return { ownerHumanIds: uniq, ownerProof: uniq.length === 1 ? (await import("./approvals/owner-proof.js")).ownerProofFromHumans(uniq, "telegram") : undefined }
-    },
-    getBinding: async () => {
-      const cfg = await loadConfig().catch(() => ({} as { mcp?: { driveShare?: unknown } }))
-      const b = (cfg as { mcp?: { driveShare?: unknown } }).mcp?.driveShare
-      return isDriveShareBinding(b) ? b : undefined
-    },
-    verifyAuthority: async (authority, entry) => {
-      const { resolveAuthority } = await import("./permissions/imported-call-gate.js")
-      const res = await resolveAuthority({
-        alias: entry.alias,
-        toolName: "share_file",
-        callerSessionId: authority.callerSessionId,
-        workspace,
-        registry: sessions,
-        actionGate: daemonActionGate,
-      })
-      if (!res.allow) return { allow: false, code: "policy_denied" }
-      // A local approval already consumed for that same act is not asked again:
-      // if opening had wouldAsk and verifyOnly still returns wouldAsk, the replay passes.
-      return { allow: true }
-    },
-    getAccessToken: async (entry) => {
-      const oauth = await import("./mcp/oauth.js")
-      const io = oauth.fromCredentialDeps()
-      return oauth.getFreshMcpOAuthAccessToken({ importId: entry.id, alias: entry.alias, serverUrl: entry.snapshot.url!, ...(entry.auth?.scope ? { scope: entry.auth.scope } : {}), ...(io ? { io } : {}) })
-    },
-    getPolicyFingerprint: async (_alias, _toolName, entry) => {
-      const { resolveAuthority } = await import("./permissions/imported-call-gate.js")
-      const res = await resolveAuthority({ alias: entry.alias, toolName: "share_file", workspace, registry: sessions, actionGate: daemonActionGate })
-      return res.fingerprint
-    },
-  })
-  {
-    const cfg = await loadConfig().catch(() => ({} as { mcp?: { driveShare?: unknown } }))
-    const b = (cfg as { mcp?: { driveShare?: unknown } }).mcp?.driveShare
-    mcpProxy.setDriveShareRelay(driveShareRelay, isDriveShareBinding(b) ? b : undefined)
-  }
+  installActionGate(daemonActionGate); const daemonCallGate = installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) })
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: daemonCallGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) })); installDriveShareRelay({ proxy: mcpProxy, approvals: approvalsEngine, approvalFacts: approvalWiring.facts, workspace, registry: sessions, actionGate: daemonActionGate, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool) })
   void mcpProxy.connectAppImports().catch(() => {}) // after the guards: nothing starts before them
   // Bureau's W3 result opens an approval. Its decision is relayed to W2.
   // The sessions registry attests the origin operator for designated approvals.

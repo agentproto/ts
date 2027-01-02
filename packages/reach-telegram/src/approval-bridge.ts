@@ -269,7 +269,7 @@ interface Tracked {
   messageId: number
   text: string
   parseMode?: "HTML"
-  /** Verbatim card only: the `pre` entity holding the requested content. */
+  /** Verbatim and relay cards only: the `pre` entity holding the requested content or the service text. */
   pre?: { offset: number; length: number }
   actions: CardActions
   receipt?: CardReceipt
@@ -433,7 +433,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       message_id: t.messageId,
       text: `${t.text}\n\n${status}`,
       ...(t.parseMode ? { parse_mode: t.parseMode } : {}),
-      // A verbatim card stays verbatim once closed: no link, no mention, no preview.
+      // A verbatim or relay card keeps its `pre` entity once closed: no link, no mention, no preview.
       ...(t.pre ? { entities: [{ type: "pre", ...t.pre }], link_preview_options: { is_disabled: true } } : {}),
       reply_markup: { inline_keyboard: [] },
     })
@@ -722,9 +722,10 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       if (entities) body.entities = entities
       const result = await call("sendMessage", body)
       const messageId = Number(result.message_id)
-      track(token, { approvalId, ordinal: present.ordinal ?? 1, messageId, text, actions: { approve: true, refuse: true } })
+      const pre = serviceText ? { offset, length: serviceText.length } : undefined
+      track(token, { approvalId, ordinal: present.ordinal ?? 1, messageId, text, ...(pre ? { pre } : {}), actions: { approve: true, refuse: true } })
       try {
-        opts.engine.putAdapterState(approvalId, ADAPTER_ID, { token, ordinal: present.ordinal ?? 1, messageId, text, actions: { approve: true, refuse: true }, previousTokens: replacedByApproval.get(approvalId) ?? [] })
+        opts.engine.putAdapterState(approvalId, ADAPTER_ID, { token, ordinal: present.ordinal ?? 1, messageId, text, ...(pre ? { pre } : {}), actions: { approve: true, refuse: true }, previousTokens: replacedByApproval.get(approvalId) ?? [] })
       } catch (err) { reportError(err) }
       const now = opts.engine.get(approvalId)
       if (now && now.status !== "pending") await finish(approvalId, outcomeLine(now))

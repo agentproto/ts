@@ -1,303 +1,522 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+/**
+ * The Drive share relay, driven end to end: the real relay, modern client,
+ * one-POST guard, approvals engine and proxy registry, against a local fake of
+ * the Drive MCP endpoint. Only the owner's Telegram tap is stood in for, through
+ * the same `applyReachAnswer` path a real tap takes.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { createServer, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { createSessionEventBus } from "../../sessions/event-bus.js"
-import { createApprovalsEngine } from "../../approvals/engine.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../../approvals/engine.js"
 import { ownerProofFromHumans } from "../../approvals/owner-proof.js"
 import { applyReachAnswer } from "../../reach/answer.js"
-import { DriveShareRelay } from "../input-required.js"
-import { importFingerprintOf, policyFingerprintOf, driveShareArgsHash, type DriveShareBinding } from "../modern/drive-share.js"
-import type { ImportedMcpEntry } from "../imports.js"
+import { resolveAuthority } from "../../permissions/imported-call-gate.js"
+import { toolDenyGrants } from "@agentproto/operator"
+import { DriveShareRelay, type DriveShareAuthorityNow, type DriveShareRelayDeps } from "../input-required.js"
+import { createDriveModernClient } from "../modern/drive-client.js"
+import type { DriveShareBinding } from "../modern/drive-share.js"
+import { IMPORTED_MCPS_PATH, type ImportedMcpEntry } from "../imports.js"
+import { importShape, McpProxyRegistry } from "../proxy.js"
+import { McpClientPool, PooledMcpClient } from "../client-pool.js"
 
 const OWNER = "owner-1"
 const CHANNEL = "telegram"
 const ENDPOINT = "https://drivemcp.googleapis.com/mcp/v1" as const
+const ORIGIN = "https://drivemcp.googleapis.com"
+const ARGS = { fileId: "f1", emailAddress: "a@b.com", role: "reader" }
+const RECONNECTED = "the account of this import was connected again while the service question was open; nothing was sent"
 
-function mkEngine() {
-  const dir = mkdtempSync(join(tmpdir(), "appr-drive-"))
-  const sessionEvents = createSessionEventBus()
-  const engine = createApprovalsEngine({ homeDir: dir, sessionEvents, channels: [CHANNEL], owner: ownerProofFromHumans([OWNER], CHANNEL) })
-  return { engine, dir }
-}
+const cleanups: Array<() => unknown> = []
+afterEach(async () => {
+  vi.restoreAllMocks()
+  for (const fn of cleanups.splice(0).reverse()) await fn()
+})
 
-async function decide(engine: any, approvalId: string, option: "approve" | "deny", actor = OWNER) {
-  return applyReachAnswer({ approvals: { engine } }, { channel: CHANNEL }, { dedupeKey: `approval:${approvalId}`, option, actor: { kind: "chat-member", id: actor, verifiedBy: "telegram" } })
-}
+// ---- the fake Drive endpoint ------------------------------------------------
 
-function entry(): ImportedMcpEntry {
-  return { id: "imp1", alias: "drive", addedAt: "2026-01-01T00:00:00.000Z", snapshot: { id: "imp1", source: "workspace", scope: "manual", name: "drive", type: "http", url: ENDPOINT }, resolve: "snapshot", auth: { type: "oauth" } } as any
-}
+interface Rpc { id?: unknown; method?: string; params?: Record<string, any> }
 
-function binding(): DriveShareBinding { return { importId: "imp1", endpoint: ENDPOINT } }
-
-type Rec = { method: string; body: any; headers: Record<string, string | string[] | undefined> }
-function startServer(handler: (rec: Rec, res: ServerResponse) => void | Promise<void>) {
-  const reqs: Rec[] = []
-  const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = []
-    for await (const c of req) chunks.push(c as Buffer)
-    const text = Buffer.concat(chunks).toString("utf8")
-    let body: any = undefined
-    try { body = text ? JSON.parse(text) : undefined } catch {}
-    const rec = { method: req.method ?? "", body, headers: req.headers }
-    reqs.push(rec)
-    try { await handler(rec, res) } catch (e) { if (!res.headersSent) res.writeHead(500); res.end(String(e)) }
-  })
-  return new Promise<{ server: Server; url: string; reqs: Rec[] }>(resolve => server.listen(0, "127.0.0.1", () => {
-    resolve({ server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, reqs })
-  }))
-}
-function sendJson(res: ServerResponse, body: unknown) { const t = JSON.stringify(body); res.writeHead(200, { "content-type": "application/json" }); res.end(t) }
-function jsonResult(id: unknown, result: unknown) { return { jsonrpc: "2.0", id, result } }
-const inputRequiredResult = (requestState = "STATE_1") => ({
+const question = (over: { state?: unknown; message?: string; choices?: string[]; key?: string } = {}) => ({
   resultType: "input_required",
+  ...(over.state === undefined ? {} : { requestState: over.state }),
   inputRequests: {
-    approval_choice: {
+    [over.key ?? "approval_choice"]: {
       method: "elicitation/create",
-      requestState,
-      params: { mode: "form", title: "Confirm", message: "Confirm share", requestedSchema: { type: "object", properties: { approval_choice: { type: "string", enum: ["ALLOW_ONCE", "DENY_ONCE", "ALLOW_TOOL_ALWAYS"] } }, required: ["approval_choice"] } },
+      params: {
+        mode: "form",
+        message: over.message ?? "Confirm share",
+        requestedSchema: {
+          type: "object",
+          properties: { approval_choice: { type: "string", enum: over.choices ?? ["ALLOW_ONCE", "DENY_ONCE", "ALLOW_TOOL_ALWAYS"] } },
+          required: ["approval_choice"],
+        },
+      },
     },
   },
 })
+const done = { resultType: "complete", content: [{ type: "text", text: "shared" }] }
 
-function makeRelay(engine: any, opts: { e?: ImportedMcpEntry; binding?: DriveShareBinding; allow?: boolean; policyFp?: string; token?: string; onGetToken?: () => Promise<string>; endpoint?: string; createClient?: any }) {
-  const e = opts.e ?? entry()
-  const b = opts.binding ?? binding()
-  const policyFp = opts.policyFp ?? policyFingerprintOf({ resolveModeLines: [], hookRefusals: [], launcherRefusals: [] })
-  const relay = new DriveShareRelay({
+interface Script {
+  discover?: (res: ServerResponse) => boolean
+  first?: () => unknown
+  second?: (res: ServerResponse) => unknown
+}
+
+async function driveServer(script: Script = {}) {
+  const posts: Rpc[] = []
+  const server = createServer(async (req, res) => {
+    let text = ""
+    for await (const part of req) text += part
+    const body = (text ? JSON.parse(text) : {}) as Rpc
+    posts.push(body)
+    const send = (result: unknown) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }))
+    }
+    if (body.method === "server/discover") {
+      if (script.discover?.(res)) return
+      return send({ resultType: "complete", ttlMs: 0, cacheScope: "private", supportedVersions: ["2026-07-28"], capabilities: { tools: {} }, serverInfo: { name: "drive", version: "0" } })
+    }
+    if (body.method !== "tools/call") return send({ resultType: "complete" })
+    if (body.params?.inputResponses === undefined) return send(await (script.first ?? (() => question({ state: "STATE_1" })))())
+    const answer = await (script.second ?? (() => done))(res)
+    if (answer !== undefined) send(answer)
+  })
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+  cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`
+  const calls = () => posts.filter(p => p.method === "tools/call")
+  const replays = () => calls().filter(p => p.params?.inputResponses !== undefined)
+  return { url, posts, calls, replays }
+}
+
+// ---- engine, relay and owner ------------------------------------------------
+
+function tempDir() {
+  const dir = mkdtempSync(join(tmpdir(), "appr-drive-"))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+function mkEngine(homeDir = tempDir()) {
+  const engine = createApprovalsEngine({ homeDir, sessionEvents: createSessionEventBus(), channels: [CHANNEL], owner: ownerProofFromHumans([OWNER], CHANNEL) })
+  cleanups.push(() => engine.dispose())
+  return { engine, homeDir }
+}
+
+const entry = (over: Partial<ImportedMcpEntry> = {}) =>
+  ({ id: "imp1", alias: "drive", addedAt: "2026-01-01T00:00:00.000Z", snapshot: { id: "imp1", source: "workspace", scope: "manual", name: "drive", type: "http", url: ENDPOINT }, resolve: "snapshot", auth: { type: "oauth" }, ...over }) as unknown as ImportedMcpEntry
+
+const binding: DriveShareBinding = { importId: "imp1", endpoint: ENDPOINT }
+
+function mkRelay(engine: ApprovalsEngine, url: string, over: Partial<DriveShareRelayDeps> = {}) {
+  return new DriveShareRelay({
     approvals: engine,
-    getEntry: async (id) => (id === e.id ? e : undefined),
+    getEntry: async id => (id === "imp1" ? entry() : undefined),
     getOwner: async () => ({ ownerHumanIds: [OWNER], ownerProof: ownerProofFromHumans([OWNER], CHANNEL) }),
-    getBinding: async () => b,
-    verifyAuthority: async () => (opts.allow === false ? { allow: false, code: "denied" } : { allow: true }),
-    getAccessToken: async () => (opts.onGetToken ? opts.onGetToken() : (opts.token ?? "tok")),
-    getPolicyFingerprint: async () => policyFp,
-    ...(opts.endpoint ? { endpoint: opts.endpoint } : {}),
-    ...(opts.createClient ? { createClient: opts.createClient } : {}),
+    getBinding: async () => binding,
+    resolveAuthority: async () => ({ allow: true, wouldAsk: false, fingerprint: "fp" }),
+    getOAuthOrigin: async () => ORIGIN,
+    getAccessToken: async () => "tok",
+    endpoint: url,
+    ...over,
   })
-  return { relay, e, b, policyFp }
 }
 
-async function waitForApproval(engine: any) {
-  for (let i = 0; i < 50; i++) {
-    const p = engine.list({ status: "pending" }).find((r: any) => r.kind === "mcp-input-required")
-    if (p) return p
-    await new Promise(r => setTimeout(r, 20))
-  }
-  throw new Error("no pending approval")
+const share = (relay: DriveShareRelay, over: Partial<Parameters<DriveShareRelay["maybeHandle"]>[0]> = {}) =>
+  relay.maybeHandle({ alias: "drive", entry: entry(), toolName: "share_file", args: { ...ARGS }, context: { callerSessionId: "sess1" }, ...over })
+
+const cards = (engine: ApprovalsEngine) => engine.list().filter(r => r.kind === "mcp-input-required")
+
+async function card(engine: ApprovalsEngine) {
+  return vi.waitFor(() => {
+    const pending = cards(engine).find(r => r.status === "pending")
+    if (!pending) throw new Error("no pending card")
+    return pending
+  }, { timeout: 3_000, interval: 10 })
 }
 
-function fakeClientFactory(opts: {
-  start: (args: any) => any
-  resume: (args: any, response: any) => any
-  onStart?: () => void
-  onResume?: () => void
-}) {
-  const calls = { start: [] as any[], resume: [] as any[] }
-  const factory = () => ({
-    async connect() {},
-    async listTools() { return [] },
-    async start(args: any) { calls.start.push(args); opts.onStart?.(); return opts.start(args) },
-    async resume(args: any, response: any) { calls.resume.push({ args, response }); opts.onResume?.(); return opts.resume(args, response) },
-    async close() {},
-  })
-  return { factory, calls }
+const decide = (engine: ApprovalsEngine, id: string, option: "approve" | "deny" = "approve") =>
+  applyReachAnswer({ approvals: { engine } }, { channel: CHANNEL }, { dedupeKey: `approval:${id}`, option, actor: { kind: "chat-member", id: OWNER, verifiedBy: "telegram" } })
+
+/** Open a card, answer it, return the call's outcome. */
+async function answered(engine: ApprovalsEngine, pending: Promise<unknown>, option: "approve" | "deny" = "approve") {
+  await decide(engine, (await card(engine)).id, option)
+  return (await pending) as any
 }
 
+const everyFile = (dir: string): string =>
+  readdirSync(dir).map(name => {
+    const path = join(dir, name)
+    return statSync(path).isDirectory() ? everyFile(path) : readFileSync(path, "utf8")
+  }).join("\n")
 
 describe("Drive share relay", () => {
-  let cleanup: Array<() => Promise<void> | void> = []
-  afterEach(async () => { for (const fn of cleanup.splice(0)) await fn() })
-
   it("official_share_never_reaches_legacy_or_apps_dispatch", async () => {
-    // This is enforced in proxy/client-pool (separate code paths). Here we assert the relay refuses
-    // owner-opening / no-session and that a protected call does not go to legacy by being handled by relay.
-    const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    const { relay, e } = makeRelay(engine, {})
-    const noSession = await relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: {} as any })
-    expect(noSession?.ok).toBe(false)
-    const ownerOpening = await relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { ownerOpening: "owner-1" } as any })
-    expect(ownerOpening?.ok).toBe(false)
-    // A resource/read style path is not handled by relay (only share_file). The proxy blocks resources/read input_required separately.
-    expect(String((noSession as any).error)).toMatch(/attested requesting session/)
+    const drive = await driveServer()
+    const realFetch = globalThis.fetch
+    const legacy: string[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (url.includes("drivemcp.googleapis.com")) {
+        legacy.push(url)
+        throw new Error("no network in tests")
+      }
+      return realFetch(input, init)
+    })
+    const { engine } = mkEngine()
+    const proxy = new McpProxyRegistry()
+    cleanups.push(() => proxy.closeAll())
+    mkdirSync(dirname(IMPORTED_MCPS_PATH()), { recursive: true })
+    writeFileSync(IMPORTED_MCPS_PATH(), JSON.stringify({ version: 1, imports: [entry()] }))
+    const attested = { callerSessionId: "sess1" }
+    const refused = { ok: false, error: expect.stringContaining("nothing was sent") }
+
+    // No relay installed (binding missing): refused, by alias and by import id.
+    for (const name of ["drive", "imp1"]) {
+      expect(await proxy.callTool(name, "share_file", ARGS, attested)).toMatchObject(refused)
+    }
+    proxy.setDriveShareRelay(mkRelay(engine, drive.url))
+    // Generic HTTP without an attested session, and an owner opening.
+    expect(await proxy.callTool("drive", "share_file", ARGS)).toMatchObject(refused)
+    expect(await proxy.callTool("drive", "share_file", ARGS, { ownerOpening: "owner-opening:x" })).toMatchObject(refused)
+    // The MCP Apps host, which holds its own connection.
+    // Its connection shape is whatever the registry holds now.
+    await proxy.ensureCurrent()
+    const current = proxy.getEntryById("imp1")!
+    const apps = await proxy.authorizeImport("imp1", "share_file", ARGS, attested, importShape(current))
+    expect(apps).toMatchObject({ allow: false })
+    // The pooled legacy client, whatever the spelling of the endpoint.
+    for (const url of [ENDPOINT, "https://DRIVEMCP.googleapis.com:443/mcp/v1/"]) {
+      const pooled = new PooledMcpClient("k", { type: "http", url }, "drive", async () => {
+        legacy.push("opened")
+        throw new Error("opened")
+      })
+      await expect(pooled.callTool("share_file", ARGS)).rejects.toThrow(/not available on this path/)
+    }
+    // A local refusal comes before any POST, discovery included.
+    proxy.setCallGuard(async () => ({ allow: false, reason: "refused by rule; nothing was sent." }))
+    expect(await proxy.callTool("drive", "share_file", ARGS, attested)).toMatchObject({ ok: false, error: "refused by rule; nothing was sent.", effect: "closed" })
+    expect(drive.posts).toHaveLength(0)
+    expect(legacy).toEqual([])
+
+    // The attested path does go through the relay, after the guard.
+    const guard = vi.fn(async () => ({ allow: true as const }))
+    proxy.setCallGuard(guard)
+    expect(await answered(engine, proxy.callTool("drive", "share_file", ARGS, attested))).toMatchObject({ ok: true })
+    expect(guard).toHaveBeenCalledOnce()
+    expect(drive.posts.map(p => p.method)).toEqual(["server/discover", "tools/call", "tools/call"])
+    expect(legacy).toEqual([])
+
+    // Failed discovery: nothing business leaves.
+    const down = await driveServer({ discover: res => { res.writeHead(500); res.end("UPSTREAM_BODY"); return true } })
+    proxy.setDriveShareRelay(mkRelay(engine, down.url))
+    const failed = await proxy.callTool("drive", "share_file", ARGS, attested)
+    expect(failed).toMatchObject(refused)
+    expect(JSON.stringify(failed)).not.toContain("UPSTREAM_BODY")
+    expect(down.calls()).toHaveLength(0)
+    expect(legacy).toEqual([])
+
+    // resources/read is outside the relay: a question there is refused explicitly, on both legacy clients.
+    const asking = await legacyServer()
+    writeFileSync(IMPORTED_MCPS_PATH(), JSON.stringify({ version: 1, imports: [entry(), entry({ id: "imp2", alias: "other", snapshot: { id: "imp2", source: "workspace", scope: "manual", name: "other", type: "http", url: asking.url } as any, auth: undefined })] }))
+    expect(await proxy.readResource("other", "x://y")).toMatchObject({ ok: false, error: expect.stringContaining("input_required, which is not relayed") })
+    const pool = new McpClientPool()
+    cleanups.push(() => pool.closeAll())
+    const pooled = pool.get({ type: "http", url: asking.url }, "other")
+    await expect(pooled.readResource("x://y")).rejects.toThrow(/input_required, which is not relayed/)
+    // A tool question from another import is not relayed either, and its state is not handed back.
+    const tool = await proxy.callTool("other", "ping", {})
+    expect(tool).toMatchObject({ ok: false, error: expect.stringContaining("does not relay") })
+    expect(JSON.stringify(tool)).not.toContain("OTHER_STATE")
+    expect(cards(engine).filter(r => r.status === "pending")).toHaveLength(0)
   })
 
   it("accepts_only_share_arguments_that_fit_the_card", async () => {
-    const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    const { url, server, reqs } = await startServer((rec, res) => {
-      const id = rec.body?.id
-      if (rec.body?.method === "server/discover") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", supportedVersions: ["2026-07-28"], capabilities: { tools: { listChanged: false } } }))
-      if (rec.body?.method === "tools/list") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", tools: [] }))
-      return sendJson(res, jsonResult(id, { content: [] }))
-    })
-    cleanup.push(() => new Promise<void>(r => server.close(() => r())))
-    // invalid: unknown field -> no business call
-    const e = entry(); (e.snapshot as any).url = ENDPOINT
-    const { relay } = makeRelay(engine, { e, endpoint: url })
-    const bad = await relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader", bad: "x" }, context: { callerSessionId: "sess1" } as any })
-    expect(bad?.ok).toBe(false)
-    const business = reqs.filter(r => r.body?.method === "tools/call")
-    expect(business).toHaveLength(0)
+    const drive = await driveServer()
+    const { engine } = mkEngine()
+    const relay = mkRelay(engine, drive.url)
+    const bad = [
+      { ...ARGS, sendNotificationEmail: true },
+      { ...ARGS, role: "owner" },
+      { ...ARGS, emailAddress: "not-an-address" },
+      { ...ARGS, fileId: "f‮1" },
+      { ...ARGS, fileId: "f​1" },
+      { ...ARGS, fileId: "x".repeat(321) },
+      { ...ARGS, expirationTime: "tomorrow" },
+      { fileId: "f1", role: "reader" },
+    ]
+    for (const args of bad) expect(await share(relay, { args })).toMatchObject({ ok: false, effect: "closed" })
+    expect(drive.posts).toHaveLength(0)
+    expect(cards(engine)).toHaveLength(0)
+    // The admitted shape is sent as given.
+    const args = { ...ARGS, expirationTime: "2027-02-01T00:00:00Z" }
+    await answered(engine, share(relay, { args }))
+    expect(drive.calls()[0]!.params).toMatchObject({ name: "share_file", arguments: args })
   })
 
   it("accepts_google_form_with_or_without_persistent_choices", async () => {
-    const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    const { factory, calls } = fakeClientFactory({
-      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
-      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
-    })
-    const e = entry()
-    const { relay } = makeRelay(engine, { e, createClient: factory as any })
-    const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
-    const pending = await waitForApproval(engine)
-    await decide(engine, pending.id, "approve")
-    const out = await p
-    expect(out?.ok).toBe(true)
-    expect(calls.start.length).toBe(1)
-    expect(calls.resume.length).toBe(1)
-    const resp = calls.resume[0]!.response?.inputResponses?.approval_choice?.content?.approval_choice
-    expect(resp).toBe("ALLOW_ONCE")
+    const { engine } = mkEngine()
+    for (const choices of [["ALLOW_ONCE", "DENY_ONCE"], ["ALLOW_ONCE", "DENY_ONCE", "ALLOW_TOOL_ALWAYS", "ALLOW_RESOURCE_ALWAYS", "ALLOW_AUDIENCE_ALWAYS", "ALLOW_OWNER_ALWAYS"]]) {
+      const drive = await driveServer({ first: () => question({ choices }) })
+      expect(await answered(engine, share(mkRelay(engine, drive.url)))).toMatchObject({ ok: true })
+      expect(drive.replays()[0]!.params!.inputResponses).toEqual({ approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } } })
+      // No state given, none replayed.
+      expect(drive.replays()[0]!.params).not.toHaveProperty("requestState")
+    }
+    const before = cards(engine).length
+    for (const over of [{ choices: ["ALLOW_ONCE", "DENY_ONCE", "ALLOW_EVERYTHING"] }, { choices: ["ALLOW_ONCE"] }, { key: "other" }]) {
+      const drive = await driveServer({ first: () => question(over) })
+      expect(await share(mkRelay(engine, drive.url))).toMatchObject({ ok: false, effect: "closed" })
+      expect(drive.replays()).toHaveLength(0)
+    }
+    expect(cards(engine)).toHaveLength(before)
   })
 
   it("keeps_state_out_of_approvals_and_agent_outputs", async () => {
-    const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    const { factory } = fakeClientFactory({
-      start: () => ({ kind: "input-required", result: inputRequiredResult("OPAQUE_SECRET_STATE") }),
-      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
+    const drive = await driveServer({
+      first: () => question({ state: "OPAQUE_SECRET_STATE", message: "Share on https://evil.example.com/t?k=1 with @someone, ref 1234567890, evil.example.org/path" }),
     })
-    const e = entry()
-    const { relay } = makeRelay(engine, { e, createClient: factory as any })
-    const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
-    const pending = await waitForApproval(engine)
-    const rec = engine.get(pending.id)
-    expect(JSON.stringify(rec?.preview ?? {})).not.toContain("OPAQUE_SECRET_STATE")
-    // payload is stored separately; record must not carry the raw state
-    expect(JSON.stringify(rec ?? {})).not.toContain("OPAQUE_SECRET_STATE")
-    await decide(engine, pending.id, "approve")
-    const out = await p
+    const { engine, homeDir } = mkEngine()
+    const pending = share(mkRelay(engine, drive.url))
+    const record = await card(engine)
+    expect(record.preview).toMatchObject({ serviceText: "Share on evil.example.com with , ref [number removed], evil.example.org" })
+    const out = await answered(engine, pending)
+    // The state is replayed to the service and appears nowhere else.
+    expect(drive.replays()[0]!.params!.requestState).toBe("OPAQUE_SECRET_STATE")
     expect(JSON.stringify(out)).not.toContain("OPAQUE_SECRET_STATE")
-    const payload = (engine.getPayload ? engine.getPayload(pending.id) : (rec as any)?.payload) as any
-    expect(payload?.authority?.argsHash ?? payload?.relay === "drive-share").toBeTruthy()
+    expect(everyFile(homeDir)).not.toContain("OPAQUE_SECRET_STATE")
+
+    // Service text that reproduces the state is dropped; with nothing left to ask, no card opens.
+    const echo = await driveServer({ first: () => question({ state: "ECHOED", message: "state is ECHOED" }) })
+    expect(await share(mkRelay(engine, echo.url))).toMatchObject({ ok: false, effect: "closed" })
+    expect(cards(engine)).toHaveLength(1)
   })
 
   it("consumes_one_personal_decision_for_one_post", async () => {
-    const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    const { factory, calls } = fakeClientFactory({
-      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
-      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
-    })
-    const e = entry()
-    const { relay } = makeRelay(engine, { e, createClient: factory as any })
-    const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
-    const pending = await waitForApproval(engine)
-    await Promise.allSettled([decide(engine, pending.id, "approve"), decide(engine, pending.id, "approve")])
-    const out = await p
-    expect(out?.ok).toBe(true)
-    expect(calls.resume.length).toBe(1)
+    const drive = await driveServer()
+    const { engine } = mkEngine()
+    const pending = share(mkRelay(engine, drive.url))
+    const record = await card(engine)
+    expect(record).toMatchObject({ personal: true, channels: ["telegram"] })
+    await Promise.allSettled([decide(engine, record.id), decide(engine, record.id)])
+    expect(await pending).toMatchObject({ ok: true })
+    expect(drive.replays()).toHaveLength(1)
+    expect(engine.get(record.id)?.status).toBe("consumed")
+    expect(engine.getPayload(record.id)).toMatchObject({ argsHash: expect.stringMatching(/^[0-9a-f]{64}$/) })
+
+    // A refusal sends no confirmation.
+    const refusedDrive = await driveServer()
+    const refused = await answered(engine, share(mkRelay(engine, refusedDrive.url)), "deny")
+    expect(refused).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("no confirmation response was sent") })
+    expect(refusedDrive.replays()).toHaveLength(0)
   })
 
   it("refuses_late_decision_after_cancel_expiry_or_restart", async () => {
-    const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    const { factory, calls } = fakeClientFactory({
-      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
-      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
-    })
-    const e = entry()
-    const { relay } = makeRelay(engine, { e, createClient: factory as any })
-    const ac = new AbortController()
-    const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1", signal: ac.signal } as any })
-    const pending = await waitForApproval(engine)
-    ac.abort() // cancel during wait
-    const out = await p
-    expect(out?.ok).toBe(false)
-    const late = await decide(engine, pending.id, "approve")
-    expect(late.ok).toBe(false)
-    expect(calls.resume.length).toBe(0)
+    const drive = await driveServer()
+    const { engine, homeDir } = mkEngine()
+    const late = async (id: string, target: ApprovalsEngine = engine) => {
+      expect(await decide(target, id)).toMatchObject({ ok: false })
+      expect(target.get(id)?.status).not.toBe("approved")
+    }
+    // The requester cancels: the card is withdrawn before the abort returns.
+    const requester = new AbortController()
+    const cancelled = share(mkRelay(engine, drive.url), { context: { callerSessionId: "sess1", signal: requester.signal } })
+    const first = await card(engine)
+    requester.abort()
+    expect(engine.get(first.id)?.status).toBe("cancelled")
+    await late(first.id)
+    expect(await cancelled).toMatchObject({ ok: false, effect: "closed" })
+    // The detached job's signal.
+    const job = new AbortController()
+    const detached = share(mkRelay(engine, drive.url), { detachSignal: job.signal })
+    const second = await card(engine)
+    job.abort()
+    await late(second.id)
+    await detached
+    // The registry closes.
+    const closing = mkRelay(engine, drive.url)
+    const shut = share(closing)
+    const third = await card(engine)
+    closing.close()
+    await late(third.id)
+    await shut
+    // The call's own timeout ends before the ten minutes.
+    const expired = share(mkRelay(engine, drive.url), { callTimeoutMs: 400 })
+    const fourth = await card(engine)
+    expect(await expired).toMatchObject({ ok: false, error: expect.stringContaining("expired") })
+    await late(fourth.id)
+    expect(drive.replays()).toHaveLength(0)
+    // A restart: the card left pending on disk is cancelled by the next engine.
+    const alive = new AbortController()
+    const left = share(mkRelay(engine, drive.url), { context: { callerSessionId: "sess1", signal: alive.signal } })
+    const fifth = await card(engine)
+    const restarted = mkEngine(homeDir).engine
+    expect(restarted.get(fifth.id)?.status).toBe("cancelled")
+    await late(fifth.id, restarted)
+    alive.abort()
+    await left
   })
 
   it("closes_when_the_account_is_reconnected_during_the_wait", async () => {
-    const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    const { factory, calls } = fakeClientFactory({
-      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
-      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
-    })
-    const e = entry()
-    const { relay } = makeRelay(engine, { e, createClient: factory as any })
-    const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
-    const pending = await waitForApproval(engine)
-    relay.onImportReconnected(e.id)
-    const out = await p
-    expect(out?.ok).toBe(false)
-    expect(String((out as any).error)).toMatch(/connected again|nothing was sent/)
-    const late = await decide(engine, pending.id, "approve")
-    expect(late.ok).toBe(false)
-    expect(calls.resume.length).toBe(0)
+    const drive = await driveServer()
+    const { engine } = mkEngine()
+    const proxy = new McpProxyRegistry()
+    cleanups.push(() => proxy.closeAll())
+    mkdirSync(dirname(IMPORTED_MCPS_PATH()), { recursive: true })
+    writeFileSync(IMPORTED_MCPS_PATH(), JSON.stringify({ version: 1, imports: [entry()] }))
+    proxy.setDriveShareRelay(mkRelay(engine, drive.url))
+    const pending = proxy.callTool("drive", "share_file", ARGS, { callerSessionId: "sess1" })
+    const record = await card(engine)
+    // The signal is given before `invalidate` awaits anything.
+    const invalidating = proxy.invalidate("drive")
+    expect(engine.get(record.id)?.status).toBe("cancelled")
+    await invalidating
+    expect(await pending).toEqual({ ok: false, answered: true, effect: "closed", error: RECONNECTED })
+    expect(await decide(engine, record.id)).toMatchObject({ ok: false })
+    expect(drive.replays()).toHaveLength(0)
+
+    // A reconnect while the first POST is still in flight, before any card exists.
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const slow = await driveServer({ first: async () => { await held; return question() } })
+    const relay = mkRelay(engine, slow.url)
+    const early = share(relay)
+    await vi.waitFor(() => expect(slow.calls()).toHaveLength(1))
+    relay.onImportReconnected("imp1")
+    release()
+    expect(await early).toMatchObject({ ok: false })
+    expect(cards(engine)).toHaveLength(1)
+    expect(slow.replays()).toHaveLength(0)
   })
 
   it("rechecks_authority_at_the_network_boundary", async () => {
-    const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    let allow = true
-    const { factory, calls } = fakeClientFactory({
-      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
-      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
+    const { engine } = mkEngine()
+    const base: DriveShareAuthorityNow = { allow: true, wouldAsk: false, fingerprint: "fp" }
+    const changes: Array<(state: { rules: DriveShareAuthorityNow | Error; origin?: string; bound: boolean; entry: ImportedMcpEntry; recheck: boolean }) => void> = [
+      s => { s.rules = { ...base, allow: false } },
+      s => { s.rules = { ...base, wouldAsk: true } },
+      s => { s.rules = { ...base, fingerprint: "other" } },
+      s => { s.rules = new Error("unreadable") },
+      s => { s.origin = "https://elsewhere.example" },
+      s => { s.origin = undefined },
+      s => { s.bound = false },
+      s => { s.entry = entry({ allowTools: ["read_file"] }) },
+      s => { s.recheck = false },
+    ]
+    for (const change of changes) {
+      const drive = await driveServer()
+      const state = { rules: base as DriveShareAuthorityNow | Error, origin: ORIGIN as string | undefined, bound: true, entry: entry(), recheck: true }
+      const relay = mkRelay(engine, drive.url, {
+        resolveAuthority: async () => { if (state.rules instanceof Error) throw state.rules; return state.rules },
+        getOAuthOrigin: async () => state.origin,
+        getBinding: async () => (state.bound ? binding : undefined),
+        getEntry: async () => state.entry,
+      })
+      const pending = share(relay, { recheck: async () => { if (!state.recheck) throw new Error("access lost") } })
+      const record = await card(engine)
+      change(state)
+      await decide(engine, record.id)
+      expect(await pending).toMatchObject({ ok: false, effect: "closed" })
+      expect(drive.replays()).toHaveLength(0)
+    }
+
+    // A change made while the token is refreshed is still seen: the checks come after it.
+    const drive = await driveServer()
+    let tokens = 0
+    let rules = base
+    const relay = mkRelay(engine, drive.url, {
+      resolveAuthority: async () => rules,
+      getAccessToken: async () => { if (++tokens === 2) rules = { ...base, allow: false }; return "tok" },
     })
-    const e = entry()
-    const relay = new DriveShareRelay({
-      approvals: engine,
-      getEntry: async (id) => (id === e.id ? e : undefined),
-      getOwner: async () => ({ ownerHumanIds: [OWNER], ownerProof: ownerProofFromHumans([OWNER], CHANNEL) }),
-      getBinding: async () => binding(),
-      verifyAuthority: async () => (allow ? { allow: true } : { allow: false, code: "policy_changed" }),
-      getAccessToken: async () => "tok",
-      getPolicyFingerprint: async () => policyFingerprintOf({ resolveModeLines: [], hookRefusals: [], launcherRefusals: [] }),
-      createClient: factory as any,
-    })
-    const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
-    const pending = await waitForApproval(engine)
-    allow = false // change authority before commit
-    await decide(engine, pending.id, "approve")
-    const out = await p
-    expect(out?.ok).toBe(false)
-    expect(calls.resume.length).toBe(0)
+    expect(await answered(engine, share(relay))).toMatchObject({ ok: false, effect: "closed" })
+    expect(drive.replays()).toHaveLength(0)
+
+    // The production reading of the rules: a pin, a deny grant and an unknown caller each change the answer.
+    const registry = (grants?: unknown) => ({ get: (id: string) => (id === "sess1" ? { id, cwd: tempDir(), toolDenyGrants: grants } : undefined) }) as any
+    const read = (over: Record<string, unknown> = {}) =>
+      resolveAuthority({ alias: "drive", toolName: "share_file", callerSessionId: "sess1", workspace: tempDir(), registry: registry(), toolModes: {}, ...over })
+    const open = await read()
+    expect(open).toMatchObject({ allow: true, wouldAsk: false })
+    const pinned = await read({ toolModes: { "drive/share_file": { mode: "approve" } } })
+    expect(await read({ callerSessionId: "gone" })).toMatchObject({ allow: false })
+    expect(pinned).toMatchObject({ allow: true, wouldAsk: true })
+    expect(pinned.fingerprint).not.toBe(open.fingerprint)
+    const grants = toolDenyGrants([{ kind: "mcp", server: "drive", deny: ["share_file"] }])
+    expect(await read({ registry: registry(grants) })).toMatchObject({ allow: false })
+    expect(await read({ actionGate: { peek: () => ({ verdict: "deny" }) } as any })).toMatchObject({ allow: false })
+    // A gate that can only decide by writing its journal is not read at all.
+    await expect(read({ actionGate: {} as any })).rejects.toThrow()
   })
 
   it("reports_unknown_without_retransmitting", async () => {
-    const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    const { factory, calls } = fakeClientFactory({
-      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
-      resume: () => ({ kind: "unknown", code: "network_error_after_engagement" }),
-    })
-    const e = entry()
-    const { relay } = makeRelay(engine, { e, createClient: factory as any })
-    const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
-    const pending = await waitForApproval(engine)
-    await decide(engine, pending.id, "approve")
-    const out = await p
-    expect(out?.ok).toBe(false)
-    expect(String((out as any).error)).toMatch(/effect: "unknown"/)
-    expect(calls.resume.length).toBe(1) // one continuation attempt, no retransmit
+    const { engine } = mkEngine()
+    const ends: Array<Script["second"]> = [
+      res => { res.destroy(); return undefined },
+      res => { res.writeHead(500); res.end("UPSTREAM_BODY"); return undefined },
+      () => ({ resultType: "complete", isError: true, content: [{ type: "text", text: "UPSTREAM_BODY" }] }),
+    ]
+    for (const second of ends) {
+      const drive = await driveServer({ second })
+      const pending = share(mkRelay(engine, drive.url))
+      const record = await card(engine)
+      await decide(engine, record.id)
+      const out = (await pending) as any
+      expect(out).toMatchObject({ ok: false, effect: "unknown" })
+      expect(out.error).toMatch(/check with the person[\s\S]*effect: "unknown"/)
+      expect(out.error).not.toContain("UPSTREAM_BODY")
+      expect(drive.replays()).toHaveLength(1)
+      // Past the commit the card stays consumed.
+      expect(engine.get(record.id)?.status).toBe("consumed")
+    }
   })
 
   it("closes_on_repeated_question_or_unexpected_initial_completion", async () => {
-    const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    const { factory, calls } = fakeClientFactory({
-      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
-      resume: () => ({ kind: "input-required", result: inputRequiredResult("S2") }),
-    })
-    const e = entry()
-    const { relay } = makeRelay(engine, { e, createClient: factory as any })
-    const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
-    const pending = await waitForApproval(engine)
-    await decide(engine, pending.id, "approve")
-    const out = await p
-    expect(out?.ok).toBe(false)
-    expect(String((out as any).error)).toMatch(/unknown|another question|nothing was sent again/i)
-    const approvals = engine.list().filter((r: any) => r.kind === "mcp-input-required")
-    expect(approvals.length).toBe(1)
-    expect(calls.start.length).toBe(1)
-    expect(calls.resume.length).toBe(1)
+    const { engine } = mkEngine()
+    const again = await driveServer({ second: () => question({ state: "STATE_2" }) })
+    expect(await answered(engine, share(mkRelay(engine, again.url)))).toMatchObject({ ok: false, effect: "unknown", error: expect.stringContaining("another question") })
+    expect(cards(engine)).toHaveLength(1)
+    expect(again.calls()).toHaveLength(2)
+
+    const straight = await driveServer({ first: () => done })
+    expect(await share(mkRelay(engine, straight.url))).toMatchObject({ ok: false, effect: "unknown", error: expect.stringContaining("without asking") })
+    expect(straight.calls()).toHaveLength(1)
+    expect(cards(engine)).toHaveLength(1)
+
+    // The registry is bounded, and a full one refuses the newcomer without touching what it holds.
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const client = (() => ({ connect: () => held.then(() => { throw new Error("released") }), close: async () => {} })) as unknown as typeof createDriveModernClient
+    const full = mkRelay(engine, "http://127.0.0.1:1", { createClient: client })
+    const reserved = Array.from({ length: 1000 }, () => share(full))
+    await new Promise(resolve => setImmediate(resolve))
+    expect(await share(full)).toMatchObject({ ok: false, error: expect.stringContaining("full") })
+    release()
+    const outcomes = await Promise.all(reserved)
+    expect(outcomes.every(o => o?.ok === false && !String(o.error).includes("full"))).toBe(true)
   })
 })
+
+/** A legacy-era MCP server that answers reads and calls with a question. */
+async function legacyServer() {
+  const server = createServer(async (req, res) => {
+    let text = ""
+    for await (const part of req) text += part
+    if (req.method !== "POST") { res.writeHead(405); return res.end() }
+    const body = JSON.parse(text) as Rpc
+    if (body.id === undefined) { res.writeHead(202); return res.end() }
+    const result =
+      body.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {}, resources: {} }, serverInfo: { name: "other", version: "0" } }
+      : body.method === "tools/list" ? { tools: [{ name: "ping", inputSchema: { type: "object" } }] }
+      : { resultType: "input_required", requestState: "OTHER_STATE", inputRequests: {} }
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }))
+  })
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+  cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp` }
+}
