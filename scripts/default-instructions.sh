@@ -23,7 +23,13 @@ if [ "$ref" = --report ]; then
   git ls-files -z --cached --others --exclude-standard -- "${globs[@]}" |
     while IFS= read -r -d '' path; do
       if ! nested "$path" || git cat-file -e "HEAD:$path" 2>/dev/null; then continue; fi
+      # `git rm` leaves a skip-worktree entry in the index and says nothing.
+      git update-index --no-skip-worktree -- "$path" 2>/dev/null || true
       git --literal-pathspecs rm --cached --quiet --force --ignore-unmatch -- "$path"
+      if [ -n "$(git --literal-pathspecs ls-files -- "$path")" ]; then
+        echo "could not remove from the index: $path" >&2
+        exit 1
+      fi
       rm -f -- "$path"
       refused "$path"
     done

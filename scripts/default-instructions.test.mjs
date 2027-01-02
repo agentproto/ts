@@ -76,4 +76,13 @@ test("instruction files in subfolders come from the default branch and stay out 
     git("commit", "--quiet", "-m", `fix ${staged}`)
     assert.equal(git("show", "--name-only", "--format=", "HEAD"), "pkg/x.ts")
   }
+
+  // Staged, then the script runs again: the file carries skip-worktree when --report drops it.
+  write("again/AGENTS.md", "new")
+  write("pkg/x.ts", "after a second pass")
+  git("add", "-A", "--", ".", ":(exclude)AGENTS.md")
+  run()
+  report()
+  git("commit", "--quiet", "-m", "after a second pass")
+  assert.equal(git("show", "--name-only", "--format=", "HEAD"), "pkg/x.ts")
 })
