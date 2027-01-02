@@ -88,6 +88,32 @@ test("a path that cannot be resolved is refused in text, never thrown", () => {
   }
 })
 
+test("pinned paths are not written, and the refusal is logged for the thread", t => {
+  process.env.AGENTFLOW_PINNED_PATHS = ".github scripts AGENTS.md"
+  process.env.AGENTFLOW_REFUSED_LOG = join(dir, "refused")
+  t.after(() => {
+    delete process.env.AGENTFLOW_PINNED_PATHS
+    delete process.env.AGENTFLOW_REFUSED_LOG
+  })
+  for (const path of [".github/workflows/x.yml", "scripts/a.mjs", "Scripts/a.mjs", "AGENTS.md", "./src/../scripts/c.mjs"]) {
+    assert.match(tools.write_file({ path, content: "x" }), /made by hand/, path)
+  }
+  assert.equal(readFileSync(join(repo, "scripts/a.mjs"), "utf8"), "a")
+  assert.deepEqual(readFileSync(join(dir, "refused"), "utf8").trim().split("\n"), [
+    ".github/workflows/x.yml", "scripts/a.mjs", "Scripts/a.mjs", "AGENTS.md", "scripts/c.mjs",
+  ])
+})
+
+test("a refusal log that cannot be written does not change the refusal", t => {
+  process.env.AGENTFLOW_PINNED_PATHS = "scripts"
+  process.env.AGENTFLOW_REFUSED_LOG = join(dir, "no-such-dir", "log")
+  t.after(() => {
+    delete process.env.AGENTFLOW_PINNED_PATHS
+    delete process.env.AGENTFLOW_REFUSED_LOG
+  })
+  assert.match(tools.write_file({ path: "scripts/a.mjs", content: "x" }), /made by hand/)
+})
+
 test("reads stay in the repository", () => {
   for (const path of ["../outside/secret", join(outside, "secret"), "link.md", "packages/out/secret", ".git/config", "gitdir/config"]) {
     assert.match(tools.read_file({ path }), /^\(refused/, path)

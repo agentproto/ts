@@ -26,7 +26,7 @@ import { appendFileSync } from 'node:fs'
 import {
   loadConfig, resolveCommandConfig, loadSkills, renderSkillsBlock, runAgentLoop, ROOT,
 } from './lib/agent-core.mjs'
-import { buildToolset } from './lib/tools.mjs'
+import { buildToolset, pinnedPaths } from './lib/tools.mjs'
 
 const apiKey = process.env.CLAUDE_CODE_OAUTH_TOKEN
 const COMMENT_BODY = process.env.COMMENT_BODY ?? ''
@@ -116,6 +116,9 @@ if (PARSE_ONLY) {
   process.exit(0)
 }
 
+// The workflow always sets them: without them the tools would run commands and write anywhere.
+if (pinnedPaths().length === 0) { console.error('Error: AGENTFLOW_PINNED_PATHS is required.'); process.exit(1) }
+
 console.log(`\n🤖 agent-command: verb=${parsed.verb} via=${parsed.via} pr=${PR_NUMBER ?? '-'} issue=${ISSUE_NUMBER ?? '-'}`)
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -141,7 +144,7 @@ async function runFlow({ command, system, toolNames, userPrompt, maxTokens = 819
   const rc = resolveCommandConfig(config, command)
   const skills = loadSkills(rc.skills ?? [], { allowExternal: rc.externalSkills?.allow ?? [] })
   const { defs, impls } = buildToolset(toolNames, {
-    prNumber: PR_NUMBER, dryRun: false, baseRef: 'origin/main',
+    prNumber: PR_NUMBER, number: PR_NUMBER ?? ISSUE_NUMBER, dryRun: false, baseRef: 'origin/main',
   })
   console.log(`   model=${rc.model}  skills=[${skills.map((s) => s.name).join(', ')}]  tools=[${defs.map((d) => d.name).join(', ')}]`)
   const result = await runAgentLoop({

@@ -101,7 +101,7 @@ If the diff shows a \`scripts/**\` or \`.github/**\` change but no package expor
 
 const { defs, impls } = buildToolset(
   ['@read', '@review', 'list_changed_packages'],
-  { prNumber: PR_NUMBER, dryRun: DRY_RUN, baseRef: 'origin/main' }
+  { prNumber: PR_NUMBER, dryRun: DRY_RUN, baseRef: 'origin/main', allowApprove: true }
 )
 
 const userPrompt = PR_NUMBER

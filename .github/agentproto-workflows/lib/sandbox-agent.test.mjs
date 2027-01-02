@@ -53,7 +53,8 @@ function runBootstrap(block, { origin, dir }) {
   return spawnSync("bash", ["-c", script + " && git status --porcelain"], { cwd: dir, encoding: "utf8" })
 }
 
-function prRepository() {
+/** `extra`: path → [content on main, content on the PR head]; null = absent there. */
+function prRepository(extra = {}) {
   const dir = mkdtempSync(join(tmpdir(), "bootstrap-"))
   const origin = join(dir, "origin")
   const git = (...args) => execFileSync("git", ["-C", origin, "-c", "user.name=t", "-c", "user.email=t@t", ...args])
@@ -64,12 +65,14 @@ function prRepository() {
   execFileSync("git", ["init", "--quiet", "-b", "main", origin])
   write(".github/tool.mjs", "default")
   write("scripts/a.mjs", "default")
+  for (const [path, [base]] of Object.entries(extra)) if (base !== null) write(path, base)
   git("add", "-A")
   git("commit", "--quiet", "-m", "base")
   git("checkout", "--quiet", "-b", "feature")
   write(".github/tool.mjs", "head")
   write("scripts/added.mjs", "head")
   write("src.txt", "head")
+  for (const [path, [, head]] of Object.entries(extra)) write(path, head)
   git("add", "-A")
   git("commit", "--quiet", "-m", "pr")
   git("update-ref", "refs/pull/7/head", "HEAD")
@@ -230,6 +233,32 @@ for (const [mode, delivery, expected] of [
     const repo = boot()
     writeFileSync(join(repo.dir, "repo", "src.txt"), "fixed")
     assert.deepEqual(deliverAll(delivery(true), repo).sent, expected)
+  })
+}
+
+for (const [mode, delivery] of Object.entries(DELIVERIES)) {
+  test(`${mode} delivery: the project configuration is the default branch's and is not delivered`, () => {
+    const repo = prRepository({ "AGENTS.md": ["default", "head"], ".mcp.json": [null, "head"] })
+    assert.equal(runBootstrap(bootstrapBlock({ repo: "o/r", prNumber: 7, defaultTools: true }), repo).status, 0)
+    const clone = join(repo.dir, "repo")
+    assert.equal(readFileSync(join(clone, "AGENTS.md"), "utf8"), "default")
+    assert.equal(existsSync(join(clone, ".mcp.json")), false)
+    writeFileSync(join(clone, "src.txt"), "fixed")
+    writeFileSync(join(clone, "AGENTS.md"), "edited")
+    // A configuration file the default branch does not have, made by the agent.
+    writeFileSync(join(clone, "opencode.json"), "{}")
+    // A configuration path that git ignores, and that is there.
+    writeFileSync(join(clone, ".git/info/exclude"), ".agentproto\n")
+    mkdirSync(join(clone, ".agentproto"), { recursive: true })
+    writeFileSync(join(clone, ".agentproto/state"), "ignored")
+    const { run, git, comment } = deliver(delivery(true), repo)
+    assert.equal(run.status, 0, run.stderr)
+    assert.doesNotMatch(run.stderr, /ignored by one of your/)
+    assert.equal(git("show", "--name-only", "--format=", "HEAD"), "src.txt")
+    assert.equal(git("show", "HEAD:AGENTS.md"), "head")
+    assert.equal(git("show", "HEAD:.mcp.json"), "head")
+    assert.match(comment, /^- AGENTS\.md$/m)
+    assert.match(comment, /^- opencode\.json$/m)
   })
 }
 

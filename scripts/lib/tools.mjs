@@ -92,6 +92,24 @@ function randomSlug() {
   return `${pick(adj)}-${pick(noun)}-review`
 }
 
+/** Set by agent-command.yml when the checkout is a PR head: see `pinnedPaths`. */
+export const pinnedPaths = (env = process.env) => (env.AGENTFLOW_PINNED_PATHS ?? '').split(' ').filter(Boolean)
+
+/**
+ * Stages the working tree of `cwd` without the pinned paths. Not `:(exclude)`:
+ * git add fails on an excluded path that .gitignore lists.
+ */
+export const stagePinned = (cwd, env = process.env) => {
+  const pinned = pinnedPaths(env)
+  execFileSync('git', ['add', '-A', '--', '.'], { cwd, stdio: 'pipe' })
+  // With no path, `git reset --` would unstage everything.
+  if (pinned.length) execFileSync('git', ['reset', '-q', '--', ...pinned], { cwd, stdio: 'pipe' })
+}
+
+/** Text this lane may act on: a member's, or our own bot's. Anyone can review or comment on a public repository. */
+const isTrusted = (association, login) =>
+  ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association) || login === 'agentproto-bot[bot]' || login === 'github-actions[bot]'
+
 /** A ref from the model: never an option, never shell text. */
 const isRef = (ref) => typeof ref === 'string' && /^[\w][\w./~^@{}-]*$/.test(ref)
 
@@ -103,7 +121,8 @@ const gitOutput = (args) => {
   }
 }
 
-const writeTarget = (path) => writablePath(ROOT, path)
+const writeTarget = (path) =>
+  writablePath(ROOT, path, { pinned: pinnedPaths(), refusedLog: process.env.AGENTFLOW_REFUSED_LOG })
 
 // ── tool definitions ──────────────────────────────────────────────────────────
 // allTools(ctx) returns { name: { def, impl } }. buildToolset selects a subset.
@@ -111,8 +130,12 @@ const writeTarget = (path) => writablePath(ROOT, path)
 function allTools(ctx) {
   const {
     prNumber = null, dryRun = false, baseRef = 'origin/main',
-    discussionNumber = null, discussionNodeId = null,
+    discussionNumber = null, discussionNodeId = null, allowApprove = false,
   } = ctx
+  // The issue or PR that triggered the run: the only one it may write to.
+  const target = ctx.number ?? prNumber
+  const offTarget = (n) =>
+    target && String(n) === String(target) ? null : `(refused: this run may only write to #${target ?? 'none'})`
 
   // ---- read / search ----
 
@@ -532,7 +555,9 @@ function allTools(ctx) {
           'title,body,author,state,labels,comments'], {
           cwd: ROOT, encoding: 'utf8', stdio: 'pipe',
         })
-        return out.trim()
+        const issue = JSON.parse(out)
+        issue.comments = (issue.comments ?? []).filter((c) => isTrusted(c.authorAssociation, c.author?.login))
+        return JSON.stringify(issue)
       } catch (e) {
         return `(error: ${e.message})`
       }
@@ -552,14 +577,16 @@ function allTools(ctx) {
           execFileSync('gh', ['api', `repos/{owner}/{repo}/pulls/${prNumber}/reviews`, '--paginate'],
             { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
         )
-        const changesReq = [...reviews].reverse().find((r) => r.state === 'CHANGES_REQUESTED')
+        const changesReq = [...reviews].reverse().find(
+          (r) => r.state === 'CHANGES_REQUESTED' && isTrusted(r.author_association, r.user?.login),
+        )
         if (!changesReq) return '(no CHANGES_REQUESTED review found)'
         const allComments = JSON.parse(
           execFileSync('gh', ['api', `repos/{owner}/{repo}/pulls/${prNumber}/comments`],
             { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
         )
         const inline = allComments
-          .filter((c) => c.pull_request_review_id === changesReq.id)
+          .filter((c) => c.pull_request_review_id === changesReq.id && isTrusted(c.author_association, c.user?.login))
           .map((c) => {
             const line = c.original_line ?? c.line ?? '?'
             return `**${c.path}** line ${line}:\n> ${c.body.replace(/\n/g, '\n> ')}`
@@ -591,8 +618,9 @@ function allTools(ctx) {
       },
     },
     impl: ({ body, number } = {}) => {
-      const n = number ?? prNumber
+      const n = number ?? target
       if (!body) return '(no body)'
+      if (offTarget(n)) return offTarget(n)
       if (dryRun) {
         console.log(`\n[dry-run] Would comment on #${n}:\n---\n${body}\n---`)
         return 'dry-run: comment not posted'
@@ -629,6 +657,8 @@ function allTools(ctx) {
     impl: ({ event, body }) => {
       const valid = ['APPROVE', 'REQUEST_CHANGES', 'COMMENT']
       if (!valid.includes(event)) return `(invalid event: ${event})`
+      // Only the reviewer itself approves; a free-text request never does.
+      if (event === 'APPROVE' && !allowApprove) return '(refused: this run cannot approve. Use COMMENT)'
       if (dryRun) {
         console.log(`\n[dry-run] Would submit ${event} review:\n---\n${body}\n---`)
         return `dry-run: ${event} review not posted`
@@ -708,7 +738,7 @@ function allTools(ctx) {
           execFileSync('git', localExists ? ['checkout', branch] : ['checkout', '-b', branch], { cwd: ROOT, stdio: 'pipe' })
           ownBranches.add(branch)
         }
-        execSync('git add -A', { cwd: ROOT })
+        stagePinned(ROOT)
         const staged = run('git diff --cached --name-only')
         if (!staged) return '(nothing to commit — no PR opened)'
         const msg = commitMessage ?? title
@@ -795,8 +825,8 @@ function allTools(ctx) {
       },
     },
     impl: ({ number, add = [], remove = [] } = {}) => {
-      const n = number ?? prNumber
-      if (!n) return '(no issue/PR number)'
+      const n = number ?? target
+      if (offTarget(n)) return offTarget(n)
       if (dryRun) return `[dry-run] would add [${add.join(', ')}] remove [${remove.join(', ')}] on #${n}`
       const flags = ['issue', 'edit', String(n)]
       for (const l of add) flags.push('--add-label', l)
@@ -896,7 +926,8 @@ function allTools(ctx) {
         dir = mkdtempSync(join(tmpdir(), 'wiki-'))
         execFileSync('git', ['clone', '--depth', '1', url, dir], { stdio: 'pipe' })
       } catch (e) {
-        return `(could not clone wiki — is it enabled? ${e.message})`
+        // Never `e.message`: it holds the command, hence the token.
+        return `(could not clone wiki — is it enabled? exit ${e.status ?? 'unknown'})`
       }
       try {
         if (action === 'list') {
@@ -924,7 +955,7 @@ function allTools(ctx) {
         }
         return `(unknown action: ${action})`
       } catch (e) {
-        return `(wiki ${action} error: ${e.message})`
+        return `(wiki ${action} error: ${token ? e.message.replaceAll(token, '***') : e.message})`
       }
     },
   }
@@ -973,7 +1004,10 @@ export function buildToolset(names, ctx = {}) {
   const flat = expandToolNames(names)
   const defs = []
   const impls = {}
+  // A PR head is material to read and edit: no command runs from that tree.
+  const noExec = pinnedPaths().length > 0
   for (const n of flat) {
+    if (noExec && n === 'run_command') continue
     if (!all[n]) {
       console.warn(`[tools] unknown tool: ${n}`)
       continue
