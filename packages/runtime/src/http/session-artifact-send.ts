@@ -36,6 +36,8 @@ export function buildArtifactWrapper(document: string): string {
   var address = new URL(location.href)
   ${CREDENTIAL_PARAMS.map((name) => `address.searchParams.delete("${name}")`).join("\n  ")}
   var fragment = /[#&](${[...CREDENTIAL_PARAMS, "link"].join("|")})=/.test(address.hash) ? "" : address.hash
+  // Only the query and fragment change, which an opaque (sandboxed) origin accepts: checked in Chromium and WebKit,
+  // and by session-artifact-browser.test.ts.
   history.replaceState(null, "", address.pathname + address.search + fragment)
   var frame = document.createElement("iframe")
   frame.setAttribute("sandbox", "${ARTIFACT_FRAME_SANDBOX}")
