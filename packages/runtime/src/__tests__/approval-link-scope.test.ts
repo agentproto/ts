@@ -550,8 +550,11 @@ describe("approval link: the token must come from the approval page app", () => 
     // does not decide. Either way the card keeps its text and its own buttons, and no link goes nowhere.
     expect(cardPageRefusal("https://host.example/apps/@acme/browser/ui")).toMatch(/@acme\/browser/)
     expect(cardPageRefusal("https://host.example/d/route1/apps/%40acme%2Fbrowser/ui/")).toMatch(/@acme\/browser/)
-    expect(cardPageRefusal("https://host.example/apps/@agentproto/approvals/ui")).toMatch(/served on this machine only/)
-    for (const ok of [undefined, "not a url", "https://console.example/approvals", "https://console.example/x/y/apps/@acme/browser/ui/", "https://host.example/apps/@agentproto/session-chat/ui/"]) {
+    expect(cardPageRefusal("https://host.example/apps/@agentproto/approvals/ui")).toMatch(/cannot show this request/)
+    // An app page that shows nothing of a request either: today none of them renders an approval with its act.
+    expect(cardPageRefusal("https://host.example/apps/@agentproto/session-chat/ui/")).toMatch(/cannot show this request/)
+    // A console the operator configured is not an app page: nothing here can judge what it shows.
+    for (const ok of [undefined, "not a url", "https://console.example/approvals", "https://console.example/x/y/apps/@acme/browser/ui/"]) {
       expect(cardPageRefusal(ok), String(ok)).toBeUndefined()
     }
   })

@@ -47,7 +47,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { verifyAppLinkSessionToken, extractAppLinkBearer, type VerifiedAppLinkToken } from "./link-token.js"
-import { APPROVALS_PANEL_APP_ID, isSameApp, resolveInstalledAppId } from "@agentproto/apps"
+import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { readLinkPolicySync } from "../links/read-settings.js"
 import { telegramPolicyRefusal } from "../links/settings.js"
 import { resolvePublicBase } from "../public-origins.js"
@@ -419,11 +419,11 @@ const APP_PAGE_PATH_RE = /^(?:\/d\/[^/]+)?\/apps\/(@[^/]+\/[^/]+|[^/@][^/]*)\/ui
  * Why a card must not carry a `?approval=<id>` link: the address does not open the request in a way the person can act on,
  * so the button would be a button to nowhere while the request waits. Three cases, one rule: no dead link.
  *
- * - Another app's page: that app knows nothing about approvals.
- * - The approvals panel: it reads one request, but it is served on this machine only (never from a phone through a tunnel)
- *   and it does not decide — a card that sent someone there would leave the request unanswerable.
- * - No app page at all (an external console, or the built-in conversation page): left alone; that is the operator's own
- *   page, and it is where a decision already works today.
+ * - Any app's page: an app page is served on this machine only unless the app was made for a phone, none of them shows a
+ *   request with its act today, and none decides — a card that sent someone there would leave the request unanswerable.
+ *   The approvals panel reads one request, but it is served on this machine only and does not decide either.
+ * - No app page at all (an external console the operator configured): left alone; that is the operator's own page, and
+ *   nothing here can judge what it shows.
  *
  * An unreadable address is not judged here: the caller refuses it on its own terms.
  */
@@ -432,9 +432,7 @@ export function cardPageRefusal(uiBaseUrl: string | undefined): string | undefin
   try {
     const id = APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]
     if (id === undefined || id === "") return undefined
-    if (id === BUILTIN_APPROVAL_PAGE_APP) return undefined
-    if (id === APPROVALS_PANEL_APP_ID) return "approvals.uiBaseUrl names the approvals panel, which is served on this machine only and does not decide: this request is sent in full here instead"
-    return `approvals.uiBaseUrl names the page of ${id}, which does not show approvals: this request is sent in full here instead`
+    return `approvals.uiBaseUrl names the page of ${id}, which cannot show this request and cannot decide it here: this request is sent in full instead`
   } catch {
     return undefined
   }
