@@ -45,7 +45,7 @@ describe("spawnAgentSession parent model/access inheritance", () => {
       endpoints: ["anthropic"],
       kinds: ["org"],
       list: async () => ({ account: { id: "acct" }, subaccounts: [] }),
-      resolve: async () => ({ credential: PARENT_KEY }),
+      resolve: async (p: AuthProfile) => ({ credential: p.id === "parent-profile" ? PARENT_KEY : "key-of-another-profile-0002" }),
     })
     registry = createSessionsRegistry({ persist: false })
     starts = []
@@ -146,6 +146,14 @@ describe("spawnAgentSession parent model/access inheritance", () => {
     expect(descriptor.model).toBe("anthropic/claude-haiku-4-5")
     expect(descriptor.accessProfile).toBeUndefined()
     expect(JSON.stringify(starts[0])).not.toContain(PARENT_KEY)
+  })
+
+  it("keeps the access the caller named, without adding the parent's model", async () => {
+    profiles.byId["caller-profile"] = { ...profiles.byId["parent-profile"]!, id: "caller-profile" }
+    const descriptor = await spawnChild(parentRow().id, { access: { profileRef: "caller-profile" } })
+    expect(descriptor.accessProfile?.profileRef).toBe("caller-profile")
+    expect(starts[0]?.auth).toMatchObject({ credential: "key-of-another-profile-0002" })
+    expect(starts[0]?.model).toBeUndefined()
   })
 
   it.each([
