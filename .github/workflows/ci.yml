@@ -569,6 +569,21 @@ jobs:
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 
+      # Tests that need a real browser skip themselves without one, so this
+      # step names the runner's own Chrome (nothing to download) and fails if
+      # it is not there. One shard only; the build replays from the cache.
+      - name: Real-browser tests (runtime)
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        run: |
+          test -x "$AGENTPROTO_TEST_BROWSER"
+          pnpm exec turbo run build --filter=@agentproto/runtime...
+          pnpm --filter @agentproto/runtime exec vitest run src/__tests__/session-artifact-browser.test.ts --reporter=verbose
+        env:
+          TURBO_API: https://turbo-cache.agentik.net
+          TURBO_TEAM: agentproto-ts
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          AGENTPROTO_TEST_BROWSER: /usr/bin/google-chrome
+
   # The STORE-* storage contract cases of AIP-74's Storage section, played on
   # a real Postgres at TWO connections over one database: the memory reference
   # adapter checks the guard in JavaScript, so only the real engine proves the

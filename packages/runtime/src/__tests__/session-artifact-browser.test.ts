@@ -1,7 +1,7 @@
 /**
  * The page sent for an artifact opened with a credential in its address, in a real Chromium against the real HTTP server: the response
  * headers apply to that page, so only a browser tells whether its script runs under them. Skipped unless `AGENTPROTO_TEST_BROWSER`
- * names a Chromium binary (`chrome-headless-shell` is enough):
+ * names a Chromium binary (`chrome-headless-shell` is enough); CI runs it with the runner's Chrome:
  *   AGENTPROTO_TEST_BROWSER=/path/to/chrome-headless-shell pnpm --filter @agentproto/runtime test session-artifact-browser
  */
 
@@ -126,7 +126,12 @@ describe.skipIf(!BROWSER)("an artifact opened with a credential in its address, 
 
   afterAll(async () => {
     socket?.close()
-    browser?.kill()
+    // The profile is removed below: wait until the browser has stopped writing in it.
+    if (browser?.exitCode === null) {
+      const exited = new Promise((resolve) => browser.once("exit", resolve))
+      browser.kill()
+      await exited
+    }
     await stop?.()
     setDefaultSessionsBaseDir(undefined)
     await rm(dir, { recursive: true, force: true })
