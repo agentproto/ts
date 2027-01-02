@@ -48,3 +48,29 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
 export function isEvenPcm16(bytes: Uint8Array): boolean {
   return bytes.byteLength % 2 === 0
 }
+
+/**
+ * Wrap raw mono PCM16 in a minimal RIFF/WAVE container, so a caller that needs
+ * a file (a player, a saved artifact) gets one from a provider that returns
+ * bytes only. The provider packages carry their own copy of this; this one is
+ * for hosts that receive `audio/pcm` from any provider.
+ */
+export function wavFromPcm16(pcm: Uint8Array, sampleRate: number): Uint8Array {
+  const out = new Uint8Array(44 + pcm.byteLength)
+  const view = new DataView(out.buffer)
+  out.set([0x52, 0x49, 0x46, 0x46], 0) // "RIFF"
+  view.setUint32(4, 36 + pcm.byteLength, true)
+  out.set([0x57, 0x41, 0x56, 0x45], 8) // "WAVE"
+  out.set([0x66, 0x6d, 0x74, 0x20], 12) // "fmt "
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true) // PCM
+  view.setUint16(22, 1, true) // mono
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  out.set([0x64, 0x61, 0x74, 0x61], 36) // "data"
+  view.setUint32(40, pcm.byteLength, true)
+  out.set(pcm, 44)
+  return out
+}

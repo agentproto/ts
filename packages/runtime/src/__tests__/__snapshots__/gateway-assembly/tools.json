@@ -15599,6 +15599,48 @@
     }
   },
   {
+    "name": "voice_speak",
+    "description": "Synthesize speech from text with a configured voice provider (file TTS) and write a playable audio file inside the caller's allowed directories. The text is capped at 4000 characters per call. Pass `voice`, `language` and `provider` to override the machine's voice settings; without `provider`, the owner's `synthesis` preference is used, else the first ready one of openai, elevenlabs, assemblyai, mistral, local. Returns the file path, mime type, byte size, sha256, duration, characters sent and the cost with its status (`measured`, `estimated` or `unknown`). Credentials come from the configured voice profile or the host environment; no key is ever returned.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The text to speak (max 4000 characters)."
+        },
+        "voice": {
+          "description": "Provider voice id or name; default: the machine's default voice, else the provider's own.",
+          "type": "string",
+          "minLength": 1
+        },
+        "language": {
+          "description": "BCP-47 or ISO-639 hint, e.g. fr or fr-FR; default: the machine's preferred language.",
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "description": "Voice provider slug; default: the machine's synthesis provider, else the first ready one.",
+          "type": "string",
+          "minLength": 1
+        },
+        "outputPath": {
+          "description": "Absolute path for the audio file, inside the caller's allowed directories. Default: a generated name under the daemon's voice output directory.",
+          "type": "string",
+          "minLength": 1
+        },
+        "spokenText": {
+          "description": "Strip markdown, links and emoji before synthesis, and rewrite written forms (numbers, dates, money) to spoken words. The rewriting follows the content language and only runs for a known one (fr, en); with no language or another one, digits are left as digits. Default: false, the text is spoken as given.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "list_billing_providers",
     "description": "List known billing (settlement) providers with their status (supported/available/ready), version, the secret/webhook/mode variables each reads, and whether it can refund or sync a catalog. Credentials are never returned. Use `setup_billing_provider` for how a provider is configured.",
     "inputSchema": {
