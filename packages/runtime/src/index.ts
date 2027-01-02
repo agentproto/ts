@@ -5892,9 +5892,9 @@ export async function createGateway(
         allowedUserIds: permissionTelegramCfg!.permissionTelegramUserIds!,
         // Same list, same digits-only filter as the approval page route below.
         ownerUserIds: approvalsHumanTelegramIds,
-        sendAttachments: permissionTelegramCfg?.telegramAttachments === true,
+        sendAttachments: permissionTelegramCfg?.telegramAttachments === true, pageDecides: daemonConfig.approvals?.pageDecides === true,
         pageUrl: async (approvalId: string) => {
-          const refusal = (await legacyApprovalLinkRefusal()) ?? cardPageRefusal(daemonConfig.approvals?.uiBaseUrl)
+          const refusal = (await legacyApprovalLinkRefusal()) ?? (daemonConfig.approvals?.pageDecides === true ? undefined : cardPageRefusal(daemonConfig.approvals?.uiBaseUrl))
           return refusal ? { refusal } : buildApprovalUrl(daemonConfig.approvals?.uiBaseUrl, approvalId)
         },
         // `preview.attachments` is only resolved for an approval opened by an
@@ -6167,7 +6167,7 @@ export async function createGateway(
     approvalsWebOrigins: approvalWiring.webOrigins,
     approvalsAdapterSurfaces: approvalWiring.adapterRoutes,
     approvalsHumanTelegramIds,
-    ...(approvalWiring.linkChannel ? { approvalsLinkChannel: approvalWiring.linkChannel } : {}),
+    ...(approvalWiring.linkChannel ? { approvalsLinkChannel: approvalWiring.linkChannel } : {}), ...(daemonConfig.approvals?.pageDecides === true ? { approvalsPageDecides: true } : {}),
     approvalsAttachmentDir: approvalFolder,
     ...(workflowRunner ? { workflowRunner } : {}),
     appRegistry, appIsolation: isolationInput, appFramed: framedSetting, pageCalls, ...(deviceGrants.service ? { deviceGrants: deviceGrants.service } : {}),

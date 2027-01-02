@@ -153,12 +153,30 @@ export function stateNote(state: string | undefined): string {
 }
 
 /**
- * The one request a card's link names, with its state in clear. The page never decides: `whereOf` says where the answer
- * belongs, and nothing here builds a decision route.
+ * The one request a card's link names, with its state in clear, and — when the page was given what it takes — the two answers
+ * under the act it displayed. The note follows the panel: a request waiting for an answer this page can take says so, instead of
+ * sending the reader back to a chat they are already in.
  */
-export function renderSingle(view: SingleRequestView): string {
-  const note = `<p class="note" data-single-note>${esc(singleNote(view))}</p>`
-  return view.kind === "shown" ? `${note}${renderEntry(view.entry, "pending", { prepare: false })}${renderAct(view.entry)}` : note
+export function renderSingle(view: SingleRequestView, panel: DecisionPanel = { kind: "none" }): string {
+  const asking = panel.kind === "ask" && view.kind === "shown" && view.entry.state === "pending"
+  const note = `<p class="note" data-single-note>${esc(asking ? "Waiting for your answer. Nothing runs before you answer." : singleNote(view))}</p>`
+  if (view.kind !== "shown") return note
+  return `${note}${renderEntry(view.entry, "pending", { prepare: false })}${renderAct(view.entry)}${renderDecision(panel)}`
+}
+
+/** What the page offers under the act: nothing, the two answers, or what happened. */
+export type DecisionPanel =
+  /** Outside Telegram, or a request that is already over: no button, and the page says where it is answered. */
+  | { kind: "none"; note?: string }
+  | { kind: "ask" }
+  | { kind: "state"; text: string }
+
+export function renderDecision(panel: DecisionPanel): string {
+  if (panel.kind === "ask") {
+    return `<section class="decide" data-decide><button type="button" data-decide-answer="approve">Approve</button><button type="button" data-decide-answer="deny">Refuse</button></section>`
+  }
+  if (panel.kind === "state") return `<p class="note" data-decide-state>${esc(panel.text)}</p>`
+  return panel.note === undefined ? "" : `<p class="note" data-decide-state>${esc(panel.note)}</p>`
 }
 
 /**
