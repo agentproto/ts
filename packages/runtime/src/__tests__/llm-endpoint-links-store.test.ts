@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import type { AuthProfile } from "@agentproto/auth"
 import {
   CANONICAL_UPSTREAMS,
@@ -191,5 +191,61 @@ describe("upstream eligibility predicate", () => {
     ]
     expect(eligibleProfilesForUpstream(profiles, "anthropic").map(p => p.id)).toEqual(["a", "b"])
     expect(eligibleProfilesForUpstream(profiles, "openrouter").map(p => p.id)).toEqual(["d"])
+  })
+})
+
+describe("llm-endpoint links store with content it cannot read", () => {
+  const links = { anthropic: "claude-subs", openrouter: { pasted: "do-not-print-me" }, later: "kept" }
+  let warn: ReturnType<typeof vi.spyOn>
+
+  beforeEach(async () => {
+    await mkdir(dirname(llmEndpointLinksPath()), { recursive: true })
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  })
+  afterEach(() => warn.mockRestore())
+
+  const seed = (body: unknown) =>
+    writeFile(llmEndpointLinksPath(), typeof body === "string" ? body : JSON.stringify(body))
+  const onDisk = async () => JSON.parse(await readFile(llmEndpointLinksPath(), "utf8"))
+
+  it("skips only the entries it cannot read and warns with their names", async () => {
+    await seed({ version: 1, links })
+    await expect(listLlmEndpointLinks()).resolves.toEqual({ anthropic: "claude-subs" })
+    const said = warn.mock.calls.flat().join("\n")
+    expect(said).toContain('"openrouter"')
+    expect(said).toContain('"later"')
+    expect(said).not.toContain("do-not-print-me")
+  })
+
+  it("keeps them across writes, and set or remove still act on the named one", async () => {
+    await seed({ version: 1, note: "kept", links })
+    await setLlmEndpointLink("groq", "g")
+    await removeLlmEndpointLink("anthropic")
+    expect(await onDisk()).toEqual({ version: 1, note: "kept", links: { openrouter: links.openrouter, later: "kept", groq: "g" } })
+    await expect(removeLlmEndpointLink("openrouter")).resolves.toBe(true)
+    expect((await onDisk()).links).toEqual({ later: "kept", groq: "g" })
+  })
+
+  it.each([
+    ["not JSON", "{ nope"],
+    ["a newer version", JSON.stringify({ version: 2, links: { anthropic: "a" } })],
+    ["without a link map", JSON.stringify({ version: 1, links: ["a"] })],
+  ])("never rewrites a file that is %s, and copies it aside", async (_label, body) => {
+    await seed(body)
+    await expect(listLlmEndpointLinks()).resolves.toEqual({})
+    await expect(setLlmEndpointLink("groq", "g")).rejects.toThrow("left untouched")
+    await expect(removeLlmEndpointLink("anthropic")).rejects.toThrow("left untouched")
+    expect(await readFile(llmEndpointLinksPath(), "utf8")).toBe(body)
+    const copies = (await readdir(dirname(llmEndpointLinksPath()))).filter(n => n.includes(".unreadable-"))
+    expect(copies).toHaveLength(1)
+  })
+
+  it("replaces the file by rename, keeping mode 0600", async () => {
+    await setLlmEndpointLink("groq", "g")
+    const before = await stat(llmEndpointLinksPath())
+    await setLlmEndpointLink("xai", "x")
+    const after = await stat(llmEndpointLinksPath())
+    expect(after.ino).not.toBe(before.ino)
+    expect(after.mode & 0o777).toBe(0o600)
   })
 })
