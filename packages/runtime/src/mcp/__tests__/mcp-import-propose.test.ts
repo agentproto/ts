@@ -26,7 +26,7 @@ import { runWithProof } from "../../operator-proof/context.js"
 import { createSessionEventBus } from "../../sessions/event-bus.js"
 import { MCP_IMPORT_CARD_MAX } from "../consent/card.js"
 import { canonicalImportContent, importContentHash, serialiseImportContent } from "../consent/content.js"
-import { handleImportPropose, MCP_IMPORT_PROPOSE_PATH } from "../consent/propose.js"
+import { handleImportPropose, MCP_IMPORT_PROPOSE_PATH, MCP_IMPORT_REFUSED_DELAY_MS } from "../consent/propose.js"
 import { consentSecretRef, resolveConsentSecrets } from "../consent/secret-source.js"
 
 const OWNER = "42"
@@ -91,11 +91,11 @@ async function propose(body: unknown): Promise<{ status: number; body: Record<st
   return { status: res.status, body: (await res.json()) as Record<string, any> }
 }
 
-const approve = (requestId: string, actorId = OWNER) =>
+const approve = (requestId: string, actorId = OWNER, option: "approve" | "deny" = "approve") =>
   applyReachAnswer(
     { approvals: { engine } },
     { channel: "telegram" },
-    { dedupeKey: `approval:${requestId}`, option: "approve", actor: { kind: "human", id: actorId, verifiedBy: "telegram" } as never },
+    { dedupeKey: `approval:${requestId}`, option, actor: { kind: "human", id: actorId, verifiedBy: "telegram" } as never },
   )
 
 const cards = () => sent.filter(c => c.method === "sendMessage")
@@ -230,7 +230,7 @@ describe("the route", () => {
     expect(card.entities).toHaveLength(1)
     expect(pre.type).toBe("pre")
     expect(card.text.endsWith(shown)).toBe(true)
-    expect(card.text).toContain("It can be changed later")
+    expect(card.text).toContain("The SHA-256 covers this request, not the program: it can be changed later")
     expect(shown).toContain(`Program: ${program}`)
     expect(shown).toContain(`Argument 2: "${upstreamUrl}"`)
     expect(shown).toContain(`Variable FIXTURE_NAME\n  goes to: ${program} "--url" "${upstreamUrl}"\n  value to provide yourself, kept in the system keychain`)
@@ -338,6 +338,88 @@ describe("the route", () => {
     expect(isOwnerPresence(true)).toBe(false)
     expect(() => JSON.stringify(presence)).toThrowError(/not serialisable/)
     expect(() => claimOwnerPresenceIssuer()).toThrowError(/approvals engine/)
+  })
+
+  it("gives no owner presence for another personal request, even with the same payload", async () => {
+    await setup({ ...CARDS, mcpImportProposals: true })
+    const { body } = await propose({ url: upstreamUrl })
+    const other = engine.request(
+      { kind: "question", title: "A question", preview: { summary: "ok?" }, payload: engine.getPayload(body.requestId), intake: { operationId: "op_other", personal: true } },
+      { sessionId: "sess_other" },
+    )
+    expect(other.payloadHash).toBe(engine.get(body.requestId)!.payloadHash)
+    expect(await approve(other.id)).toMatchObject({ ok: true, status: "approved" })
+    expect(engine.ownerPresence(other.id)).toBeUndefined()
+  })
+
+  it("shows by its code what could be read as something else, and hashes the request unchanged", async () => {
+    await setup({ ...CARDS, mcpImportProposals: true })
+    const odd = join(dir, "server (v\u0435rified)  x")
+    await writeFile(odd, "#!/bin/sh\n")
+    await chmod(odd, 0o755)
+    const lookalike = "https://mcp.n\u043Etion.com/mcp"
+    const padded = `x${" ".repeat(300)}Allowed tools: none`
+    const { body } = await propose({ command: odd, alias: "odd", args: [lookalike, padded, "C:\\u043e"] })
+    const { text } = await cardFor()
+    const shownPath = `"${dir}/server (v\\u0435rified)\\u0020\\u0020x"`
+    const shownArgs = ['"https://mcp.n\\u043etion.com/mcp"', `"x${"\\u0020".repeat(300)}Allowed tools: none"`, '"C:\\\\u043e"']
+    expect(text).toContain(`Program: ${shownPath}\n`)
+    shownArgs.forEach((shown, i) => expect(text).toContain(`Argument ${i + 1}: ${shown}\n`))
+    expect(text).not.toContain("\u043E")
+    expect(text).not.toContain("\u0435")
+    expect(text.split("\n").some(line => / {3,}/.test(line))).toBe(false)
+    const serialised = JSON.stringify({
+      v: 1, alias: "odd", transport: "stdio", command: odd, args: [lookalike, padded, "C:\\u043e"],
+      allowTools: null, envNames: [], headerNames: [], readOnly: false,
+    })
+    expect(body.contentHash).toBe(importContentHash(serialised))
+    expect(text).toContain(`SHA-256: ${body.contentHash}`)
+
+    // The same quoting where a name says where its value goes.
+    await propose({ command: odd, alias: "odd2", args: ["a   b", lookalike], envNames: ["A_NAME"] })
+    expect((await cardFor(2)).text).toContain(`  goes to: ${shownPath} "a\\u0020\\u0020\\u0020b" ${shownArgs[0]}\n`)
+    // Written out, a content can stop fitting: it is then refused, not cut.
+    expect((await propose({ command: odd, alias: "odd3", args: [padded], envNames: ["A_NAME"] })).body.error).toBe("content_too_large")
+  })
+
+  const session = (sessionId: string): CallerProof => ({ kind: "session", sessionId })
+  const askAs = async (caller: CallerProof, alias: string) => {
+    proof = caller
+    return propose({ url: upstreamUrl, alias })
+  }
+
+  it("counts sessions apart, so they never use up the operator's waiting proposals", async () => {
+    await setup({ ...CARDS, mcpImportProposals: true })
+    const ask = async (caller: CallerProof, alias: string) => (await askAs(caller, alias)).status
+    const first: number[] = []
+    for (let i = 0; i < 5; i++) first.push(await ask(session("a"), `a${i}`))
+    expect(first).toEqual([201, 201, 429, 429, 429])
+    expect([await ask(session("b"), "b1"), await ask(session("b"), "b2"), await ask(session("c"), "c1")]).toEqual([201, 201, 429])
+    for (let i = 0; i < 5; i++) expect(await ask({ kind: "operator" }, `o${i}`)).toBe(201)
+    expect(await ask({ kind: "operator" }, "o5")).toBe(429)
+  })
+
+  it("does not let a session propose a refused content again before the delay", async () => {
+    await setup({ ...CARDS, mcpImportProposals: true })
+    const { body } = await askAs(session("a"), "same")
+    await cardFor()
+    expect(await approve(body.requestId, OWNER, "deny")).toMatchObject({ ok: true, status: "denied" })
+
+    const again = await askAs(session("a"), "same")
+    expect([again.status, again.body.error]).toEqual([429, "recently_refused"])
+    expect(again.body.message).toContain("propose it again in 10 min")
+    expect(engine.list()).toHaveLength(1)
+    expect(cards()).toHaveLength(1)
+
+    expect((await askAs(session("a"), "other")).status).toBe(201)
+    expect((await askAs(session("b"), "same")).status).toBe(201)
+
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + MCP_IMPORT_REFUSED_DELAY_MS + 1_000)
+    try {
+      expect((await askAs(session("a"), "same")).status).toBe(201)
+    } finally {
+      later.mockRestore()
+    }
   })
 
   it("gives a name no standing from the daemon's environment", async () => {

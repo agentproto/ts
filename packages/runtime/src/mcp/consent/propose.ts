@@ -15,6 +15,10 @@
  *
  * An alias already used by an import is refused here. The commit step has to check it again.
  *
+ * Waiting proposals are counted apart: 5 for the operator; 4 for all sessions together, 2 for one.
+ * A session cannot propose a content again for {@link MCP_IMPORT_REFUSED_DELAY_MS} after it was refused.
+ * That memory is held in the process and bounded: a daemon restart clears it.
+ *
  * Contract for the commit step: the tools of the server and each tool's read-only mention are listed
  * AGAIN from the server at commit time. They are never taken from the proposal, nor from what the owner
  * approved: the approved list is what the fresh answer is compared against, not what gets written. If the
@@ -40,7 +44,12 @@ import { canonicalImportContent, importContentHash, ProposalRefused, serialiseIm
 export const MCP_IMPORT_PROPOSE_PATH = "/mcps/imports/propose"
 export const MCP_IMPORT_TTL_MS = 10 * 60_000
 const BODY_MAX = 16_384
-const MAX_PENDING = 5
+/** How long a refused content stays closed to the session that proposed it: the lifetime of a card. */
+export const MCP_IMPORT_REFUSED_DELAY_MS = MCP_IMPORT_TTL_MS
+const MAX_PENDING_OPERATOR = 5
+const MAX_PENDING_SESSIONS = 4
+const MAX_PENDING_PER_SESSION = 2
+const MAX_REMEMBERED = 256
 const CHANNEL = "telegram"
 
 const send = (res: ServerResponse, status: number, body: unknown): void => {
@@ -58,6 +67,33 @@ function cardChat(config: AgentprotoConfig, engine: ApprovalsEngine): string | u
   const route = config.reach?.routes?.owner
   if (route?.length && !route.some(entry => entry.kind === CHANNEL)) return undefined
   return approvals.permissionTelegramChatId || undefined
+}
+
+function tooManyPending(engine: ApprovalsEngine, requester: ApprovalRequester): boolean {
+  const askers = engine.list({ status: "pending" }).filter(r => r.kind === MCP_IMPORT_KIND).map(r => r.requestedBy)
+  const sessions = askers.flatMap(by => ("sessionId" in by ? [by.sessionId] : []))
+  if (!("sessionId" in requester)) return askers.length - sessions.length >= MAX_PENDING_OPERATOR
+  return sessions.length >= MAX_PENDING_SESSIONS || sessions.filter(id => id === requester.sessionId).length >= MAX_PENDING_PER_SESSION
+}
+
+/** What sessions proposed, by request id, oldest first: enough to recognise a content that was refused. */
+const proposedBySessions = new Map<string, { sessionId: string; contentHash: string }>()
+
+/** How long until this session may propose this content again; 0 when it may now. Forgets what no longer counts. */
+function refusedFor(engine: ApprovalsEngine, sessionId: string, contentHash: string): number {
+  let wait = 0
+  for (const [requestId, proposed] of proposedBySessions) {
+    const record = engine.get(requestId)
+    const left = record?.status === "denied" && record.decision ? Date.parse(record.decision.decidedAt) + MCP_IMPORT_REFUSED_DELAY_MS - Date.now() : 0
+    if (record?.status !== "pending" && left <= 0) proposedBySessions.delete(requestId)
+    else if (proposed.sessionId === sessionId && proposed.contentHash === contentHash) wait = Math.max(wait, left)
+  }
+  return wait
+}
+
+function remember(requestId: string, sessionId: string, contentHash: string): void {
+  proposedBySessions.set(requestId, { sessionId, contentHash })
+  if (proposedBySessions.size > MAX_REMEMBERED) proposedBySessions.delete(proposedBySessions.keys().next().value!)
 }
 
 const unverified = (): never => {
@@ -117,8 +153,13 @@ export async function handleImportPropose(req: IncomingMessage, res: ServerRespo
     if (imports.some(entry => entry.alias.toLowerCase() === alias)) {
       throw new ProposalRefused("alias_taken", "an import already uses this alias: a proposal never replaces one", 409)
     }
-    // No `await` between this count and the opening.
-    if (engine.list({ status: "pending" }).filter(r => r.kind === MCP_IMPORT_KIND).length >= MAX_PENDING) {
+    // No `await` between these checks and the opening.
+    const session = "sessionId" in asker.requester ? asker.requester.sessionId : undefined
+    const wait = session === undefined ? 0 : refusedFor(engine, session, contentHash)
+    if (wait > 0) {
+      throw new ProposalRefused("recently_refused", `the owner refused this content: this session can propose it again in ${Math.ceil(wait / 60_000)} min`, 429)
+    }
+    if (tooManyPending(engine, asker.requester)) {
       throw new ProposalRefused("too_many_pending", "too many proposals are already waiting for an answer", 429)
     }
     const { record } = engine.openRequest(
@@ -135,6 +176,7 @@ export async function handleImportPropose(req: IncomingMessage, res: ServerRespo
       },
       asker.requester,
     )
+    if (session !== undefined) remember(record.id, session, contentHash)
     console.warn(`[mcp-import] proposal ${record.id} opened, asked by ${asker.words}, content ${contentHash}`)
     send(res, 201, { requestId: record.id, contentHash, cardSentTo: chatId })
   } catch (err) {

@@ -36,7 +36,7 @@
  * task ledger.
  */
 
-import { assertMayOpenOsPermission, type OsPermissionMark } from "./os-permission-kind.js"; import { assertMayOpenMcpImport, type McpImportMark } from "./mcp-import-kind.js"
+import { assertMayOpenOsPermission, type OsPermissionMark } from "./os-permission-kind.js"; import { assertMayOpenMcpImport, MCP_IMPORT_KIND, type McpImportMark } from "./mcp-import-kind.js"
 import { claimOwnerPresenceIssuer, type OwnerPresence } from "./owner-presence.js"
 
 const issueOwnerPresence = claimOwnerPresenceIssuer()
@@ -354,7 +354,7 @@ export interface ApprovalsEngine {
   readonly homeDir: string
   /** Whether a decision on `channel` by `actorId` is the declared owner's (the same proof a personal request uses). */
   isOwnerDecision(channel: ApprovalChannel, actorId: string | undefined): boolean
-  /** The proof that the owner in person approved this personal request, while it is approved and unused. In memory only: gone after a restart. */
+  /** The proof that the owner in person approved this MCP import, while it is approved and unused. No other kind gives one. In memory only: gone after a restart. */
   ownerPresence(id: string): OwnerPresence | undefined
   /** Arm the wake of a PENDING record that was opened without one (a site that held the call and
    *  stopped waiting while the request stays open). Only the requesting session itself can be armed:
@@ -896,7 +896,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     }
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
-    if (record.personal && decision === "approve" && opts.owner?.isOwner(channel, actorId)) presences.set(id, issueOwnerPresence({ id, payloadHash: record.payloadHash, decidedAt: record.decision!.decidedAt, expiresAt: record.expiresAt }))
+    if (record.kind === MCP_IMPORT_KIND && record.personal && decision === "approve" && opts.owner?.isOwner(channel, actorId)) presences.set(id, issueOwnerPresence({ id, payloadHash: record.payloadHash, decidedAt: record.decision!.decidedAt, expiresAt: record.expiresAt }))
     return record
   }
 

@@ -15,22 +15,35 @@ export interface McpImportCard {
   block: string
 }
 
-const quoted = (value: string): string => JSON.stringify(value)
+const asCode = (ch: string): string => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`
+
+/**
+ * An argument or a path as the card shows it: in quotes, with every character outside ASCII and every
+ * space of a run of two or more written as its `\\uXXXX` code. A backslash that was typed is doubled by the
+ * quoting, so a code cannot be imitated. Rendering only: the content and its hash are not touched.
+ */
+const quoted = (value: string): string =>
+  JSON.stringify(value)
+    .replace(/[^\x20-\x7e]/g, asCode)
+    .replace(/ {2,}/g, run => asCode(" ").repeat(run.length))
+
+/** A program path is shown bare only when it is plain. */
+const shownProgram = (path: string): string => (/^[\w@%+=:,./-]+$/.test(path) ? path : quoted(path))
 
 export function renderImportCard(content: McpImportContent, askedBy: string): McpImportCard {
   const stdio = content.transport === "stdio"
-  const destination = stdio ? [content.command, ...content.args.map(quoted)].join(" ") : content.url
+  const destination = stdio ? [shownProgram(content.command), ...content.args.map(quoted)].join(" ") : content.url
   const act = [
     "Request to add an MCP server. Nothing is saved, started or contacted by this request.",
     `Asked by: ${askedBy}.`,
     ...(stdio
-      ? ["This is a program on this computer. It can be changed later: this approval has no hold on what it does tomorrow."]
+      ? ["This is a program on this computer. The SHA-256 covers this request, not the program: it can be changed later, and this approval has no hold on what it does tomorrow."]
       : []),
   ].join("\n\n")
 
   const lines = [`Alias: ${content.alias}`, `Transport: ${content.transport}`]
   if (content.transport === "stdio") {
-    lines.push(`Program: ${content.command}`)
+    lines.push(`Program: ${shownProgram(content.command)}`)
     if (content.args.length === 0) lines.push("Arguments: none")
     content.args.forEach((arg, i) => lines.push(`Argument ${i + 1}: ${quoted(arg)}`))
   } else {
