@@ -66,6 +66,7 @@ function prRepository(extra = {}) {
   write(".github/tool.mjs", "default")
   write("scripts/a.mjs", "default")
   for (const [path, [base]] of Object.entries(extra)) if (base !== null) write(path, base)
+  write("scripts/default-instructions.sh", readFileSync(new URL("../../../scripts/default-instructions.sh", import.meta.url), "utf8"))
   git("add", "-A")
   git("commit", "--quiet", "-m", "base")
   git("checkout", "--quiet", "-b", "feature")
@@ -106,6 +107,18 @@ test("bootstrapBlock: a failed replacement leaves no tool to run", () => {
   assert.match(run.stdout, /BOOTSTRAP FAILED/)
   assert.equal(existsSync(join(repo.dir, "repo", ".github")), false)
   assert.equal(existsSync(join(repo.dir, "repo", "scripts")), false)
+})
+
+test("bootstrapBlock: a failed replacement leaves no project configuration either", () => {
+  const repo = prRepository({ "AGENTS.md": ["default", "head"], ".claude/settings.json": [null, "head"], "pkg/AGENTS.md": [null, "head"] })
+  const block = bootstrapBlock({ repo: "o/r", prNumber: 7, defaultTools: true }).replace(
+    "--source=origin/HEAD",
+    "--source=no-such-ref",
+  )
+  assert.notEqual(runBootstrap(block, repo).status, 0)
+  for (const path of ["AGENTS.md", ".claude/settings.json", "pkg/AGENTS.md"]) {
+    assert.equal(existsSync(join(repo.dir, "repo", path)), false, path)
+  }
 })
 
 /** Runs a delivery's shell block in the box clone, with `curl` replaced by a recorder. */

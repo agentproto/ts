@@ -88,6 +88,7 @@ jobs:
               git restore --source=FETCH_HEAD --worktree -- "$p"
             fi
           done
+          bash scripts/default-instructions.sh FETCH_HEAD
 
       - name: Resolve review inputs
         id: review
@@ -223,6 +224,7 @@ jobs:
               git restore --source=FETCH_HEAD --worktree -- "$p"
             fi
           done
+          bash scripts/default-instructions.sh FETCH_HEAD
 
       - name: Verify cloud credentials are configured
         run: |
