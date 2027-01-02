@@ -88,6 +88,8 @@ export function createWebhookNotifier(opts?: {
   globalUrl?: string
   /** Pre-resolved global secret — overridden by `AGENTPROTO_NOTIFY_SECRET` or file. */
   globalSecret?: string
+  /** False on a gateway that keeps nothing: the operator's own address (environment, `notify.json`) is never used. */
+  useOperatorUrl?: boolean
 }): WebhookNotifier {
   const perSession = new Map<string, Target>()
 
@@ -106,6 +108,7 @@ export function createWebhookNotifier(opts?: {
   }
 
   const resolveGlobalTarget = (): Target | undefined => {
+    if (opts?.useOperatorUrl === false) return undefined
     if (process.env.AGENTPROTO_NOTIFY_URL) {
       return buildGlobalTarget(
         process.env.AGENTPROTO_NOTIFY_URL,

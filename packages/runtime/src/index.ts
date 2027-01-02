@@ -2847,7 +2847,7 @@ export async function createGateway(
   // Buffer every session:* event for session_events_poll; mirror lifecycle onto `/events`.
   eventRing.wire(sessionEvents); bridgeSessionEvents(sessionEvents, events)
   // Webhook notifier: per-session and global URLs on turn-end / awaiting-input / exited.
-  const webhookNotifier = createWebhookNotifier()
+  const webhookNotifier = createWebhookNotifier({ useOperatorUrl: persist })
   sessionEvents.onAny(ev => webhookNotifier.onSessionEvent(ev))
   // Unregister per-session URLs on exit so the notifier map doesn't
   // leak memory across sessions.
@@ -5054,7 +5054,7 @@ export async function createGateway(
       appRegistry,
       machineName: hostname(),
       confirmationAvailable: telegramApprovalCardsOn || (daemonConfig.approvals?.webOrigins?.length ?? 0) > 0,
-      ...(telegramApprovalCardsOn
+      ...(telegramApprovalCardsOn && sendsOutside
         ? {
             telegram: createTelegramLinkSender({
               readToken: async () => (await telegramBotCreds.read(permissionTelegramCfg?.permissionTelegramAlias ?? "default"))?.token ?? null,

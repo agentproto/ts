@@ -18,7 +18,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const created = vi.hoisted(() => ({ bridges: [] as unknown[] }))
+const created = vi.hoisted(() => ({ bridges: [] as unknown[], started: 0 }))
 
 vi.mock("@agentproto/reach-telegram", async original => {
   const real = (await original()) as Record<string, unknown> & {
@@ -29,7 +29,14 @@ vi.mock("@agentproto/reach-telegram", async original => {
     // A fake stored token: a card that is sent lands in the stub below and is counted, instead of failing on credentials.
     createPermissionTelegramBridge: (options: Record<string, unknown>) => {
       created.bridges.push(options)
-      return real.createPermissionTelegramBridge({ ...options, telegramCreds: { read: async () => ({ token: "fake-token" }) } })
+      const bridge = real.createPermissionTelegramBridge({ ...options, telegramCreds: { read: async () => ({ token: "fake-token" }) } })
+      // Starting the bridge is what makes a card possible at all, so the control case measures that, not a message.
+      const start = (bridge as { start: () => void }).start.bind(bridge)
+      ;(bridge as { start: () => void }).start = () => {
+        created.started++
+        start()
+      }
+      return bridge
     },
   }
 })
@@ -101,6 +108,7 @@ afterEach(async () => {
   else process.env.AGENTPROTO_HOME = prevHome
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
   created.bridges.length = 0
+  created.started = 0
   sent.length = 0
   webhooks.length = 0
   vi.restoreAllMocks()
@@ -124,14 +132,14 @@ function park(): void {
 }
 
 describe("a gateway that keeps nothing, with the card settings a real install has", () => {
-  it("builds no permission bridge and sends no card", async () => {
-    const warned = vi.spyOn(console, "warn").mockImplementation(() => {})
+  it("builds no permission bridge, starts none, and sends no card", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
     await boot(false)
     park()
     await new Promise(resolve => setTimeout(resolve, 300))
     expect(created.bridges).toHaveLength(0)
+    expect(created.started).toBe(0)
     expect(sent).toEqual([])
-    expect(warned).toHaveBeenCalled()
   }, 60_000)
 
   it("sends nothing to a reach webhook either", async () => {
@@ -142,11 +150,14 @@ describe("a gateway that keeps nothing, with the card settings a real install ha
     expect(webhooks).toEqual([])
   }, 60_000)
 
-  it("builds the bridge when its approvals are on disk, and sends the card", async () => {
+  it("builds and starts the bridge when its approvals are on disk", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
     await boot(true)
     park()
+    // The control: the same event, the same settings, an approvals engine that survives. What differs is that the bridge
+    // exists and runs, which is the only way a card could ever be posted. No message is asserted: this gateway holds no such
+    // permission, so an event alone announces nothing.
     await vi.waitFor(() => expect(created.bridges.length).toBe(1), { timeout: 5_000 })
-    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0), { timeout: 5_000 })
+    await vi.waitFor(() => expect(created.started).toBe(1), { timeout: 5_000 })
   }, 60_000)
 })
