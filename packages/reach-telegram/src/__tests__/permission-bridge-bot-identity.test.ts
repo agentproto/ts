@@ -12,7 +12,7 @@ function mk(o: { file: { c: any[] }; bot: { t: string }; inbox: any[]; edit?: ()
 }
 it("V1 autre bot sous le meme alias, au redemarrage", async () => {
   const file = { c: [] as any[] }, one = mk({ file, bot: { t: "111:aaa" }, inbox: [P("a")] }); one.b.start(); await one.b.announce("a"); one.b.stop()
-  const two = mk({ file, bot: { t: "222:bbb" }, inbox: [] }); two.b.start(); await wait(50); two.b.stop(); console.log("ZZ V1", two.edits().map(e => e.bot + " message " + e.b.message_id)); expect(two.edits()).toEqual([]) })
+  const two = mk({ file, bot: { t: "222:bbb" }, inbox: [] }); two.b.start(); await wait(50); two.b.stop(); expect(two.edits()).toEqual([]) })
 it("V2 autre bot sous le meme alias, daemon en marche", async () => {
   const bot = { t: "111:aaa" }, inbox = [P("a")], h = mk({ file: { c: [] }, bot, inbox }); h.b.start(); await h.b.announce("a"); bot.t = "222:bbb"; inbox.length = 0; await h.b.reconcile(); h.b.stop(); expect(h.edits()).toEqual([]) })
 it("V3 jeton renouvele, meme bot : la carte est fermee", async () => {

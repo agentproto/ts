@@ -54,7 +54,12 @@ it("B2 arret pendant la reprise : les cartes non fermees restent notees", async 
   expect(h.file().map((c: any) => c.permissionId).sort()).toEqual(["n", "v1", "v2", "v3"]); await wait(200)
 })
 it("M1 tap venu d'un autre message que la carte", async () => {
-  const h = make(); h.bridge.start(); h.inbox.push(P("a")); await h.bridge.announce("a"); await h.bridge.handleUpdate(tap(h.tok(), 999)); console.log("ZZ autre message, lance:", h.launched)
+  // The token is what routes a tap, not the message it came from: a tap arriving from another message still answers the
+  // request the token names, and nothing else.
+  const h = make(); h.bridge.start(); h.inbox.push(P("a")); await h.bridge.announce("a")
+  await h.bridge.handleUpdate(tap(h.tok(), 999))
+  expect(h.launched).toEqual(["a"])
+  expect(h.sent.filter((x: any) => x.method === "sendMessage")).toHaveLength(1)
 })
 it("E1 le balayage ne ferme jamais une carte vivante", async () => {
   const h = make({ sweep: 5 }); h.bridge.start(); h.inbox.push(P("a")); await h.bridge.announce("a"); await wait(80); h.bridge.stop(); expect(h.edits()).toEqual([])

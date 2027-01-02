@@ -76,6 +76,10 @@ export interface StoredPermissionCard {
 export interface PermissionCardStore {
   load(): Promise<readonly StoredPermissionCard[]>
   save(cards: readonly StoredPermissionCard[]): Promise<void>
+  /** Read, compute and write as ONE step no other writer can interleave. Two bridges (or two daemons) sharing a store would
+   *  otherwise each read, each compute from their own state, and the last write would win: a card opened by one is lost, a
+   *  card closed by the other comes back. Absent: `load`/`save` are used as they are, which is exact for a memory store. */
+  merge?(compute: (current: readonly StoredPermissionCard[]) => readonly StoredPermissionCard[]): Promise<void>
 }
 
 export interface PermissionTelegramBridgeOptions {
@@ -250,14 +254,19 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
     if (!store || stopped) return Promise.resolve()
     const snapshot = remembered()
     const known = new Set(seen)
-    const write = async (): Promise<void> => {
-      // Read at each write, not once at start: another daemon may have opened or closed cards since, and a restore that
-      // failed has not read its own yet. They go first, so the bound drops the oldest.
-      const others = (await store.load()).flatMap(entry => {
+    // Read at each write, not once at start: another daemon may have opened or closed cards since, and a restore that failed
+    // has not read its own yet. They go first, so the bound drops the oldest. A store that can do it atomically computes from
+    // the version it read inside its own lock, so two writers cannot overwrite each other's work.
+    const merged = (current: readonly StoredPermissionCard[]): StoredPermissionCard[] => {
+      const others = current.flatMap(entry => {
         const card = cardOf(entry)
         return card && !known.has(card.token) ? [card] : []
       })
-      await store.save([...others.slice(-MAX_KEPT_CARDS), ...snapshot])
+      return [...others.slice(-MAX_KEPT_CARDS), ...snapshot]
+    }
+    const write = async (): Promise<void> => {
+      if (store.merge) await store.merge(merged)
+      else await store.save(merged(await store.load()))
     }
     const next = writing.then(write).then(() => {}, err => reportError(err))
     writing = next

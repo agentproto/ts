@@ -10,6 +10,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import type { StoredPermissionCard } from "@agentproto/reach-telegram"
+
 import { filePermissionCardStore, permissionCardsPath, PERMISSION_CARDS_FILE } from "../reach/permission-cards.js"
 
 let dir: string
@@ -51,5 +53,34 @@ describe("the open permission cards on disk", () => {
   it("is a named file of the daemon home", () => {
     expect(permissionCardsPath("/home/x")).toBe(join("/home/x", PERMISSION_CARDS_FILE))
     expect(PERMISSION_CARDS_FILE).toBe("permission-telegram-cards.json")
+  })
+})
+
+describe("two writers, one file", () => {
+  it("neither loses the other's card, and neither resurrects a closed one", async () => {
+    // Two bridges (or two daemons) sharing this store: each announces one card at the same moment, then one closes its own.
+    const home = await mkdtemp(join(tmpdir(), "cards-race-"))
+    try {
+      const path = join(home, "permission-telegram-cards.json")
+      const one = filePermissionCardStore(path)
+      const two = filePermissionCardStore(path)
+      const card = (id: string): StoredPermissionCard => ({ permissionId: id, token: `tok_${id}`, messageId: 1, text: id })
+      await Promise.all([
+        one.merge?.(current => [...current, card("a")]),
+        two.merge?.(current => [...current, card("b")]),
+      ])
+      // Both cards are there: the merge reads inside its own lock, so the second writer sees the first one's card.
+      const after = (await one.load()).map(c => c.permissionId).sort()
+      expect(after).toEqual(["a", "b"])
+
+      // One closes its card while the other announces another: the closed one does not come back.
+      await Promise.all([
+        one.merge?.(current => current.filter(c => c.permissionId !== "a")),
+        two.merge?.(current => [...current, card("c")]),
+      ])
+      expect((await one.load()).map(c => c.permissionId).sort()).toEqual(["b", "c"])
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
   })
 })
