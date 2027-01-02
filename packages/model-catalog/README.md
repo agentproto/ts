@@ -237,6 +237,59 @@ honest about which of the two happened: a record kept until deletion is
 geography that was cited but never normalized into codes is `region_unknown`,
 never `region_not_permitted`.
 
+### Merging two levels
+
+A policy arrives in layers — a key, a route, the call itself. `mergeDataRequirement`
+takes the finer level and the coarser one and returns the requirement both name:
+
+| field | rule |
+| --- | --- |
+| `maxRetentionDays` | the shorter duration; `0` is a duration, not an absent value |
+| `training` | `deny` as soon as one level says so |
+| `regions` | the intersection: a host must be inside both lists |
+| `zdr` | demanded as soon as one level demands it |
+
+A level that demands nothing leaves the other untouched, and the result is
+`undefined` when neither demands anything.
+
+Neither level is taken on trust, because types do not survive a boundary — these
+values arrive from JSON and from other languages. A retention that is not a
+non-negative integer, a region code outside the vocabulary, a `training` value
+other than `deny`, and a field this module does not know are all refused with an
+error naming the field, rather than merged into a requirement that would admit a
+host nobody allowed. A misspelled field is the case that matters most: dropping
+it quietly would leave a rule nobody enforces.
+
+Region codes are read whatever their case (`EU` and `eu` are one region) and
+leave in the registry's spelling. The same rule holds where a requirement is
+judged and not only where it is merged — `satisfiesRequirement` reads a
+mixed-case list the same way, so a requirement spelled `EU` still admits a host
+published as `eu`. `canonicalRegionCodes` and `normalizeRegionCode` are exported
+for a caller that compares or forwards codes itself.
+
+A malformed shape is a problem like any other: `regions: null`, a bare string, a
+list of numbers, a level that is not an object — an array included, since
+`typeof []` is `"object"` and an array has no keys of its own to check. Each is
+reported by `validateDataRequirement` and refused by `assertDataRequirement`,
+never thrown out of the validator as a `TypeError`.
+
+Two levels that share nothing on a field are a CONTRADICTION, not a missing
+value. Two disjoint region lists merge to an empty list, which refuses every
+host — never to `undefined`, which would admit them all. That contradiction is
+why `evaluateHosts` judges a merged requirement as it stands, while
+`validateDataRequirement` still refuses one a human wrote empty: the way to
+demand nothing is to omit the field.
+
+```ts
+import { mergeDataRequirement } from "@agentproto/model-catalog/data-policy"
+
+const requirement = mergeDataRequirement(
+  { regions: ["eu"], training: "deny" }, // the key
+  { regions: ["eu", "us"] }              // the call
+)
+// requirement → { regions: ["eu"], training: "deny" }
+```
+
 ## License
 
 MIT

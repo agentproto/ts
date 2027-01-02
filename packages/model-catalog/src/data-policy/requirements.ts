@@ -15,6 +15,7 @@
  */
 
 import {
+  REGION_CODES,
   daysBetween,
   type DataPolicyEntry,
   type DataPolicyFact,
@@ -53,6 +54,33 @@ export interface DataRequirement {
   zdr?: boolean
 }
 
+/** Every field a requirement may carry, for the check that refuses the others. */
+const DATA_REQUIREMENT_FIELDS = ["maxRetentionDays", "training", "regions", "zdr"] as const
+
+/**
+ * One region code as it denotes a region: trimmed, lowercased. A name spelled
+ * `EU` describes the same place as `eu`, so comparing the spellings would refuse
+ * a host for a difference that does not exist.
+ */
+export function normalizeRegionCode(code: string): string {
+  return code.trim().toLowerCase()
+}
+
+/**
+ * A permitted list in the registry's own spelling, one entry per region, in the
+ * order the caller wrote them. Whatever the case it was written in: the list is
+ * compared, quoted and sent, so it leaves canonical.
+ */
+export function canonicalRegionCodes(codes: readonly string[] | undefined): RegionCode[] | undefined {
+  if (codes === undefined) return undefined
+  const canonical: RegionCode[] = []
+  for (const code of codes) {
+    const normalized = normalizeRegionCode(code) as RegionCode
+    if (!canonical.includes(normalized)) canonical.push(normalized)
+  }
+  return canonical
+}
+
 /** Where a fact came from, so a surface can cite it. */
 export interface FactSource {
   url: string
@@ -62,11 +90,64 @@ export interface FactSource {
   section?: string
 }
 
-/** One requirement's problem, for a loader to refuse it. */
-export function validateDataRequirement(requirement: DataRequirement): string[] {
+/**
+ * One requirement's problem, for a loader to refuse it.
+ *
+ * An empty `regions` is a mistake when a human wrote it: the way to demand
+ * nothing is to omit the field. It is NOT a mistake when two levels were merged
+ * and shared no region — that contradiction is legitimate, and it must reach the
+ * judge as an empty list so that it refuses every host instead of being read as
+ * "no list permits everyone". Callers judging an already merged requirement pass
+ * `allowEmptyRegions`.
+ *
+ * Types do not survive the boundary: a requirement may come from JSON, from
+ * another package or from a caller in plain JavaScript. So every field is
+ * checked for the value it can carry, and a field this module does not know is a
+ * problem rather than something to ignore — a requirement nobody can read is a
+ * rule nobody enforces. A region code is read whatever its case (`EU` and `eu`
+ * are one region); {@link canonicalRegionCodes} is what normalizes it.
+ */
+export function validateDataRequirement(
+  requirement: DataRequirement,
+  opts: { allowEmptyRegions?: boolean } = {},
+): string[] {
   const problems: string[] = []
-  if (requirement.regions !== undefined && requirement.regions.length === 0) {
-    problems.push("`regions` is present but empty: omit it to demand nothing")
+  // A null, a bare string or an ARRAY where a requirement belongs is already the
+  // answer: reading `Object.keys(null)` would throw out of a validator, and
+  // `typeof [] === "object"` with no keys of its own would read as a requirement
+  // that demands nothing.
+  const level: unknown = requirement
+  if (level === null || typeof level !== "object" || Array.isArray(level)) {
+    return ["a data requirement is an object whose fields are all optional"]
+  }
+  for (const field of Object.keys(requirement)) {
+    if (!(DATA_REQUIREMENT_FIELDS as readonly string[]).includes(field)) {
+      problems.push(
+        `\`${field}\` is not a field of a data requirement (${DATA_REQUIREMENT_FIELDS.join(", ")})`,
+      )
+    }
+  }
+  // `regions` arrives from JSON: a null, an object, a bare string or a list of
+  // numbers is a caller's mistake, and a mistake reported as a problem is worth
+  // more than a TypeError thrown from a property read.
+  const regions: unknown = requirement.regions
+  if (regions !== undefined) {
+    if (!Array.isArray(regions)) {
+      problems.push("`regions` must be a list of region codes")
+    } else {
+      if (opts.allowEmptyRegions !== true && regions.length === 0) {
+        problems.push("`regions` is present but empty: omit it to demand nothing")
+      }
+      for (const code of regions as readonly unknown[]) {
+        if (typeof code !== "string") {
+          problems.push("`regions` must contain region codes, not `" + String(code) + "`")
+        } else if (!(REGION_CODES as readonly string[]).includes(normalizeRegionCode(code))) {
+          problems.push(
+            `\`regions\` names \`${code}\`, which is not one of ${REGION_CODES.join(", ")}`,
+          )
+        }
+      }
+    }
   }
   if (
     requirement.maxRetentionDays !== undefined &&
@@ -74,12 +155,21 @@ export function validateDataRequirement(requirement: DataRequirement): string[] 
   ) {
     problems.push("`maxRetentionDays` must be a non-negative integer")
   }
+  if (requirement.training !== undefined && requirement.training !== "deny") {
+    problems.push('`training` has one value: "deny"')
+  }
+  if (requirement.zdr !== undefined && typeof requirement.zdr !== "boolean") {
+    problems.push("`zdr` must be a boolean")
+  }
   return problems
 }
 
 /** {@link validateDataRequirement}, but throws — for a loader or a test. */
-export function assertDataRequirement(requirement: DataRequirement): DataRequirement {
-  const problems = validateDataRequirement(requirement)
+export function assertDataRequirement(
+  requirement: DataRequirement,
+  opts: { allowEmptyRegions?: boolean } = {},
+): DataRequirement {
+  const problems = validateDataRequirement(requirement, opts)
   if (problems.length > 0) throw new Error(`invalid data requirement: ${problems.join("; ")}`)
   return requirement
 }
@@ -325,22 +415,33 @@ export function satisfiesRequirement(
   }
 
   if (requirement.regions !== undefined) {
-    const permitted = requirement.regions
-    // A cited page that was not normalized into codes is still UNKNOWN for
-    // evaluation: it must not be reported as "not permitted", which would claim
-    // the geography was read and refused.
-    const evaluable =
-      facts.regions.inference !== undefined &&
-      facts.regions.inference.length > 0 &&
-      facts.regions.storage !== undefined &&
-      facts.regions.storage.length > 0
-    if (!evaluable) {
-      unmet.push("region_unknown")
-    } else if (
-      !withinRegions(facts.regions.inference, permitted) ||
-      !withinRegions(facts.regions.storage, permitted)
-    ) {
+    // Host facts are canonical, so the permitted list is read the same way
+    // before it is compared: `EU` and `eu` are one region, and comparing the
+    // spelling would refuse a host for a difference that does not exist.
+    const permitted = canonicalRegionCodes(requirement.regions) ?? []
+    // The requirement permits no region at all: two merged levels shared none,
+    // so there is nothing to check the facts against and nobody can be inside
+    // it. Reported as a refusal, not as an unknown: the geography is not what
+    // is missing here, the permission is.
+    if (permitted.length === 0) {
       unmet.push("region_not_permitted")
+    } else {
+      // A cited page that was not normalized into codes is still UNKNOWN for
+      // evaluation: it must not be reported as "not permitted", which would claim
+      // the geography was read and refused.
+      const evaluable =
+        facts.regions.inference !== undefined &&
+        facts.regions.inference.length > 0 &&
+        facts.regions.storage !== undefined &&
+        facts.regions.storage.length > 0
+      if (!evaluable) {
+        unmet.push("region_unknown")
+      } else if (
+        !withinRegions(facts.regions.inference, permitted) ||
+        !withinRegions(facts.regions.storage, permitted)
+      ) {
+        unmet.push("region_not_permitted")
+      }
     }
   }
 
@@ -367,7 +468,13 @@ export function evaluateHosts(input: {
   zdr?: ZdrLayer
   today?: string
 }): HostEvaluation {
-  const requirement = input.requirement === undefined ? {} : assertDataRequirement(input.requirement)
+  // A merged requirement is judged as it stands: two levels that shared no
+  // region produced an empty list, and that contradiction has to reach the
+  // hosts as a refusal rather than be rejected as a malformed requirement.
+  const requirement =
+    input.requirement === undefined
+      ? {}
+      : assertDataRequirement(input.requirement, { allowEmptyRegions: true })
   const lookup = zdrHostsForModel(input.model, {
     ...(input.zdr !== undefined ? { layer: input.zdr } : {}),
     ...(input.today !== undefined ? { today: input.today } : {}),
