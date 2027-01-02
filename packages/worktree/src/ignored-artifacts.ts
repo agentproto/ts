@@ -108,8 +108,8 @@ export function isArtifactBasename(
  * ({@link isArtifactBasename}, applied to the entry's last segment). A pattern
  * WITH a `/` is a path glob matched against the entry's path relative to the
  * worktree root — `*` stays inside a segment, `**` crosses segments — and also
- * covers everything under a matching ancestor (`projects/agentproto/*` covers
- * `projects/agentproto/ts/dist`).
+ * covers everything under a matching ancestor (`vendor/<repo>/*` covers
+ * `vendor/<repo>/pkg/dist`).
  */
 export function isArtifactEntry(entry: string, patterns: readonly string[]): boolean {
   const isDirectory = entry.endsWith("/")
@@ -268,7 +268,7 @@ export async function listPreciousIgnoredEntries(
   const keptSet = new Set(kept)
 
   // An ignored directory declared an artifact can still be a nested git
-  // repository (projects/agentproto/<repo> inside a monorepo worktree). Its
+  // repository (vendor/<repo> inside a monorepo worktree). Its
   // path matching an artifact glob does not prove its contents are
   // reconstructible: a local commit, a human edit, a stash or ignored data
   // inside it would be lost with the worktree. Fail closed when it cannot be
@@ -300,7 +300,7 @@ async function isNestedGitRepo(dir: string): Promise<boolean> {
 }
 
 /** True iff `text` is exactly the generated package-level cache-off config
- *  `scripts/agentproto-turbo-no-cache.sh` writes: `{ extends: ["//"],
+ *  worktree provisioning writes: `{ extends: ["//"],
  *  tasks: { build/check-types: { cache: false } } }` (at least one task). */
 export function isGeneratedTurboConfig(text: string): boolean {
   let cfg: unknown
@@ -421,9 +421,17 @@ async function nestedRepoLocalWork(
     }
     return `uncommitted changes (${path})`
   }
+  const worktrees = await execArgv(
+    "git",
+    ["--no-optional-locks", "-C", nestedPath, "worktree", "list", "--porcelain"],
+    repoRoot,
+  )
+  if (worktrees.exitCode !== 0) return "cannot list nested worktrees"
+  const registered = worktrees.stdout.split("\n").filter((line) => line.startsWith("worktree ")).length
+  if (registered > 1) return `extra worktrees registered (${registered - 1})`
   const log = await execArgv(
     "git",
-    ["--no-optional-locks", "-C", nestedPath, "log", "--oneline", "-1", "HEAD", "--not", "--remotes"],
+    ["--no-optional-locks", "-C", nestedPath, "log", "--oneline", "-1", "--branches", "HEAD", "--not", "--remotes"],
     repoRoot,
   )
   if (log.exitCode !== 0) return "cannot read nested commits"

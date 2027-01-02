@@ -83,9 +83,9 @@ async function fixture() {
   await execGit(nested, ["remote", "add", "origin", remote])
   await execGit(nested, ["push", "-q", "-u", "origin", "main"])
 
-  // What scripts/agentproto-turbo-no-cache.sh leaves behind: the tracked
-  // package turbo.json merged with cache:false, and generated ignored
-  // turbo.json overrides added to every other package.
+  // What provisioning leaves behind: the tracked package turbo.json merged
+  // with cache:false, and generated ignored turbo.json overrides added to
+  // every other package.
   await writeFile(join(nested, "packages", "apps", "turbo.json"), MERGED_TURBO)
   await writeFile(join(nested, "packages", "core", "turbo.json"), GENERATED_TURBO)
   await writeFile(join(nested, ".git", "info", "exclude"), "**/turbo.json\n")
@@ -106,7 +106,7 @@ async function fixture() {
     ignoredArtifacts: OUTER_PATTERNS,
     activeMinutes: 0,
   }
-  return { repo, wt, nested, input }
+  return { root, repo, wt, nested, input }
 }
 
 const exists = (p: string) => stat(p).then(() => true, () => false)
@@ -136,6 +136,30 @@ describe("worktree_gc: nested repositories inside an ignored artifact path", () 
   it("keeps a copy whose nested repo holds a human-modified file", async () => {
     const { wt, nested, input } = await fixture()
     await writeFile(join(nested, "notes.txt"), "edited by a person\n")
+    expect(await listPreciousIgnoredEntries(input.repoRoot, wt, OUTER_PATTERNS)).toEqual(["nested/ts/"])
+    const plan = await planGc(input)
+    expect(plan[0]!.class).not.toBe("reclaim")
+    expect(await applyGc(plan, input)).not.toMatchObject([{ result: "reclaimed" }])
+    expect(await exists(wt)).toBe(true)
+  })
+
+  it("keeps a copy whose nested repo has an unpushed commit on another local branch", async () => {
+    const { wt, nested, input } = await fixture()
+    await execGit(nested, ["checkout", "-q", "-b", "local-only"])
+    await writeFile(join(nested, "branch-only.txt"), "only on a local branch\n")
+    await execGit(nested, ["add", "branch-only.txt"])
+    await commit(nested, "work on another local branch", 2)
+    await execGit(nested, ["checkout", "-q", "main"])
+    expect(await listPreciousIgnoredEntries(input.repoRoot, wt, OUTER_PATTERNS)).toEqual(["nested/ts/"])
+    const plan = await planGc(input)
+    expect(plan[0]!.class).not.toBe("reclaim")
+    expect(await applyGc(plan, input)).not.toMatchObject([{ result: "reclaimed" }])
+    expect(await exists(wt)).toBe(true)
+  })
+
+  it("keeps a copy whose nested repo registers another worktree", async () => {
+    const { wt, nested, input, root } = await fixture()
+    await execGit(nested, ["worktree", "add", "-q", join(root, "nested-extra"), "-b", "extra"])
     expect(await listPreciousIgnoredEntries(input.repoRoot, wt, OUTER_PATTERNS)).toEqual(["nested/ts/"])
     const plan = await planGc(input)
     expect(plan[0]!.class).not.toBe("reclaim")
