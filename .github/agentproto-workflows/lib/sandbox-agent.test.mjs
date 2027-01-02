@@ -253,6 +253,7 @@ for (const [mode, delivery] of Object.entries(DELIVERIES)) {
     writeFileSync(join(clone, ".agentproto/state"), "ignored")
     const { run, git, comment } = deliver(delivery(true), repo)
     assert.equal(run.status, 0, run.stderr)
+    assert.doesNotMatch(run.stderr, /ignored by one of your/)
     assert.equal(git("show", "--name-only", "--format=", "HEAD"), "src.txt")
     assert.equal(git("show", "HEAD:AGENTS.md"), "head")
     assert.equal(git("show", "HEAD:.mcp.json"), "head")
