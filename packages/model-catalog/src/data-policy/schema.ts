@@ -71,6 +71,15 @@ export const HOP_ROLES = ["relay", "host", "device"] as const
 export type HopRole = (typeof HOP_ROLES)[number]
 
 /**
+ * Normalized geography, so a region requirement can be EVALUATED instead of
+ * string-matched. `global` is a code, not a wildcard: a hop published as
+ * `global` is refused by a requirement of `eu`, because "global" says the
+ * operator does not commit to a place.
+ */
+export const REGION_CODES = ["eu", "uk", "ch", "us", "global", "cn", "other"] as const
+export type RegionCode = (typeof REGION_CODES)[number]
+
+/**
  * The facts an evidence item may vouch for. Validation requires a non-unknown
  * value to be covered by at least one cited source.
  */
@@ -157,6 +166,14 @@ export const DataPolicyHopSchema = z.object({
   inferenceRegion: z.string().min(1).optional(),
   /** Published storage geography, when the source states one. */
   storageRegion: z.string().min(1).optional(),
+  /**
+   * {@link inferenceRegion} normalized. Separate from storage ON PURPOSE: a
+   * host that processes in the EU and stores in the US is two facts, and a
+   * region requirement has to refuse it.
+   */
+  inferenceRegions: z.array(z.enum(REGION_CODES)).min(1).optional(),
+  /** {@link storageRegion} normalized, on the same rule. */
+  storageRegions: z.array(z.enum(REGION_CODES)).min(1).optional(),
   /** What the geography covers (payload only, account data excluded, …). */
   scope: z.string().min(1).optional(),
   /**
@@ -246,7 +263,15 @@ function statedFacts(entry: DataPolicyEntry): DataPolicyFact[] {
   const facts: DataPolicyFact[] = ["conditions"]
   if (entry.retention.kind !== "unknown") facts.push("retention")
   if (entry.training.kind !== "unknown") facts.push("training")
-  if (entry.hops.some((hop) => hop.inferenceRegion !== undefined || hop.storageRegion !== undefined)) {
+  if (
+    entry.hops.some(
+      (hop) =>
+        hop.inferenceRegion !== undefined ||
+        hop.storageRegion !== undefined ||
+        hop.inferenceRegions !== undefined ||
+        hop.storageRegions !== undefined,
+    )
+  ) {
     facts.push("region")
   }
   return facts

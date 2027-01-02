@@ -98,7 +98,7 @@ export {
   type SttDedup,
   type SttDedupOptions,
 } from "./cascade/stt-dedup.js"
-export { Pcm16ChunkAligner, isEvenPcm16 } from "./pcm16.js"
+export { Pcm16ChunkAligner, isEvenPcm16, wavFromPcm16 } from "./pcm16.js"
 export { makeUsageMeter, type UsageMeter } from "./usage.js"
 export {
   createProcessorRuntime,

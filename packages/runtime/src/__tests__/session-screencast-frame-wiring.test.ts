@@ -84,6 +84,12 @@ describe("session_screencast_frame: one reader per daemon", () => {
     initDataRoot(join(home, ".agentproto"))
   })
 
+  // Load the module graph once, after the env stub above and under its own
+  // limit: on a busy runner it must not count against one test's timeout.
+  beforeAll(async () => {
+    await import("../index.js")
+  }, 60_000)
+
   afterAll(async () => {
     vi.unstubAllEnvs()
     await rm(home, { recursive: true, force: true })

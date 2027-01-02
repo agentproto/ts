@@ -131,6 +131,7 @@ registerAppTunnelTools: app_tunnel
 registerTunnelAdapterTools: list_tunnel_adapters, setup_tunnel_provider, tunnel_login
 registerVoiceBillingTools: list_voice_providers, setup_voice_provider
 registerVoiceBillingTools > registerVoiceTranscribeTool: voice_transcribe
+registerVoiceBillingTools > registerVoiceSpeakTool: voice_speak
 registerVoiceBillingTools: list_billing_providers, setup_billing_provider
 registerSentinelAdapterTools: list_sentinel_adapters, setup_sentinel_provider
 registerSentinelTools: sentinel_watch, sentinel_list, sentinel_routes, sentinel_unwatch, sentinel_poll_now

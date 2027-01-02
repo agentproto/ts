@@ -555,71 +555,12 @@ test('non-auto providers do not get a join provider default (join gating unchang
 const FLASH = 'opencode-go/deepseek-v4.1-flash'
 const lifecycle = { destroy_on: 'workspace-close' }
 const mergedPreset = name => ({ ...reviewConfig, ...reviewConfig.agentPresets[name] })
-const opencodeConfig = mergedPreset('opencode-deepseek-free')
 // Presets inherit the top-level ladder (toReviewConfig spreads the preset over
 // the config), so the opencode presets are the ones that run on it.
 const ladderPresets = Object.entries(reviewConfig.agentPresets ?? {})
   .filter(([, p]) => p.reviewerAdapter === 'opencode')
   .map(([name]) => [name, mergedPreset(name)])
 const GO_ENV = { OPENCODE_GO_API_KEY: 'go-key', AGENT_ALLOWED_METERED_MODELS: FLASH }
-
-test('agentic-review.json: one 3-rung ladder at the top level, inherited by every opencode preset', () => {
-  assert.equal(ladderPresets.length, 4)
-  assert.equal(reviewConfig.reviewerSandbox, undefined, 'a ladder is exclusive with reviewerSandbox')
-  for (const [name, preset] of ladderPresets) {
-    assert.equal(reviewConfig.agentPresets[name].reviewerPlacement, undefined, `${name} redeclares the ladder`)
-    assert.equal(preset.reviewerSandbox, undefined, name)
-    assert.deepEqual(preset.reviewerPlacement, reviewConfig.reviewerPlacement, name)
-  }
-  const { ladder } = reviewConfig.reviewerPlacement
-  assert.deepEqual(
-    ladder.map(r => r.sandbox.provider),
-    ['computer', 'e2b', 'computer'],
-  )
-  assert.deepEqual(ladder.map(r => r.preflight), [['model-answers'], ['model-answers'], undefined])
-  for (const rung of ladder) assert.deepEqual(rung.sandbox.lifecycle, lifecycle)
-})
-
-test('agentic-review.json: the top-level reviewer lane uses the Claude subscription, not OpenCode', () => {
-  assert.equal(reviewConfig.model, 'claude-sonnet-5-5')
-  assert.equal(reviewConfig.reviewerAdapter, 'claude-sdk')
-  assert.equal(reviewConfig.reviewerAuthMode, 'subscription')
-  assert.equal(reviewConfig.reviewerModel, 'claude-sonnet-5-5')
-  assert.deepEqual(reviewConfig.reviewerSandboxEnv, ['ANTHROPIC_AUTH_TOKEN', 'GITHUB_TOKEN'])
-  assert.equal(reviewConfig.reviewerTurnRetry, undefined)
-  assert.equal(reviewConfig.commands.fix.reviewerModel, undefined)
-})
-
-test('agentic-review.json: the only paid model anywhere in the ladders is the FLASH fallback rung', () => {
-  const models = [reviewConfig, ...ladderPresets.map(([, p]) => p)].flatMap(c =>
-    c.reviewerPlacement.ladder.map(r => r.model),
-  )
-  assert.deepEqual([...new Set(models)], [undefined, FLASH])
-  assert.equal(reviewConfig.reviewerPlacement.ladder[2].model, FLASH)
-  for (const [, p] of ladderPresets) assert.match(p.reviewerModel, /-free$/)
-})
-
-test('agentic-review.json: computer rungs ask for a distinct egress IP and the review egress set', () => {
-  const { sandbox } = reviewConfig.reviewerPlacement.ladder[0]
-  assert.equal(sandbox.config.egressIp, 'auto')
-  assert.equal(sandbox.config.template, 'agentproto-workstation')
-  assert.equal(sandbox.config.fleetCapacityWaitMs, 240000)
-  assert.deepEqual(sandbox.config.egress.includes('github.com'), true)
-  assert.deepEqual(sandbox.config.egress.includes('api.anthropic.com'), true)
-  assert.deepEqual(reviewConfig.reviewerPlacement.ladder[2].sandbox, sandbox)
-})
-
-test('agentic-review.json: the top-level subscription lane never uses the paid opencode-go rung', () => {
-  withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', ...GO_ENV }, () => {
-    const { ladder } = reviewerPlacementFor(reviewConfig, 'review')
-    assert.deepEqual(ladder.map(r => [r.sandbox.provider, r.model]), [
-      ['computer', undefined],
-      ['e2b', undefined],
-    ])
-    assert.deepEqual(reviewerTurnRetryFor(reviewConfig, 'review'), undefined)
-  })
-})
-
 const TRANSIENT = ['rate-limit', 'upstream-5xx', 'no-output-stall']
 const FREE_GO = 'opencode-go/iceman-contributor-free'
 const FREE_ROTATION = [
@@ -636,24 +577,89 @@ const FULL_RETRY = {
 const { fallback: _paid, ...RETRY_NO_FALLBACK } = FULL_RETRY
 const RETRY_FREE_GO_ONLY = { ...RETRY_NO_FALLBACK, fallback: [{ model: FREE_GO }] }
 
-test('agentic-review.json: reviewerTurnRetry keeps the box defaults and adds usage-limit with Go fallbacks (free then metered)', () => {
-  assert.deepEqual(opencodeConfig.reviewerTurnRetry, FULL_RETRY)
-  for (const cls of TRANSIENT) assert.equal(opencodeConfig.reviewerTurnRetry.on.includes(cls), true, `${cls} kept`)
-  assert.equal(opencodeConfig.reviewerTurnRetry.maxRetries, 6)
+// The shipped config declares no paid rung and no fallback. The library still
+// supports both (and gates them on the metered allowlist), so the tests of that
+// machinery run on a fixture that adds them to the shipped ladder.
+const paidRung = {
+  sandbox: reviewConfig.reviewerPlacement.ladder[0].sandbox,
+  model: FLASH,
+  agentStartTimeoutMs: 120000,
+}
+const paidPlacement = { ladder: [...reviewConfig.reviewerPlacement.ladder, paidRung] }
+const paidConfig = { ...reviewConfig, reviewerPlacement: paidPlacement }
+const opencodeConfig = {
+  ...mergedPreset('opencode-deepseek-free'),
+  reviewerPlacement: paidPlacement,
+  reviewerTurnRetry: FULL_RETRY,
+}
+
+test('agentic-review.json: one 2-rung ladder at the top level, inherited by every opencode preset', () => {
+  assert.equal(ladderPresets.length, 4)
+  assert.equal(reviewConfig.reviewerSandbox, undefined, 'a ladder is exclusive with reviewerSandbox')
+  for (const [name, preset] of ladderPresets) {
+    assert.equal(reviewConfig.agentPresets[name].reviewerPlacement, undefined, `${name} redeclares the ladder`)
+    assert.equal(preset.reviewerSandbox, undefined, name)
+    assert.deepEqual(preset.reviewerPlacement, reviewConfig.reviewerPlacement, name)
+  }
+  const { ladder } = reviewConfig.reviewerPlacement
+  assert.deepEqual(
+    ladder.map(r => r.sandbox.provider),
+    ['computer', 'e2b'],
+  )
+  assert.deepEqual(ladder.map(r => r.preflight), [['model-answers'], ['model-answers']])
+  for (const rung of ladder) assert.deepEqual(rung.sandbox.lifecycle, lifecycle)
+})
+
+test('agentic-review.json: the top-level reviewer lane uses the Claude subscription, not OpenCode', () => {
+  assert.equal(reviewConfig.model, 'claude-sonnet-5-5')
+  assert.equal(reviewConfig.reviewerAdapter, 'claude-sdk')
+  assert.equal(reviewConfig.reviewerAuthMode, 'subscription')
+  assert.equal(reviewConfig.reviewerModel, 'claude-sonnet-5-5')
+  assert.deepEqual(reviewConfig.reviewerSandboxEnv, ['ANTHROPIC_AUTH_TOKEN', 'GITHUB_TOKEN'])
+  assert.equal(reviewConfig.reviewerTurnRetry, undefined)
+  assert.equal(reviewConfig.commands.fix.reviewerModel, undefined)
+})
+
+test('agentic-review.json: no paid model anywhere in the ladders or the opencode presets', () => {
+  assert.deepEqual(reviewConfig.reviewerPlacement.ladder.map(r => r.model), [undefined, undefined])
+  for (const [name, p] of ladderPresets) {
+    assert.match(p.reviewerModel, /-free$/, name)
+    assert.equal(p.reviewerTurnRetry.fallback, undefined, name)
+    assert.equal(p.reviewerTurnRetry.rotate, undefined, name)
+  }
+})
+
+test('agentic-review.json: computer rungs ask for a distinct egress IP and the review egress set', () => {
+  const { sandbox } = reviewConfig.reviewerPlacement.ladder[0]
+  assert.equal(sandbox.config.egressIp, 'auto')
+  assert.equal(sandbox.config.template, 'agentproto-workstation')
+  assert.equal(sandbox.config.fleetCapacityWaitMs, 240000)
+  assert.deepEqual(sandbox.config.egress.includes('github.com'), true)
+  assert.deepEqual(sandbox.config.egress.includes('api.anthropic.com'), true)
+})
+
+test('agentic-review.json: the top-level subscription lane never uses the paid opencode-go rung', () => {
+  withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', ...GO_ENV }, () => {
+    const { ladder } = reviewerPlacementFor(paidConfig, 'review')
+    assert.deepEqual(ladder.map(r => [r.sandbox.provider, r.model]), [
+      ['computer', undefined],
+      ['e2b', undefined],
+    ])
+    assert.deepEqual(reviewerTurnRetryFor(paidConfig, 'review'), undefined)
+  })
+})
+
+test('agentic-review.json: every opencode preset keeps the transient classes and usage-limit, claude-cloud opts out', () => {
+  for (const [name] of ladderPresets) {
+    assert.deepEqual(
+      mergedPreset(name).reviewerTurnRetry,
+      { on: [...TRANSIENT, 'usage-limit'], maxRetries: 6 },
+      name,
+    )
+  }
   assert.equal(reviewConfig.reviewerTurnRetry, undefined)
   assert.equal(reviewConfig.agentPresets['claude-cloud'].reviewerPlacement, null)
   assert.equal(reviewConfig.agentPresets['claude-cloud'].reviewerTurnRetry, null)
-})
-
-test('agentic-review.json: every opencode preset with a ladder also keeps the transient classes and Go fallbacks (free then metered)', () => {
-  for (const [name] of ladderPresets) {
-    const preset = mergedPreset(name)
-    const tr = preset.reviewerTurnRetry
-    for (const cls of [...TRANSIENT, 'usage-limit']) assert.equal(tr.on.includes(cls), true, `${name}: ${cls}`)
-    const expected = [{ model: FREE_GO }, { model: FLASH }].filter(f => f.model !== preset.reviewerModel)
-    assert.deepEqual(tr.fallback, expected, name)
-    assert.equal(tr.maxRetries, 6, name)
-  }
 })
 
 test('ladder without a fleet URL: only the e2b rung survives, byte for byte the old e2b spec', () => {

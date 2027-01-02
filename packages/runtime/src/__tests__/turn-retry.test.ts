@@ -10,6 +10,7 @@
  */
 
 import { describe, it, expect } from "vitest"
+import { preloadModules } from "./helpers/preload-modules.js"
 import {
   createSessionsRegistry,
   NO_OUTPUT_STALL_TURN_ERROR,
@@ -38,6 +39,8 @@ import {
 } from "../lifecycle/turn-retry.js"
 import { parseTurnRetryPolicy, resolveTurnRetryPolicy, type TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { MigrateSandboxSessionResult } from "../lifecycle/migrate.js"
+
+preloadModules(() => import("../http/http-server.js"))
 
 // ── pure halves ──────────────────────────────────────────────────────────
 

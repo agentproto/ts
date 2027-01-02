@@ -8,7 +8,7 @@ export const catalogToolDoc = defineToolFamilyDoc({
   family: "catalog",
   title: "Model catalog: what can be spawned and what it costs",
   summary:
-    "Browse the vendor, product and route catalog with a per-route runnable flag, list every model one provider offers, and diff the pricing catalog between two calls.",
+    "Browse the vendor, product and route catalog with a per-route runnable flag (and, on request, the hosting providers each route publishes), list every model one provider offers, and diff the pricing catalog between two calls.",
   whenToUse: [
     "Find out which models this host can actually spawn given its auth profiles, before `agent_start`.",
     "List everything one provider offers, for a model picker.",
@@ -42,11 +42,17 @@ export const catalogToolDoc = defineToolFamilyDoc({
           args: { vendor: "anthropic", full: true, limit: 25 },
           outcome: "Returns a page with pricing, `contextWindow`, `maxOutput` and `baseUrl`, plus `nextCursor` when more remain.",
         },
+        {
+          label: "Who serves a router model, and at what price",
+          args: { route: "openrouter", providers: true, limit: 10 },
+          outcome: "Each route row carries `endpoints[]` (`provider`, `tag`?, `inPer1M`, `outPer1M`, `quantization`?, `available`) and `endpointsAsOf`, the date that panel was last observed to change.",
+        },
       ],
-      returns: "`routes[].ref` (accepted as a model by spawn tools), `runnable`, `eligibleProfiles` and `adapters`.",
+      returns: "`routes[].ref` (accepted as a model by spawn tools), `runnable`, `eligibleProfiles` and `adapters`; with `providers: true` also `routes[].endpoints` and `routes[].endpointsAsOf`.",
       pitfalls: [
         "`runnable` depends on the profiles configured on this host, not just on the catalog. A row can be runnable with no `eligibleProfiles`: with `harness` set, that harness logs in by itself or serves the model without a credential.",
         "Rows are compact by default; `full: true` adds pricing and limits. `limit` is capped at 200.",
+        "`providers: true` adds the per-hosting-provider rows and their date — a router route can carry a dozen hosts at prices several times apart, so it is off by default. A route whose source publishes none omits both fields; a `null` `endpointsAsOf` means the age is unknown, not that the price is fresh.",
         "It needs a catalog lister wired into the daemon; otherwise it returns an error saying it is not enabled.",
       ],
     },

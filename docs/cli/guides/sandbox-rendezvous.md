@@ -22,6 +22,7 @@ Providers are resolved from a small built-in catalog by slug:
 | `box` | A [boat](https://boat.dev) (formerly ascii.dev Box) cloud sandbox, behind an always-on systemd unit. The slug, package and `BOX_API_KEY` keep their Box names. | `@agentproto/sandbox-box` |
 | `daytona` | A persistent [Daytona](https://www.daytona.io) sandbox, daemon reached through a preview URL; pause/resume, `sandbox_exec`, file transfer and exposed ports. See [Daytona](#daytona). | `@agentproto/sandbox-daytona` |
 | `e2b` | An e2b Firecracker microVM (`agentproto-workstation` template). | `@agentproto/sandbox-e2b` |
+| `gaara` | A [Gaara](https://gaara.sh) VM, daemon reached through a public port address; pause/resume, `sandbox_exec`, file transfer and exposed ports. See [Gaara](#gaara). | `@agentproto/sandbox-gaara` |
 | `instabox` | An InstaBox VM (the `universal` template), behind an always-on systemd unit on the account's public edge. | `@agentproto/sandbox-instabox` |
 
 {/* sync-templates:start */}
@@ -43,11 +44,12 @@ Configure a provider that needs credentials with `setup_sandbox_provider`
 `~/.agentproto/sandbox-creds/<slug>.json` (mode 0600) and is what flips
 `list_sandbox_providers`' status to `ready`.
 
-**That stored credential is not the whole story.** The `box`, `daytona`, `e2b` and
-`instabox`
+**That stored credential is not the whole story.** The `box`, `daytona`, `e2b`,
+`gaara` and `instabox`
 providers read their API key straight from **this process's own
 environment** (`process.env.BOX_API_KEY`, `process.env.E2B_API_KEY`,
-`process.env.DAYTONA_API_KEY`, `process.env.INSTABOX_API_KEY`) when
+`process.env.DAYTONA_API_KEY`, `process.env.GAARA_API_KEY`,
+`process.env.INSTABOX_API_KEY`) when
 they actually call the provider's API — the creds-store value only gates
 readiness in `list_sandbox_providers`/`setup_sandbox_provider`. So whichever
 process is doing the boot or the attach — the daemon for `agent_start`, or
@@ -308,7 +310,20 @@ const { url } = await exposePort(host, 3210)
 ```
 
 Providers that do not support port exposure (Box, local) do not implement
-`expose()` (e2b and Daytona do). Calling `exposePort()` on them throws `SandboxPortExposureUnsupportedError`.
+`expose()` (e2b, Daytona and Gaara do). Calling `exposePort()` on them throws `SandboxPortExposureUnsupportedError`.
+
+## Gaara
+
+`provider: "gaara"` boots a [Gaara](https://docs.gaara.sh) VM and needs
+`GAARA_API_KEY` (or `setup_sandbox_provider` with
+`{ provider: "gaara", apiKey }`). Settings, lifecycle and limits are in the
+[package README](https://github.com/agentproto/ts/tree/main/packages/sandbox-gaara).
+
+**A first boot can occasionally take several minutes.** The public address of a
+new VM usually answers at once, but has answered `404` for 5 minutes and more
+although the daemon was ready. The provider waits up to 15 minutes
+(`config.daemonReadyTimeoutMs`), and the `starting` session says the address is
+not reachable yet. Pause and wake keep the address.
 
 ## Daytona
 

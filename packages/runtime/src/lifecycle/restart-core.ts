@@ -99,7 +99,7 @@ import {
   type AdapterAuthDescriptor,
 } from "../config/spawn-defaults.js"
 import {
-  bootSandboxAgentSession,
+  bootSandboxAgentSession, bootFailureText,
   stampDaemonCallerSessionId,
   stripSessionTokenHeaders,
   uploadBoxLoginCopy,
@@ -2267,8 +2267,8 @@ async function restartAgentSessionOnce(
             (walk.exhausted
               ? "no rung of the placement ladder "
               : `the placement ladder stopped on ${walk.failure.code}, so it `) +
-            `could not start a fresh box for workspace "${slug}": ${formatPlacementAttempts(walk.attempts)}: ${walk.failure.message}`,
-          { action: { kind: "fix-config", detail: walk.failure.message } },
+            `could not start a fresh box for workspace "${slug}": ${formatPlacementAttempts(walk.attempts)}: ${bootFailureText(walk.failure.message)}`,
+          { action: { kind: "fix-config", detail: bootFailureText(walk.failure.message) } },
         )
       }
       booted = walk.value
@@ -2282,8 +2282,8 @@ async function restartAgentSessionOnce(
       throw new SessionRestartError(
         "sandbox_box_start_failed",
         `restartAgentSession: sandbox "${prev.sandboxId}" is gone and a fresh box for ` +
-          `workspace "${slug}" could not be started — ${booted.message}`,
-        { action: { kind: "fix-config", detail: booted.message } },
+          `workspace "${slug}" could not be started — ${bootFailureText(booted.message)}`,
+        { action: { kind: "fix-config", detail: bootFailureText(booted.message) } },
       )
     }
     // A resume attempt the box reported as blank (old box daemon that strips

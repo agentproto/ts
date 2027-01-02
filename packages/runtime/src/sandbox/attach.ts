@@ -159,6 +159,7 @@ export async function attachSandbox(opts: AttachSandboxOpts): Promise<AttachSand
     sandboxId: booted.sandboxId,
     provider: opts.provider,
     state: "connected",
+    ...(opts.keepAlive !== undefined ? { keepAlive: opts.keepAlive } : {}),
   })
 
   return {
@@ -231,7 +232,8 @@ export function registerSandboxAttachTool(
         .optional()
         .describe(
           "Keep the sandbox awake indefinitely for an always-on rendezvous, instead of leaving it " +
-            "subject to the provider's default idle/TTL auto-stop (e.g. pins Box's ttlSeconds to null).",
+            "subject to the provider's default idle/TTL auto-stop (e.g. pins Box's ttlSeconds to null). " +
+            "The daemon then renews its lease and resumes it if the provider paused it; false turns that off.",
         ),
     },
     async input => {

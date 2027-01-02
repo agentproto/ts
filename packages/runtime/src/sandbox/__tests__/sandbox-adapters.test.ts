@@ -75,13 +75,14 @@ afterEach(() => {
 // ── catalog ──────────────────────────────────────────────────────────────
 
 describe("sandbox catalog", () => {
-  it("exposes local, e2b, computer, box, instabox, modal, daytona in order", () => {
+  it("exposes local, e2b, computer, box, instabox, gaara, modal, daytona in order", () => {
     expect(SANDBOX_CATALOG.map((c) => c.slug)).toEqual([
       "local",
       "e2b",
       "computer",
       "box",
       "instabox",
+      "gaara",
       "modal",
       "daytona",
     ])
@@ -236,7 +237,7 @@ describe("resolveSandboxProvider", () => {
 // ── lister: status classification ───────────────────────────────────────
 
 describe("sandbox lister", () => {
-  it("classifies local as ready, e2b/computer/box/instabox/modal/daytona as supported when none are importable", async () => {
+  it("classifies local as ready, e2b/computer/box/instabox/gaara/modal/daytona as supported when none are importable", async () => {
     const credsStore = makeSandboxCredsStore(home)
     const ledger = makeSetupLedger({ home })
     const resolver = makeSandboxResolver(credsStore, {
@@ -253,6 +254,7 @@ describe("sandbox lister", () => {
       "computer",
       "box",
       "instabox",
+      "gaara",
       "modal",
       "daytona",
     ])
@@ -261,7 +263,7 @@ describe("sandbox lister", () => {
     expect(local.status).toBe("ready")
     expect(local.info?.capabilities.networkEgress).toBe(true)
 
-    for (const slug of ["e2b", "computer", "box", "instabox", "modal", "daytona"]) {
+    for (const slug of ["e2b", "computer", "box", "instabox", "gaara", "modal", "daytona"]) {
       const entry = entries.find((e) => e.slug === slug)!
       expect(entry.status).toBe("supported")
       expect(entry.version).toBe("not installed")
@@ -355,12 +357,13 @@ describe("list_sandbox_providers tool", () => {
     const entries = JSON.parse(
       res.content[0]!.text,
     ) as AdapterEntry<SandboxAdapterInfo>[]
-    expect(entries).toHaveLength(7)
+    expect(entries).toHaveLength(8)
     expect(entries.map((e) => e.slug).sort()).toEqual([
       "box",
       "computer",
       "daytona",
       "e2b",
+      "gaara",
       "instabox",
       "local",
       "modal",

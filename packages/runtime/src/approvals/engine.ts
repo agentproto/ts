@@ -36,6 +36,7 @@
  * task ledger.
  */
 
+import { assertMayOpenOsPermission, type OsPermissionMark } from "./os-permission-kind.js"
 import { SUDO_APPROVAL_KIND } from "../sudo/contract.js"
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 
@@ -175,7 +176,7 @@ export interface ApprovalRequestInput {
    *  absent, the request opens as it always did (`request-intake/admit.ts`). */
   intake?: RequestIntake
   /** Only the daemon's rules-proposal tool holds the first, and its device-grant routes the second; `rules_change` and `app_device_grant` open with nothing else. */
-  ruleChangeMark?: RulesChangeMark; deviceGrantMark?: DeviceGrantMark
+  ruleChangeMark?: RulesChangeMark; deviceGrantMark?: DeviceGrantMark; osPermissionMark?: OsPermissionMark
 }
 
 export interface ApprovalsEngineOptions {
@@ -656,7 +657,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if ((input.kind === SUDO_APPROVAL_KIND) !== (opts.sudoAuthority === true)) {
       throw new Error("this approval kind is reserved to the sudo authority")
     }
-    rulesGlue.assertMayOpen(input); deviceGlue.assertMayOpen(input, requester)
+    rulesGlue.assertMayOpen(input); deviceGlue.assertMayOpen(input, requester); assertMayOpenOsPermission(input)
     const canonicalJson = canonicalPayloadFor(input.payload)
     const payloadHash = sha256Hex(canonicalJson)
     let intakeFields: Partial<ApprovalRecord> = {}

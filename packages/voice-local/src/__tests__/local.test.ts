@@ -169,6 +169,8 @@ describe("shared local TTS provider", () => {
     const r = await tts.synthesize({ text: "Bonjour.", voiceId: "Basile", language: "fr-CA" })
     expect(r.mimeType).toBe("audio/wav")
     expect(r.bytes).toBe(WAV)
+    // On-device: a measured zero, so a caller can tell it from an unknown price.
+    expect(r.costUsd).toBe(0)
     expect(calls.synth).toEqual([{ text: "Bonjour.", voice: "Basile", language: "fr", card: "acme/fake-fr" }])
     expect(calls.check).toBe(1)
   })

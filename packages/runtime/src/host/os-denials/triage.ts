@@ -14,6 +14,7 @@
  * that session (`watcher.ts`) before anyone hears of it.
  */
 
+import { createHash } from "node:crypto"
 import { basename } from "node:path"
 
 import type { OsDenial } from "./parse.js"
@@ -97,4 +98,39 @@ export function safeProgramName(raw: string | undefined, max = 40): string {
 /** The program a person would name for this denial: the one that made the access. */
 export function programOfDenial(d: OsDenial): string {
   return safeProgramName(d.accessing?.path ?? d.accessing?.identifier)
+}
+
+/** The program that would need the right: the one macOS holds responsible (an agent's `find` runs under `node`). */
+export function granteeOfDenial(d: OsDenial): string {
+  const who = d.responsible ?? d.accessing
+  return safeProgramName(who?.path ?? who?.identifier)
+}
+
+/**
+ * The only program names the owner's card prints. A file name is chosen by
+ * whoever wrote or copied the file, so any other name is not shown at all. A
+ * listed name says what the file is called, not what it is.
+ */
+export const KNOWN_PROGRAMS: ReadonlySet<string> = new Set([
+  "node", "bun", "deno", "npm", "npx", "pnpm", "yarn", "python", "python3", "ruby", "perl",
+  "bash", "zsh", "sh", "git", "gh", "ssh", "find", "ls", "cat", "cp", "mv", "rm", "grep", "rg",
+  "sed", "awk", "tar", "rsync", "curl", "sqlite3", "osascript", "open", "claude", "codex", "opencode",
+  "Terminal", "iTerm2", "Finder", "Safari", "Google Chrome", "Google Chrome for Testing",
+  "chrome-headless-shell", "Code", "Cursor",
+])
+
+/**
+ * What the watcher keys a denial on: the full paths of the program that made the
+ * access and of the one held responsible. Undefined when the accessing program
+ * has no path: nothing then says it is the same program as before.
+ */
+export function sourceKeyOfDenial(d: OsDenial): string | undefined {
+  if (!d.accessing?.path) return undefined
+  return createHash("sha256").update(`${d.accessing.path}\0${d.responsible?.path ?? ""}`).digest("hex").slice(0, 16)
+}
+
+/** Tells two programs of the same name, or of no listed name, apart without printing anything of theirs. */
+export function granteeKeyOfDenial(d: OsDenial): string {
+  const who = d.responsible ?? d.accessing
+  return createHash("sha256").update(who?.path ?? who?.identifier ?? "").digest("hex").slice(0, 16)
 }

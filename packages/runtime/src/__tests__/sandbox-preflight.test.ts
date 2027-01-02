@@ -4,6 +4,10 @@
  * ordering and stop-at-first-ko rule, and the typed failure payload.
  */
 
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import type { SandboxExecOpts, SandboxExecResult } from "@agentproto/sandbox"
 import {
@@ -13,6 +17,8 @@ import {
   defaultPreflightRegistry,
   MODEL_ANSWERS_PROBE_ID,
   modelAnswersProbe,
+  modelProbeAccess,
+  opencodeOneLinePrompt,
   preflightFailedResult,
   runPreflightProbe,
   runSandboxPreflight,
@@ -63,7 +69,7 @@ describe("model-answers probe", () => {
     expect(out).toMatchObject({ probe: "model-answers", verdict: "ok" })
     expect(out.errorClass).toBeUndefined()
     expect(calls).toHaveLength(1)
-    expect(calls[0]?.command).toBe(`opencode run -m '${MODEL}' 'reply ok' < /dev/null`)
+    expect(calls[0]?.command).toBe(opencodeOneLinePrompt(MODEL, 90_000))
     expect(calls[0]?.cwd).toBe("/home/user")
     expect(calls[0]?.timeoutMs).toBe(90_000)
   })
@@ -187,7 +193,7 @@ describe("model-answers probe", () => {
         { model: undefined },
       ),
     )
-    expect(calls[0]?.command).toBe(`opencode run 'reply ok' < /dev/null`)
+    expect(calls[0]?.command).toBe(opencodeOneLinePrompt(undefined, 90_000))
   })
 })
 
@@ -372,5 +378,79 @@ describe("commandPreflightProbe (config-declared, nothing harness-specific)", ()
     ])
     expect(reg.get("has-gh")).toBeDefined()
     expect(reg.get(MODEL_ANSWERS_PROBE_ID)).toBe(modelAnswersProbe)
+  })
+})
+
+describe("opencodeOneLinePrompt", () => {
+  // Runs the real shell command against a stand-in `opencode`, so the logs
+  // flag, the exit code and the stream plumbing are exercised, not spelled.
+  it("returns the refusal opencode only logs, with the harness exit code", () => {
+    const bin = mkdtempSync(join(tmpdir(), "pf-bin-"))
+    writeFileSync(
+      join(bin, "opencode"),
+      `#!/bin/sh\ncase "$*" in *--print-logs*) echo '${CI_USAGE_LIMIT}' >&2 ;; esac\nexit 7\n`,
+      { mode: 0o755 },
+    )
+    const res = spawnSync("sh", ["-c", opencodeOneLinePrompt(MODEL, 90_000)], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    })
+    rmSync(bin, { recursive: true, force: true })
+    expect(res.status).toBe(7)
+    expect(res.stderr).toContain("Free usage limit reached")
+    expect(res.stdout).toBe("")
+  })
+
+  it("kills itself before the probe budget and pins the title model", () => {
+    const command = opencodeOneLinePrompt(MODEL, 90_000)
+    expect(command).toContain("timeout -s KILL 80")
+    expect(command).toContain(`{"small_model":"${MODEL}"}`)
+  })
+})
+
+describe("model-answers on the session's access", () => {
+  const KEY = "k-live-abcdef0123456789"
+
+  it("with a key: runs on that key, which no detail or error repeats", async () => {
+    const calls: SandboxExecOpts[] = []
+    const access = modelProbeAccess({ mode: "api-key", apiKey: KEY }, "opencode/some-free")
+    const echoing = await runPreflightProbe(
+      modelAnswersProbe,
+      ctxWith(
+        async o => {
+          calls.push(o)
+          return result({ exitCode: 1, stdout: "", stderr: `${CI_USAGE_LIMIT} for ${KEY}` })
+        },
+        { modelEnv: access?.env },
+      ),
+    )
+    expect(calls[0]?.env).toEqual({ OPENCODE_API_KEY: KEY })
+    expect(calls[0]?.command).not.toContain(KEY)
+    expect(echoing.verdict).toBe("ko")
+    expect(echoing.detail).not.toContain(KEY)
+    const thrown = await runPreflightProbe(
+      modelAnswersProbe,
+      ctxWith(async () => Promise.reject(new Error(`spawn failed, env ${KEY}`)), { modelEnv: access?.env }),
+    )
+    expect(thrown.detail).not.toContain(KEY)
+  })
+
+  it("without a key: runs with no added env", async () => {
+    const calls: SandboxExecOpts[] = []
+    expect(modelProbeAccess(undefined, MODEL)).toEqual({})
+    await runPreflightProbe(
+      modelAnswersProbe,
+      ctxWith(async o => {
+        calls.push(o)
+        return result()
+      }),
+    )
+    expect(calls[0]).not.toHaveProperty("env")
+  })
+
+  it("cannot reproduce a login token, a sub-account or another vendor's key", () => {
+    expect(modelProbeAccess({ mode: "subscription", token: KEY }, "opencode/x-free")).toBeNull()
+    expect(modelProbeAccess({ mode: "api-key", apiKey: KEY, extraEnv: { A: "b" } }, "opencode/x-free")).toBeNull()
+    expect(modelProbeAccess({ mode: "api-key", apiKey: KEY }, "openrouter/x:free")).toBeNull()
   })
 })

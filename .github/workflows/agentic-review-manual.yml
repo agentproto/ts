@@ -69,51 +69,42 @@ jobs:
           echo "config=$CONFIG" >> "$GITHUB_OUTPUT"
           echo "adapter=$(printf '%s' "$CONFIG" | jq -r .reviewerAdapter)" >> "$GITHUB_OUTPUT"
           echo "auth-mode=$(printf '%s' "$CONFIG" | jq -r .reviewerAuthMode)" >> "$GITHUB_OUTPUT"
-          echo "model=$(printf '%s' "$CONFIG" | jq -r .reviewerModel)" >> "$GITHUB_OUTPUT"
+
+      # The one list of (model, key name): repo variable AGENT_REVIEW_LANES, else
+      # `reviewLanes.list` of the base branch's config. Free models only; a billed
+      # or malformed entry fails here with its text (scripts/review-lanes.mjs).
+      - name: Resolve review lanes
+        id: lanes
+        env:
+          AGENT_REVIEW_LANES: ${{ vars.AGENT_REVIEW_LANES }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_REF: ${{ steps.review.outputs.base-ref }}
+        run: |
+          BASE_CONFIG=$(gh api "repos/${{ github.repository }}/contents/.github/agentic-review.json?ref=$BASE_REF" -H "Accept: application/vnd.github.raw")
+          export BASE_CONFIG
+          node scripts/review-lanes.mjs
 
       - name: Run the normal PR workflow with DeepSeek free
         id: manual-review
         uses: ./.github/actions/agentproto-run
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # The paid usage-limit fallback rung (opencode-go/*) needs its own key and
-          # the owner-only allowlist; without both, placement drops the paid id
-          # ("not listed in AGENT_ALLOWED_METERED_MODELS"). Same wiring as the
-          # reviewer-agentproto step in ci.yml.
-          OPENCODE_GO_API_KEY: ${{ (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY) }}
-          AGENT_ALLOWED_METERED_MODELS: ${{ vars.AGENT_ALLOWED_METERED_MODELS }}
-          # Credential ladder, same as the reviewer lanes in ci.yml: a key whose
-          # quota or credit is exhausted moves the run to the next key, then to
-          # Go flash on a Go key (run-with-rotation.mjs).
-          OPENCODE_API_KEY_HODL: ${{ secrets.OPENCODE_API_KEY_HODL }}
+          CREDENTIAL_LADDER_PINNED: "true"
+          OPENCODE_API_KEY_WS001: ${{ secrets.OPENCODE_API_KEY_WS001 }}
           OPENCODE_API_KEY_WS03: ${{ secrets.OPENCODE_API_KEY_WS03 }}
-          OPENCODE_API_KEY_DEFAULT: ${{ secrets.OPENCODE_API_KEY }}
-          OPENCODE_GO_API_KEY_HODL: ${{ secrets.OPENCODE_GO_API_KEY_HODL }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_API_KEY_HODL: ${{ secrets.OPENCODE_API_KEY_HODL }}
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
           OPENCODE_GO_API_KEY_WS01: ${{ secrets.OPENCODE_GO_API_KEY_WS01 }}
-          OPENCODE_GO_API_KEY_DEFAULT: ${{ secrets.OPENCODE_GO_API_KEY }}
+          OPENCODE_GO_API_KEY_HODL: ${{ secrets.OPENCODE_GO_API_KEY_HODL }}
         with:
           adapter: ${{ steps.review.outputs.adapter }}
-          # Same order as the ci.yml review lanes: the Go key first (Go flash,
-          # metered), then the Zen keys, then the other Go keys.
-          credential-ladder: |
-            OPENCODE_GO_API_KEY_HODL opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_WS01 opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_DEFAULT opencode-go/deepseek-v4.1-flash OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_HODL opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_WS01 opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
-            OPENCODE_GO_API_KEY_DEFAULT opencode-go/iceman-contributor-free OPENCODE_GO_API_KEY
-            OPENCODE_API_KEY_HODL opencode
-            OPENCODE_API_KEY_WS03 opencode
-            OPENCODE_API_KEY_DEFAULT opencode
+          credential-ladder: ${{ steps.lanes.outputs.ladder }}
           auth-mode: ${{ steps.review.outputs.auth-mode }}
-          # Credential chosen by the resolved model's route, same rule as ci.yml.
-          # NB this dispatch path does NOT run the metered-model guard (it is an
-          # owner-only manual trigger); it resolves whatever AGENT_REVIEW_PRESETS
-          # names, so a metered preset here relies on the owner's own dispatch.
-          api-key: ${{ (startsWith(steps.review.outputs.model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
-          provider-key: ${{ (startsWith(steps.review.outputs.model, 'opencode-go/') && (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY)) || secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
+          api-key: ${{ secrets.OPENCODE_API_KEY_WS001 || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
+          provider-key: ${{ secrets.OPENCODE_API_KEY_WS001 || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
           provider-key-env: OPENCODE_API_KEY
-          model: ${{ steps.review.outputs.model }}
+          model: ${{ steps.lanes.outputs.model }}
           e2b-api-key: ${{ secrets.E2B_API_KEY }}
           # Computer fleet leg of the `auto` sandbox: see the primary attempt in ci.yml.
           computer-controller-url: ${{ secrets.COMPUTER_FLEET_URL }}
@@ -134,6 +125,7 @@ jobs:
               "reviewConfig": ${{ toJSON(fromJSON(steps.review.outputs.config || '{}')) }}
             }
           timeout-minutes: '50'
+          idle-timeout-minutes: '3'
 
   claude-cloud-smoke:
     name: Read-only review with Claude Code cloud

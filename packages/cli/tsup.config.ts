@@ -104,6 +104,7 @@ const require = __agentprotoCreateRequire(import.meta.url);`,
     "@agentproto/sandbox-computer",
     "@agentproto/sandbox-daytona",
     "@agentproto/sandbox-instabox",
+    "@agentproto/sandbox-gaara",
     // Third-party deps — externalised so the published cli installs
     // them via npm at runtime. `gray-matter` is CJS + does dynamic
     // require("fs"), which esbuild can't safely inline into an ESM

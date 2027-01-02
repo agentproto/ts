@@ -12,6 +12,8 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const SNAPSHOTS_DIR = join(HERE, "..", "..", "snapshots")
 
 const OUTPUT_PATH = "packages/model-catalog/src/llm/huggingface-routes.generated.ts"
+/** `fetchedAt` ledger written beside the routes file, one entry per emitted wire id. */
+const LEDGER_PATH = "packages/catalog-sync/ledger/llm-huggingface.json"
 
 /**
  * OFFLINE context — reads the committed (REAL, live-fetched) snapshot from
@@ -103,9 +105,22 @@ function entryBlock(src: string, id: string): string {
 }
 
 describe("llm:huggingface generator — hand-written fixture", () => {
-  it("emits exactly one drop-in file at the model-catalog path", async () => {
+  it("emits the drop-in file and its fetchedAt ledger", async () => {
     const files = await llmHuggingfaceGenerator.generate(fixtureCtx())
-    expect(Object.keys(files)).toEqual([OUTPUT_PATH])
+    expect(Object.keys(files)).toEqual([OUTPUT_PATH, LEDGER_PATH])
+  })
+
+  it("dates one ledger entry per emitted route, keyed like the price rows", async () => {
+    const files = await llmHuggingfaceGenerator.generate(fixtureCtx())
+    const ledger = JSON.parse(files[LEDGER_PATH]!) as Record<
+      string,
+      { hash?: unknown; fetchedAt?: unknown }
+    >
+    // A model the generator skipped must not be dated: an entry here would tell
+    // a reader those host rows were published today.
+    expect(Object.keys(ledger)).toEqual(["google/gemma-4-31B-it"])
+    expect(ledger["google/gemma-4-31B-it"]?.fetchedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(ledger["google/gemma-4-31B-it"]?.hash).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it("keeps only status === live providers, case-preserving the wire id", async () => {

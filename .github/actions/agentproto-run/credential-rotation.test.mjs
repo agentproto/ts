@@ -2,10 +2,11 @@
 // run-with-rotation.mjs loop (driven against a fake driver), and the wiring
 // that makes the reviewer lanes use it.
 
+import { resolveLanes } from "../../../scripts/review-lanes.mjs"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -16,6 +17,7 @@ import {
   parseCredentialLadder,
   resolveCredentialRungs,
   reviewConfigForRung,
+  reviewPostedSince,
 } from "./credential-rotation.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -149,6 +151,29 @@ test("reviewConfigForRung: the rung model reaches reviewerModel, per-verb models
   assert.deepEqual(zen.reviewerTurnRetry.rotate, [{ model: "opencode/mimo-v2.6-flash-free" }])
 })
 
+test("reviewConfigForRung pinned: the rung's model is the only one the config can reach", () => {
+  const paid = "opencode/deepseek-v4.1-flash"
+  const layer = {
+    reviewerModel: paid,
+    reviewerAdapter: "claude-sdk",
+    cloud: "anthropic",
+    reviewerFallbackModels: [paid],
+    reviewerTurnRetry: { on: ["usage-limit"], maxRetries: 6, rotate: [{ model: paid }], rotateOn: ["usage-limit"], fallback: [{ model: paid }] },
+    reviewerPlacement: { ladder: [{ sandbox: { provider: "e2b" }, model: paid, turnRetry: { fallback: [{ model: paid }] } }] },
+  }
+  const out = reviewConfigForRung({ ...layer, commands: { review: layer, fix: { skills: ["x"] } } }, ZEN_FREE, { pinned: true })
+  assert.equal(JSON.stringify(out).includes(`"${paid}"`), false)
+  assert.equal(JSON.stringify(out).includes("claude"), false)
+  assert.equal(JSON.stringify(out).includes("anthropic"), false)
+  assert.equal(out.commands.review.reviewerModel, ZEN_FREE)
+  assert.deepEqual(out.reviewerTurnRetry, { on: ["usage-limit"], maxRetries: 6 })
+  assert.deepEqual(out.commands.fix, { skills: ["x"] })
+})
+
+test("reviewConfigForRung pinned: an omitted harness is OpenCode, not the paid default", () => {
+  assert.equal(reviewConfigForRung({ commands: {} }, ZEN_FREE, { pinned: true }).reviewerAdapter, "opencode")
+})
+
 // ── run-with-rotation.mjs against a fake driver ─────────────────────────────
 
 const FAKE_DRIVER = `
@@ -168,9 +193,16 @@ appendFileSync(process.env.FAKE_LOG, JSON.stringify({
   ladderNamesVisible: ["ZEN_A", "ZEN_B", "GO_A"].filter(n => n in process.env),
 }) + "\\n")
 const plan = JSON.parse(process.env.FAKE_PLAN)[key] ?? { exit: 1, errorTexts: ["unplanned key"] }
-if (process.env.DRIVER_RESULT_FILE) writeFileSync(process.env.DRIVER_RESULT_FILE, JSON.stringify({ exitCode: plan.exit, status: plan.exit ? "failed" : "done", artifacts: plan.artifacts ?? 0, stepsDone: plan.stepsDone ?? 0, errorTexts: plan.errorTexts ?? [] }))
+if (process.env.DRIVER_RESULT_FILE) writeFileSync(process.env.DRIVER_RESULT_FILE, JSON.stringify({ exitCode: plan.exit, status: plan.exit ? "failed" : "done", artifacts: plan.artifacts ?? 0, stepsDone: plan.stepsDone ?? 0, errorTexts: plan.errorTexts ?? [], idleExpired: plan.idleExpired }))
 process.exit(plan.exit)
 `
+
+/** Replaces `fetch` in the spawned processes: the PR's reviews are `FAKE_REVIEWS`. */
+const FAKE_GITHUB =
+  "data:text/javascript," +
+  encodeURIComponent(
+    "globalThis.fetch = async () => ({ ok: true, json: async () => JSON.parse(process.env.FAKE_REVIEWS) })",
+  )
 
 function runRotation({ ladder, plan, env = {} }) {
   const dir = mkdtempSync(join(tmpdir(), "credential-rotation-"))
@@ -193,6 +225,11 @@ function runRotation({ ladder, plan, env = {} }) {
       RUN_CWD: dir,
       AGENTPROTO_RUN_DRIVER: driver,
       FAKE_LOG: log,
+      GITHUB_OUTPUT: join(dir, "output"),
+      GITHUB_TOKEN: "t",
+      GITHUB_REPOSITORY: "o/r",
+      NODE_OPTIONS: `--import=${FAKE_GITHUB}`,
+      FAKE_REVIEWS: "[]",
       FAKE_PLAN: JSON.stringify(plan),
       ADAPTER: "opencode",
       PROVIDER_KEY_ENV: "OPENCODE_API_KEY",
@@ -216,7 +253,9 @@ function runRotation({ ladder, plan, env = {} }) {
     .split("\n")
     .filter(Boolean)
     .map(line => JSON.parse(line))
-  return { status: res.status, stdout: res.stdout, stderr: res.stderr, attempts }
+  const outputFile = join(dir, "output")
+  const output = existsSync(outputFile) ? readFileSync(outputFile, "utf8") : ""
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr, attempts, output }
 }
 
 const ROTATION_LADDER = `ZEN_A opencode\nZEN_B opencode\nGO_A ${GO_FLASH} OPENCODE_GO_API_KEY\n`
@@ -325,7 +364,7 @@ test("run-with-rotation: a failure that names no rotation reason does not rotate
   })
   assert.equal(status, 1)
   assert.deepEqual(attempts.map(a => a.key), ["zen-a"])
-  assert.match(stdout, /ZEN_A: the failure names no quota, credit, expiry or empty turn, not rotating/)
+  assert.match(stdout, /ZEN_A: the failure names no silent lane, quota, credit, expiry or empty turn, not rotating/)
 })
 
 test("run-with-rotation: a run that already completed a step or delivered is never re-run", () => {
@@ -347,6 +386,72 @@ test("run-with-rotation: every rung capped ends failed after the last rung", () 
   assert.equal(status, 1)
   assert.deepEqual(attempts.map(a => a.key), ["zen-a", "zen-b", "go-a"])
   assert.match(stdout, /GO_A answered usage-limit on opencode-go\/deepseek-v4.1-flash; no rung left/)
+})
+
+test("run-with-rotation: a silent lane moves to the next one and both are journalled", () => {
+  const { status, attempts, stdout, output } = runRotation({
+    ladder: ROTATION_LADDER,
+    plan: { "zen-a": { exit: 1, errorTexts: [], idleExpired: true }, "zen-b": { exit: 0 } },
+  })
+  assert.equal(status, 0, stdout)
+  assert.deepEqual(attempts.map(a => a.key), ["zen-a", "zen-b"])
+  assert.match(stdout, /ZEN_A answered silent on opencode\/deepseek-v4.1-flash-free; moving to ZEN_B/)
+  assert.match(
+    output.trim().split("\n").filter(l => l.startsWith("lanes=")).at(-1),
+    /@ZEN_A: silent, 0m\d+s; .*@ZEN_B: done, 0m\d+s$/,
+  )
+})
+
+const ROTATING_FAILURES = {
+  "usage-limit": { exit: 1, errorTexts: [FREE_CAP] },
+  "credit-exhausted": { exit: 1, errorTexts: ["insufficient balance"] },
+  "key-expired": { exit: 1, errorTexts: ["This API key has expired."] },
+  silent: { exit: 1, errorTexts: [], idleExpired: true },
+  "empty-turn": { exit: 1, errorTexts: ["session x produced an empty turn"] },
+}
+
+for (const [reason, failure] of Object.entries(ROTATING_FAILURES)) {
+  test(`run-with-rotation: ${reason} moves on only while no review is on the PR`, () => {
+    const plan = { "zen-a": failure, "zen-b": { exit: 0 } }
+    const moved = runRotation({ ladder: ROTATION_LADDER, plan })
+    assert.match(moved.stdout, new RegExp(`ZEN_A answered ${reason} .*moving to ZEN_B`))
+    assert.deepEqual(moved.attempts.map(a => a.key), ["zen-a", "zen-b"])
+
+    const reviews = JSON.stringify([{ user: { type: "Bot" }, submitted_at: new Date(Date.now() + 60_000).toISOString() }])
+    const held = runRotation({ ladder: ROTATION_LADDER, plan, env: { FAKE_REVIEWS: reviews } })
+    assert.equal(held.status, 1, held.stdout)
+    assert.deepEqual(held.attempts.map(a => a.key), ["zen-a"])
+    assert.match(held.stdout, /a review is on the PR since this attempt began/)
+  })
+}
+
+test("run-with-rotation: a PR run that cannot read the reviews does not move on", () => {
+  const { attempts, stdout } = runRotation({
+    ladder: ROTATION_LADDER,
+    plan: { "zen-a": ROTATING_FAILURES["usage-limit"] },
+    env: { GITHUB_TOKEN: "" },
+  })
+  assert.deepEqual(attempts.map(a => a.key), ["zen-a"])
+  assert.match(stdout, /GITHUB_TOKEN is missing/)
+})
+
+test("reviewPostedSince: only a bot review from this attempt counts, and a doubt counts", async () => {
+  const since = Date.parse("2027-01-01T10:00:00Z")
+  const answer = (reviews, ok = true) => async () => ({ ok, json: async () => reviews })
+  const bot = at => ({ user: { type: "Bot" }, submitted_at: at })
+  const ask = fetchImpl => reviewPostedSince({ repo: "o/r", pr: 1, token: "t", since, fetchImpl })
+  assert.equal(await ask(answer([bot("2027-01-01T10:02:00Z")])), true)
+  assert.equal(await ask(answer([bot("2027-01-01T09:00:00Z"), { user: { type: "User" }, submitted_at: "2027-01-01T10:02:00Z" }])), false)
+  assert.equal(await ask(answer([], false)), true)
+  assert.equal(await ask(async () => { throw new Error("offline") }), true)
+})
+
+test("the lane journal reaches the review footer", () => {
+  assert.match(read(".github/actions/agentproto-run/action.yml"), /value: \$\{\{ steps\.run\.outputs\.lanes \}\}/)
+  const ci = read(".github/workflows/ci.yml")
+  assert.match(ci, /lane__journal: \$\{\{ steps\.reviewer-agentproto\.outputs\.lanes \}\}/)
+  assert.match(ci, /LANE_JOURNAL: \$\{\{ needs\.pr-review\.outputs\.lane__journal \}\}/)
+  assert.match(read("scripts/stamp-review-footer.mjs"), /lanes: \$\{env\("LANE_JOURNAL"\)\}/)
 })
 
 test("run-with-rotation: without a ladder the driver runs once with the action's key", () => {
@@ -405,13 +510,6 @@ const stepBlock = (yaml, id) => {
   return yaml.slice(start, next === -1 ? undefined : next)
 }
 
-/** The ladder lines of a step: `credential-ladder: |` and its indented body. */
-const ladderOf = block => {
-  const m = /credential-ladder: \|\n((?:\s{12}.*\n)+)/.exec(block)
-  assert.ok(m, "step has no credential-ladder")
-  return parseCredentialLadder(m[1])
-}
-
 test("action.yml runs the driver through run-with-rotation.mjs with the ladder", () => {
   const action = read(".github/actions/agentproto-run/action.yml")
   assert.match(action, /run: node "\$\{\{ github\.action_path \}\}\/run-with-rotation\.mjs"/)
@@ -419,57 +517,17 @@ test("action.yml runs the driver through run-with-rotation.mjs with the ladder",
   assert.match(action, /LANE_MODEL: \$\{\{ inputs\.model \}\}/)
 })
 
-test("ci.yml and the manual review try the Go keys first (HODL, WS01, then the exhausted default), then the Zen keys", () => {
-  const GO_FREE = "opencode-go/iceman-contributor-free"
-  const lanes = [
-    [read(".github/workflows/ci.yml"), "reviewer-agentproto"],
-    [read(".github/workflows/ci.yml"), "reviewer-agentproto-opencode"],
-    [read(".github/workflows/agentic-review-manual.yml"), "manual-review"],
-  ]
-  for (const [yaml, id] of lanes) {
+test("the review, auto-fix and manual steps run the free lane list, pinned, with its keys from secrets", () => {
+  const ci = read(".github/workflows/ci.yml")
+  const manual = read(".github/workflows/agentic-review-manual.yml")
+  const { lanes } = resolveLanes({ config: JSON.parse(read(".github/agentic-review.json")) })
+  for (const [yaml, id, from] of [[ci, "reviewer-agentproto", "mode"], [ci, "fixer-lane", "fixcfg"], [manual, "manual-review", "lanes"]]) {
     const block = stepBlock(yaml, id)
-    const ladder = ladderOf(block)
-    const zen = ladder.filter(e => e.route === "opencode")
-    const go = ladder.filter(e => e.route === "opencode-go")
-    assert.ok(zen.length >= 2, `${id}: at least two Zen keys`)
-    assert.ok(go.length >= 1, `${id}: a Go key`)
-    // The free Zen ids hit FreeUsageLimitError on every Zen key (2026-11-26), so the
-    // Go keys lead. The default Go key (workspace DeveloperWs003) ran out of
-    // allowance on 2026-12-11: it is the last Go rung, behind the HODL and WS01 keys.
-    assert.equal(ladder[0].keyEnv, "OPENCODE_GO_API_KEY_HODL", `${id}: the HODL Go key comes first`)
-    assert.ok(ladder.indexOf(go.at(-1)) < ladder.indexOf(zen[0]), `${id}: Go keys before the Zen keys`)
-    // Each Go key is tried with the metered flash model first, then with a free Go model
-    // (separate quota pool) before falling back to Zen keys.
-    assert.deepEqual(
-      go.map(g => g.keyEnv),
-      [
-        "OPENCODE_GO_API_KEY_HODL",
-        "OPENCODE_GO_API_KEY_WS01",
-        "OPENCODE_GO_API_KEY_DEFAULT",
-        "OPENCODE_GO_API_KEY_HODL",
-        "OPENCODE_GO_API_KEY_WS01",
-        "OPENCODE_GO_API_KEY_DEFAULT",
-      ],
-      `${id}: Go key order (metered then free)`,
-    )
-    assert.deepEqual(
-      go.map(g => g.model),
-      [GO_FLASH, GO_FLASH, GO_FLASH, GO_FREE, GO_FREE, GO_FREE],
-      `${id}: Go rungs use metered flash then free Go`,
-    )
-    for (const g of go) {
-      assert.deepEqual(g.exportAs, ["OPENCODE_GO_API_KEY"], `${id}: the Go provider variable follows the rung`)
-    }
-    assert.ok(zen.some(e => e.keyEnv === "OPENCODE_API_KEY_WS03"), `${id}: the WS03 Zen key is present`)
-    assert.ok(!zen.some(e => e.keyEnv === "OPENCODE_API_KEY_WS02"), `${id}: the removed WS02 key is not in the ladder`)
-    for (const e of ladder) {
-      assert.match(block, new RegExp(`\\n\\s+${e.keyEnv}: \\$\\{\\{ secrets\\.`), `${id}: ${e.keyEnv} comes from a secret`)
+    assert.ok(block.includes(`credential-ladder: \${{ steps.${from}.outputs.ladder }}`), `${id}: ladder from the list`)
+    assert.match(block, /CREDENTIAL_LADDER_PINNED: "true"/, `${id}: each rung runs its own model`)
+    assert.doesNotMatch(block, /AGENT_ALLOWED_METERED_MODELS/, `${id}: no billed allow-list`)
+    for (const { keyName } of lanes) {
+      assert.ok(block.includes(`${keyName}: \${{ secrets.${keyName} }}`), `${id}: ${keyName} comes from a secret`)
     }
   }
-})
-
-test("the auto-fix lane rotates Zen keys only (the fixer never uses a Go key)", () => {
-  const ladder = ladderOf(stepBlock(read(".github/workflows/ci.yml"), "fixer-lane"))
-  assert.ok(ladder.length >= 2)
-  assert.deepEqual([...new Set(ladder.map(e => e.route))], ["opencode"])
 })

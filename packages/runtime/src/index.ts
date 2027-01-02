@@ -188,7 +188,7 @@ import {
   parseSandboxGcInterval,
   startSandboxGcTimer,
   type SandboxGcSessionLineage,
-} from "./sandbox/gc.js"
+} from "./sandbox/gc.js"; import { startSandboxKeepAliveTimer } from "./sandbox/keepalive.js"
 import { runCrashDetectPass } from "./automation/crash-reaper.js"
 import { runStallWatchdogPass } from "./automation/stall-watchdog.js"
 import { createRestartScheduler, runRestartSweepPass } from "./automation/restart-scheduler.js"
@@ -3236,7 +3236,7 @@ export async function createGateway(
   }
   let prTextLinker: PrTextLinker | undefined // set once the task ledger exists
   const sessions = createSessionsRegistry({
-    sessionEvents,
+    sessionEvents, ...(daemonConfig.sessions?.toolFailureNotice ? { toolFailureNotice: daemonConfig.sessions.toolFailureNotice } : {}),
     persist,
     holdsTask: desc => taskWake.holds(desc),
     holdsApproval: id => sessionHoldsApproval(approvalsEngine, id),
@@ -4170,7 +4170,7 @@ export async function createGateway(
 
   // Supervisor crash-notification: opt-in per child (`notifyParentOnCrash`), a `[child-crashed]` notice into
   // the live parent that never interrupts a busy one. Full contract: supervisor-notify.ts.
-  wireSupervisorNotify({ registry: sessions, sessionEvents }); const stopOsDenials = startOsDenials({ registry: sessions }); const stopMemoryGuard = startMemoryGuard({ registry: sessions }) // opt-in, off unless AGENTPROTO_MEMORY_GUARD_* (host/memory-guard.ts)
+  wireSupervisorNotify({ registry: sessions, sessionEvents }); const stopOsDenials = startOsDenials({ registry: sessions, approvals: approvalsEngine, sessionEvents }); const stopMemoryGuard = startMemoryGuard({ registry: sessions }) // opt-in, off unless AGENTPROTO_MEMORY_GUARD_* (host/memory-guard.ts)
   wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id), getLateWake: id => approvalsEngine.getLateWake(id), isOwner: (channel, actorId) => approvalsEngine.isOwnerDecision(channel, actorId), revive: { sessions, resolveAgentAdapter: opts.resolveAgentAdapter, get daemonMcpUrl() { return daemonMcpUrl } }, resumption: { engine: approvalsEngine } })
   wireRefusalFeedback({ sessionEvents, approvals: approvalsEngine, sessions }) // a refusal that says why becomes a memory proposal (`memory.captureRefusals`)
   // Follow-up ledger (followups/): durable commitments and waits owned by an
@@ -6426,7 +6426,7 @@ export async function createGateway(
     DEFAULT_SESSION_RETENTION_INTERVAL_MS,
   )
   let retentionBootTimer: ReturnType<typeof setTimeout> | null = null
-  let retentionTimer: ReturnType<typeof setInterval> | null = null
+  let retentionTimer: ReturnType<typeof setInterval> | null = null; const sandboxKeepAlive = startSandboxKeepAliveTimer({ resolveSandboxProvider: resolveSandboxProviderResolved, sessions, events: sessionEvents })
   if (retentionIntervalMs > 0) {
     let retentionRunning = false
     const runRetention = (): void => {
@@ -6799,7 +6799,7 @@ export async function createGateway(
       // Stop the idle-reaper sweep before sessions shut down (PR-6).
       if (idleReapTimer) clearInterval(idleReapTimer)
       // Stop the automatic dead-session-box gc sweep (no-lost-work plan).
-      sandboxGcTimer?.stop()
+      sandboxGcTimer?.stop(); sandboxKeepAlive.stop()
       usageBackfill?.stop()
       if (retentionBootTimer) clearTimeout(retentionBootTimer)
       if (retentionTimer) clearInterval(retentionTimer)

@@ -64,6 +64,7 @@ import type { ApprovalsEngine } from "../approvals/engine.js"
 import { requestHumanApproval } from "../approvals/human-approval.js"
 import { maskedPreview } from "../approvals/masked-preview.js"
 import { buildRefusal, factsOf, installedCallGate, intakeOf, logPass, type CallGate, type GateDecision } from "../approvals/call-gate/index.js"
+import { serverIdentityIn } from "../approvals/rules/conditions.js"
 import { ApprovalError, type ApprovalRequester } from "../approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
 import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
@@ -223,7 +224,7 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
 }
 
 function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) => ReturnType<ProxyCallGuard> {
-  return async ({ alias, calledAs, toolName, args, context, forLauncher, unidentified: unidentifiedIn }) => {
+  return async ({ alias, calledAs, toolName, args, context, forLauncher, unidentified: unidentifiedIn, serverIdentity }) => {
     // The owner opening makes the call: judged for `owner-opening:<account>`, and what would ask a human is refused, never asked.
     const ownerOpening = context?.ownerOpening
     const unidentified = unidentifiedIn ?? ownerOpening
@@ -271,6 +272,8 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
       site: "imported", target, payload: { alias, toolName, args },
       // The host built this site: an imported call is a tool, whatever the server calls it.
       category: "tool", categoryVerified: true,
+      // The fact the host computed for the connection this call would reach: a rule may read it, nothing else fills it.
+      ...(serverIdentity !== undefined ? { facts: { "server.identity": serverIdentity } } : {}),
       ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : unidentified !== undefined ? { unidentified } : {}),
       ...(hookDeny !== undefined ? { hookDeny: { rule: hookDeny.id } } : {}),
     })
@@ -300,7 +303,9 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
         }
       }
     }
-    const proceed = { allow: true as const, ...(headers ? { headers } : {}) }
+    // The identity the decision rests on, when it read one: the connection it is sent on has to be that one.
+    const decidedIdentity = serverIdentityIn(gated?.facts)
+    const proceed = { allow: true as const, ...(headers ? { headers } : {}), ...(decidedIdentity !== undefined ? { identity: decidedIdentity } : {}) }
     // Who the approval request is for: the calling session, or the operator
     // for a host call.
     const requester: ApprovalRequester = callerSessionId ? { sessionId: callerSessionId } : unidentified !== undefined ? { sessionId: unidentified } : { operator: true }

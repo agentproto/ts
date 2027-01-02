@@ -14,6 +14,7 @@ import { newOperationId } from "../request-intake/operation-id.js"
 import { normalizeSubjects } from "../request-intake/subjects.js"
 import type { ApprovalForCallQuery, RefusalQuery, RequestClass } from "../request-intake/lookup.js"
 import type { RequestIntake } from "../request-intake/admit.js"
+import type { Facts } from "../rules/conditions.js"
 import { resolvePolicy } from "../rules/resolve.js"
 import { letsThrough } from "../rules/types.js"
 import type { AgentIdentity, ExceptionSpec, PolicyCall, PolicyResolution, ResponderStep, RuleReport, RulesInput, Verdict } from "../rules/types.js"
@@ -121,6 +122,8 @@ export function resolveLoaded(
   chain: () => { agent: AgentIdentity; launchers: AgentIdentity[] },
   call: PolicyCall,
   deps?: { policyVerdict?: (ref: string) => Verdict | undefined },
+  /** The facts the host read for this call, passed beside the call: a caller and a server never fill them. */
+  facts?: Facts,
 ): { resolution: PolicyResolution | undefined; reports: RuleReport[] } {
   if (loaded === "unreadable") {
     const reports: RuleReport[] = [{ code: "config_unreadable", message: "the configuration could not be read; the owner is asked instead of reading it as no rules" }]
@@ -130,7 +133,7 @@ export function resolveLoaded(
   let resolution: PolicyResolution | undefined
   if (hasBlock(loaded.input)) {
     const c = chain()
-    resolution = resolvePolicy({ agent: c.agent, launchers: c.launchers, rules: loaded.input, call, ...(deps ? { deps } : {}) })
+    resolution = resolvePolicy({ agent: c.agent, launchers: c.launchers, rules: loaded.input, call, ...(deps ? { deps } : {}), ...(facts !== undefined ? { facts } : {}) })
   }
   if (loaded.sealMissing) {
     // The sealed rules are gone: nothing can say what they allowed. A refusal still refuses; anything looser asks the owner.
@@ -173,7 +176,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
   }
 
   const policyCallOf = (call: GateCall | AssessCall): PolicyCall => {
-    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, presented: _pr, incomparable: _c, acceptApproval: _aa, noException: _ne, pageOnly: _po, ...rest } = call
+    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, facts: _f, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, presented: _pr, incomparable: _c, acceptApproval: _aa, noException: _ne, pageOnly: _po, ...rest } = call
     return rest
   }
 
@@ -220,7 +223,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     const operationId = call.operationId ?? newOperationId()
     const loaded = await deps.loadRules()
     const verdicts = loaded !== "unreadable" && hasBlock(loaded.input) ? await verdictsOf(call) : new Map<string, Verdict | undefined>()
-    const settled = resolveLoaded(loaded, () => deps.chainOf(call.sessionId), policyCallOf(call), { policyVerdict: ref => verdicts.get(ref) })
+    const settled = resolveLoaded(loaded, () => deps.chainOf(call.sessionId), policyCallOf(call), { policyVerdict: ref => verdicts.get(ref) }, call.facts)
     // A copy: the array belongs to rules the reader keeps between calls, and this call may add its own report.
     const reports = [...settled.reports]
     let resolution: PolicyResolution | undefined = settled.resolution
@@ -229,7 +232,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
       if (!reported.has(r.message)) { reported.add(r.message); deps.onReport?.(r) }
     }
     reports.forEach(tell)
-    const base = { operationId, reports, ...(resolution !== undefined ? { source: resolution.source } : {}) }
+    const base = { operationId, reports, ...(resolution !== undefined ? { source: resolution.source } : {}), ...(call.facts !== undefined ? { facts: call.facts } : {}) }
     const subjects = normalizeSubjects(call.target, (call.subjects ?? []).map(s => s.target))
     const demandeur: Demandeur = demandeurOfRequester(call.sessionId !== undefined ? { sessionId: call.sessionId } : call.unidentified !== undefined ? { sessionId: call.unidentified } : { operator: true }, deps.attestedOperatorOf)
     const found = (): ReturnType<CallGateDeps["findApprovalForCall"]> => {

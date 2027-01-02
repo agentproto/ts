@@ -45,7 +45,7 @@
  *     resolver today.
  */
 
-import type { LLMPricing } from "../llm/catalog.js"
+import type { LLMPricing, LLMPricingEndpoint } from "../llm/catalog.js"
 import type { LlmBatchFacet } from "../schema/llm.js"
 import {
   resolvePricing,
@@ -671,6 +671,27 @@ export function resolveLlmModelRoute(
     }, undefined)
     const selected = pinnedProvider ?? cheapest
 
+    // Every live host that quotes both prices becomes one `endpoints` row, the
+    // same shape the OpenRouter generator fills — so a caller asking the catalog
+    // for per-host rates gets HuggingFace's panel without a second mechanism.
+    // `tag` carries the provider SLUG (`cerebras`), the exact pin
+    // `:cerebras@huggingface` accepts and the identity the data-policy registry
+    // matches on; `providerName` keeps the human name (`Cerebras`).
+    const endpoints: LLMPricingEndpoint[] = priced.map(p => ({
+      providerName: p.providerName ?? p.provider,
+      tag: p.provider,
+      inputPer1M: p.inputPer1M,
+      outputPer1M: p.outputPer1M,
+      ...(p.cacheReadMultiplier === undefined
+        ? {}
+        : { cacheReadMultiplier: p.cacheReadMultiplier }),
+      ...(p.quantization === undefined ? {} : { quantization: p.quantization }),
+      // The generated table keeps only hosts the source reports as `live`, so
+      // every row here is available by construction. It is stated rather than
+      // omitted: an absent `available` would read as "unknown".
+      available: true,
+    }))
+
     const pricing: LLMPricing = {
       inputPer1M: selected?.inputPer1M ?? DEFAULT_PRICING.inputPer1M,
       outputPer1M: selected?.outputPer1M ?? DEFAULT_PRICING.outputPer1M,
@@ -681,6 +702,9 @@ export function resolveLlmModelRoute(
         ? { supportsImageInput: hfRoute.supportsImageInput }
         : {}),
       ...(selected?.supportsTools !== undefined ? { supportsTools: selected.supportsTools } : {}),
+      ...(endpoints.length > 0 ? { endpoints } : {}),
+      // Date those rows last changed, from the generator's `fetched-at` ledger.
+      ...(hfRoute.fetchedAt === undefined ? {} : { endpointsAsOf: hfRoute.fetchedAt }),
     }
 
     const contextWindow = pinnedProvider
@@ -733,6 +757,51 @@ export function resolveLlmModelRoute(
       ...(pricingFallback ? { pricingFallback: true } : {}),
     }
   )
+}
+
+/**
+ * The pricing row behind a model id in ANY of the spellings a caller holds it
+ * in — canonical `vendor/product[@route]`, a bare legacy id, or the
+ * router-prefixed `<router>/<vendor>/<product>` form gateway adapters declare
+ * (`openrouter/z-ai/glm-5.2`). Used by read-only surfaces that want the row's
+ * per-hosting-provider `endpoints` rather than a billable route: the MCP/CLI
+ * catalog views, which must show the same rows for an id regardless of how
+ * the adapter happened to spell it.
+ *
+ * The prefixed rewrite is parser-driven, not a router list: when the direct
+ * resolution finds nothing and the id still carries TWO slashes and no `@`,
+ * its first segment can only be the route and the rest the upstream
+ * `vendor/product` — so it is retried as `vendor/product@route`. Nothing is
+ * guessed for other shapes. Returns `undefined` (never throws) when no route
+ * knows the id.
+ */
+export function resolveRoutePricingRow(raw: string): LLMPricing | undefined {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return undefined
+  const direct = tryResolveLlmModelRouteLenient(trimmed)
+  if (direct?.pricing) return direct.pricing
+  const firstSlash = trimmed.indexOf("/")
+  if (firstSlash !== -1 && !trimmed.includes("@")) {
+    const rest = trimmed.slice(firstSlash + 1)
+    if (rest.includes("/")) {
+      const rewritten = tryResolveLlmModelRouteLenient(`${rest}@${trimmed.slice(0, firstSlash)}`)
+      if (rewritten?.pricing) return rewritten.pricing
+    }
+  }
+  return undefined
+}
+
+/** {@link resolveLlmModelRoute} that never throws — `parseModelRef` is strict
+ *  about segment contents, and a caller holding an arbitrary adapter-declared
+ *  id must get `undefined`, not an exception. */
+function tryResolveLlmModelRouteLenient(
+  raw: string
+): ResolvedLlmModelRoute | undefined {
+  try {
+    return resolveLlmModelRoute(raw)
+  } catch {
+    return undefined
+  }
 }
 
 /** The keys a router's generated route table carries — bare `vendor/product`

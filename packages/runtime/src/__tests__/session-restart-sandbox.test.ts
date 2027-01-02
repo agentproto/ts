@@ -1102,6 +1102,32 @@ describe("restartAgentSession on a sandboxed session", () => {
         expect(failure.message).toContain("sandbox_overflow_refused")
       })
 
+      it("keeps box diagnostics and URL credentials out of the failed restart", async () => {
+        wsConfigState.value = { version: 1, workspaces: [remoteWorkspace] }
+        const { resolver, providerResolver } = await setup({ deliveryTarget: target, workspaceSlug: "agentproto" })
+        prev = registry.recordPlacement(prev.id, { rung: 0, ladder, attempts: [] })!
+        const refused = (code: string) =>
+          Object.assign(
+            new Error("no box: https://user:hunter2pw@example.test\n\n--- boot diagnostics ---\nDIAGNOSTICS-BODY"),
+            { code },
+          )
+
+        const failure = await restartFailure(
+          restartAgentSession(registry, resolver, prev, {
+            resolveSandboxProvider: ladderResolver(
+              providerResolver,
+              { count: 0 },
+              { count: 0 },
+              refused("sandbox_capacity"),
+              refused("sandbox_overflow_refused"),
+            ),
+          }),
+        )
+        expectRestartCode(failure, "sandbox_box_start_failed")
+        expect(failure.message).toContain("no box")
+        expect(JSON.stringify([failure.message, failure])).not.toMatch(/hunter2pw|DIAGNOSTICS-BODY/)
+      })
+
       it("a session without a ladder still boots on its one recorded provider", async () => {
         wsConfigState.value = { version: 1, workspaces: [remoteWorkspace] }
         const { resolver, providerResolver } = await setup({ deliveryTarget: target, workspaceSlug: "agentproto" })

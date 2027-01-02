@@ -61,6 +61,10 @@ export interface SandboxProviderCapabilities {
    * reuse path consumes this flag today.
    */
   sharedSessions?: boolean
+  /** An idle box goes to sleep (`probe()` status `paused`) and wakes on its
+   *  own, so a sleeping box is its normal state: the keep-alive pass neither
+   *  resumes nor reports it. */
+  sleepsWhenIdle?: boolean
 }
 
 /**

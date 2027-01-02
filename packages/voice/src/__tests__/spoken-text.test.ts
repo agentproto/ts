@@ -11,6 +11,19 @@ describe("toSpokenText", () => {
     expect(toSpokenText(prose)).toBe(prose)
   })
 
+  it("keeps digits as digits when the content language is not known", () => {
+    // Hosts that cannot name the language still get the tokens stripped, but
+    // never another language's number words.
+    expect(toSpokenText("I have **5** apples", "en", { writtenForms: false })).toBe(
+      "I have 5 apples"
+    )
+    expect(toSpokenText("Ich habe **5** Äpfel", "en", { writtenForms: false })).toBe(
+      "Ich habe 5 Äpfel"
+    )
+    // The same call with the rewriting on reads the number in the locale.
+    expect(toSpokenText("I have **5** apples", "en")).toBe("I have five apples")
+  })
+
   it("strips markdown, arrows and emojis; drops separator lines", () => {
     expect(toSpokenText("→ **Bonjour** → **teste** 🎙️\n---\nBravo !")).toBe(
       "Bonjour teste. Bravo !"

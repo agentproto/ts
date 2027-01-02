@@ -19,6 +19,14 @@ import {
   todayIso,
 } from "../added-at.js"
 import {
+  fetchedAtLedgerRelPath,
+  hashJson,
+  readFetchedAtLedger,
+  resolveFetchedAt,
+  serializeFetchedAtLedger,
+  type FetchedAtLedger,
+} from "../fetched-at.mjs"
+import {
   promptLengthTiers,
   serializeTiers,
   type PromptLengthTier,
@@ -220,6 +228,8 @@ interface LLMPricingEntry {
   cacheWrite1hMultiplier?: number
   /** Per-hosting-provider rates from `/api/v1/models/{id}/endpoints`. */
   endpoints?: LLMPricingEndpointEntry[]
+  /** ISO date those rows last changed. See `../fetched-at.mjs`. */
+  endpointsAsOf?: string
   /** Non-token charges the source bills besides its token rates. */
   surcharges?: LLMPricingSurchargeEntry[]
   /** Prompt-length tiers from `pricing.overrides`. See `../sources/openrouter-prompt-tiers.mjs`. */
@@ -669,6 +679,9 @@ function serializeEntry(e: LLMPricingEntry): string {
   if (e.endpoints !== undefined && e.endpoints.length > 0) {
     const items = e.endpoints.map(endpoint => `      ${serializeEndpoint(endpoint)},`)
     fields.push(`endpoints: [\n${items.join("\n")}\n    ]`)
+    if (e.endpointsAsOf !== undefined) {
+      fields.push(`endpointsAsOf: ${JSON.stringify(e.endpointsAsOf)}`)
+    }
   }
   if (e.tiers !== undefined) {
     fields.push(serializeTiers(e.tiers))
@@ -705,7 +718,10 @@ function serializeFile(entries: Record<string, LLMPricingEntry>): string {
     "// tools flag and input_modalities image flag when the source carries them.",
     "// endpoints are the hosting providers' own rates from the per-model",
     "// /endpoints route: inputPer1M / outputPer1M, the same cache multipliers,",
-    "// quantization, and availability (status 0 = available).",
+    "// quantization, and availability (status 0 = available). endpointsAsOf is",
+    "// the ISO date those rows were last seen to change (see",
+    "// packages/catalog-sync/src/fetched-at.mjs) — NOT the date of the last",
+    "// sync run, so a stale panel reports its real age.",
     "// tiers are the source's prompt-length price overrides (min_prompt_tokens).",
     "// surcharges are the charges the source bills besides its token rates",
     "// (per-search, per-request, per image/audio token, internal reasoning);",
@@ -736,6 +752,14 @@ function serializeFile(entries: Record<string, LLMPricingEntry>): string {
 // ── Generator ───────────────────────────────────────────────────────────
 
 const LEDGER_ID = "llm-openrouter"
+/**
+ * `fetchedAt` ledger for the per-hosting-provider rows — one entry per route,
+ * keyed by its id and hashed over the rows we emit. Kept apart from
+ * {@link LEDGER_ID}: `addedAt` is a first-seen date, this is a last-changed
+ * date, and one shared ledger would let either restamp the other. See
+ * `../fetched-at.mjs`.
+ */
+const ENDPOINTS_LEDGER_ID = "llm-openrouter-endpoints"
 
 async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
   const src = sources[0]
@@ -754,6 +778,9 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
 
   const entries: Record<string, LLMPricingEntry> = {}
   const createdAt: Record<string, string> = {}
+  const today = todayIso()
+  const previousEndpointsLedger = readFetchedAtLedger(ENDPOINTS_LEDGER_ID)
+  const endpointsLedger: FetchedAtLedger = {}
   for (const model of parsed.data) {
     const pricing = model.pricing
     if (!pricing) continue
@@ -786,7 +813,20 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
 
     if (!variablePricing) Object.assign(entry, cacheMultipliers(pricing, inputPer1M))
     const endpoints = endpointsFor(model.id, endpointsSnapshot)
-    if (endpoints) entry.endpoints = endpoints
+    if (endpoints) {
+      entry.endpoints = endpoints
+      // Date of the READ these rows come from: a hash of the rows themselves,
+      // so an unchanged panel keeps its committed date (a weekly refresh that
+      // sees the same rates must not claim they were re-observed today).
+      const stamped = resolveFetchedAt(
+        previousEndpointsLedger,
+        model.id,
+        hashJson(endpoints),
+        today
+      )
+      endpointsLedger[model.id] = stamped.entry
+      entry.endpointsAsOf = stamped.entry.fetchedAt
+    }
     const tiers = promptLengthTiers(pricing)
     if (tiers) entry.tiers = tiers
     if (surcharges) entry.surcharges = surcharges
@@ -806,6 +846,7 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
   const files: GeneratedFiles = {
     [OUTPUT_PATH]: serializeFile(entries),
     [ledgerRelPath(LEDGER_ID)]: serializeLedger(ledger),
+    [fetchedAtLedgerRelPath(ENDPOINTS_LEDGER_ID)]: serializeFetchedAtLedger(endpointsLedger),
   }
   if (ctx.refresh) {
     files[ENDPOINTS_SNAPSHOT_REL_PATH] = serializeEndpointsSnapshot(endpointsSnapshot)

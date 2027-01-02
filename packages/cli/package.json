@@ -120,6 +120,7 @@
     "@agentproto/sandbox-computer": "workspace:*",
     "@agentproto/sandbox-daytona": "workspace:*",
     "@agentproto/sandbox-e2b": "workspace:*",
+    "@agentproto/sandbox-gaara": "workspace:*",
     "@agentproto/sandbox-instabox": "workspace:*",
     "@agentproto/secrets": "workspace:*",
     "@agentproto/sentinel": "workspace:*",
