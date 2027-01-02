@@ -1286,4 +1286,30 @@ describe("the environment a yes covers", () => {
     await guard.admitStart(basic, "bridge")
     expect(cards.map(c => c.receives)).toEqual([WHOLE])
   }, 60_000)
+
+  /** A yes bound to the command file, then the operator imports the same program again. */
+  async function boundThenImported(): Promise<{ cards: Array<Record<string, string>>; file: string; start: () => Promise<void> }> {
+    await boot()
+    const { cards, guard } = approving()
+    const file = join(kit, "program")
+    await writeFile(file, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+    const old = importPreview({ ...entry().snapshot, command: file, args: [] })
+    const { programEnv: _, ...whole } = old
+    await guard.admitStart(await connectionFor(whole), "bridge")
+    await asOperator(() => guard.admitImport(old))
+    return { cards, file, start: async () => guard.admitStart(await connectionFor(old), "bridge") }
+  }
+
+  it("keeps a yes bound to the file when the operator imports the program again", async () => {
+    const { cards, file, start } = await boundThenImported()
+    await writeFile(file, "#!/bin/sh\nexit 1\n")
+    await start()
+    expect(cards).toHaveLength(2)
+  }, 60_000)
+
+  it("asks nothing more after that import while the file is unchanged", async () => {
+    const { cards, start } = await boundThenImported()
+    await start()
+    expect(cards).toHaveLength(1)
+  }, 60_000)
 })

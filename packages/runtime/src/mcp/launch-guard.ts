@@ -452,7 +452,8 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
   /** A launch once bound to file content keeps that binding: an import never loosens a yes, so a changed or missing file is asked at the next start. */
   async function recordAsWritten(config: McpConnectionConfig, label: string, accepted?: { importId: string; identity?: string }): Promise<void> {
     const digest = digestOf(config)
-    const files = (await load()).find(a => a.digest === digest)?.files
+    // Bound under either environment: a yes for the whole one covers this start too.
+    const files = (await load()).find(a => [digest, launchKey(config)].includes(a.digest) && a.files !== undefined)?.files
     await update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString(), ...(files ? { files } : {}), ...(accepted ?? {}) }])
   }
 

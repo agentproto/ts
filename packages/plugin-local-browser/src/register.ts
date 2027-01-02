@@ -75,6 +75,7 @@ interface ImportEntry {
     type: "stdio"
     command: string
     args: string[]
+    cwd?: string
     env: Record<string, string>
   }
 }
@@ -124,10 +125,8 @@ export async function registerLocalBrowser(
   )
   // The same program registered again keeps what it had; a new or changed one gets the basic environment.
   const prior = current.imports.find(e => e.id === id)
-  const same =
-    prior !== undefined &&
-    prior.snapshot.command === entry.snapshot.command &&
-    JSON.stringify(prior.snapshot.args) === JSON.stringify(entry.snapshot.args)
+  const program = ({ type, command, args, cwd }: ImportEntry["snapshot"]): string => JSON.stringify([type, command, args, cwd])
+  const same = prior !== undefined && program(prior.snapshot) === program(entry.snapshot)
   if (!same || prior.programEnv === "declared") entry.programEnv = "declared"
   const replaced =
     current.imports.length !== others.length ||
