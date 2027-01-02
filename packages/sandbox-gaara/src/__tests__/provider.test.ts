@@ -171,4 +171,22 @@ describe("gaara commands and files", () => {
     expect(lines).toContain("the box is starting, its address is not reachable yet (HTTP 404, 0s)")
     expect(api.boxes.size).toBe(0)
   })
+
+  it("stops waiting and deletes the box as soon as the boot is cancelled", async () => {
+    vi.stubGlobal("fetch", (async (input: string | URL, init?: RequestInit) =>
+      String(input).includes(HOST_SUFFIX)
+        ? new Response("Not Found", { status: 404 })
+        : api.fetch(input, init)) as typeof fetch)
+    const cancel = new AbortController()
+    await expect(
+      gaaraSandboxProvider.boot(makeSpec({ daemonReadyTimeoutMs: 60_000 }) as never, {
+        ...makeBootOpts(),
+        signal: cancel.signal,
+        log: line => {
+          if (line.includes("not reachable yet")) cancel.abort()
+        },
+      }),
+    ).rejects.toMatchObject({ name: "SandboxBootCancelledError" })
+    expect(api.boxes.size).toBe(0)
+  }, 5_000)
 })

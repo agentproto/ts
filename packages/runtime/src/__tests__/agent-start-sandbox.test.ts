@@ -222,10 +222,15 @@ describe("agent_start sandbox — boot box + proxy session", () => {
     const slowProvider: SandboxProvider = {
       async boot(spec, opts) {
         opts.log?.("the box is starting")
+        opts.log?.("boot diagnostics:\nDIAGNOSTICS-BODY")
+        opts.log?.("clone https://user:hunter2pw@example.test/repo failed")
+        opts.log?.("rejected key sk-ant-FAKE0123456789")
+        opts.log?.("config value opaque-config-value refused")
         await gate
         return box.provider.boot(spec, opts)
       },
     }
+    vi.stubEnv("FAKE_PROVIDER_API_KEY", "opaque-config-value")
     const notices = vi.spyOn(registry, "recordNotice")
     deps.resolveSandboxProvider = vi.fn(async (slug: string) =>
       slug === "fake" && original ? { ...original, provider: slowProvider } : null,
@@ -250,6 +255,10 @@ describe("agent_start sandbox — boot box + proxy session", () => {
       expect(notices).toHaveBeenCalledWith(starting[0]?.id, "[sandbox] the box is starting"),
     )
     expect(notices.mock.results[0]?.value).toBe(true)
+    const shown = notices.mock.calls.map(call => String(call[1])).join("\n")
+    expect(shown).toContain("clone https://example.test failed")
+    expect(shown).not.toMatch(/DIAGNOSTICS-BODY|hunter2pw|sk-ant-FAKE|opaque-config-value/)
+    vi.unstubAllEnvs()
 
     release()
     const result = await spawn

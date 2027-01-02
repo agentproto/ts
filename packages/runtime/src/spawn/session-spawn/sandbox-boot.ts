@@ -1,6 +1,7 @@
 /** Sandbox agent-session boot (extracted from session-spawn.ts, behaviour unchanged). */
 
 import { AutomaticAccessPending } from "../../lifecycle/automatic-access.js"
+import { bootNotice, secretValuesOf } from "./boot-notice.js"
 import { withSandboxAuthAutoPassthrough, withSandboxAdapterPackages, withSandboxInstallHarnesses, DeviceSpawnUnreachableError, deviceTargetOf, startDeviceSessionWithRetry, AgentStartTimeoutError, startWithinBudget, boxStartDiagnostics, uploadBoxLoginCopy, failedBootProvider, markFailedBootLedger, resolveSandboxSecret, harnessDeprecationPrefix } from "./sandbox.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { randomBytes } from "node:crypto"
@@ -595,6 +596,7 @@ export async function bootSandboxAgentSession(opts: {
 
   let host: SandboxAgentSessionHost
   let retainedBootId: string | undefined
+  const resolvedSecrets: string[] = []
   try {
     host = await createSandboxAgentSessionHost({
       provider: handle.provider,
@@ -621,14 +623,22 @@ export async function bootSandboxAgentSession(opts: {
       // seam `resolveMcpCredentialHeaders` above uses), never the bare
       // `defaultProcessEnvResolver` fallback `@agentproto/sandbox` would
       // otherwise apply when `resolver` is omitted.
-      secrets: { slugs, resolver: resolveSecret },
+      secrets: {
+        slugs,
+        resolver: async slug => {
+          const value = await resolveSecret(slug)
+          if (value !== null) resolvedSecrets.push(value)
+          return value
+        },
+      },
       // The daemon's own log stream: one line per provider boot phase, so a
       // slow create/running/daemon-healthy boot is traceable from
       // `daemon.log` instead of silent until it fails.
-      // The session row shows the same lines while it is still `starting`.
+      // The session row shows them too while it is still `starting`, masked.
       log: (line: string) => {
         console.warn(line)
-        opts.onNotice?.(`[sandbox] ${line}`)
+        const notice = bootNotice(line, [...resolvedSecrets, ...secretValuesOf(serveSpec.config, process.env)])
+        if (notice !== undefined) opts.onNotice?.(`[sandbox] ${notice}`)
       },
       ...(opts.signal ? { signal: opts.signal } : {}),
       // An `egressIp: "auto"` computer box picks a pool slot whose address is

@@ -25,6 +25,7 @@
  */
 
 import { randomBytes, randomUUID } from "node:crypto"
+import { setTimeout as delay } from "node:timers/promises"
 import type {
   BootedSandbox,
   SandboxBootOpts,
@@ -192,6 +193,24 @@ function throwIfCancelled(opts: SandboxBootOpts, boxId?: string): void {
   if (opts.signal?.aborted) throw new SandboxBootCancelledError("sandbox boot cancelled", boxId)
 }
 
+/** `work`, abandoned as soon as the boot is cancelled: the health wait alone
+ *  can last 15 minutes, on a box that is billed meanwhile. */
+async function unlessCancelled<T>(work: Promise<T>, opts: SandboxBootOpts, boxId: string): Promise<T> {
+  const { signal } = opts
+  if (!signal) return work
+  let onAbort = (): void => {}
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new SandboxBootCancelledError("sandbox boot cancelled", boxId))
+    if (signal.aborted) onAbort()
+    else signal.addEventListener("abort", onAbort, { once: true })
+  })
+  try {
+    return await Promise.race([work, cancelled])
+  } finally {
+    signal.removeEventListener("abort", onAbort)
+  }
+}
+
 function asProviderError(err: unknown): unknown {
   return isGaaraCapacityError(err)
     ? new SandboxQuotaError(
@@ -274,6 +293,8 @@ async function provision(
       return line?.slice(key.length + 1)
     },
     resolveUrl: port => publicUrl(client, boxId, port),
+    // Ends the abandoned health poll of a cancelled boot.
+    sleep: ms => delay(ms, undefined, { signal: opts.signal }),
     async fetch(url, init) {
       const answer = await fetch(url, init).catch((error: unknown) => {
         stillWaiting("no answer")
@@ -490,10 +511,10 @@ export function createGaaraSandboxProvider(baseConfig: GaaraSandboxSpecConfig = 
       }
       try {
         throwIfCancelled(opts, boxId)
-        await waitUntilRunning(client, boxId, READY_TIMEOUT_MS)
+        await unlessCancelled(waitUntilRunning(client, boxId, READY_TIMEOUT_MS), opts, boxId)
         opts.log?.("running")
         throwIfCancelled(opts, boxId)
-        const daemon = await provision(client, boxId, config, opts, false)
+        const daemon = await unlessCancelled(provision(client, boxId, config, opts, false), opts, boxId)
         throwIfCancelled(opts, boxId)
         return await toBootedSandbox(client, boxId, daemon, config, atStop, spec)
       } catch (err) {
@@ -517,7 +538,7 @@ export function createGaaraSandboxProvider(baseConfig: GaaraSandboxSpecConfig = 
       }
       throwIfCancelled(opts, sandboxId)
       await client.setAutoStop(sandboxId, config.timeoutSeconds, atStop)
-      const daemon = await provision(client, sandboxId, config, opts, true)
+      const daemon = await unlessCancelled(provision(client, sandboxId, config, opts, true), opts, sandboxId)
       // A cancelled reconnect leaves the box alone: it did not create it.
       throwIfCancelled(opts, sandboxId)
       return toBootedSandbox(client, sandboxId, daemon, config, atStop, spec)
