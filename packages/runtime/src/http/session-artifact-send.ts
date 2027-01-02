@@ -36,8 +36,6 @@ export function buildArtifactWrapper(document: string): string {
   var address = new URL(location.href)
   ${CREDENTIAL_PARAMS.map((name) => `address.searchParams.delete("${name}")`).join("\n  ")}
   var fragment = /[#&](${[...CREDENTIAL_PARAMS, "link"].join("|")})=/.test(address.hash) ? "" : address.hash
-  // Only the query and fragment change, which an opaque (sandboxed) origin accepts: checked in Chromium and WebKit,
-  // and by session-artifact-browser.test.ts, which CI runs in a real browser.
   history.replaceState(null, "", address.pathname + address.search + fragment)
   var frame = document.createElement("iframe")
   frame.setAttribute("sandbox", "${ARTIFACT_FRAME_SANDBOX}")
@@ -52,6 +50,9 @@ export function sendArtifact(req: IncomingMessage, res: ServerResponse, contentT
   const headers = artifactHeaders(contentType)
   if (SCRIPTABLE_RE.test(headers["content-type"]!) && carriesCredential(req) && isDocumentLoad(req)) {
     const page = Buffer.from(buildArtifactWrapper(bytes.toString("utf8")), "utf8")
+    // `...headers` keeps the CSP `sandbox` on the wrapper on purpose: this response never runs on the daemon's origin. Keep it: it does
+    // not block the wrapper's `history.replaceState`, which changes only query and fragment (the URL rewrite rule compares URL parts, not
+    // origins). session-artifact-browser.test.ts proves it under these headers, in the real Chrome CI runs.
     res.writeHead(200, {
       ...headers,
       "content-type": "text/html; charset=utf-8",
