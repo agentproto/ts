@@ -457,6 +457,30 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
       ? { options: sessionConfig.options as SpawnAgentSessionInput["options"] }
       : {}),
   }
+  // Inherit the parent caller's model/access when nothing was specified by the
+  // caller, a favorite/preset, or a space default — and only for the same
+  // harness. Explicit choices always win. Never grant access the parent lacks.
+  const callerParentId = callerScope?.ownerSessionId ?? ctx.input.autoParentSessionId ?? ctx.input.callerSessionId
+  const callerParent = callerParentId ? registry.get(callerParentId) : undefined
+  if (callerParent) {
+    const childHarness = ctx.input.harness ?? ctx.input.adapter
+    const parentHarness = callerParent.harness ?? callerParent.adapter
+    const sameHarness = Boolean(childHarness && parentHarness && childHarness === parentHarness)
+    if (sameHarness) {
+      if (ctx.input.model === undefined && typeof callerParent.model === "string" && callerParent.model.length > 0) {
+        ctx.input = { ...ctx.input, model: callerParent.model }
+      }
+      if (ctx.input.access === undefined && callerParent.accessProfile?.profileRef) {
+        ctx.input = {
+          ...ctx.input,
+          access: {
+            profileRef: callerParent.accessProfile.profileRef,
+            ...(callerParent.accessProfile.subaccount?.id ? { subaccount: callerParent.accessProfile.subaccount.id } : {}),
+          },
+        }
+      }
+    }
+  }
   // ACCOUNT SLOTS (AIP-46 access axis): every `slot:<name>` ref in the merged
   // access (request, preset, harness preset, manifest) becomes the real
   // profile id HERE, before anything reads it: the profile gate, host auth
