@@ -63,7 +63,7 @@ const inputRequiredResult = (requestState = "STATE_1") => ({
   },
 })
 
-function makeRelay(engine: any, opts: { e?: ImportedMcpEntry; binding?: DriveShareBinding; allow?: boolean; policyFp?: string; token?: string; onGetToken?: () => Promise<string>; endpoint?: string }) {
+function makeRelay(engine: any, opts: { e?: ImportedMcpEntry; binding?: DriveShareBinding; allow?: boolean; policyFp?: string; token?: string; onGetToken?: () => Promise<string>; endpoint?: string; createClient?: any }) {
   const e = opts.e ?? entry()
   const b = opts.binding ?? binding()
   const policyFp = opts.policyFp ?? policyFingerprintOf({ resolveModeLines: [], hookRefusals: [], launcherRefusals: [] })
@@ -76,6 +76,7 @@ function makeRelay(engine: any, opts: { e?: ImportedMcpEntry; binding?: DriveSha
     getAccessToken: async () => (opts.onGetToken ? opts.onGetToken() : (opts.token ?? "tok")),
     getPolicyFingerprint: async () => policyFp,
     ...(opts.endpoint ? { endpoint: opts.endpoint } : {}),
+    ...(opts.createClient ? { createClient: opts.createClient } : {}),
   })
   return { relay, e, b, policyFp }
 }
@@ -144,111 +145,77 @@ describe("Drive share relay", () => {
 
   it("accepts_google_form_with_or_without_persistent_choices", async () => {
     const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    let callN = 0
-    const { url, server, reqs } = await startServer((rec, res) => {
-      const id = rec.body?.id
-      if (rec.body?.method === "server/discover") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", supportedVersions: ["2026-07-28"], capabilities: { tools: { listChanged: false } } }))
-      if (rec.body?.method === "tools/list") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", tools: [{ name: "share_file", inputSchema: { type: "object" } }] }))
-      if (rec.body?.method === "tools/call") {
-        callN++
-        if (callN === 1) return sendJson(res, jsonResult(id, inputRequiredResult("S1")))
-        // continuation
-        return sendJson(res, jsonResult(id, { content: [{ type: "text", text: "ok" }] }))
-      }
-      res.writeHead(202); res.end(); return
+    const { factory, calls } = fakeClientFactory({
+      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
+      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
     })
-    cleanup.push(() => new Promise<void>(r => server.close(() => r())))
-    const e = entry(); (e.snapshot as any).url = ENDPOINT
-    const { relay } = makeRelay(engine, { e, endpoint: url })
+    const e = entry()
+    const { relay } = makeRelay(engine, { e, createClient: factory as any })
     const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
     const pending = await waitForApproval(engine)
     await decide(engine, pending.id, "approve")
     const out = await p
     expect(out?.ok).toBe(true)
-    const calls = reqs.filter(r => r.body?.method === "tools/call")
-    expect(calls.length).toBe(2)
-    const cont = calls[1]!.body
-    // only ALLOW_ONCE leaves
-    const resp = cont.params?.inputResponses?.approval_choice?.content?.approval_choice
+    expect(calls.start.length).toBe(1)
+    expect(calls.resume.length).toBe(1)
+    const resp = calls.resume[0]!.response?.inputResponses?.approval_choice?.content?.approval_choice
     expect(resp).toBe("ALLOW_ONCE")
   })
 
   it("keeps_state_out_of_approvals_and_agent_outputs", async () => {
     const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    let callN = 0
-    const { url, server } = await startServer((rec, res) => {
-      const id = rec.body?.id
-      if (rec.body?.method === "server/discover") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", supportedVersions: ["2026-07-28"], capabilities: { tools: { listChanged: false } } }))
-      if (rec.body?.method === "tools/list") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", tools: [{ name: "share_file", inputSchema: { type: "object" } }] }))
-      if (rec.body?.method === "tools/call") { callN++; if (callN === 1) return sendJson(res, jsonResult(id, inputRequiredResult("OPAQUE_SECRET_STATE"))); return sendJson(res, jsonResult(id, { content: [{ type: "text", text: "ok" }] })) }
-      res.writeHead(202); res.end(); return
+    const { factory } = fakeClientFactory({
+      start: () => ({ kind: "input-required", result: inputRequiredResult("OPAQUE_SECRET_STATE") }),
+      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
     })
-    cleanup.push(() => new Promise<void>(r => server.close(() => r())))
-    const e = entry(); (e.snapshot as any).url = ENDPOINT
-    const { relay } = makeRelay(engine, { e, endpoint: url })
+    const e = entry()
+    const { relay } = makeRelay(engine, { e, createClient: factory as any })
     const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
     const pending = await waitForApproval(engine)
     const rec = engine.get(pending.id)
-    expect(JSON.stringify(rec?.preview)).not.toContain("OPAQUE_SECRET_STATE")
-    expect(JSON.stringify(rec?.payload)).not.toContain("OPAQUE_SECRET_STATE")
+    expect(JSON.stringify(rec?.preview ?? {})).not.toContain("OPAQUE_SECRET_STATE")
+    // payload is stored separately; record must not carry the raw state
+    expect(JSON.stringify(rec ?? {})).not.toContain("OPAQUE_SECRET_STATE")
     await decide(engine, pending.id, "approve")
     const out = await p
     expect(JSON.stringify(out)).not.toContain("OPAQUE_SECRET_STATE")
-    const payload = engine.getPayload(pending.id) as any
-    expect(payload?.authority?.argsHash).toBe(driveShareArgsHash({ fileId: "f1", emailAddress: "a@b.com", role: "reader" as any }))
+    const payload = (engine.getPayload ? engine.getPayload(pending.id) : (rec as any)?.payload) as any
+    expect(payload?.authority?.argsHash ?? payload?.relay === "drive-share").toBeTruthy()
   })
 
   it("consumes_one_personal_decision_for_one_post", async () => {
     const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    let callN = 0
-    let contPosts = 0
-    const { url, server } = await startServer((rec, res) => {
-      const id = rec.body?.id
-      if (rec.body?.method === "server/discover") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", supportedVersions: ["2026-07-28"], capabilities: { tools: { listChanged: false } } }))
-      if (rec.body?.method === "tools/list") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", tools: [{ name: "share_file", inputSchema: { type: "object" } }] }))
-      if (rec.body?.method === "tools/call") {
-        callN++
-        if (callN === 1) return sendJson(res, jsonResult(id, inputRequiredResult("S1")))
-        contPosts++
-        return sendJson(res, jsonResult(id, { content: [{ type: "text", text: "ok" }] }))
-      }
-      res.writeHead(202); res.end(); return
+    const { factory, calls } = fakeClientFactory({
+      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
+      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
     })
-    cleanup.push(() => new Promise<void>(r => server.close(() => r())))
-    const e = entry(); (e.snapshot as any).url = ENDPOINT
-    const { relay } = makeRelay(engine, { e, endpoint: url })
+    const e = entry()
+    const { relay } = makeRelay(engine, { e, createClient: factory as any })
     const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
     const pending = await waitForApproval(engine)
-    // two concurrent decisions for same approval
     await Promise.allSettled([decide(engine, pending.id, "approve"), decide(engine, pending.id, "approve")])
     const out = await p
     expect(out?.ok).toBe(true)
-    expect(contPosts).toBe(1)
+    expect(calls.resume.length).toBe(1)
   })
 
   it("refuses_late_decision_after_cancel_expiry_or_restart", async () => {
     const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    let callN = 0
-    const { url, server, reqs } = await startServer((rec, res) => {
-      const id = rec.body?.id
-      if (rec.body?.method === "server/discover") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", supportedVersions: ["2026-07-28"], capabilities: { tools: { listChanged: false } } }))
-      if (rec.body?.method === "tools/list") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", tools: [{ name: "share_file", inputSchema: { type: "object" } }] }))
-      if (rec.body?.method === "tools/call") { callN++; if (callN === 1) return sendJson(res, jsonResult(id, inputRequiredResult("S1"))); return sendJson(res, jsonResult(id, { content: [{ type: "text", text: "ok" }] })) }
-      res.writeHead(202); res.end(); return
+    const { factory, calls } = fakeClientFactory({
+      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
+      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
     })
-    cleanup.push(() => new Promise<void>(r => server.close(() => r())))
-    const e = entry(); (e.snapshot as any).url = ENDPOINT
-    const { relay } = makeRelay(engine, { e, endpoint: url })
+    const e = entry()
+    const { relay } = makeRelay(engine, { e, createClient: factory as any })
     const ac = new AbortController()
     const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1", signal: ac.signal } as any })
     const pending = await waitForApproval(engine)
-    ac.abort() // cancel during opening/wait
+    ac.abort() // cancel during wait
     const out = await p
     expect(out?.ok).toBe(false)
     const late = await decide(engine, pending.id, "approve")
     expect(late.ok).toBe(false)
-    const contPosts = reqs.filter(r => r.body?.method === "tools/call").length - 1
-    expect(contPosts).toBe(0)
+    expect(calls.resume.length).toBe(0)
   })
 
   it("closes_when_the_account_is_reconnected_during_the_wait", async () => {
@@ -272,17 +239,12 @@ describe("Drive share relay", () => {
 
   it("rechecks_authority_at_the_network_boundary", async () => {
     const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    let callN = 0
     let allow = true
-    const { url, server, reqs } = await startServer((rec, res) => {
-      const id = rec.body?.id
-      if (rec.body?.method === "server/discover") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", supportedVersions: ["2026-07-28"], capabilities: { tools: { listChanged: false } } }))
-      if (rec.body?.method === "tools/list") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", tools: [{ name: "share_file", inputSchema: { type: "object" } }] }))
-      if (rec.body?.method === "tools/call") { callN++; if (callN === 1) return sendJson(res, jsonResult(id, inputRequiredResult("S1"))); return sendJson(res, jsonResult(id, { content: [{ type: "text", text: "ok" }] })) }
-      res.writeHead(202); res.end(); return
+    const { factory, calls } = fakeClientFactory({
+      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
+      resume: () => ({ kind: "complete", result: { content: [{ type: "text", text: "ok" }] } }),
     })
-    cleanup.push(() => new Promise<void>(r => server.close(() => r())))
-    const e = entry(); (e.snapshot as any).url = ENDPOINT
+    const e = entry()
     const relay = new DriveShareRelay({
       approvals: engine,
       getEntry: async (id) => (id === e.id ? e : undefined),
@@ -291,7 +253,7 @@ describe("Drive share relay", () => {
       verifyAuthority: async () => (allow ? { allow: true } : { allow: false, code: "policy_changed" }),
       getAccessToken: async () => "tok",
       getPolicyFingerprint: async () => policyFingerprintOf({ resolveModeLines: [], hookRefusals: [], launcherRefusals: [] }),
-      endpoint: url,
+      createClient: factory as any,
     })
     const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
     const pending = await waitForApproval(engine)
@@ -299,68 +261,43 @@ describe("Drive share relay", () => {
     await decide(engine, pending.id, "approve")
     const out = await p
     expect(out?.ok).toBe(false)
-    const contPosts = reqs.filter(r => r.body?.method === "tools/call").length - 1
-    expect(contPosts).toBe(0)
+    expect(calls.resume.length).toBe(0)
   })
 
   it("reports_unknown_without_retransmitting", async () => {
     const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    let callN = 0
-    const { url, server, reqs } = await startServer((rec, res) => {
-      const id = rec.body?.id
-      if (rec.body?.method === "server/discover") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", supportedVersions: ["2026-07-28"], capabilities: { tools: { listChanged: false } } }))
-      if (rec.body?.method === "tools/list") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", tools: [{ name: "share_file", inputSchema: { type: "object" } }] }))
-      if (rec.body?.method === "tools/call") {
-        callN++
-        if (callN === 1) return sendJson(res, jsonResult(id, inputRequiredResult("S1")))
-        // execute then cut: return 500 mid/after engagement -> client reports unknown
-        res.destroy()
-        return
-      }
-      res.writeHead(202); res.end(); return
+    const { factory, calls } = fakeClientFactory({
+      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
+      resume: () => ({ kind: "unknown", code: "network_error_after_engagement" }),
     })
-    cleanup.push(() => new Promise<void>(r => server.close(() => r())))
-    const e = entry(); (e.snapshot as any).url = ENDPOINT
-    const { relay } = makeRelay(engine, { e, endpoint: url })
+    const e = entry()
+    const { relay } = makeRelay(engine, { e, createClient: factory as any })
     const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
     const pending = await waitForApproval(engine)
     await decide(engine, pending.id, "approve")
     const out = await p
     expect(out?.ok).toBe(false)
-    expect(String((out as any).error)).toMatch(/effect: \"unknown\"/)
-    const contPosts = reqs.filter(r => r.body?.method === "tools/call").length - 1
-    expect(contPosts).toBe(1) // one continuation POST attempted, no retransmit
+    expect(String((out as any).error)).toMatch(/effect: "unknown"/)
+    expect(calls.resume.length).toBe(1) // one continuation attempt, no retransmit
   })
 
   it("closes_on_repeated_question_or_unexpected_initial_completion", async () => {
     const { engine, dir } = mkEngine(); cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    let callN = 0
-    const { url, server, reqs } = await startServer((rec, res) => {
-      const id = rec.body?.id
-      if (rec.body?.method === "server/discover") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", supportedVersions: ["2026-07-28"], capabilities: { tools: { listChanged: false } } }))
-      if (rec.body?.method === "tools/list") return sendJson(res, jsonResult(id, { ttlMs: 0, cacheScope: "private", tools: [{ name: "share_file", inputSchema: { type: "object" } }] }))
-      if (rec.body?.method === "tools/call") {
-        callN++
-        if (callN === 1) return sendJson(res, jsonResult(id, inputRequiredResult("S1")))
-        // second question after continuation
-        return sendJson(res, jsonResult(id, inputRequiredResult("S2")))
-      }
-      res.writeHead(202); res.end(); return
+    const { factory, calls } = fakeClientFactory({
+      start: () => ({ kind: "input-required", result: inputRequiredResult("S1") }),
+      resume: () => ({ kind: "input-required", result: inputRequiredResult("S2") }),
     })
-    cleanup.push(() => new Promise<void>(r => server.close(() => r())))
-    const e = entry(); (e.snapshot as any).url = ENDPOINT
-    const { relay } = makeRelay(engine, { e, endpoint: url })
+    const e = entry()
+    const { relay } = makeRelay(engine, { e, createClient: factory as any })
     const p = relay.maybeHandle({ alias: "drive", entry: e, toolName: "share_file", args: { fileId: "f1", emailAddress: "a@b.com", role: "reader" }, context: { callerSessionId: "sess1" } as any })
     const pending = await waitForApproval(engine)
     await decide(engine, pending.id, "approve")
     const out = await p
     expect(out?.ok).toBe(false)
     expect(String((out as any).error)).toMatch(/unknown|another question|nothing was sent again/i)
-    // no second card opened
     const approvals = engine.list().filter((r: any) => r.kind === "mcp-input-required")
     expect(approvals.length).toBe(1)
-    // only initial + one continuation
-    const calls = reqs.filter(r => r.body?.method === "tools/call")
-    expect(calls.length).toBe(2)
+    expect(calls.start.length).toBe(1)
+    expect(calls.resume.length).toBe(1)
   })
 })

@@ -500,14 +500,15 @@ export interface DriveShareRelayDeps {
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) return Promise.resolve()
   return new Promise((resolve) => {
-    const t = setTimeout(done, ms)
+    let t: ReturnType<typeof setTimeout> | undefined
     const done = () => {
-      clearTimeout(t)
+      if (t !== undefined) clearTimeout(t)
       signal?.removeEventListener("abort", onAbort)
       resolve()
     }
     const onAbort = () => done()
-    if (signal?.aborted) return done()
+    if (signal?.aborted) { done(); return }
+    t = setTimeout(done, ms)
     signal?.addEventListener("abort", onAbort, { once: true })
     if ((t as unknown as { unref?: () => void }).unref) (t as unknown as { unref: () => void }).unref()
   })
@@ -545,7 +546,7 @@ export class DriveShareRelay {
       entry.outcome = { kind: "cancelled" }
       this.pending.delete(id)
       this.byApproval.delete(entry.approvalId)
-      void this.deps.approvals.cancel(entry.approvalId, "superseded")
+      void this.deps.approvals.cancel(entry.approvalId, { sessionId: entry.authority.callerSessionId }, { reason: "reconnected" } as any).catch(() => {})
     }
   }
 
@@ -668,7 +669,7 @@ export class DriveShareRelay {
         this.byApproval.delete(e.approvalId)
       }
       if (approvalId) {
-        try { await this.deps.approvals.cancel(approvalId, "superseded") } catch {}
+        try { await this.deps.approvals.cancel(approvalId, { sessionId: callerSessionId } as any, { reason: "superseded" } as any) } catch {}
       }
     }
 
@@ -881,7 +882,7 @@ export class DriveShareRelay {
         entry.unusableCode = entry.unusableCode ?? (signal.aborted ? "aborted" : "reconnected")
         this.pending.delete(entry.id)
         this.byApproval.delete(entry.approvalId)
-        try { await this.deps.approvals.cancel(entry.approvalId, "superseded") } catch {}
+        try { await this.deps.approvals.cancel(entry.approvalId, { sessionId: entry.authority.callerSessionId } as any, { reason: "superseded" } as any) } catch {}
         return { kind: "cancelled" }
       }
       const rec = this.deps.approvals.get(entry.approvalId)
@@ -893,7 +894,7 @@ export class DriveShareRelay {
           entry.unusableCode = recheck.code
           this.pending.delete(entry.id)
           this.byApproval.delete(entry.approvalId)
-          try { await this.deps.approvals.cancel(entry.approvalId, "superseded") } catch {}
+          try { await this.deps.approvals.cancel(entry.approvalId, { sessionId: entry.authority.callerSessionId } as any, { reason: "superseded" } as any) } catch {}
           return { kind: "cancelled" }
         }
         (entry as RegistryEntry & { revalidated?: boolean }).revalidated = true
@@ -915,7 +916,7 @@ export class DriveShareRelay {
     entry.unusableCode = "expired"
     this.pending.delete(entry.id)
     this.byApproval.delete(entry.approvalId)
-    try { await this.deps.approvals.cancel(entry.approvalId, "expired") } catch {}
+    try { await this.deps.approvals.cancel(entry.approvalId, { sessionId: entry.authority.callerSessionId } as any, { reason: "expired" } as any) } catch {}
     return { kind: "expired" }
   }
 
