@@ -299,6 +299,26 @@ describe("/sessions/:id/artifacts*", () => {
     }
   })
 
+  it.each([
+    ["text/html; charset=windows-1252", "latin1"],
+    ["text/html; charset=utf-8", "utf8"],
+    ["text/html", "utf8"],
+    ["text/html; charset=no-such-encoding", "utf8"],
+  ] as const)("wraps a %s document with its characters intact", async (mimeType, encoding) => {
+    const { port, sessionId, stop } = await startServer()
+    try {
+      await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ key: "page", mimeType, bytes: Buffer.from("<p>café</p>", encoding).toString("base64") }),
+      })
+      const res = await load(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts/page/raw?token=${TOKEN}`, { "sec-fetch-dest": "document" })
+      expect(res.text).toContain("café")
+    } finally {
+      await stop()
+    }
+  })
+
   it("takes the credential out of the address before it creates the frame", () => {
     const document = `<p></p><script>x("</scr" + "ipt>")</script>`
     const page = buildArtifactWrapper(document)
