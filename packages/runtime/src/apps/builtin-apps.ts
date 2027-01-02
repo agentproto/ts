@@ -89,12 +89,13 @@ export const OWN_ORIGIN_PANEL_READS: Readonly<Record<string, readonly string[]>>
 /**
  * The same reads, for the paths that carry an ID instead of being one fixed route: a card's link names one request, so
  * its page reads `GET /approvals/<id>` on its own host. The pattern names an approval id and nothing else — one path
- * segment, the daemon's own prefix, no `/`, no query — so a word that merely looks like an id (`/approvals/Rules`) is
- * still refused at the edge. What it reaches is narrower than the list the panel already reads, and the route's own
+ * segment, the daemon's own prefixes (`apr_` for a request, `apd_` for its decision), no `/`, no query — so a word that
+ * merely looks like an id (`/approvals/Rules`) and the operator's routing table (`/approvals/routing`) are still refused
+ * at the edge. What it reaches is narrower than the list the panel already reads, and the route's own
  * checks still decide what this reader may see.
  */
 export const OWN_ORIGIN_PANEL_READ_PATTERNS: Readonly<Record<string, readonly RegExp[]>> = {
-  [APPROVALS_PANEL_APP_ID]: [/^\/approvals\/apr_[a-z0-9]{1,64}$/],
+  [APPROVALS_PANEL_APP_ID]: [/^\/approvals\/ap[rd]_[A-Za-z0-9]{1,64}$/],
 }
 
 /**

@@ -237,7 +237,8 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
   statusEl.textContent = ""
   moreEl.hidden = true
   const show = (view: SingleRequestView): void => { listEl.innerHTML = renderSingle(view) }
-  show({ kind: "error" })
+  // While the answer is on its way, the page says it is loading: never "could not be read, try again".
+  listEl.innerHTML = `<div class="empty">Loading…</div>`
   fetch(`/approvals/${encodeURIComponent(id)}`, { headers: { accept: "application/json" }, cache: "no-store" })
     .then(async res => show(singleRequestView(res.status, res.ok ? await res.json() : undefined)))
     .catch(() => show({ kind: "error" }))
