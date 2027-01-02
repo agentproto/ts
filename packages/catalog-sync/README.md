@@ -234,6 +234,8 @@ comparison a reviewer would want. `audit-endpoints` runs the other way round:
 ```
 catalog-sync audit-endpoints [--json] [--limit N] [--ratio R]
                              [--percent P] [--max-age-days D]
+                             [--report <saved.json>]
+catalog-sync audit-outcome <saved.json> <exit-code>
 ```
 
 - It fetches the LIVE per-host panels the generators read (public, keyless) and
@@ -268,6 +270,17 @@ catalog-sync audit-endpoints [--json] [--limit N] [--ratio R]
   one says so instead of going quiet.
 
 Run it BEFORE `generate --refresh`, or the snapshot it compares against is gone.
+
+`--report <file>` renders a run that already happened, from the JSON it saved:
+no network, and the text and the JSON cannot disagree about what was measured.
+That is what a scheduled job uses to fetch once and still log both.
+
+`audit-outcome <file> <exit-code>` prints `outcome=…` and `reasons=…` — what the
+run PROVED, rather than what it exited with. A crash, a missing build or an
+unreadable report leaves a non-zero status too, and calling that "a published
+price moved" would send a reviewer after a number nobody measured. The four
+outcomes are `clean`, `breach`, `incomplete` and `did-not-run`; the last one is
+deliberately not a synonym for clean.
 
 ### `llm:context-windows`
 

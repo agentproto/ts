@@ -40,6 +40,18 @@ describe("audit-endpoints flags", () => {
     expect(parsed).toEqual({ ok: true, args: { json: false, options: { limit: 0 } } })
   })
 
+  it("reads --report as a path to render, not as a number", () => {
+    expect(parseAuditArgs(["--report", "/tmp/endpoint-audit.json"])).toEqual({
+      ok: true,
+      args: { json: false, options: { report: "/tmp/endpoint-audit.json" } },
+    })
+  })
+
+  it("refuses --report without a path", () => {
+    expect(failure(["--report"])).toContain("--report")
+    expect(failure(["--report", "--json"])).toContain("--report")
+  })
+
   it("refuses an unknown flag instead of mistaking it for a positional no-op", () => {
     // A typo must fail the job: silently auditing with defaults is how a
     // scheduled check stops checking anything.
