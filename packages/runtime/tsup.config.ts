@@ -1,4 +1,9 @@
+import { copyFile } from "node:fs/promises"
 import { createTsupConfig } from "@agentproto/tooling/tsup/base"
+
+// Standalone program run with `node <path>` by a local-file action: shipped as
+// `.js`, a copy of its `.mjs` output (it imports Node built-ins only).
+const COMPANION = "mcp/modern/drive-upload-companion"
 
 // `tool-surface` loads the runtime lazily (HOME must be swapped first); keep
 // that import external so its bundle does not inline a second copy of index.
@@ -17,7 +22,9 @@ export default createTsupConfig({
  * @agentproto/runtime v0.1.0-alpha
  * Long-running gateway: MCP server + HTTP transport + HEARTBEAT autonomy + conversation persistence over a workspace dir.
  */`,
+  onSuccess: () => copyFile(`dist/${COMPANION}.mjs`, `dist/${COMPANION}.js`),
   entry: {
+    [COMPANION]: `src/${COMPANION}.ts`,
     index: "src/index.ts",
     "browser-screencast": "src/browser/screencast.ts",
     "catalog-models": "src/catalog-models.ts",
