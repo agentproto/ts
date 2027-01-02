@@ -26,7 +26,7 @@ import { runWithProof } from "../../operator-proof/context.js"
 import { createSessionEventBus } from "../../sessions/event-bus.js"
 import { MCP_IMPORT_CARD_MAX } from "../consent/card.js"
 import { canonicalImportContent, importContentHash, serialiseImportContent } from "../consent/content.js"
-import { handleImportPropose, MCP_IMPORT_PROPOSE_PATH, MCP_IMPORT_REFUSED_DELAY_MS } from "../consent/propose.js"
+import { handleImportPropose, MCP_IMPORT_CARD_WINDOW_MS, MCP_IMPORT_PROPOSE_PATH, MCP_IMPORT_REFUSED_DELAY_MS } from "../consent/propose.js"
 import { consentSecretRef, resolveConsentSecrets } from "../consent/secret-source.js"
 
 const OWNER = "42"
@@ -398,6 +398,33 @@ describe("the route", () => {
     expect([await ask(session("b"), "b1"), await ask(session("b"), "b2"), await ask(session("c"), "c1")]).toEqual([201, 201, 429])
     for (let i = 0; i < 5; i++) expect(await ask({ kind: "operator" }, `o${i}`)).toBe(201)
     expect(await ask({ kind: "operator" }, "o5")).toBe(429)
+  })
+
+  it("counts the cards sent over a window, so proposing and cancelling in a loop stops sending them", async () => {
+    await setup({ ...CARDS, mcpImportProposals: true })
+    const loop = async (caller: CallerProof, times: number, prefix: string) => {
+      const statuses: number[] = []
+      for (let i = 0; i < times; i++) {
+        const { status, body } = await askAs(caller, `${prefix}${i}`)
+        statuses.push(status)
+        if (status === 201) await engine.cancel(body.requestId, "sessionId" in caller ? { sessionId: caller.sessionId } : { operator: true })
+        else expect(body.error).toBe("too_many_cards")
+      }
+      return statuses
+    }
+    expect(await loop(session("a"), 6, "a")).toEqual([201, 201, 201, 201, 429, 429])
+    expect(await loop(session("b"), 5, "b")).toEqual([201, 201, 201, 201, 429])
+    // All sessions together: 8. The operator keeps its own share of 10.
+    expect(await loop(session("c"), 1, "c")).toEqual([429])
+    expect(await loop({ kind: "operator" }, 11, "o")).toEqual([...Array<number>(10).fill(201), 429])
+    await cardFor(18)
+
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + MCP_IMPORT_CARD_WINDOW_MS + 1_000)
+    try {
+      expect(await loop(session("a"), 1, "again")).toEqual([201])
+    } finally {
+      later.mockRestore()
+    }
   })
 
   it("does not let a session propose a refused content again before the delay", async () => {
