@@ -4527,6 +4527,9 @@ importers:
       '@agentproto/command-sandbox':
         specifier: workspace:*
         version: link:../command-sandbox
+      '@agentproto/connector':
+        specifier: workspace:*
+        version: link:../connector
       '@agentproto/conversation':
         specifier: workspace:*
         version: link:../conversation

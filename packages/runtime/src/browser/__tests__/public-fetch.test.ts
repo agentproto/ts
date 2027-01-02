@@ -4,7 +4,7 @@ import { createServer, type RequestListener, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { networkInterfaces } from "node:os"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fetchPublicPage, isPublicAddress } from "../public-fetch.js"
+import { fetchPublicPage, isPublicAddress, requestPublic } from "../public-fetch.js"
 
 const servers: Server[] = []
 afterEach(() => { for (const s of servers.splice(0)) s.close() })
@@ -60,5 +60,38 @@ describe("fetchPublicPage", () => {
   it("reads http and https only, and stops waiting for a name when aborted", async () => {
     await expect(fetchPublicPage("file:///etc/hosts", signal())).rejects.toThrow(/only http and https/)
     await expect(fetchPublicPage("http://site.example/", AbortSignal.timeout(30), { resolve: () => new Promise(() => {}) })).rejects.toThrow(/aborted/)
+  })
+})
+
+describe("requestPublic", () => {
+  it("keeps caller headers on the same origin and drops them when the port changes", async () => {
+    const seen: Record<string, string | string[] | undefined>[] = []
+    const target = await serve((req, res) => { seen.push(req.headers); res.end("done") })
+    const origin = await serve((req, res) => {
+      seen.push(req.headers)
+      const location = req.url === "/" ? "/next" : "http://127.0.0.1:" + target + "/"
+      res.writeHead(307, { location }).end()
+    })
+
+    const result = await requestPublic("http://127.0.0.1:" + origin + "/", signal(), {
+      headers: { host: "caller.example", "x-caller": "fixture" },
+    }, { admits: () => true })
+
+    expect(result.body).toBe("done")
+    expect(seen.map(h => h["x-caller"])).toEqual(["fixture", "fixture", undefined])
+    expect(seen[2]?.host).toBe("127.0.0.1:" + target)
+  })
+
+  it("settles an identity-encoded response before the stream ends", async () => {
+    const port = await serve((_req, res) => {
+      res.writeHead(200, { "content-encoding": "identity" })
+      res.write("ready")
+    })
+
+    const result = await requestPublic("http://127.0.0.1:" + port + "/", signal(), {
+      settled: text => text === "ready",
+    }, { admits: () => true })
+
+    expect(result.body).toBe("ready")
   })
 })

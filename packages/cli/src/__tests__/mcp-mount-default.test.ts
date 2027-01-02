@@ -16,6 +16,7 @@ function harness(ids: string[], seed: { bundle?: Bundle; config?: AgentprotoConf
   }
   const state = { bundles: new Map<string, Bundle>(seed.bundle ? [[seed.bundle.id, seed.bundle]] : []), config: seed.config ?? {} }
   const deps = {
+    interactive: true,
     loadImports: async () => imports,
     getBundle: async (id: string) => state.bundles.get(id),
     createBundle: async (b: Bundle) => void state.bundles.set(b.id, b),
@@ -50,6 +51,21 @@ describe("agentproto mcp mount-default", () => {
     const r3 = await mountDefault("hermes", ["b"], h.deps)
     expect(r3).toMatchObject({ bundle: "unchanged", added: [], linked: false })
   })
+
+  for (const [who, facts] of [
+    ["without a terminal", { interactive: false }],
+    ["started by the daemon", { startedByDaemon: true }],
+    ["inside a daemon session", { insideDaemonSession: true }],
+  ] as const) {
+    it(`is refused ${who}: no bundle, no config change`, async () => {
+      const h = harness(["a"])
+      await expect(mountDefault("claude-code", ["a"], { ...h.deps, ...facts })).rejects.toThrow(
+        /nothing was saved[^\n]*\n  agentproto mcp mount-default claude-code a$/,
+      )
+      expect(h.state.bundles.size).toBe(0)
+      expect(h.state.config).toEqual({})
+    })
+  }
 
   it("rejects unknown ids and bad adapter slugs without writing anything", async () => {
     const h = harness(["a"])

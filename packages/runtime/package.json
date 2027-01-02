@@ -160,6 +160,11 @@
       "import": "./dist/mcp-import-resolve.mjs",
       "default": "./dist/mcp-import-resolve.mjs"
     },
+    "./mcp-library": {
+      "types": "./dist/mcp-library.d.ts",
+      "import": "./dist/mcp-library.mjs",
+      "default": "./dist/mcp-library.mjs"
+    },
     "./mcp-oauth": {
       "types": "./dist/mcp-oauth.d.ts",
       "import": "./dist/mcp-oauth.mjs",
@@ -342,6 +347,7 @@
     "@agentproto/clerk": "workspace:*",
     "@agentproto/cloud-agent": "workspace:*",
     "@agentproto/command-sandbox": "workspace:*",
+    "@agentproto/connector": "workspace:*",
     "@agentproto/conversation": "workspace:*",
     "@agentproto/decision": "workspace:*",
     "@agentproto/delivery": "workspace:*",

@@ -66,6 +66,8 @@ export interface ExternalConnectorMcp extends ConnectorMcpBase {
   kind: "external"
   /** Optional default; usually supplied by the user at install time. */
   serverUrl?: string
+  /** How the server is spoken to: streamable HTTP (the default) or the older SSE transport. */
+  transport?: "http" | "sse"
 }
 
 /**

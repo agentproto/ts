@@ -30,6 +30,7 @@ function harness(initial: ImportedMcpsConfig = { version: 1, imports: [] }) {
     secrets,
     calls,
     deps: {
+      interactive: true,
       load: async () => config,
       save: async (c: ImportedMcpsConfig) => void (config = c),
       io: {
@@ -185,6 +186,7 @@ describe("mcp login / logout", () => {
           config.imports = c.imports
         },
         io,
+        interactive: true,
         login: loginMcpOAuth,
         onAuthorizationUrl: async url => {
           // Stand-in for Jeremy's click: follow the consent URL exactly
@@ -366,6 +368,76 @@ describe("mcp login / logout", () => {
     )
     expect(withUrl.calls[0]!.clientMetadataUrl).toBe("https://example.test/client.json")
     expect(withUrl.calls[0]).not.toHaveProperty("clientId")
+  })
+})
+
+describe("mcp login outside a person's terminal", () => {
+  for (const [who, facts] of [
+    ["without a terminal", { interactive: false }],
+    ["started by the daemon", { startedByDaemon: true }],
+    ["inside a daemon session", { insideDaemonSession: true }],
+  ] as const) {
+    it(`refuses --url ${who}: nothing saved, nothing contacted`, async () => {
+      const h = harness()
+      const argv = ["bank", "--url", `${URL_RO}#frag`, "--scope", "a b"]
+      await expect(mcpLogin("bank", { url: `${URL_RO}#frag` }, { ...h.deps, ...facts, argv })).rejects.toThrow(
+        `\n  agentproto mcp login bank --url ${URL_RO} --scope 'a b'`,
+      )
+      expect(h.calls).toEqual([])
+      expect(h.secrets.size).toBe(0)
+      expect(h.config.imports).toEqual([])
+    })
+  }
+
+  it("still logs in against an existing import, with or without its URL", async () => {
+    const h = harness()
+    await mcpLogin("bank", { url: URL_RO }, h.deps)
+    const away = { ...h.deps, interactive: false, startedByDaemon: true }
+    await mcpLogin("bank", {}, away)
+    await mcpLogin("bank", { url: URL_RO }, away)
+    expect(h.calls).toHaveLength(3)
+  })
+
+  it("still asks for --url for an unknown alias", async () => {
+    const h = harness()
+    await expect(mcpLogin("nope", {}, { ...h.deps, interactive: false })).rejects.toThrow(/pass --url/)
+  })
+})
+
+describe("mcp login --allow-tool", () => {
+  const existing = async () => {
+    const h = harness()
+    await mcpLogin("bank", { url: URL_RO, allowTools: ["read"] }, h.deps)
+    h.calls.length = 0
+    return h
+  }
+
+  for (const [who, facts] of [
+    ["without a terminal", { interactive: false }],
+    ["started by the daemon", { startedByDaemon: true }],
+    ["inside a daemon session", { insideDaemonSession: true }],
+  ] as const) {
+    it(`is refused ${who} on an existing import, and changes nothing`, async () => {
+      const h = await existing()
+      const before = structuredClone(h.config)
+      await expect(mcpLogin("bank", { allowTools: ["read", "delete_all"] }, { ...h.deps, ...facts })).rejects.toThrow(
+        "\n  agentproto mcp login bank --allow-tool read --allow-tool delete_all",
+      )
+      expect(h.calls).toEqual([])
+      expect(h.config).toEqual(before)
+    })
+  }
+
+  it("names the actions it adds, before the consent", async () => {
+    const h = await existing()
+    const seen: string[] = []
+    await mcpLogin("bank", { allowTools: ["read", "delete_all"] }, {
+      ...h.deps,
+      print: line => void seen.push(line),
+      login: (async () => { seen.push("consent"); return {} }) as never,
+    })
+    expect(seen).toEqual(["Actions added to the allowed list: delete_all", "consent"])
+    expect(h.config.imports[0]!.allowTools).toEqual(["read", "delete_all"])
   })
 })
 

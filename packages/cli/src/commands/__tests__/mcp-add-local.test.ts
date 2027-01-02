@@ -43,6 +43,7 @@ const deps = (): McpAddLocalDeps => ({
   lock: fn => withImportsLock(fn, file),
   print: line => void output.push(line),
   file,
+  interactive: true,
 })
 
 const run = (argv: string[]) => {
@@ -68,6 +69,25 @@ afterEach(async () => {
   vi.unstubAllEnvs()
   await rm(home, { recursive: true, force: true })
   await rm(cwd, { recursive: true, force: true })
+})
+
+describe("mcp add-local outside a person's terminal", () => {
+  for (const [who, facts] of [
+    ["without a terminal", { interactive: false }],
+    ["started by the daemon", { startedByDaemon: true }],
+    ["inside a daemon session", { insideDaemonSession: true }],
+  ] as const) {
+    it(`is refused ${who}, and writes nothing`, async () => {
+      const parsed = parseAddLocalArgs(["demo", "--from", "source.json", "--allow-tools", "a,b"])
+      if ("error" in parsed) throw new Error(parsed.error)
+      await expect(mcpAddLocal(parsed, { ...deps(), ...facts })).rejects.toThrow(
+        /nothing was saved[^\n]*\n  agentproto mcp add-local demo --from \S+source\.json --allow-tools a,b$/,
+      )
+      expect(await exists(file)).toBe(false)
+      expect(await exists(join(home, "mcp-credentials"))).toBe(false)
+      expect(output).toEqual([])
+    })
+  }
 })
 
 describe("mcp add-local", () => {

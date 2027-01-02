@@ -63,8 +63,9 @@ import {
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
-import { runMcpServers } from "./mcp-add.js"
+import { byHandArgv, cliPersonFacts, personPresent, printable, runMcpServers, type PersonFacts } from "./mcp-add.js"
 import { runMcpAddLocal } from "./mcp-add-local.js"
+import { runMcpSearch } from "./mcp-search.js"
 
 const USAGE = `agentproto mcp — imported MCP servers
 
@@ -72,6 +73,8 @@ Usage:
   agentproto mcp add <name> [--env KEY[=value]]... -- <command> <args...>
   agentproto mcp add <name> --url <http(s)://…> [--header "Name: value"]... [--sse]
   agentproto mcp add-local <alias> --from <config 0600> [--allow-tools a,b,…]
+  agentproto mcp add <name> --url <http(s)://…> --read-only [--yes|-y]
+  agentproto mcp search <words…> [--json] [--limit <1-10>]
   agentproto mcp list
   agentproto mcp remove <name|id> [--force]
   agentproto mcp migrate-secrets [--apply]
@@ -82,6 +85,12 @@ Usage:
                        [--client-file <path>] [--auth-param key=value]...
                        [--allow-tool <name>]...
   agentproto mcp logout <alias|importId>
+
+add needs an interactive terminal: without one it is refused before the server
+is started or contacted, nothing is saved, and the message gives the command to
+run by hand. --yes does not change this. The check also refuses a process
+started by the daemon, even on a terminal, because that is not a person.
+add-local, and login --url when it would create an import, follow the same rule.
 
 add shows the exact command, starts the server and lists its tools, then saves
 the import in imported-mcps.json; nothing is saved if it does not start. It
@@ -95,6 +104,18 @@ its Authorization header as a local credential file managed by add-local
 (host-file:<alias>, under ~/.agentproto/mcp-credentials/). The secret is never
 passed as an argument, env var, log, or saved in imported-mcps.json/keychain.
 mcp remove removes this managed credential file when the import is removed.
+--read-only (add only) allows just the actions the server declares read-only
+(readOnlyHint) at that moment; an action it adds later stays blocked, and a
+server listing an action named with a pattern character is refused. add asks for
+confirmation before saving; --yes or -y skips the question but never replaces
+the person. The read-only allow-list is only the
+server's own declaration at the moment of the add, so it is not a guarantee of
+what that server will do later.
+
+search looks in the open MCP registry, which is not checked, and contacts the
+best results (no account, no registration, no token, never your words) to show
+only those that answer, with who published them. It adds nothing. --limit
+defaults to 5.
 
 migrate-secrets lists the header/env values in imported-mcps.json that would
 move to the OS keychain (names only; dry-run by default). --apply stores them,
@@ -103,7 +124,7 @@ verifies the read-back, then rewrites the file with secretRefs.
 mount-default makes every future <adapter> spawn mount the given imported MCPs
 as native MCP servers (bundle harness-<adapter> in defaults.harnesses.<adapter>.
 bundles). Repeat to add more ids. Opt-in per adapter; nothing is mounted by
-default.
+default. It needs a person at a terminal, like add.
 
 login runs the OAuth consent for a remote MCP (any server that advertises
 RFC 9728 resource metadata). It prints the authorization URL and the scopes
@@ -128,6 +149,7 @@ login: a later login reuses it, logout keeps it, remove deletes it.
 the ones the flow owns, such as scope or state, are refused). --allow-tool
 <name> (repeatable) sets the import's tool allow-list in the same write;
 without it the existing list is kept.
+--allow-tool needs a person at a terminal, like add, and names what it adds.
 `
 
 export interface MigrateSecretsDeps {
@@ -190,7 +212,7 @@ export async function migrateSecrets(
   return { lines, moved, warnings, applied: apply && moved > 0 }
 }
 
-export interface MountDefaultDeps {
+export interface MountDefaultDeps extends PersonFacts {
   loadImports: () => Promise<ImportedMcpsConfig>
   getBundle: (id: string) => Promise<Bundle | undefined>
   createBundle: (b: Bundle) => Promise<unknown>
@@ -235,6 +257,10 @@ export async function mountDefault(
     throw new Error(
       `unknown import id(s): ${unknown.join(", ")}. Valid ids: ${[...valid].join(", ") || "(none imported — run mcp_import first)"}`
     )
+  }
+  // Before any write: a mount reaches every new session of the adapter.
+  if (!personPresent(deps)) {
+    throw new Error(byHandArgv(["mount-default", adapter, ...ids], { what: "mounting an MCP server" }))
   }
   // The configuration is read first, strictly: one that cannot be read stops the command before any bundle is created.
   const config = await deps.loadConfig()
@@ -290,7 +316,11 @@ export async function mountDefault(
   return { bundleId, bundle, added, linked, mcpImports }
 }
 
-export interface McpLoginDeps {
+export interface McpLoginDeps extends PersonFacts {
+  /** The words after `login`, for the command to run by hand. */
+  argv?: readonly string[]
+  /** Where the actions that `--allow-tool` adds are named, before the consent. */
+  print?: (line: string) => void
   /** Revokes tokens at the server (default: `revokeMcpOAuthTokens`). */
   revoke?: typeof revokeMcpOAuthTokens
   load: () => Promise<ImportedMcpsConfig>
@@ -358,6 +388,10 @@ export async function mcpLogin(
       throw new Error(`unknown import '${key}' — pass --url <https://…> to create it`)
     }
     if (!ALIAS_SLUG.test(key)) throw new Error(`invalid alias '${key}'`)
+    // A new address: before anything is contacted or saved.
+    if (!personPresent(deps)) {
+      throw new Error(byHandArgv(["login", ...(deps.argv ?? [key, "--url", opts.url])]))
+    }
     entry = {
       id: `manual:cli:${key}`,
       alias: key,
@@ -381,6 +415,17 @@ export async function mcpLogin(
   const url = entry.snapshot.url
   if (!url || (entry.snapshot.type !== "http" && entry.snapshot.type !== "sse")) {
     throw new Error(`import '${key}' is not a remote (http/sse) MCP — OAuth does not apply`)
+  }
+  if (opts.allowTools?.length) {
+    // Before anything is contacted or saved.
+    if (!personPresent(deps)) {
+      const argv = deps.argv ?? [key, ...opts.allowTools.flatMap(t => ["--allow-tool", t])]
+      throw new Error(byHandArgv(["login", ...argv], { what: "changing the allowed actions of an MCP server" }))
+    }
+    // No list means every action was already allowed, so nothing is added.
+    const before = created ? [] : entry.allowTools
+    const added = before ? opts.allowTools.filter(t => !before.includes(t)) : []
+    if (added.length > 0) deps.print?.(printable(`Actions added to the allowed list: ${added.join(", ")}`))
   }
   const scope = opts.scope ?? entry.auth?.scope
   const authorizationParams = opts.authorizationParams ?? entry.auth?.authorizationParams
@@ -644,7 +689,11 @@ export async function readClientFile(
   return { clientId: id, clientSecret: secret }
 }
 
-async function runLoginLogout(verb: "login" | "logout", rest: readonly string[]): Promise<number> {
+async function runLoginLogout(
+  verb: "login" | "logout",
+  rest: readonly string[],
+  facts: PersonFacts,
+): Promise<number> {
   const args = parseLoginArgs(rest)
   if (args.error || !args.key) {
     process.stderr.write(
@@ -696,6 +745,9 @@ async function runLoginLogout(verb: "login" | "logout", rest: readonly string[])
         save: c => saveImportedMcps(c),
         lock: fn => withImportsLock(fn),
         io,
+        argv: rest,
+        ...facts,
+        print: line => void process.stdout.write(line + "\n"),
         ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}),
         ...(args.manual
           ? {
@@ -749,7 +801,10 @@ async function runLoginLogout(verb: "login" | "logout", rest: readonly string[])
   }
 }
 
-export async function runMcp(argv: readonly string[]): Promise<number> {
+export async function runMcp(
+  argv: readonly string[],
+  facts: PersonFacts = cliPersonFacts(),
+): Promise<number> {
   const [verb, ...rest] = argv
   if (!verb || verb === "--help" || verb === "-h" || verb === "help") {
     process.stdout.write(USAGE)
@@ -757,7 +812,8 @@ export async function runMcp(argv: readonly string[]): Promise<number> {
   }
   if (verb === "add" || verb === "list" || verb === "remove") return runMcpServers(verb, rest)
   if (verb === "add-local") return runMcpAddLocal(rest)
-  if (verb === "login" || verb === "logout") return runLoginLogout(verb, rest)
+  if (verb === "search") return runMcpSearch(rest)
+  if (verb === "login" || verb === "logout") return runLoginLogout(verb, rest, facts)
   if (verb === "mount-default") {
     const [adapter, ...ids] = rest
     if (!adapter || ids.length === 0 || [adapter, ...ids].some(a => a.startsWith("-"))) {
@@ -773,6 +829,7 @@ export async function runMcp(argv: readonly string[]): Promise<number> {
         loadConfig: () => loadConfigStrict(),
         saveConfig: c => saveConfig(c),
         updateConfig,
+        ...facts,
       })
       process.stdout.write(
         `bundle ${r.bundleId}: ${r.bundle}${r.added.length ? ` (+${r.added.join(", ")})` : ""}\n` +
