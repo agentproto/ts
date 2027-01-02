@@ -4,7 +4,14 @@ import { reconcileModelRoute } from "../../catalog-models.js"
 import { loadConfig } from "../../config/config.js"
 import { harnessDefaultsFor } from "../../config/spawn-defaults.js"
 import { getDefaultHarnessPreset } from "../../harness-preset-store.js"
+import type { SessionAuthEcho } from "../../sessions/types.js"
 import type { SpawnContext } from "./spawn-context.js"
+
+/** No echo means no billing was resolved: the harness runs on its own login. */
+function paidByOwnLogin(auth: SessionAuthEcho | undefined): boolean {
+  if (!auth) return true
+  return auth.mode === "subscription" && (auth.credentialSource === "cli-local-login" || auth.credentialSource === "none")
+}
 
 /**
  * Must run after presets and the agent manifest have been folded into
@@ -38,10 +45,20 @@ export async function inheritParentModelAccess(ctx: SpawnContext): Promise<void>
 
   const profileRef = parent.accessProfile?.profileRef
   const { model, route } = reconcileModelRoute({ model: parent.model || undefined })
+  // Without a profile the child gets no key and no gateway, so the model only follows
+  // when nothing but the harness's own login paid for it.
+  if (!profileRef && (route !== undefined || parent.route !== undefined || !paidByOwnLogin(parent.auth))) return
   ctx.input = {
     ...input,
     ...(model !== undefined ? { model } : {}),
     ...(route !== undefined ? { route } : {}),
     ...(profileRef ? { access: { profileRef } } : {}),
   }
+  if (model === undefined && !profileRef) return
+  ctx.spawnWarnings.push(
+    `agent_start: no model or access was given; inherited from parent session ${parent.id}: ` +
+      `${model ? `model "${model}"` : "no model"}, ` +
+      `${profileRef ? `billing through profile "${profileRef}"` : "paid by the harness's own login"}. ` +
+      "Pass `model` or `access.profileRef` to choose.",
+  )
 }

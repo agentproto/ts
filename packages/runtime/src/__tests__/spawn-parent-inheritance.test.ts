@@ -42,7 +42,7 @@ describe("spawnAgentSession parent model/access inheritance", () => {
     profiles.byId = { "parent-profile": profile }
     registerSubaccountProvider({
       id: "fake-vendor",
-      endpoints: ["anthropic"],
+      endpoints: ["anthropic", "openrouter"],
       kinds: ["org"],
       list: async () => ({ account: { id: "acct" }, subaccounts: [] }),
       resolve: async (p: AuthProfile) => ({ credential: p.id === "parent-profile" ? PARENT_KEY : "key-of-another-profile-0002" }),
@@ -133,8 +133,42 @@ describe("spawnAgentSession parent model/access inheritance", () => {
   })
 
   it("derives the route an inherited model spells", async () => {
-    const descriptor = await spawnChild(parentRow({ model: `${MODEL}@openrouter`, accessProfile: undefined }).id)
+    profiles.byId["parent-profile"] = { ...profiles.byId["parent-profile"]!, endpoint: "openrouter" }
+    const descriptor = await spawnChild(parentRow({ model: `${MODEL}@openrouter` }).id)
+    expect(starts[0]?.auth).toMatchObject({ credential: PARENT_KEY })
     expect(descriptor.route?.gateway).toBe("openrouter")
+  })
+
+  const echo = (mode: "api-key" | "subscription", credentialSource: string) => ({ mode, credentialSource, fingerprint: "f" })
+
+  it.each([
+    ["a direct api key", { auth: echo("api-key", "explicit-config") }],
+    ["a stored api key", { auth: echo("api-key", "providers-store") }],
+    ["a given subscription token", { auth: echo("subscription", "explicit-config") }],
+    ["a route", { route: { gateway: "openrouter" } }],
+    ["a model that spells its route", { model: `${MODEL}@openrouter` }],
+  ])("passes nothing on from a parent without a profile paying through %s", async (_label, extra) => {
+    await spawnChild(parentRow({ accessProfile: undefined, ...extra }).id)
+    expectNothingInherited()
+  })
+
+  it("passes the model on from a parent on the harness's own login", async () => {
+    await spawnChild(parentRow({ accessProfile: undefined, auth: echo("subscription", "cli-local-login") }).id)
+    expect(starts[0]?.model).toContain("claude-sonnet-4-5")
+  })
+
+  it("says in the response what was inherited and from which session", async () => {
+    const parent = parentRow()
+    const result = await spawnAgentSession(
+      { ...deps, callerCredentialSessionId: parent.id },
+      { adapter: "fake-cli", cwd: "/tmp" },
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const warning = result.warnings?.find(line => line.includes("inherited"))
+    expect(warning).toContain(parent.id)
+    expect(warning).toContain(MODEL)
+    expect(warning).toContain("parent-profile")
   })
 
   it("ignores a parent id the daemon did not prove", async () => {
