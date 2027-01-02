@@ -104,6 +104,23 @@ jobs:
           pnpm --filter @agentproto/catalog-sync exec node dist/bin.mjs \
             audit-endpoints > "$report" 2>&1 || true
           echo "breached=$([ "$code" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          # Exit 2 means the audit could not check everything it was asked to.
+          # That is not a failed sync, and it is not a clean run either: name
+          # what was left unchecked, straight from the report the run wrote.
+          reasons=$(node -e '
+            const fs = require("node:fs")
+            const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+            const blind = (reason) => report.uncheckable.filter(row => row.reason === reason).length
+            const parts = []
+            if (report.unreachable.length > 0) parts.push(`${report.unreachable.length} route(s) the router did not answer for`)
+            if (blind("no-readable-hosts") > 0) parts.push(`${blind("no-readable-hosts")} route(s) whose live panel carried nothing readable`)
+            if (blind("no-published-hosts") > 0) parts.push(`${blind("no-published-hosts")} route(s) we published no priced host for`)
+            if (report.partial.length > 0) parts.push(`${report.partial.length} route(s) compared on part of their rows only`)
+            for (const gap of report.ageGaps) parts.push(`age not verified for ${gap.source} (${gap.ledger} is missing)`)
+            if (report.unknownAge.length > 0) parts.push(`${report.unknownAge.length} panel(s) with no date`)
+            process.stdout.write(parts.join("; "))
+          ' "$json" 2>/dev/null) || reasons=""
+          [ -n "$reasons" ] || reasons="the audit left no readable machine report"
           if [ "$code" -eq 1 ]; then
             {
               echo '## Per-host price audit'
@@ -117,6 +134,21 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::warning title=catalog endpoint audit::published per-host prices drifted or went stale (see the summary)"
+          elif [ "$code" -eq 2 ]; then
+            {
+              echo '## Per-host price audit (incomplete)'
+              echo
+              echo 'The audit could not check everything it was asked to. The sync'
+              echo 'itself is fine, and nothing below is regenerated on a guess: the'
+              echo 'rows it could not read are simply not vouched for this run.'
+              echo
+              echo "Not checked: $reasons"
+              echo
+              echo '```'
+              cat "$report"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=catalog endpoint audit::incomplete check - $reasons (see the summary)"
           else
             cat "$report" >> "$GITHUB_STEP_SUMMARY"
           fi
