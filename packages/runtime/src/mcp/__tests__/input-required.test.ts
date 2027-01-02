@@ -699,6 +699,61 @@ describe("Drive share relay", () => {
     const outcomes = await Promise.all(reserved)
     expect(outcomes.every(o => o?.ok === false && !String(o.error).includes("full"))).toBe(true)
   })
+
+  it("stops_a_share_when_a_fact_moves_while_another_is_read", async () => {
+    const facts = ["binding", "import", "origin", "login", "rules"] as const
+    const waits = ["recheck", "token", "getBinding", "getEntry", "getOAuthOrigin", "getLogin", "resolveAuthority"] as const
+    const sent: string[] = []
+    for (const during of waits) {
+      for (const fact of facts) {
+        const { engine } = mkEngine()
+        const drive = await driveServer()
+        let armed = false
+        let moved = false
+        // Each read answers with what held when it started; the fact moves while it is pending.
+        const read = <T,>(wait: (typeof waits)[number], of: (typeof facts)[number] | undefined, before: T, after: T): T => {
+          const value = of !== undefined && of === fact && moved ? after : before
+          if (armed && wait === during) moved = true
+          return value
+        }
+        const relay = mkRelay(engine, drive.url, {
+          getBinding: async () => read("getBinding", "binding", binding as DriveShareBinding | undefined, undefined),
+          getEntry: async () => read("getEntry", "import", entry() as ImportedMcpEntry | undefined, undefined),
+          getOAuthOrigin: async () => read("getOAuthOrigin", "origin", ORIGIN as string, "https://elsewhere.example"),
+          getLogin: async () => read("getLogin", "login", "login-1", "login-2"),
+          resolveAuthority: async () => read("resolveAuthority", "rules", true, false) ? { allow: true, wouldAsk: false, fingerprint: "fp" } : { allow: false, wouldAsk: false, fingerprint: "fp" },
+          getAccessToken: async () => read("token", undefined, "tok", "tok"),
+        })
+        const pending = share(relay, { recheck: async () => read("recheck", undefined, 0, 0) as unknown as void })
+        const record = await card(engine)
+        armed = true
+        await decide(engine, record.id)
+        const out = await pending
+        expect(moved).toBe(true)
+        if (drive.replays().length > 0) sent.push(`${fact} moved during ${during}`)
+        else expect(out).toMatchObject({ ok: false, effect: "closed" })
+      }
+    }
+
+    // The account is connected again inside the daemon while the rules are read.
+    const { engine } = mkEngine()
+    const drive = await driveServer()
+    let armed = false
+    const relay: DriveShareRelay = mkRelay(engine, drive.url, {
+      resolveAuthority: async () => {
+        if (armed) relay.onImportReconnected("imp1")
+        return { allow: true, wouldAsk: false, fingerprint: "fp" }
+      },
+    })
+    const pending = share(relay)
+    const record = await card(engine)
+    armed = true
+    await decide(engine, record.id)
+    expect(await pending).toMatchObject({ ok: false, effect: "closed" })
+    if (drive.replays().length > 0) sent.push("reconnected during resolveAuthority")
+
+    expect(sent).toEqual([])
+  }, 60_000)
 })
 
 /** A legacy-era MCP server that answers reads and calls with a question. */

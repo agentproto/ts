@@ -473,7 +473,9 @@ export class DriveShareRelay {
       // Every asynchronous preparation comes first; the checks then run right before the commit.
       await call.recheck?.()
       token = await this.deps.getAccessToken(entry)
-      const now = await this.revalidate(authority, alias, binding, wouldAskAtOpening, login)
+      let now = await this.revalidate(authority, alias, binding, wouldAskAtOpening, login)
+      // Read twice: whatever moved during the first reading, after its own turn, is seen by the second.
+      if (now.outcome === "same") now = await this.revalidate(authority, alias, binding, wouldAskAtOpening, login)
       if (now.outcome === "same") break
       if (now.outcome === "refused") {
         return closed(now.why === RECONNECTED_MESSAGE ? now.why : `${now.why}; no confirmation response was sent.`)
