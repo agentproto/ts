@@ -204,6 +204,7 @@ const OPTIONS = {
   channel: { type: "string" },
   "not-channel": { type: "string" },
   identity: { type: "string" },
+  agent: { type: "string" },
   permission: { type: "string" },
   resource: { type: "string" },
   person: { type: "string" },
