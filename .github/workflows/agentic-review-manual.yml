@@ -125,6 +125,7 @@ jobs:
               "reviewConfig": ${{ toJSON(fromJSON(steps.review.outputs.config || '{}')) }}
             }
           timeout-minutes: '50'
+          idle-timeout-minutes: '3'
 
   claude-cloud-smoke:
     name: Read-only review with Claude Code cloud

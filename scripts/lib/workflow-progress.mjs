@@ -77,7 +77,7 @@ function describeRunningStep(step, context, now = Date.now()) {
   if (info?.tokensIn !== undefined || info?.tokensOut !== undefined) {
     bits.push(`tokens=${formatCount(info.tokensIn ?? 0)}in/${formatCount(info.tokensOut ?? 0)}out`)
   }
-  if (typeof step?.startedAt === 'string') {
+  if (now !== null && typeof step?.startedAt === 'string') {
     const startedMs = Date.parse(step.startedAt)
     if (Number.isFinite(startedMs)) bits.push(`elapsed=${formatElapsedMs(now - startedMs)}`)
   }
@@ -96,8 +96,8 @@ function describeRunningStep(step, context, now = Date.now()) {
  * @param {RunProgressContext} [context] optional out-of-band detail the `run`
  *   object itself doesn't carry (see the typedef above). Omitted ⇒ output is
  *   byte-identical to calling this function with one argument, always.
- * @param {number} [now] injectable clock (ms) for the `elapsed=` detail — tests
- *   only; defaults to `Date.now()`.
+ * @param {number|null} [now] injectable clock (ms) for the `elapsed=` detail,
+ *   for tests; defaults to `Date.now()`, `null` leaves the detail out.
  * @returns {string}
  */
 export function describeRunProgress(run, context, now = Date.now()) {
@@ -124,3 +124,7 @@ export function describeRunProgress(run, context, now = Date.now()) {
   if (context?.cliSource) parts.push(`cliSource=${context.cliSource}`)
   return parts.join(' · ')
 }
+
+/** What of a run can show it moved: the progress line without the `elapsed=`
+ *  clock, which changes every second on a step that does nothing. */
+export const progressFingerprint = (run) => describeRunProgress(run, undefined, null)

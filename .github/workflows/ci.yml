@@ -979,6 +979,7 @@ jobs:
       reviewer__provenance: ${{ steps.reviewer.outputs.provenance }}
       lane__model: ${{ steps.reviewer-agentproto.outputs.model }}
       lane__key: ${{ steps.reviewer-agentproto.outputs.credential }}
+      lane__journal: ${{ steps.reviewer-agentproto.outputs.lanes }}
       reviewer_agentproto__status: ${{ steps.reviewer-agentproto.outputs.status }}
       reviewer_agentproto__summary: ${{ steps.reviewer-agentproto.outputs.summary }}
       reviewer_agentproto__summary_title: ${{ steps.reviewer-agentproto.outputs.summary-title }}
@@ -1390,6 +1391,9 @@ jobs:
               "autofix": ${{ (vars.AGENTFLOW_AUTOFIX == 'true' || contains(github.event.pull_request.labels.*.name, 'agentflow:autofix')) && 'true' || 'false' }}
             }
           timeout-minutes: 50
+          # A lane with no progress this long is cut and the next one runs. A
+          # supervised fix can sit in one long command, so it keeps 15.
+          idle-timeout-minutes: ${{ (vars.AGENTFLOW_AUTOFIX == 'true' || contains(github.event.pull_request.labels.*.name, 'agentflow:autofix')) && '15' || '3' }}
 
       # The native lane can POST its review and STILL report failure — the
       # box session erroring during post-review wind-down (changeset delivery)
@@ -2167,6 +2171,7 @@ jobs:
           # The entry of the lane list that ran: its model and the secret NAME.
           LANE_MODEL: ${{ needs.pr-review.outputs.lane__model }}
           LANE_KEY: ${{ needs.pr-review.outputs.lane__key }}
+          LANE_JOURNAL: ${{ needs.pr-review.outputs.lane__journal }}
           # The sha verify actually found the review on: the live head, or the
           # reviewed commit when this job's own changeset commit moved the
           # head past it (PR #1105 — the footer was silently skipped).
