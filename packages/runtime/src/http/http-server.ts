@@ -78,8 +78,9 @@ import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "../
 import type { BackgroundJobProgress } from "../automation/background-jobs.js"
 import { resolveCodexThreadClaim } from "../codex-caller-claim.js"
 import { promptRefusal } from "./prompt-refusal.js"
-import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "../sessions/sessions.js"
+import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire } from "../sessions/sessions.js"
 import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
+import { parseCallerSessionIdHeader, parseCallerSessionIdQuery, reservedCallerClaim } from "./caller-claims.js"
 import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
 import { createSessionLiveRelay } from "../sessions/live-relay.js"
 import { createSessionBrowsersReader, handleSessionBrowsersRoute, preferredLiveTab } from "../browser/session-browsers.js"
@@ -1196,38 +1197,6 @@ export async function startHttpServer(
     return names.length > 0 ? names : undefined
   }
 
-  /** Mirrors `parseToolListQuery` for the `callerSessionId` query param
-   *  (PR 7 / Gap 7) — see `mcpServerFactory`'s doc for the wire contract. */
-  function parseCallerSessionIdQuery(url: string): string | undefined {
-    const qIdx = url.indexOf("?")
-    if (qIdx === -1) return undefined
-    const raw = new URLSearchParams(url.slice(qIdx + 1)).get("callerSessionId")
-    return raw && raw.length > 0 ? raw : undefined
-  }
-
-  /** The header twin of `parseCallerSessionIdQuery`; see
-   *  `CALLER_SESSION_ID_HEADER` (sessions.ts).
-   *
-   *  The query is the historical carrier of the caller's identity, but a URL
-   *  query is fragile: a client (or an intermediary) that rebuilds the mount
-   *  URL drops it, and the session goes anonymous to the gateway: no
-   *  `message_parent` (it cannot identify its caller), and no auto-parent
-   *  for the spawns it makes (they land as depth-0 orphans). The header
-   *  travels with the request whatever the client does to the URL, so the
-   *  identity is read from whichever carrier survived. The QUERY WINS when
-   *  both are present (it is the form the trust checks already read), and
-   *  the header is honoured on the same trust footing as a query claim
-   *  (loopback socket or a valid daemon bearer; see `externalClaimTrusted`).
-   */
-  function parseCallerSessionIdHeader(req: IncomingMessage): string | undefined {
-    const raw = req.headers[CALLER_SESSION_ID_HEADER]
-    const value = Array.isArray(raw) ? raw[0] : raw
-    if (!value) return undefined
-    const trimmed = value.trim()
-    if (!trimmed || !/^[A-Za-z0-9._:-]{1,128}$/.test(trimmed)) return undefined
-    return trimmed
-  }
-
   /** `x-agentproto-claude-session`: the real Claude Code session id, set by the
    *  stdio bridge from `CLAUDE_CODE_SESSION_ID`. Same charset as `cc:` addresses. */
   function parseClaudeSessionHeader(req: IncomingMessage): string | undefined {
@@ -2305,6 +2274,17 @@ export async function startHttpServer(
         if (serveEdge(req, res, mcpSandbox, opts.appIsolation) || refuseUnusableDeviceToken(req, res)) return
 
         applyCors(req, res)
+        // The single gate for a name the daemon reserves for itself
+        // (`caller-claims.ts`): refused here, before any route reads the claim
+        // and whatever the identity mode, because what those names stand for is
+        // the owner and the daemon is the only one that mints them. A caller
+        // that claims nothing, or an ordinary id, passes through untouched.
+        const reservedClaim = reservedCallerClaim(req)
+        if (reservedClaim) {
+          res.writeHead(403, { "content-type": "application/json" })
+          res.end(JSON.stringify({ error: "identity_reserved", message: "this caller name is reserved to the daemon" }))
+          return
+        }
         // The events origin is not a browser surface: its OPTIONS is routed on (405, Allow: POST), not answered by CORS.
         if (req.method === "OPTIONS" && !(opts.eventsMcp && path.startsWith("/mcp/events/"))) {
           res.writeHead(204)
