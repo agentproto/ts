@@ -35,11 +35,12 @@ describe("the package's test home", () => {
     const taken = (globalThis as { takeHomeViolations?: () => string[] }).takeHomeViolations
     process.env.AGENTPROTO_HOME = join(owner!, ".agentproto")
     try {
-      await expect(addAuthProfile({ id: "x", endpoint: "y", method: "api-key" })).rejects.toThrow("developer's own home")
+      // The store reports the refused read in its own words: the guard's record says what was refused.
+      await expect(addAuthProfile({ id: "x", endpoint: "y", method: "api-key" })).rejects.toThrow()
     } finally {
       delete process.env.AGENTPROTO_HOME
     }
-    expect(taken?.().length).toBeGreaterThan(0)
+    expect(taken?.()).toContain(join(owner!, ".agentproto", "auth-profiles.json"))
     expect(existsSync(join(owner!, ".agentproto"))).toBe(false)
   })
 })

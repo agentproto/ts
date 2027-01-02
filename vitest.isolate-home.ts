@@ -17,11 +17,12 @@
 import fs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir, userInfo } from "node:os"
-import { delimiter, join, resolve, sep } from "node:path"
-import { fileURLToPath } from "node:url"
+import { delimiter, dirname, join, resolve, sep } from "node:path"
+// Node's `URL`: a simulated page environment replaces the global one.
+import { fileURLToPath, URL } from "node:url"
 import { afterAll, afterEach } from "vitest"
 
-const repo = fileURLToPath(new URL(".", import.meta.url))
+const repo = dirname(fileURLToPath(import.meta.url)) + sep
 const theirs = [
   join(userInfo().homedir, ".agentproto"),
   process.env.HOME ? join(process.env.HOME, ".agentproto") : undefined,
