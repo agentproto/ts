@@ -233,6 +233,14 @@ interface CardActions {
   refuse: boolean
 }
 
+/** What the send itself established: which bot carried it, to which chat. Written at send time from the token that
+ *  actually posted the message, and never re-read from configuration afterwards — an alias can be repointed, a chat
+ *  changed, and a page that cannot read a receipt must refuse rather than guess who the card went to. */
+interface CardReceipt {
+  botId: string
+  chatId: string
+}
+
 interface Tracked {
   approvalId: string
   ordinal: number
@@ -242,6 +250,14 @@ interface Tracked {
   /** Verbatim card only: the `pre` entity holding the requested content. */
   pre?: { offset: number; length: number }
   actions: CardActions
+  receipt?: CardReceipt
+}
+
+/** The bot a Telegram token belongs to: the digits before its `:`. Anything else names no bot, and a card sent with it
+ *  carries no receipt. */
+function botIdOfToken(token: string): string | undefined {
+  const match = /^(\d{1,20}):/.exec(token)
+  return match?.[1]
 }
 
 interface CallbackQuery {
@@ -291,12 +307,18 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
   let unsubscribe: (() => void) | undefined
   let timer: ReturnType<typeof setInterval> | undefined
 
-  /** A `FormData` body is a file upload (multipart), anything else is JSON. */
-  async function call(method: string, body: Record<string, unknown> | FormData): Promise<Record<string, unknown>> {
+  /** The token for this bridge's alias, resolved once per call so the send and the receipt cannot disagree about which
+   *  bot did it. */
+  async function botToken(): Promise<string> {
     const creds = await opts.telegramCreds.read(opts.alias)
     if (!creds) throw new Error(`approval-telegram-bridge: no Telegram bot token for alias "${opts.alias}"`)
+    return creds.token
+  }
+
+  /** A `FormData` body is a file upload (multipart), anything else is JSON. */
+  async function callWith(token: string, method: string, body: Record<string, unknown> | FormData): Promise<Record<string, unknown>> {
     const res = await doFetch(
-      `https://api.telegram.org/bot${creds.token}/${method}`,
+      `https://api.telegram.org/bot${token}/${method}`,
       body instanceof FormData
         ? { method: "POST", body }
         : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
@@ -310,6 +332,10 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       throw new Error(`telegram ${method} failed: ${json.description ?? res.status}`)
     }
     return json.result ?? {}
+  }
+
+  async function call(method: string, body: Record<string, unknown> | FormData): Promise<Record<string, unknown>> {
+    return callWith(await botToken(), method, body)
   }
 
   async function tell(text: string): Promise<{ posted: true }> {
@@ -468,32 +494,36 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     ]
   }
 
-  /** Send one bounded part of the card. */
+  /** Send one bounded part of the card, and say which bot carried it: the token used for this send decides that, so the
+   *  receipt cannot name a bot the message never went through. */
   async function sendCardPart(
     text: string,
     keyboard: Array<Array<Record<string, unknown>>>,
-  ): Promise<{ messageId: number; text: string; parseMode?: "HTML" }> {
+  ): Promise<{ messageId: number; text: string; parseMode?: "HTML"; botId?: string }> {
+    const token = await botToken()
+    const botId = botIdOfToken(token)
+    const receipt = botId === undefined ? {} : { botId }
     const replyMarkup = { inline_keyboard: keyboard }
     if ((text.match(/<(?!\/)[^>]+>/g) ?? []).length <= MAX_FORMATTING_ENTITIES) {
       try {
-        const result = await call("sendMessage", {
+        const result = await callWith(token, "sendMessage", {
           chat_id: chatId,
           text,
           parse_mode: "HTML",
           link_preview_options: { is_disabled: true },
           reply_markup: replyMarkup,
         })
-        return { messageId: Number(result.message_id), text, parseMode: "HTML" }
+        return { messageId: Number(result.message_id), text, parseMode: "HTML", ...receipt }
       } catch (err) {
         if (!/parse|entit|tag/i.test(err instanceof Error ? err.message : "")) throw err
         reportError(err)
       }
     }
     const plain = htmlToPlain(text)
-    const result = await call("sendMessage", {
+    const result = await callWith(token, "sendMessage", {
       chat_id: chatId, text: plain, reply_markup: replyMarkup, link_preview_options: { is_disabled: true },
     })
-    return { messageId: Number(result.message_id), text: plain }
+    return { messageId: Number(result.message_id), text: plain, ...receipt }
   }
 
   async function sendCardMessage(text: string, keyboard: Array<Array<Record<string, unknown>>>) {
@@ -531,7 +561,13 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     ordinal = 1,
   ): Promise<void> {
     const sent = await sendCardMessage(text, [...keyboard, ...waitRows(approvalId)])
-    const card = { messageId: sent.messageId, text: sent.text, ...(sent.parseMode ? { parseMode: sent.parseMode } : {}) }
+    const receipt = sent.botId === undefined ? undefined : { botId: sent.botId, chatId }
+    const card = {
+      messageId: sent.messageId,
+      text: sent.text,
+      ...(sent.parseMode ? { parseMode: sent.parseMode } : {}),
+      ...(receipt ? { receipt } : {}),
+    }
     track(token, { approvalId, ordinal, ...card, actions })
     try {
       opts.engine.putAdapterState(approvalId, ADAPTER_ID, {
@@ -694,13 +730,20 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
    *  trusted (same policy the host's loader applied when it owned the shape). */
   function cardStateOf(
     state: unknown,
-  ): { token: string; ordinal: number; messageId: number; text: string; parseMode?: "HTML"; pre?: { offset: number; length: number }; actions: CardActions; previousTokens: string[] } | undefined {
+  ): { token: string; ordinal: number; messageId: number; text: string; parseMode?: "HTML"; pre?: { offset: number; length: number }; actions: CardActions; previousTokens: string[]; receipt?: CardReceipt } | undefined {
     if (state === null || typeof state !== "object" || Array.isArray(state)) return undefined
     const s = state as Record<string, unknown>
     if (typeof s.token !== "string" || s.token === "") return undefined
     if (typeof s.messageId !== "number" || !Number.isFinite(s.messageId)) return undefined
     if (typeof s.text !== "string") return undefined
     if (s.parseMode !== undefined && s.parseMode !== "HTML") return undefined
+    // A receipt is read only when it is complete: half a receipt names nobody, and the page refuses without one.
+    const rawReceipt = isRecord(s.receipt) ? (s.receipt as Record<string, unknown>) : undefined
+    const receipt =
+      typeof rawReceipt?.botId === "string" && /^\d{1,20}$/.test(rawReceipt.botId) &&
+      typeof rawReceipt.chatId === "string" && rawReceipt.chatId.trim() !== ""
+        ? { botId: rawReceipt.botId, chatId: rawReceipt.chatId }
+        : undefined
     const rawActions = isRecord(s.actions) ? (s.actions as Record<string, unknown>) : undefined
     // Legacy cards (before action tracking) default to the native approve/refuse
     // pair; active-token and message-id checks still apply to them.
@@ -716,6 +759,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       ...(isRecord(s.pre) && typeof s.pre.offset === "number" && typeof s.pre.length === "number" ? { pre: { offset: s.pre.offset, length: s.pre.length } } : {}),
       actions,
       previousTokens: Array.isArray(s.previousTokens) ? s.previousTokens.filter((x): x is string => typeof x === "string").slice(-MAX_PREVIOUS_TOKENS) : [],
+      ...(receipt ? { receipt } : {}),
     }
   }
 
@@ -735,6 +779,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         ...(card.parseMode === "HTML" ? { parseMode: "HTML" as const } : {}),
         ...(card.pre ? { pre: card.pre } : {}),
         actions: card.actions,
+        ...(card.receipt ? { receipt: card.receipt } : {}),
       }
       const record = opts.engine.get(entry.approvalId)
       if (record && record.status === "pending") {
