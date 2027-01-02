@@ -358,6 +358,25 @@ describe("Drive share relay", () => {
     await Promise.all(both)
   })
 
+  it("closes_and_tells_the_owner_when_a_first_send_leaves_and_its_answer_is_never_read", async () => {
+    const { engine } = mkEngine()
+    for (const stop of ["cancelled", "deadline"] as const) {
+      const drive = await driveServer({ first: async () => { await new Promise(r => setTimeout(r, 1_500)); return done } })
+      const told: unknown[] = []
+      const relay = mkRelay(engine, drive.url, { defaultDeadlineMs: stop === "deadline" ? 300 : 5_000, tellOwner: async n => void told.push(n) })
+      const requester = new AbortController()
+      const sent = share(relay, { detachSignal: requester.signal })
+      await vi.waitFor(() => expect(drive.calls()).toHaveLength(1))
+      if (stop === "cancelled") requester.abort()
+      expect(await sent).toMatchObject({ ok: false, effect: "unknown" })
+      const next = await share(relay, { args: { ...ARGS, emailAddress: "c@b.com" } })
+      expect(next).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("outcome of an earlier share is unknown") })
+      expect(next?.ok === false && next.error).not.toContain("went through")
+      expect(drive.calls()).toHaveLength(1)
+      expect(told).toEqual([{ ...ARGS, proven: false }])
+    }
+  })
+
   it("does_not_count_a_link_beside_an_error_as_a_success", async () => {
     const { engine } = mkEngine()
     const link = done.structuredContent

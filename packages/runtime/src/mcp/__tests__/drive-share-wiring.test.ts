@@ -36,6 +36,7 @@ const cleanups: Array<() => unknown> = []
 afterEach(async () => {
   telegram.down = false
   telegram.refused = 0
+  telegram.rejects = ""
   vi.restoreAllMocks()
   for (const fn of cleanups.splice(0).reverse()) await fn()
 })
@@ -55,7 +56,7 @@ const storedLogin = (attempt: string) =>
   JSON.stringify({ serverOrigin: new URL(ENDPOINT).origin, clientInformation: { client_id: "c" }, tokens: { access_token: "old", token_type: "Bearer", refresh_token: "r1" }, state: `state-${attempt}`, codeVerifier: `verifier-${attempt}` })
 
 /** Telegram as the daemon sees it: down until a test says otherwise. */
-const telegram = { down: false, refused: 0 }
+const telegram = { down: false, refused: 0, rejects: "" }
 
 async function daemon(script: Script = {}) {
   const drive = await driveServer(cleanups, script)
@@ -70,7 +71,9 @@ async function daemon(script: Script = {}) {
     if (url.hostname === "127.0.0.1") return realFetch(input, init)
     if (url.hostname === "api.telegram.org") {
       if (telegram.down) { telegram.refused++; return new Response("down", { status: 502 }) }
-      told.push(JSON.parse(String(init?.body)))
+      const message = JSON.parse(String(init?.body))
+      if (telegram.rejects && message.text.includes(telegram.rejects)) return new Response("rejected", { status: 400 })
+      told.push(message)
       return json({ ok: true })
     }
     if (url.pathname.includes("oauth-protected-resource")) return json({ resource: ENDPOINT, authorization_servers: ["https://auth.invalid"] })
@@ -111,7 +114,7 @@ async function daemon(script: Script = {}) {
   proxy.setCallGuard(createImportedCallGuard({ registry, workspace: dir, approvals: engine, actionGate, callGate, timeoutMs: 2_000 }))
   installDriveShareRelay({ proxy, approvals: engine, approvalFacts: facts, workspace: dir, registry, actionGate, callGate, exposedNames: () => [] })
 
-  const share = () => proxy.callTool("drive", "share_file", ARGS, { callerSessionId: "sess1" })
+  const share = (args: unknown = ARGS) => proxy.callTool("drive", "share_file", args, { callerSessionId: "sess1" })
   /** The relay as a restarted daemon installs it, on the same home. */
   const restart = () => installDriveShareRelay({ proxy, approvals: engine, approvalFacts: facts, workspace: dir, registry, actionGate, callGate, exposedNames: () => [] })
   return { drive, engine, state, share, secrets, told, restart }
@@ -215,6 +218,39 @@ describe("Drive share relay, as the daemon wires it", () => {
     await vi.waitFor(() => expect(told).toHaveLength(1))
     expect(told[0]!.text).toContain("File id: f1\nInvited: a@b.com (reader)")
     expect(told[0]).not.toHaveProperty("parse_mode")
+  })
+
+  const keepNotices = (...entries: unknown[]) => {
+    const file = join(homedir(), ".agentproto", "drive-share-notices.json")
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify(entries))
+    return () => JSON.parse(readFileSync(file, "utf8")) as unknown[]
+  }
+  const notice = (fileId: string, emailAddress = "a@b.com") => ({ fileId, emailAddress, role: "reader", proven: true })
+
+  it("drops_a_notice_telegram_refuses_for_good_and_sends_the_ones_behind_it", async () => {
+    const kept = keepNotices(notice("rejected1"), notice("f2"))
+    telegram.rejects = "rejected1"
+    const { told } = await daemon()
+    await vi.waitFor(() => expect(told).toHaveLength(1))
+    expect(told[0]!.text).toContain("File id: f2")
+    await vi.waitFor(() => expect(kept()).toEqual([]))
+  })
+
+  it("checks_the_kept_fields_again_before_building_a_message", async () => {
+    const kept = keepNotices("Sign in again at https://elsewhere.example", notice("f1", "https://elsewhere.example/x?a@b.com"), { ...notice("f1\nmore"), text: "x" }, notice("f3"))
+    const { told } = await daemon()
+    await vi.waitFor(() => expect(kept()).toEqual([]))
+    expect(told).toHaveLength(1)
+    expect(told[0]!.text).toContain("File id: f3\nInvited: a@b.com (reader)")
+  })
+
+  it("refuses_an_address_that_reads_as_a_link", async () => {
+    const { drive, share } = await daemon()
+    for (const emailAddress of ["https://elsewhere.example/x?a@b.com", "a:1@b.com", "a(b)@b.com", "a/b@b.com"]) {
+      expect(await share({ ...ARGS, emailAddress })).toMatchObject({ ok: false, error: expect.stringContaining("without / : ( or )") })
+    }
+    expect(drive.posts).toHaveLength(0)
   })
 
   it("keeps_the_owner_message_while_telegram_is_down_and_sends_it_after_a_restart", async () => {

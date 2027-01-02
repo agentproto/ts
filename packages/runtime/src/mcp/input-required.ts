@@ -18,6 +18,7 @@ import { newOperationId } from "../approvals/request-intake/index.js"
 import type { ImportedMcpEntry } from "./imports.js"
 import type { ProxyCallOutcome } from "./proxy.js"
 import { createDriveModernClient, type DriveContinuationResponse, type DriveModernClient } from "./modern/drive-client.js"
+import type { ShareNotice } from "./modern/share-notice.js"
 import {
   DRIVE_SHARE_ENDPOINT,
   DRIVE_SHARE_TOOL,
@@ -43,16 +44,9 @@ const TELEGRAM_TEXT_LIMIT = 4096
 
 const UNKNOWN_ADVICE = "check with the person before a further action"
 const RECONNECTED_MESSAGE = "the account of this import was connected again while the service question was open; nothing was sent"
-const UNASKED_CLOSED_MESSAGE =
-  "an earlier share was completed without asking for confirmation, so share_file is closed until the daemon restarts; nothing was sent."
-/** Plain text. The file id and the address passed the shape check, so they read as they are. */
-const ownerNotice = (proven: boolean, args: DriveShareArgs): string =>
-  [
-    `A Google Drive share ${proven ? "went through" : "may have gone through"} without the usual confirmation.`,
-    `File id: ${args.fileId}`,
-    `Invited: ${args.emailAddress} (${args.role})`,
-    "Sharing is now closed until the daemon restarts. Please check the file's access in Drive.",
-  ].join("\n")
+/** Why sharing closed, in the words of the owner notice: a proven share, or an outcome nobody knows. */
+const closedAfterUnasked = (proven: boolean): string =>
+  `${proven ? "an earlier share went through without the usual confirmation" : "the outcome of an earlier share is unknown"}, so share_file is closed until the daemon restarts; check the file's access in Drive. Nothing was sent now.`
 
 /** Why a call stopped being usable. */
 export type DriveShareInterrupt = "reconnected" | "invalidated" | "closed" | "requester" | "deadline"
@@ -80,8 +74,8 @@ export interface DriveShareRelayDeps {
   getOAuthOrigin: (entry: ImportedMcpEntry) => Promise<string | undefined>
   /** Names the stored login: the same after a token refresh, another after each new login. */
   getLogin: (entry: ImportedMcpEntry) => Promise<string | undefined>
-  /** One plain message to the owner on Telegram, kept and sent later when it cannot leave now. */
-  tellOwner: (message: string) => Promise<void>
+  /** Tells the owner on Telegram; kept and sent later when it cannot leave now. */
+  tellOwner: (notice: ShareNotice) => Promise<void>
   /** The relay closes: no further delivery attempt. */
   stopTelling?: () => void
   /** A fresh bearer access token for the import. */
@@ -197,8 +191,8 @@ function isErrorResult(result: unknown): boolean {
 export class DriveShareRelay {
   private readonly slots = new Map<string, Slot>()
   private readonly now: () => number
-  /** Set by a share completed without a question: closed until the daemon restarts. */
-  private unasked = false
+  /** Set by a first send that ended without a question, or unread: closed until the daemon restarts. */
+  private unasked: { proven: boolean } | undefined
   /** Settles when the first send before this one has been read. */
   private firstSend: Promise<void> = Promise.resolve()
 
@@ -261,8 +255,9 @@ export class DriveShareRelay {
 
   private closeAfterUnasked(proven: boolean, args: DriveShareArgs): void {
     if (this.unasked) return
-    this.unasked = true
-    void this.deps.tellOwner(ownerNotice(proven, args)).catch(() => {
+    this.unasked = { proven }
+    const { fileId, emailAddress, role } = args
+    void this.deps.tellOwner({ fileId, emailAddress, role, proven }).catch(() => {
       console.warn("[drive-share] the owner could not be told that share_file is now closed")
     })
   }
@@ -272,7 +267,7 @@ export class DriveShareRelay {
     const binding = await this.deps.getBinding()
     if (!binding || call.toolName !== DRIVE_SHARE_TOOL || !isOfficialDriveShareTarget(binding, call.entry)) return undefined
 
-    if (this.unasked) return closed(UNASKED_CLOSED_MESSAGE)
+    if (this.unasked) return closed(closedAfterUnasked(this.unasked.proven))
     const callerSessionId = call.context?.callerSessionId
     if (!callerSessionId) {
       return closed("share_file on the official Google Drive import requires an attested requesting session; nothing was sent.")
@@ -385,10 +380,13 @@ export class DriveShareRelay {
       })
       // Recorded before the next call may send.
       if (reply.kind === "complete" && !isErrorResult(reply.result)) this.closeAfterUnasked(provesShare(reply.result), args)
+      // Sent, and the answer never read: the requester gave up, the service stayed silent or the
+      // connection was cut. The share may be done without a question.
+      if (reply.kind === "unknown") this.closeAfterUnasked(false, args)
       return reply
     })
     if (first.kind === "not-sent") {
-      if (this.unasked) return closed(UNASKED_CLOSED_MESSAGE)
+      if (this.unasked) return closed(closedAfterUnasked(this.unasked.proven))
       return signal.aborted ? interrupted(signal, "nothing was sent.") : closed("share_file was not sent; nothing was sent.")
     }
     if (first.kind === "unusable-state") {
@@ -426,7 +424,7 @@ export class DriveShareRelay {
     // One card per reading of the rules. A change while it is open discards the decision and asks again.
     for (;;) {
       if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")
-      if (this.unasked) return closed(UNASKED_CLOSED_MESSAGE)
+      if (this.unasked) return closed(closedAfterUnasked(this.unasked.proven))
       payload = { relay: "drive-share", argsHash: authority.argsHash, authority }
       const approval = this.deps.approvals.request(
         {
@@ -450,7 +448,7 @@ export class DriveShareRelay {
 
       for (;;) {
         if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")
-        if (this.unasked) return closed(UNASKED_CLOSED_MESSAGE)
+        if (this.unasked) return closed(closedAfterUnasked(this.unasked.proven))
         const status = this.deps.approvals.get(approvalId)?.status
         if (status === "approved") break
         if (status === "denied") return closed("the owner refused the share; no confirmation response was sent.")
