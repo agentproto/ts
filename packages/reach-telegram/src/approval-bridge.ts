@@ -74,7 +74,6 @@ import { attachmentKind } from "./attachments.js"
 import {
   describeApproval,
   describeApprovalMessages,
-  pageRequiredNoticeHtml,
   escapeHtml,
   htmlToPlain,
   isMailPreview,
@@ -104,6 +103,10 @@ const WAIT_CALLBACK = /^(fu_[a-z0-9]{1,40}):(drop|snooze:[a-z0-9-]{1,16})$/
  *  deferral gets its own row so three of them never share the width. */
 const MAX_WAIT_BUTTON_CHARS = 28
 const MAX_FORMATTING_ENTITIES = 100
+/** The line a card carries when the chat shows the request but cannot decide it. It names the place that can, instead of
+ *  telling someone to configure a page that does not exist. */
+const ANSWER_WHERE_OPENED =
+  "<b>Answer it where it was opened.</b>\nThis request is shown here in full, and is not decided from Telegram: answer it in the window that asked for it, on this machine."
 
 function withPreface(text: string, preface?: string): string {
   return preface ? `${escapeHtml(visiblePreviewText(preface, false, true))}\n\n${text}` : text
@@ -499,7 +502,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
   }
 
   /** With no approval page, send successive messages and offer a decision
-   *  only when the entire request reached the chat. */
+   *  only when the entire request reached the chat — or, for a request that
+   *  must be reviewed elsewhere (`decision: "nowhere"`), send the same
+   *  successive messages and never offer one. */
   async function announceByFullText(
     record: BridgeApprovalRecord,
     attachments: readonly AttachmentLine[],
@@ -507,6 +512,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     token: string,
     present: AnnounceOptions,
     refusal?: string,
+    decision: "native" | "nowhere" = "native",
   ): Promise<ApprovalTelegramAnnounceResult> {
     const { messages, hidden, incomplete: lost } = describeApprovalMessages(record, attachments, files, undefined, refusal)
     messages[0] = withPreface(messages[0]!, present.preface)
@@ -535,6 +541,12 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         present.ordinal ?? 1,
       )
       return refusal ? { posted: true } : { posted: true, fallback: "approval-page-unavailable" }
+    }
+    if (decision === "nowhere") {
+      // Nothing is offered here, and nothing is promised: the request reached the chat in full, and the line under it says
+      // where it is answered instead of naming a page that does not exist.
+      await postCard(record.id, token, `${last}\n\n${ANSWER_WHERE_OPENED}`, [], { approve: false, refuse: false }, present.ordinal ?? 1)
+      return { posted: true }
     }
     await postCard(record.id, token, last, nativeKeyboard(token), { approve: true, refuse: true }, present.ordinal ?? 1)
     return refusal ? { posted: true } : { posted: true, fallback: "approval-page-unavailable" }
@@ -566,19 +578,16 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     const attachments = opts.sendAttachments === true ? await sendAttachments(record) : []
     let truncated = false
     const body = describeApproval(record, attachments, files, () => { truncated = true })
-    // A request that MUST be read on the page, with no page: never an Approve
-    // button. A notice only; it stays pending and can be decided elsewhere.
+    // A request that MUST be read in full, with no page that can show it: the
+    // chat is the only place left. The whole request goes out here, in
+    // successive messages, with no decision button, and the last one says
+    // where it is answered. It stays pending.
     if (pageOnly && !pageUrl) {
-      const notice = pageRequiredNoticeHtml(record, refusal)
-      await postCard(
-        approvalId,
-        token,
-        withPreface(notice, present.preface),
-        [],
-        { approve: false, refuse: false },
-        present.ordinal ?? 1,
-      )
-      return refusal ? { posted: true } : { posted: true, fallback: "approval-page-required" }
+      present = refusal
+        ? { ...present, preface: present.preface ? `${present.preface}\n\n${refusal}` : refusal }
+        : present
+      const result = await announceByFullText(record, attachments, files, token, present, refusal, "nowhere")
+      return refusal ? result : { posted: true, fallback: "approval-page-required" }
     }
     if (refusal) {
       present = { ...present, preface: present.preface ? `${present.preface}\n\n${refusal}` : refusal }
