@@ -639,7 +639,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     }
     if (decision === "nowhere") {
       // Nothing is offered here, and nothing is promised: the request reached the chat in full, and the line under it says
-      // where it is answered instead of naming a page that does not exist.
+      // where it is answered instead of naming a page that does not exist. That place is the window which asked, on this
+      // machine — not the page — so the sentence holds whether the setting is on or off, and it is the one this card carried
+      // before the page could decide anything: the setting is judged on the cut card above, never here.
       await postCard(record.id, token, `${last}\n\n${answerWhereOpened(true)}`, [], { approve: false, refuse: false }, present.ordinal ?? 1)
       return { posted: true }
     }

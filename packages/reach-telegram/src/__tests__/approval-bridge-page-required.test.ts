@@ -350,6 +350,21 @@ it.each([
   expect(sent.some(card => card.text.includes("approvals.uiBaseUrl"))).toBe(false)
 })
 
+it("answers a whole request without a page where it was asked, the setting off as well as on", async () => {
+  const rec = { ...record({ presentation: "webview", summary: "Short" }), title: "Review" }
+  // The setting off: the line names the window that asked for the answer, which is true whatever the page can do, so it is the
+  // same sentence as before and it does not depend on `pageDecides`.
+  const off = setup(rec)
+  await off.bridge.announce(rec.id)
+  expect(off.sent.at(-1)!.text).toContain("Answer it where it was opened")
+  expect(off.sent.at(-1)!.text).toContain("This request is shown here in full")
+  expect(decisionButtons(off.sent)).toEqual([])
+  // The setting on, the same card says exactly the same thing.
+  const on = setup(rec, { pageDecides: true })
+  await on.bridge.announce(rec.id)
+  expect(on.sent.at(-1)!.text).toBe(off.sent.at(-1)!.text)
+})
+
 it("says where to answer a cut request only where the page can answer, and never claims it was shown in full", async () => {
   const cut = { ...record({ presentation: "webview", summary: "Short" }), title: "x".repeat(301) }
   const on = setup(cut, { pageDecides: true })
