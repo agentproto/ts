@@ -62,6 +62,18 @@ test("gh_open_pr reports head_moved and leaves an existing remote branch untouch
   const out = await impls.gh_open_pr({ branch: "bot/fix-9", title: "t", body: "b" })
 
   assert.match(out, /head_moved/)
+
+  // Names outside bot/, and branches this run did not create, are left alone.
+  git(work, "checkout", "-q", "main")
+  git(work, "branch", "bot/theirs", "main")
+  git(work, "branch", "feature", "main")
+  const refs = () => git(work, "for-each-ref", "--format=%(refname) %(objectname)") + git(bare, "for-each-ref")
+  const before = refs()
+  for (const branch of ["main", "feature", "bot/", "bot/theirs", "refs/heads/main", "-f"]) {
+    const refused = await impls.gh_open_pr({ branch, title: "t", body: "b" })
+    assert.match(refused, /^\(refused/, branch)
+  }
+  assert.equal(refs(), before)
   const remoteSha = git(work, "ls-remote", "origin", "refs/heads/bot/fix-9").split("\t")[0]
   assert.equal(remoteSha, otherSha)
 })

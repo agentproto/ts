@@ -652,6 +652,9 @@ function allTools(ctx) {
     },
   }
 
+  // The branches this toolset created: the only existing ones it may add to.
+  const ownBranches = new Set()
+
   const gh_open_pr = {
     def: {
       name: 'gh_open_pr',
@@ -660,7 +663,7 @@ function allTools(ctx) {
         type: 'object',
         required: ['branch', 'title', 'body'],
         properties: {
-          branch: { type: 'string', description: 'New branch name, e.g. bot/fix-123' },
+          branch: { type: 'string', description: 'New branch name starting with bot/, e.g. bot/fix-123' },
           title: { type: 'string', description: 'PR title' },
           body: { type: 'string', description: 'PR body (markdown)' },
           base: { type: 'string', description: 'Base branch to target (default: the current branch / PR head)' },
@@ -670,6 +673,9 @@ function allTools(ctx) {
     },
     impl: async ({ branch, title, body, base, commitMessage }) => {
       if (!branch || !title || !body) return '(invalid args: branch, title, body required)'
+      if (!/^bot\/[A-Za-z0-9][\w./-]*$/.test(branch)) {
+        return `(refused: ${branch} is not a bot/ branch name. Use a new branch such as bot/request)`
+      }
       if (dryRun) {
         console.log(`\n[dry-run] Would open PR "${title}" on branch ${branch} → ${base ?? 'current'}`)
         return `dry-run: PR not opened (branch ${branch})`
@@ -696,16 +702,18 @@ function allTools(ctx) {
         } catch {
           remoteTip = ''
         }
-        // A remote branch we did not create is not ours to extend: expect it to
-        // be ABSENT so casPush refuses with head_moved instead of writing over
-        // someone else's tip. A branch we are already on (or that already
-        // exists locally) is ours: lease on the remote tip we just saw.
-        const expected = remoteTip && (branch === currentBranch || localExists)
-          ? { sha: remoteTip }
-          : { absent: true }
+        // Only a branch this run created is ours to extend. A local one we did
+        // not create is refused; a remote one is expected ABSENT, so casPush
+        // refuses with head_moved instead of writing over someone else's tip.
+        const ours = ownBranches.has(branch)
+        if (localExists && !ours) {
+          return `(refused: branch ${branch} already exists and this run did not create it. Use a new branch name)`
+        }
+        const expected = remoteTip && ours ? { sha: remoteTip } : { absent: true }
 
         if (branch !== currentBranch) {
           execFileSync('git', localExists ? ['checkout', branch] : ['checkout', '-b', branch], { cwd: ROOT, stdio: 'pipe' })
+          ownBranches.add(branch)
         }
         execFileSync('git', stageArgs(), { cwd: ROOT })
         const staged = run('git diff --cached --name-only')
