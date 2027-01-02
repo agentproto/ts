@@ -921,10 +921,12 @@ describe("the first record, from files", () => {
     expect(started()).toBe(false)
   }, 60_000)
 
-  it.each([true, false])("takes no server whose environment changes what runs, and names it (persist: %s)", async persist => {
+  // Only a gateway that persists can import at all: one that keeps nothing refuses every start before this rule is read
+  // (`launch-guard-ephemeral.test.ts` holds that side).
+  it("takes no server whose environment changes what runs, and names it", async () => {
     await configure({ bridge: { ...bridge(), env: { NODE_PATH: kit } } })
     const warned = vi.spyOn(console, "warn")
-    await boot(persist)
+    await boot()
     const lines = warned.mock.calls.map(c => String(c[0]))
     warned.mockRestore()
     const line = lines.find(l => l.includes("changes what runs"))!

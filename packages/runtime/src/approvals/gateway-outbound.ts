@@ -5,9 +5,9 @@
  * and test processes. It points its stores at throwaway directories
  * (`lifecycle/gateway-tmp-dirs.ts`), so nothing it writes survives it: its
  * approvals die with it, its follow-up ledger dies with it. Anything it sends
- * to a person — a Telegram card, a reminder, a reach transmission — outlives
- * the process and cannot be taken back: a card would be answerable from a chat
- * while the request it belongs to is gone, and no later daemon holds it either.
+ * to a person — a card in a chat, a reminder, a reach transmission — outlives
+ * the process and cannot be taken back: a card would be answerable from that
+ * chat while the request it belongs to is gone, and no later daemon holds it either.
  *
  * So the rule is one line, and it is written here, once, instead of each
  * sender deciding for itself: only a gateway whose state outlives it sends
