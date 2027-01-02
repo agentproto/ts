@@ -46,6 +46,7 @@ export const compactAgentSessionItem = (s: SessionDescriptor) => ({
   ...(s.adapterSessionId ? { adapterSessionId: s.adapterSessionId } : {}),
   awaitingInput: s.awaitingInput,
   blockedOn: s.blockedOn,
+  ...(s.toolFailureStreak ? { toolFailureStreak: s.toolFailureStreak } : {}),
   ...(s.capabilities?.steering ? { steering: true } : {}),
   lastActivityAt: s.lastActivityAt,
   startedAt: s.startedAt,
@@ -549,6 +550,8 @@ export interface SessionListCompactItem {
   adapterSessionId?: string
   awaitingInput?: boolean
   blockedOn?: SessionDescriptor["blockedOn"]
+  /** Consecutive same-tool failure streak — see `SessionDescriptor.toolFailureStreak`. */
+  toolFailureStreak?: SessionDescriptor["toolFailureStreak"]
   /** True when the agent accepts steering (`SessionDescriptor.capabilities`)
    *  — a `steer` message can reach its running turn. Absent when not. */
   steering?: boolean
