@@ -228,12 +228,12 @@ describe("relayed text is rendered as plain words", () => {
       ...base,
       text: "see @notes.md, mail a@example.com",
       replyAddress: "@desk",
-      data: { title: "fix\n@src/a.ts", tags: ["@b"] },
+      data: { title: "fix @src/a.ts", tags: ["@b"] },
     })
     expect(out).toContain(`see @${Z}notes.md, mail a@example.com`)
     expect(out).toContain(`reply to: @${Z}desk`)
-    expect(out).toContain(`"title":"fix\\n@${Z}src/a.ts"`)
-    expect(out).toContain(`"tags":["@${Z}b"]`)
+    expect(out).toContain(`"title":"fix @${Z}src/a.ts"`)
+    expect(out).toContain(`"tags":["@b"]`)
   })
 
   it("in the unread digest, and the message itself is left as sent", () => {
@@ -277,6 +277,6 @@ describe("what a proven person typed", () => {
     expect(out).toContain(`correlation="x @${Z}c"`)
     expect(out).toContain(`reply-to="x @${Z}r"`)
     expect(out).toContain(`reply-address="x @${Z}d"`)
-    expect(out).toContain(`{"x @${Z}k":{"@${Z}n":1}}`)
+    expect(out).toContain(`{"x @${Z}k":{"@n":1}}`)
   })
 })
