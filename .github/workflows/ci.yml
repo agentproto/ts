@@ -2699,6 +2699,7 @@ jobs:
           fi
 
       - name: Build and take the review harness from the default branch
+        id: tools
         if: |
           steps.decision.outputs.value == 'CHANGES_REQUESTED' &&
           steps.budget.outputs.exhausted != 'true' &&
@@ -2711,6 +2712,7 @@ jobs:
           TURBO_SCM_BASE: origin/main
         run: |
           git fetch --quiet origin "$DEFAULT_BRANCH"
+          echo "sha=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
           AT=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
           git checkout --quiet --detach FETCH_HEAD
           pnpm install --frozen-lockfile
@@ -2796,9 +2798,20 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.head_ref }}
           EXPECTED: ${{ needs.review-gate.outputs.final_head }}
+          TOOLS_SHA: ${{ steps.tools.outputs.sha }}
         run: |
           bash scripts/configure-bot-git.sh
           git add -A -- . ':(exclude).github' ':(exclude)scripts' ':(exclude).agents' ':(exclude).claude' ':(exclude).opencode' ':(exclude).agentproto' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)agentproto.json' ':(exclude)opencode.json' ':(exclude)opencode.jsonc' ':(exclude).mcp.json' ':(exclude).npmrc'
+          # Say on the PR which edits the line above left out.
+          if [ -n "$TOOLS_SHA" ]; then
+            export GIT_INDEX_FILE="$RUNNER_TEMP/tools-index"
+            git read-tree "$TOOLS_SHA"
+            LEFT=$({ git diff --name-only -- .github scripts $REVIEW_CONFIG_PATHS; git ls-files --others --exclude-standard -- .github scripts; } | sort -u)
+            unset GIT_INDEX_FILE
+            if [ -n "$LEFT" ]; then
+              gh pr comment "$PR_NUMBER" --body "$(printf '**Not delivered:** the auto-fix cannot change these files. Make these changes by hand:\n\n%s\n' "$(printf '%s\n' "$LEFT" | sed 's/^/- /')")" || echo "::warning::could not comment the files left out: $LEFT"
+            fi
+          fi
           if git diff --cached --quiet; then
             echo "No file changes to commit (loop exhausted — escalation was posted)."
           else

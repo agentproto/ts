@@ -3,7 +3,10 @@
 
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8")
 const DEFAULT = "${{ github.event.repository.default_branch }}"
@@ -96,3 +99,36 @@ test("every place that takes the scripts also takes the project config", () => {
     assert.equal(count("for p in $REVIEW_CONFIG_PATHS; do"), count(TAKE), file)
   }
 })
+
+test("pr-fix says which edits it leaves out", t => {
+  const step = stepsOf(job(read(".github/workflows/ci.yml"), "pr-fix")).find(s => s.includes("id: fixpush"))
+  const script = step.slice(step.indexOf('if [ -n "$TOOLS_SHA" ]'), step.indexOf("if git diff --cached --quiet"))
+  const dir = mkdtempSync(join(tmpdir(), "left-out-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, "repo")
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim()
+  const write = (path, text) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+  execFileSync("git", ["init", "--quiet", repo])
+  write("scripts/a.mjs", "default")
+  write("AGENTS.md", "default")
+  git("add", "-A")
+  git("commit", "--quiet", "-m", "base")
+  const tools = git("rev-parse", "HEAD")
+  write("scripts/a.mjs", "head")
+  git("commit", "--quiet", "-am", "pr")
+  write("scripts/a.mjs", "default")
+  mkdirSync(join(dir, "bin"))
+  writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh\nprintf '%s' "$5" > "${dir}/body"\n`, { mode: 0o755 })
+  const env = { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, RUNNER_TEMP: dir, PR_NUMBER: "7", TOOLS_SHA: tools, REVIEW_CONFIG_PATHS: configPaths().join(" ") }
+  const run = () => execFileSync("bash", ["-e", "-c", script], { cwd: repo, env })
+  run()
+  assert.equal(existsSync(join(dir, "body")), false, "the default branch's own files are not edits")
+  write("AGENTS.md", "edited")
+  write("scripts/new.mjs", "new")
+  run()
+  assert.match(readFileSync(join(dir, "body"), "utf8"), /^- AGENTS\.md\n- scripts\/new\.mjs$/m)
+})
+
