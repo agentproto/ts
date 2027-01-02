@@ -129,13 +129,18 @@ export interface OpenMcpClientOptions {
  * literal `${MISSING_VAR}`, which it usually treats as "use default
  * config" rather than "explicit empty token".
  */
+const ENV_PLACEHOLDER = /\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}/gi
+
+/** Would {@link expandEnvPlaceholders} replace part of this value? */
+export const hasEnvPlaceholder = (value: string): boolean => value.search(ENV_PLACEHOLDER) >= 0
+
 export function expandEnvPlaceholders(
   raw: Record<string, string>
 ): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(raw)) {
     const expanded = v.replace(
-      /\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}/gi,
+      ENV_PLACEHOLDER,
       (_match, name: string, fallback: string | undefined) => {
         const fromEnv = process.env[name]
         if (fromEnv !== undefined) return fromEnv
