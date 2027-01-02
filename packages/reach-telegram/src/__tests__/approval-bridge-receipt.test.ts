@@ -74,14 +74,14 @@ describe("the receipt a posted card leaves", () => {
     await bridge.announce(rec.id)
 
     expect(stored).toHaveLength(1)
-    expect(stored[0]!.state.receipt).toEqual({ botId: "123456", chatId: "100" })
+    expect(stored[0]!.state.receipt).toEqual({ botId: "123456", chatId: "100", alias: "default" })
   })
 
   it("names the bot of the chat in use, not a built-in default", async () => {
     const { bridge, stored, rec } = setup({ token: "987654:another-secret", chatId: "-100200" })
     await bridge.announce(rec.id)
 
-    expect(stored[0]!.state.receipt).toEqual({ botId: "987654", chatId: "-100200" })
+    expect(stored[0]!.state.receipt).toEqual({ botId: "987654", chatId: "-100200", alias: "default" })
   })
 
   it("leaves no receipt when the token names no bot, and the card still goes out", async () => {
