@@ -2607,9 +2607,33 @@ jobs:
           git fetch origin "$EXPECTED"
           git checkout --detach "$EXPECTED"
 
+      # Bound the loop exactly as scripts/apply-review.mjs used to: count the
+      # auto-fix commits already on the branch and, at the budget, escalate to
+      # a human instead of spending another model turn.
+      - name: Check fix iteration budget
+        id: budget
+        if: steps.decision.outputs.value == 'CHANGES_REQUESTED'
+        env:
+          GH_TOKEN: ${{ steps.setup.outputs.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # Read from the default branch: the worktree is still the PR head's.
+          MAX_ITER=$(git show "origin/$DEFAULT_BRANCH:.github/agentic-review.json" | jq -r '.commands.fix.maxFixIterations // .maxFixIterations // 3')
+          ITER=$(git log --oneline --grep="auto-fix from review" origin/${{ github.base_ref }}..HEAD | wc -l | tr -d ' ')
+          echo "exhausted=false" >> "$GITHUB_OUTPUT"
+          echo "Fix iterations already on branch: $ITER / $MAX_ITER"
+          if [ "$ITER" -ge "$MAX_ITER" ] 2>/dev/null; then
+            echo "exhausted=true" >> "$GITHUB_OUTPUT"
+            BODY="**Auto-fix loop exhausted** after $MAX_ITER iterations without approval. A human must now address the remaining comments (admins: gh pr merge --admin $PR_NUMBER)."
+            gh pr comment "$PR_NUMBER" --body "$BODY" || true
+            echo "::warning::Auto-fix loop exhausted ($ITER >= $MAX_ITER) - escalated to a human."
+          fi
+
       - name: Build and take the review harness from the default branch
         if: |
           steps.decision.outputs.value == 'CHANGES_REQUESTED' &&
+          steps.budget.outputs.exhausted != 'true' &&
           steps.precheck.outputs.moved != 'true'
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -2627,27 +2651,6 @@ jobs:
           git checkout --quiet -- .
           git checkout --quiet --no-overwrite-ignore "$AT"
           git restore --source=FETCH_HEAD --worktree -- .github scripts
-
-      # Bound the loop exactly as scripts/apply-review.mjs used to: count the
-      # auto-fix commits already on the branch and, at the budget, escalate to
-      # a human instead of spending another model turn.
-      - name: Check fix iteration budget
-        id: budget
-        if: steps.decision.outputs.value == 'CHANGES_REQUESTED'
-        env:
-          GH_TOKEN: ${{ steps.setup.outputs.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          MAX_ITER=$(jq -r '.commands.fix.maxFixIterations // .maxFixIterations // 3' .github/agentic-review.json)
-          ITER=$(git log --oneline --grep="auto-fix from review" origin/${{ github.base_ref }}..HEAD | wc -l | tr -d ' ')
-          echo "exhausted=false" >> "$GITHUB_OUTPUT"
-          echo "Fix iterations already on branch: $ITER / $MAX_ITER"
-          if [ "$ITER" -ge "$MAX_ITER" ] 2>/dev/null; then
-            echo "exhausted=true" >> "$GITHUB_OUTPUT"
-            BODY="**Auto-fix loop exhausted** after $MAX_ITER iterations without approval. A human must now address the remaining comments (admins: gh pr merge --admin $PR_NUMBER)."
-            gh pr comment "$PR_NUMBER" --body "$BODY" || true
-            echo "::warning::Auto-fix loop exhausted ($ITER >= $MAX_ITER) - escalated to a human."
-          fi
 
       # The one list of (model, key name): repo variable AGENT_REVIEW_LANES, else
       # `reviewLanes.list` of the base branch's config. Free models only; a billed

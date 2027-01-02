@@ -59,8 +59,27 @@ for (const name of ["free-review", "claude-cloud-smoke"]) test(`manual ${name}: 
   const steps = stepsOf(block)
   assert.ok(steps.find(s => s.includes("actions/checkout@v5")).includes(`ref: ${DEFAULT}`))
   const head = steps.findIndex(s => s.includes("refs/pull/$PR_NUMBER/head"))
-  assert.ok(head !== -1 && steps[head].includes(TAKE))
+  assert.notEqual(head, -1)
+  assert.ok(steps[head].includes(`DEFAULT_BRANCH: ${DEFAULT}`))
+  assert.ok(steps[head].includes("PR_NUMBER: ${{ inputs.pr_number }}"))
+  const order = [
+    'git fetch --quiet origin "refs/pull/$PR_NUMBER/head"',
+    "git checkout --quiet --no-overwrite-ignore --detach FETCH_HEAD",
+    'git fetch --quiet origin "$DEFAULT_BRANCH"',
+    TAKE,
+  ].map(line => steps[head].indexOf(line))
+  assert.ok(order.every((at, i) => at > (order[i - 1] ?? -1)), `${name}: head, then harness: ${order}`)
+  const lanes = steps.findIndex(s => s.includes("node scripts/review-lanes.mjs"))
+  if (name === "free-review") assert.ok(lanes > head, "lanes are resolved with the harness in place")
   assert.deepEqual(steps.slice(0, head).filter(s => RUNS.test(s)), [])
   assert.ok(steps.slice(0, head).some(s => BUILDS.test(s)))
   assert.deepEqual(steps.slice(head).filter(s => BUILDS.test(s)), [])
+})
+
+test("pr-fix builds only while the fix budget lasts", () => {
+  const steps = stepsOf(job(read(".github/workflows/ci.yml"), "pr-fix"))
+  const builds = steps.filter(s => BUILDS.test(s))
+  assert.equal(builds.length, 1)
+  assert.match(builds[0], /steps\.budget\.outputs\.exhausted != 'true'/)
+  assert.ok(steps.indexOf(builds[0]) > steps.findIndex(s => s.includes("id: budget")))
 })
