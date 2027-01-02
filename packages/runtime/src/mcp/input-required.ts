@@ -530,16 +530,26 @@ export class DriveShareRelay {
     const current = await this.deps.getEntry(authority.importId)
     if (!current || current.snapshot.url !== DRIVE_SHARE_ENDPOINT) return changed
     if (importFingerprintOf(current) !== authority.importFingerprint) return changed
-    if ((await this.deps.getOAuthOrigin(current)) !== new URL(DRIVE_SHARE_ENDPOINT).origin) {
+    const origin = await this.deps.getOAuthOrigin(current)
+    if (origin !== new URL(DRIVE_SHARE_ENDPOINT).origin) {
       return refused("the stored Google Drive login can no longer be verified")
     }
-    if ((await this.deps.getLogin(current)) !== login) return refused(RECONNECTED_MESSAGE)
+    const seenLogin = await this.deps.getLogin(current)
+    if (seenLogin !== login) return refused(RECONNECTED_MESSAGE)
     // Read last: the rules are what changes fastest.
     const rules = await this.deps.resolveAuthority(authority, current, calledAs)
     if (!rules.allow) return refused("the local rules now refuse this share")
     if (rules.fingerprint !== authority.policyFingerprint || (rules.wouldAsk && !wouldAskAtOpening)) {
       return { outcome: "changed", rules }
     }
+    // A card covers all four facts, and the rules were read after the others: read the others once more
+    // here, so a change made while the rules were being read is seen before the confirmation is sent.
+    const afterBinding = await this.deps.getBinding()
+    if (!afterBinding || afterBinding.importId !== binding.importId || afterBinding.endpoint !== binding.endpoint) return changed
+    const afterEntry = await this.deps.getEntry(authority.importId)
+    if (!afterEntry || importFingerprintOf(afterEntry) !== importFingerprintOf(current)) return changed
+    if ((await this.deps.getOAuthOrigin(afterEntry)) !== origin) return changed
+    if ((await this.deps.getLogin(afterEntry)) !== seenLogin) return refused(RECONNECTED_MESSAGE)
     return { outcome: "same" }
   }
 }

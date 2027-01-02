@@ -755,6 +755,38 @@ describe("Drive share relay", () => {
 
     expect(sent).toEqual([])
   }, 60_000)
+
+  it("sees_a_change_made_while_the_rules_of_a_later_pass_are_read", async () => {
+    const { engine } = mkEngine()
+    const drive = await driveServer()
+    let armed = false
+    let rulesReads = 0
+    // The binding moves while the SECOND reading of the rules is pending: after the pass has read the
+    // binding, before it reads the rules' answer.
+    let bindingMovesNext = false
+    const relay = mkRelay(engine, drive.url, {
+      getBinding: async () => {
+        if (bindingMovesNext) {
+          bindingMovesNext = false
+          return undefined
+        }
+        return binding as DriveShareBinding | undefined
+      },
+      resolveAuthority: async () => {
+        rulesReads += 1
+        if (armed && rulesReads === 2) bindingMovesNext = true
+        return { allow: true, wouldAsk: false, fingerprint: "fp" }
+      },
+    })
+    const pending = share(relay)
+    const first = await card(engine)
+    armed = true
+    await decide(engine, first.id)
+    // Closed, not sent: what the confirmation was going to be about moved before it left.
+    expect(await pending).toMatchObject({ ok: false, effect: "closed" })
+    expect(drive.replays()).toHaveLength(0)
+    expect(rulesReads).toBe(2)
+  }, 60_000)
 })
 
 /** A legacy-era MCP server that answers reads and calls with a question. */
