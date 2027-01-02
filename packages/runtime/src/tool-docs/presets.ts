@@ -69,6 +69,7 @@ export const presetsToolDoc = defineToolFamilyDoc({
         "An existing `id` is replaced.",
         "`profileRef` must be an existing, enabled profile (or `slot:<name>`), and `defaultModel` must be one the profile's allowlist serves; otherwise the call is rejected.",
         "`isDefault` defaults to false; at most one preset per harness is the default.",
+        "An entry the daemon cannot read is kept in the file and skipped. A file it cannot read at all is never rewritten: writes are rejected and a copy is left next to it.",
       ],
     },
     harness_preset_set_default: {
