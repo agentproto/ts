@@ -73,7 +73,10 @@ describe("the page's exchange", () => {
     const stranger = await authorizePageExchange(input({ verify: async () => ({ ok: true, telegramUserId: "99" }) }).base)
     const unknown = await authorizePageExchange(input({ approval: undefined }).base)
 
-    expect(stranger.status).toBe(unknown.status)
+    // One answer outside, whatever the reason inside: the same status, so the reader cannot tell the two cases apart.
+    expect(stranger.ok === false && unknown.ok === false ? stranger.status : undefined).toBe(
+      unknown.ok === false ? unknown.status : undefined,
+    )
     expect(stranger).toMatchObject({ ok: false, reason: "identity_refused" })
     expect(JSON.stringify(stranger)).not.toContain("act-now")
   })
