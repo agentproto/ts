@@ -112,6 +112,12 @@ export function validateDataRequirement(
   opts: { allowEmptyRegions?: boolean } = {},
 ): string[] {
   const problems: string[] = []
+  // A null or a bare string where a requirement belongs is already the answer:
+  // reading `Object.keys(null)` would throw out of a validator.
+  const level: unknown = requirement
+  if (level === null || typeof level !== "object") {
+    return ["a data requirement is an object whose fields are all optional"]
+  }
   for (const field of Object.keys(requirement)) {
     if (!(DATA_REQUIREMENT_FIELDS as readonly string[]).includes(field)) {
       problems.push(
@@ -119,12 +125,27 @@ export function validateDataRequirement(
       )
     }
   }
-  if (
-    opts.allowEmptyRegions !== true &&
-    requirement.regions !== undefined &&
-    requirement.regions.length === 0
-  ) {
-    problems.push("`regions` is present but empty: omit it to demand nothing")
+  // `regions` arrives from JSON: a null, an object, a bare string or a list of
+  // numbers is a caller's mistake, and a mistake reported as a problem is worth
+  // more than a TypeError thrown from a property read.
+  const regions: unknown = requirement.regions
+  if (regions !== undefined) {
+    if (!Array.isArray(regions)) {
+      problems.push("`regions` must be a list of region codes")
+    } else {
+      if (opts.allowEmptyRegions !== true && regions.length === 0) {
+        problems.push("`regions` is present but empty: omit it to demand nothing")
+      }
+      for (const code of regions as readonly unknown[]) {
+        if (typeof code !== "string") {
+          problems.push("`regions` must contain region codes, not `" + String(code) + "`")
+        } else if (!(REGION_CODES as readonly string[]).includes(normalizeRegionCode(code))) {
+          problems.push(
+            `\`regions\` names \`${code}\`, which is not one of ${REGION_CODES.join(", ")}`,
+          )
+        }
+      }
+    }
   }
   if (
     requirement.maxRetentionDays !== undefined &&
@@ -137,13 +158,6 @@ export function validateDataRequirement(
   }
   if (requirement.zdr !== undefined && typeof requirement.zdr !== "boolean") {
     problems.push("`zdr` must be a boolean")
-  }
-  for (const code of requirement.regions ?? []) {
-    if (!(REGION_CODES as readonly string[]).includes(normalizeRegionCode(code))) {
-      problems.push(
-        `\`regions\` names \`${code}\`, which is not one of ${REGION_CODES.join(", ")}`,
-      )
-    }
   }
   return problems
 }
@@ -399,7 +413,10 @@ export function satisfiesRequirement(
   }
 
   if (requirement.regions !== undefined) {
-    const permitted = requirement.regions
+    // Host facts are canonical, so the permitted list is read the same way
+    // before it is compared: `EU` and `eu` are one region, and comparing the
+    // spelling would refuse a host for a difference that does not exist.
+    const permitted = canonicalRegionCodes(requirement.regions) ?? []
     // The requirement permits no region at all: two merged levels shared none,
     // so there is nothing to check the facts against and nobody can be inside
     // it. Reported as a refusal, not as an unknown: the geography is not what

@@ -18,5 +18,12 @@ would admit a host nobody allowed. `validateDataRequirement` gained the same
 checks, plus `canonicalRegionCodes` and `normalizeRegionCode` for a caller that
 compares region codes itself.
 
+The rule holds where a requirement is judged, not only where it is merged:
+`satisfiesRequirement` reads a mixed-case region list the same way, so a
+requirement spelled `EU` admits a host published as `eu`. A malformed shape
+(`regions: null`, a bare string, a list of numbers, a level that is not an
+object) is reported as a validation problem instead of being thrown out of the
+validator as a `TypeError`.
+
 `evaluateHosts` now judges a merged requirement as it stands, so a region
 contradiction reaches the hosts as `region_not_permitted` rather than throwing.

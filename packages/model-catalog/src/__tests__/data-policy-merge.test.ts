@@ -169,6 +169,49 @@ describe("a level is normalised and checked before it is merged", () => {
     expect(() => mergeDataRequirement(typo, {})).toThrow(/maxRetentionDay/)
     expect(() => mergeDataRequirement({}, typo)).toThrow(/maxRetentionDay/)
   })
+
+  it("refuses a malformed region list as a problem, never a TypeError", () => {
+    // Boundary input: these shapes arrive from JSON, not from a typed caller.
+    const shapes: unknown[] = [null, {}, 42, "eu", ["eu", 42], [null], [[]]]
+    for (const regions of shapes) {
+      expect(() => mergeDataRequirement({ regions } as unknown as DataRequirement, {})).toThrow(
+        /invalid finer data requirement: .*regions/,
+      )
+    }
+  })
+
+  it("refuses a level that is not an object", () => {
+    expect(() => mergeDataRequirement(null as unknown as DataRequirement, {})).toThrow(
+      /invalid finer data requirement/,
+    )
+  })
+})
+
+describe("a region code written in another case is one region everywhere", () => {
+  const inEu = facts({ regions: { inference: ["eu"], storage: ["eu"], source: SOURCE } })
+  const mixedCase = { regions: ["EU"] } as unknown as DataRequirement
+
+  it("satisfiesRequirement admits an `eu` host against a requirement spelled `EU`", () => {
+    expect(satisfiesRequirement(inEu, mixedCase)).toEqual({ ok: true, unmet: [] })
+  })
+
+  it("still refuses a `us` host against a requirement spelled `EU`", () => {
+    const inUs = facts({ regions: { inference: ["us"], storage: ["us"], source: SOURCE } })
+    expect(satisfiesRequirement(inUs, mixedCase).unmet).toEqual(["region_not_permitted"])
+  })
+
+  it("evaluateHosts accepts a mixed-case list and judges with it, without throwing", () => {
+    const evaluation = evaluateHosts({
+      model: MODEL,
+      hosts: [{ operator: "acme-host", tag: "acme-host" }],
+      requirement: mixedCase,
+      zdr: LAYER,
+      today: FRESH_DAY,
+    })
+    // The geography of this host is unpublished, which is what a region
+    // requirement must report — and not a refusal for a spelling mismatch.
+    expect(evaluation.refusedByReason).toEqual({ region_unknown: 1 })
+  })
 })
 
 describe("the merge table a host can reproduce", () => {

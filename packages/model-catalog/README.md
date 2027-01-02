@@ -261,8 +261,16 @@ host nobody allowed. A misspelled field is the case that matters most: dropping
 it quietly would leave a rule nobody enforces.
 
 Region codes are read whatever their case (`EU` and `eu` are one region) and
-leave in the registry's spelling. `canonicalRegionCodes` and `normalizeRegionCode`
-are exported for a caller that compares or forwards them itself.
+leave in the registry's spelling. The same rule holds where a requirement is
+judged and not only where it is merged — `satisfiesRequirement` reads a
+mixed-case list the same way, so a requirement spelled `EU` still admits a host
+published as `eu`. `canonicalRegionCodes` and `normalizeRegionCode` are exported
+for a caller that compares or forwards codes itself.
+
+A malformed shape is a problem like any other: `regions: null`, a bare string, a
+list of numbers, a level that is not an object. Each is reported by
+`validateDataRequirement` and refused by `assertDataRequirement`, never thrown out
+of the validator as a `TypeError`.
 
 Two levels that share nothing on a field are a CONTRADICTION, not a missing
 value. Two disjoint region lists merge to an empty list, which refuses every
