@@ -367,7 +367,7 @@ describe("the route", () => {
     shownArgs.forEach((shown, i) => expect(text).toContain(`Argument ${i + 1}: ${shown}\n`))
     expect(text).not.toContain("\u043E")
     expect(text).not.toContain("\u0435")
-    expect(text.split("\n").some(line => / {3,}/.test(line))).toBe(false)
+    expect((text as string).split("\n").some(line => / {3,}/.test(line))).toBe(false)
     const serialised = JSON.stringify({
       v: 1, alias: "odd", transport: "stdio", command: odd, args: [lookalike, padded, "C:\\u043e"],
       allowTools: null, envNames: [], headerNames: [], readOnly: false,
