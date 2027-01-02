@@ -18,3 +18,7 @@ public host name, no port, no query, no fragment. A local name (`localhost`, `12
 A link decision can also be held to what the page displayed: with `approvalsPageDecides` set by the host, a decision that
 does not name the act it showed (its `viewedPayloadHash`) is refused with `act_not_shown` instead of being applied to a
 request that may have moved since. Nothing sets it yet, so every host decides exactly as it does today.
+
+A page session can also be bound to what the page showed: `pageSessionBinding` decides, before any token is minted, whether the
+request the page asks for is the one its link names and whether the act it displayed is the act the request holds now. It mints
+nothing and is not wired yet: the route that would use it, the page and the card's button come in their own commits.
