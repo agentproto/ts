@@ -71,6 +71,8 @@ describe("routeInboundMessage", () => {
       source: "+33600000000",
       contactRef: "alice",
       sessionId: "sess_1",
+      mode: "route",
+      lastSeenTs: 0,
     })
     const enqueuePrompt = vi.fn()
     const deps = makeDeps({ bindings: store, enqueuePrompt })

@@ -81,6 +81,40 @@ describe("inbound watcher prompt template", () => {
     expect(prompt).toContain("line\\n@\u200bfile")
   })
 
+  it("leaves the template as written when the prompt goes to a bound session", async () => {
+    const events = [{ contact_ref: "@who", timestamp: 500, direction: "inbound", body: "@file" }]
+    const enqueuePrompt = vi.fn()
+    const watcher = createInboundWatcher({
+      mcpProxy: { callTool: vi.fn(async () => mcpOk({ events })) } as unknown as McpProxyRegistry,
+      registry: makeRegistry(),
+      resolveAgentAdapter: resolver,
+      persist: false,
+      bindings: {
+        get: (alias, source, contactRef) => ({ alias, source, contactRef, sessionId: "sess_1", mode: "route", lastSeenTs: 0 }),
+        upsert: vi.fn(),
+        remove: vi.fn(),
+        list: () => [],
+      },
+      enqueuePrompt,
+      isSessionAlive: () => true,
+      restartSession: async id => id,
+    })
+    const d = watcher.start({
+      alias: "ap",
+      source: "src",
+      adapter: "claude-code",
+      mode: "route",
+      promptTemplate: "@rules.md {{contact_ref}} {{messages_json}}",
+      pollIntervalMs: 100,
+    })
+    await vi.advanceTimersByTimeAsync(150)
+    await vi.waitFor(() => expect(enqueuePrompt).toHaveBeenCalled())
+    watcher.stop(d.watcherId)
+    const sent = enqueuePrompt.mock.calls[0]![1] as string
+    expect(sent).toContain("@rules.md @\u200bwho")
+    expect(sent).toContain("@\u200bfile")
+  })
+
   for (const pattern of ["$&", "$$", "$`", "$'"]) {
     it(`prints a message holding {{count}} and ${pattern} as it is`, async () => {
       const body = `see {{count}} and ${pattern} end`

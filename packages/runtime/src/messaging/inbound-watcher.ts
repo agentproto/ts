@@ -426,6 +426,7 @@ export function createInboundWatcher(opts: {
               messages_json: plainJson(evs),
               count: evs.length,
             }),
+            alreadyPlain: true,
             messages: evs,
           }
 
