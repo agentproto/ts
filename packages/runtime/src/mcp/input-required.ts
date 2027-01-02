@@ -542,19 +542,24 @@ export class DriveShareRelay {
     if (rules.fingerprint !== authority.policyFingerprint || (rules.wouldAsk && !wouldAskAtOpening)) {
       return { outcome: "changed", rules }
     }
-    // A card covers all four facts, and the rules were read after the others: read the others once more
-    // here, so a change made while the rules were being read is seen before the confirmation is sent. Read
-    // together, so that they describe one moment rather than four in a row.
-    const [afterBinding, afterEntry, afterOrigin, afterLogin] = await Promise.all([
+    // A card covers all four facts and the rules that decide the act: read them again here, all together, so
+    // that the picture describes one moment instead of five reads in a row. A change that lands after this
+    // point and before the confirmation leaves is not seen; it is the instant no set of reads removes.
+    const [afterBinding, afterEntry, afterOrigin, afterLogin, afterRules] = await Promise.all([
       this.deps.getBinding(),
       this.deps.getEntry(authority.importId),
       this.deps.getOAuthOrigin(current),
       this.deps.getLogin(current),
+      this.deps.resolveAuthority(authority, current, calledAs),
     ])
     if (!afterBinding || afterBinding.importId !== binding.importId || afterBinding.endpoint !== binding.endpoint) return changed
     if (!afterEntry || importFingerprintOf(afterEntry) !== importFingerprintOf(current)) return changed
     if (afterOrigin !== origin) return refused("the stored Google Drive login can no longer be verified")
     if (afterLogin !== seenLogin) return refused(RECONNECTED_MESSAGE)
+    if (!afterRules.allow) return refused("the local rules now refuse this share")
+    if (afterRules.fingerprint !== authority.policyFingerprint || (afterRules.wouldAsk && !wouldAskAtOpening)) {
+      return { outcome: "changed", rules: afterRules }
+    }
     return { outcome: "same" }
   }
 }

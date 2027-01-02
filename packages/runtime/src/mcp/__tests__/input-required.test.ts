@@ -756,9 +756,9 @@ describe("Drive share relay", () => {
     expect(sent).toEqual([])
   }, 60_000)
 
-  // The rules are read once when the card is opened and once per pass, so the second pass reads them on the
-  // third call. Every pass reads the other facts before the rules, so a fact that moves while that pass reads
-  // the rules has landed after the pass read it.
+  // The rules are read when the card is opened, then twice per pass: before the last snapshot, and inside it.
+  // So the second pass reads them on the fourth and the fifth call, and a fact that moves during the fourth
+  // has landed after that pass read it.
   const lateFacts = ["binding", "import", "origin", "login"] as const
   it.each(lateFacts)("sees_%s_change_made_while_the_rules_of_a_later_pass_are_read", async fact => {
     const { engine } = mkEngine()
@@ -773,7 +773,7 @@ describe("Drive share relay", () => {
       getLogin: async () => (fact === "login" && moved ? "login-2" : "login-1"),
       resolveAuthority: async () => {
         rulesReads += 1
-        if (armed && rulesReads === 3) moved = true
+        if (armed && rulesReads === 4) moved = true
         return { allow: true, wouldAsk: false, fingerprint: "fp" }
       },
     })
@@ -787,7 +787,42 @@ describe("Drive share relay", () => {
     // An origin that no longer matches is the same refusal as the one made before the rules, in the same words.
     if (fact === "origin") expect(out.error).toContain("the stored Google Drive login can no longer be verified")
     expect(drive.replays()).toHaveLength(0)
-    expect(rulesReads).toBe(3)
+    expect(rulesReads).toBe(5)
+  }, 60_000)
+
+  it("reads_the_rules_inside_the_last_snapshot_so_a_change_there_is_seen", async () => {
+    const base: DriveShareAuthorityNow = { allow: true, wouldAsk: false, fingerprint: "fp" }
+    for (const next of [{ ...base, allow: false }, { ...base, fingerprint: "other" }]) {
+      const { engine } = mkEngine()
+      const drive = await driveServer()
+      let rulesReads = 0
+      let rules = base
+      const relay = mkRelay(engine, drive.url, {
+        // The fifth read is the one made inside the second pass's last snapshot, just before the confirmation.
+        resolveAuthority: async () => {
+          if (++rulesReads === 5) rules = next
+          return rules
+        },
+      })
+      const pending = share(relay)
+      const first = await card(engine)
+      await decide(engine, first.id)
+      if (next.allow) {
+        const second = await vi.waitFor(async () => {
+          const opened = await card(engine)
+          expect(opened.id).not.toBe(first.id)
+          return opened
+        })
+        expect(drive.replays()).toHaveLength(0)
+        await decide(engine, second.id)
+        expect(await pending).toMatchObject({ ok: true })
+        expect(drive.replays()).toHaveLength(1)
+      } else {
+        expect(await pending).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("now refuse") })
+        expect(drive.replays()).toHaveLength(0)
+        expect(rulesReads).toBe(5)
+      }
+    }
   }, 60_000)
 })
 
