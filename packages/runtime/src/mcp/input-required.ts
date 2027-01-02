@@ -435,7 +435,8 @@ export class DriveShareRelay {
     // One card per reading of the rules. A change while it is open discards the decision and asks again.
     for (;;) {
       if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")
-      if (this.unasked) return closed(closedAfterUnasked(this.unasked.proven))
+      const unaskedNow = this.unasked
+      if (unaskedNow) return closed(closedAfterUnasked(unaskedNow.proven))
       payload = { relay: "drive-share", argsHash: authority.argsHash, authority }
       const approval = this.deps.approvals.request(
         {
@@ -459,7 +460,8 @@ export class DriveShareRelay {
 
       for (;;) {
         if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")
-        if (this.unasked) return closed(closedAfterUnasked(this.unasked.proven))
+        const unaskedNow = this.unasked
+        if (unaskedNow) return closed(closedAfterUnasked(unaskedNow.proven))
         const status = this.deps.approvals.get(approvalId)?.status
         if (status === "approved") break
         if (status === "denied") return closed("the owner refused the share; no confirmation response was sent.")
