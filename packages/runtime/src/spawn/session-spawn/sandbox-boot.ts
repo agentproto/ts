@@ -36,6 +36,7 @@ import { egressHealthLedger, isEgressHealthErrorClass } from "../../egress-healt
 import { bootErrorClass } from "../../placement-ladder.js"
 import { isDeviceOfflineError, isDeviceSandboxTarget } from "../../sandbox/providers/device.js"
 import { readSandboxLedger, recordSandboxBoot, recordSandboxLiveness, recordSandboxOrigin, recordSessionDetach, resolveReuseFromLedger } from "../../sandbox/ledger.js"
+import { settleCancelledBox } from "../../sandbox/cancelled-box.js"
 import { isSandboxRetained, releaseSandboxAfterFailure, releaseSandboxRetention, retainSandbox } from "../../sandbox/retention.js"
 import { DEFAULT_APP_SERVE_PORT, composeTeardownHooks, createGithubWorkspacePushAtClose, resolveGithubWorkspaceTokenFromBroker, startSandboxAppServe, type AppGithubWorkspaceAtServe, type SandboxAppServeSpec, type SessionAppServeInfo } from "../../sandbox/app-serve.js"
 import { type SandboxProviderResolver } from "../../sandbox/adapters.js"
@@ -716,11 +717,21 @@ export async function bootSandboxAgentSession(opts: {
       // The provider should have reclaimed its own box. If it handed us the
       // id, stamp the ledger too so a provider that could not finish the
       // cleanup still leaves a GC-able row instead of a silent orphan.
-      if (typeof err.sandboxId === "string" && err.sandboxId !== "" && !retainedPauseFailed) {
+      const boxId = err.sandboxId
+      // A reused box that other sessions are still attached to is theirs.
+      const shared =
+        reuseSandboxId !== undefined && opts.sessionId !== undefined && !!boxId &&
+        recordSessionDetach(boxId, opts.sessionId).length > 0
+      if (typeof boxId === "string" && boxId !== "" && !retainedPauseFailed && !shared) {
+        const provider = failedBootProvider(err, providerSlug)
+        const concrete = provider === providerSlug ? handle : await opts.resolveSandboxProvider(provider).catch(() => null)
         markFailedBootLedger({
-          sandboxId: err.sandboxId,
-          provider: failedBootProvider(err, providerSlug),
-          state: isSandboxRetained(err.sandboxId) ? "paused" : "stopped",
+          sandboxId: boxId,
+          provider,
+          state: isSandboxRetained(boxId)
+            ? "paused"
+            : await settleCancelledBox((concrete ?? handle).provider, boxId, reuseSandboxId !== undefined),
+          ...(opts.sessionId ? { originSessionId: opts.sessionId } : {}),
           ...(opts.label ? { label: opts.label } : {}),
           ...(boxCwd ? { cwd: boxCwd } : {}),
         })
@@ -813,8 +824,15 @@ export async function bootSandboxAgentSession(opts: {
    *  the same path a failed boot uses and report a typed cancellation, so no
    *  descriptor is ever registered for it. */
   const cancelBoot = async (): Promise<SandboxBootResult> => {
-    if (!(await detachOnBootFailure())) {
-      await releaseSandboxAfterFailure(host)
+    if (!(await detachOnBootFailure()) && !(await releaseSandboxAfterFailure(host))) {
+      markFailedBootLedger({
+        sandboxId: host.sandboxId,
+        provider: actualProvider,
+        state: "booted",
+        ...(opts.sessionId ? { originSessionId: opts.sessionId } : {}),
+        ...(opts.label ? { label: opts.label } : {}),
+        ...(boxCwd ? { cwd: boxCwd } : {}),
+      })
     }
     return {
       ok: false,

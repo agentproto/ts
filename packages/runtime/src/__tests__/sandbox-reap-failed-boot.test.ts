@@ -363,4 +363,61 @@ describe("failed-boot sandbox reaping", () => {
       true,
     )
   })
+
+  /** A provider whose cancelled boot/connect leaves the teardown unconfirmed. */
+  function cancelledProvider(sandboxId: string, extra: Partial<SandboxProvider>): SandboxProvider {
+    const cancel = async (): Promise<never> => {
+      throw new SandboxBootCancelledError("sandbox boot cancelled", sandboxId)
+    }
+    return { boot: cancel, connect: cancel, ...extra }
+  }
+  const spawnCancelled = (provider: SandboxProvider, reuse?: string) =>
+    spawnAgentSession(
+      { ...deps, resolveSandboxProvider: async () => makeHandle(provider) },
+      { adapter: "anything", cwd: workspace, sandbox: { provider: "fake", config: {}, ...(reuse ? { reuse } : {}) } },
+    )
+  const row = (sandboxId: string) => readSandboxLedger(ledgerPath).find(e => e.sandboxId === sandboxId)
+
+  it("a cancelled boot removes the box before recording it stopped", async () => {
+    const removed: string[] = []
+    await spawnCancelled(cancelledProvider("sbx_c1", { remove: async id => void removed.push(id) }))
+    expect(removed).toEqual(["sbx_c1"])
+    expect(row("sbx_c1")?.state).toBe("stopped")
+  })
+
+  it("a cancelled boot whose box cannot be removed stays on the books for gc", async () => {
+    const remove = async (): Promise<void> => {
+      throw new Error("service unavailable")
+    }
+    await spawnCancelled(cancelledProvider("sbx_c2", { remove }))
+    expect(row("sbx_c2")?.state).toBe("booted")
+    expect(row("sbx_c2")?.originSessionId).toBeTruthy()
+  })
+
+  it("a cancelled reconnect pauses the box it may have woken", async () => {
+    recordSandboxBoot({ sandboxId: "sbx_c3", provider: "fake", state: "paused" })
+    const paused: string[] = []
+    const removed: string[] = []
+    await spawnCancelled(
+      cancelledProvider("sbx_c3", {
+        pause: async id => void paused.push(id),
+        remove: async id => void removed.push(id),
+      }),
+      "sbx_c3",
+    )
+    expect(paused).toEqual(["sbx_c3"])
+    expect(removed).toEqual([])
+    expect(row("sbx_c3")?.state).toBe("paused")
+  })
+
+  it("a stop that fails is not recorded as stopped", async () => {
+    recordSandboxBoot({ sandboxId: "sbx_c4", provider: "fake", state: "booted" })
+    await releaseSandboxAfterFailure({
+      sandboxId: "sbx_c4",
+      stop: async () => {
+        throw new Error("service unavailable")
+      },
+    })
+    expect(row("sbx_c4")?.state).toBe("booted")
+  })
 })
