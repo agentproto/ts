@@ -1312,4 +1312,18 @@ describe("the environment a yes covers", () => {
     await start()
     expect(cards).toHaveLength(1)
   }, 60_000)
+
+  it("asks again for a changed file after an operator import takes over a bound yes", async () => {
+    await boot()
+    const { cards, guard } = approving()
+    const file = join(kit, "program")
+    await writeFile(file, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+    const basic = importPreview({ ...entry().snapshot, command: file, args: [] })
+    const { programEnv: _, ...whole } = basic
+    await guard.admitStart(await connectionFor(basic), "bridge")
+    await asOperator(() => guard.admitImport(whole))
+    await writeFile(file, "#!/bin/sh\nexit 1\n")
+    await guard.admitStart(await connectionFor(whole), "bridge")
+    expect(cards).toHaveLength(2)
+  }, 60_000)
 })
