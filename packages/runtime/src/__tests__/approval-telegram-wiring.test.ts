@@ -68,11 +68,24 @@ describe("the Telegram bridges' wiring in index.ts", () => {
     expect(source).toMatch(/^\s+approvalsHumanTelegramIds,$/m)
   })
 
-  it("builds the card's page URL with the host's buildApprovalUrl over approvals.uiBaseUrl", () => {
+  it("hands the bridge one value per card, read from the page's settings at that moment", () => {
     const start = source.indexOf("createApprovalTelegramBridge({")
     const call = source.slice(start, source.indexOf("approvalTelegram?.start()", start))
     expect(call).toContain("pageUrl:")
-    expect(call).toContain("buildApprovalUrl")
+    // The rule (which app's page, its address, whether it decides) lives in one module, and it is asked per card: the bridge is
+    // not handed the settings the daemon saw at boot, which would keep naming a page the door has since stopped accepting.
+    expect(call).toContain("currentCardPage(approvalId)")
+    expect(call).toContain("withLegacyRefusal(")
+    expect(call).not.toContain("cardPageUrl(daemonConfig.approvals")
+    // And nothing here judges the page from a second, frozen reading: that boolean used to travel beside the address.
+    expect(call).not.toMatch(/pageDecides:/)
+  })
+
+  it("reads both page settings through one reader, installed once for the whole daemon", () => {
+    // One read, so the app a link must come from and the address a card carries cannot be judged on two different states.
+    expect(source).toContain("installApprovalPageSettings(async () =>")
+    expect(source).not.toContain("installApprovalPageApp(")
+    expect(source).not.toContain("installApprovalPageDecides(")
   })
 
 

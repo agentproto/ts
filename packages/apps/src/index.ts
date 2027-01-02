@@ -79,6 +79,7 @@ export {
 } from "./renamed-apps.js"
 export { makeWorkBoardApp, workBoardApp } from "./work-board/index.js"
 export { approvalsPanelApp, APPROVALS_PANEL_APP_ID } from "./approvals/index.js"
+export { approvalPageApp, APPROVAL_PAGE_APP_ID } from "./approval-page/index.js"
 export type { WorkBoardOps, WorkBoardInput, WorkBoardOutput } from "./work-board/index.js"
 export { makeStoreApp, storeApp } from "./store/index.js"
 export type { StoreOps, StoreInput, StoreOutput } from "./store/index.js"

@@ -143,6 +143,10 @@ const MAX_PREVIOUS_TOKENS = 8
 /** Telegram caps a media caption at 1024 characters. */
 const MAX_CAPTION_CHARS = 1024
 
+/** What a card's button carries, as one read of the daemon's settings produced it: the address, or the sentence instead, and
+ *  whether the page behind that address decides. One value, so a button never opens a page the door refuses. */
+export type PageCarried = { url: string; decides?: boolean } | { refusal: string; decides?: boolean }
+
 export interface ApprovalTelegramBridgeOptions {
   events: BridgeApprovalEvents
   engine: BridgeApprovalsEngine
@@ -164,19 +168,13 @@ export interface ApprovalTelegramBridgeOptions {
    *  Only used when `sendAttachments` is on. Absent, or returning undefined,
    *  means no file is sent and the card says so for each name. */
   attachmentDir?: (approval: { appId?: string; preview: unknown }) => string | undefined | Promise<string | undefined>
-  /** The host's approval-page URL for one approval (`buildApprovalUrl` over
-   *  `approvals.uiBaseUrl`, shared with the MCP human gate). A card that
-   *  announces the page (a cut, more sections, links or details) or that
-   *  needs it (`presentation: "webview"`, or files the chat does not receive)
-   *  carries a Voir button to it. Absent, or returning undefined: the page
-   *  form fails closed and the whole request goes out as successive messages
-   *  closed by the native Approve / Refuse, with the receipt
+  /** What a card's button carries for one approval, as the daemon reads it NOW. A card that announces the page (a cut, more
+   *  sections, links or details) or that needs it (`presentation: "webview"`, or files the chat does not receive) carries a Voir
+   *  button to it. `decides` says whether the page behind that address can show the request AND decide it; the daemon reads it
+   *  with the address, in one read, so the two cannot disagree. Returning undefined, or `{ refusal }`: the page form fails closed
+   *  and the whole request goes out as successive messages closed by the native Approve / Refuse, with the receipt
    *  `approval-page-unavailable`. */
-  pageUrl?: (approvalId: string) => string | { refusal: string } | undefined | Promise<string | { refusal: string } | undefined>
-  /** Whether that page can show the request AND decide it. False (default): the page only reads, so the button stays a plain
-   *  link (and only where that link shows the request). True: the button is a Mini App button, so the page opens inside
-   *  Telegram with the opener's signed identity — and only in a private chat, which is the only place Telegram opens one. */
-  pageDecides?: boolean
+  pageUrl?: (approvalId: string) => string | PageCarried | undefined | Promise<string | PageCarried | undefined>
   fetchImpl?: typeof fetch
   onError?: (err: unknown) => void
   /** Default true: every `approval:requested` is announced by the bridge
@@ -622,6 +620,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     present: AnnounceOptions,
     refusal?: string,
     decision: "native" | "nowhere" = "native",
+    pageDecides = false,
   ): Promise<ApprovalTelegramAnnounceResult> {
     const { messages, hidden, incomplete: lost } = describeApprovalMessages(record, attachments, files, undefined, refusal)
     messages[0] = withPreface(messages[0]!, present.preface)
@@ -646,7 +645,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       // where the page can answer: without it, the line that stands is the one this card always carried.
       const lost = "<b>Cannot be decided from Telegram.</b> Part of this request was cut or could not be sent"
       const why = refusal ? `. ${escapeHtml(refusal)}` : ""
-      const elsewhere = decision === "nowhere" && opts.pageDecides === true
+      const elsewhere = decision === "nowhere" && pageDecides
       const closing = elsewhere
         ? `${lost}${why}.\n\n${answerWhereOpened(false)}`
         : `${lost}${why || ", and no approval page is configured. Configure approvals.uiBaseUrl, or decide it on another channel."}`
@@ -740,8 +739,10 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     //    fails closed, the full text goes out in successive messages and
     //    the last one carries the native Approve / Refuse.
     const page = await opts.pageUrl?.(record.id)
-    const pageUrl = typeof page === "string" ? page : undefined
-    const refusal = typeof page === "object" ? page.refusal : undefined
+    const pageUrl = typeof page === "string" ? page : page !== undefined && "url" in page ? page.url : undefined
+    const refusal = page !== undefined && typeof page === "object" && "refusal" in page ? page.refusal : undefined
+    // Read with the address, never apart: the same settings decide what the button offers and what the door accepts.
+    const pageDecides = typeof page === "object" && page !== null && page.decides === true
     const readNames = readAttachmentNames(record.preview)
     const listed = opts.sendAttachments === true ? undefined : readNames
     const files: FileNames | undefined = listed?.claimed
@@ -763,21 +764,21 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       present = refusal
         ? { ...present, preface: present.preface ? `${present.preface}\n\n${refusal}` : refusal }
         : present
-      const result = await announceByFullText(record, attachments, files, token, present, refusal, "nowhere")
+      const result = await announceByFullText(record, attachments, files, token, present, refusal, "nowhere", pageDecides)
       return refusal ? result : { posted: true, fallback: "approval-page-required" }
     }
     if (refusal) {
       present = { ...present, preface: present.preface ? `${present.preface}\n\n${refusal}` : refusal }
-      return announceByFullText(record, attachments, files, token, present, refusal)
+      return announceByFullText(record, attachments, files, token, present, refusal, "native", pageDecides)
     }
     if (truncated && !pageUrl) {
-      return announceByFullText(record, attachments, files, token, present)
+      return announceByFullText(record, attachments, files, token, present, undefined, "native", pageDecides)
     }
     const text = withPreface(body, present.preface)
     // A Mini App button, when the page decides and the chat is private: anywhere else Telegram will not open one, and a plain
     // link there would open a page that cannot present anybody's identity.
     const pageButton =
-      opts.pageDecides === true && /^\d{1,20}$/.test(chatId) && pageUrl !== undefined
+      pageDecides && /^\d{1,20}$/.test(chatId) && pageUrl !== undefined
         ? { text: "Voir", web_app: { url: withCardKey(pageUrl, cardKey) } }
         : { text: "Voir", url: pageUrl }
     const cardKeyboard = pageOnly || truncated ? [[pageButton]] : nativeKeyboard(token)

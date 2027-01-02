@@ -8,7 +8,7 @@
 import { writeFileDurableSync } from "../durable-file.js"
 import type { AppDataBind } from "@agentproto/app"
 import { canonicalAppId } from "@agentproto/apps"
-import { OWN_ORIGIN_PANEL_APPS } from "./builtin-apps.js"
+import { RESERVED_BUILTIN_APP_IDS } from "./builtin-apps.js"
 import { homedir } from "node:os"
 import { randomUUID } from "node:crypto"
 import { join, dirname, resolve } from "node:path"
@@ -611,9 +611,10 @@ export function createAppRegistry(opts?: {
   const issues: AppRegistryIssue[] = []
   const repairs = new Map<string, AppRegistryRepair>()
   const loadedApps: InstalledApp[] = []
-  // A record written under the id of a built-in panel that is served on its own origin (an app installed before the panel existed) is never
-  // loaded: the panel is the one thing served under that id, an old name of the id included. The record stays in the file as it is, untouched.
-  const reservedIds = new Set(OWN_ORIGIN_PANEL_APPS.map(canonicalAppId))
+  // A record written under the id of an app the daemon serves itself — a panel of its own origin, the approval page (an app installed
+  // before either existed) — is never loaded: the built-in is the one thing served under that id, an old name of the id included. The
+  // record stays in the file as it is, untouched.
+  const reservedIds = new Set(RESERVED_BUILTIN_APP_IDS.map(canonicalAppId))
   const heldBack: unknown[] = []
   const unavailableAppIds = new Set<string>()
   for (const rawApp of state.apps as unknown[]) {
@@ -621,7 +622,7 @@ export function createAppRegistry(opts?: {
     if (typeof rawId === "string" && reservedIds.has(canonicalAppId(rawId))) {
       heldBack.push(rawApp)
       unavailableAppIds.add(rawId)
-      console.warn(`[apps] the installed app "${rawId}" uses the id of a built-in panel; the panel is served under that id and the installed app is not loaded (its record and files are left as they are)`)
+      console.warn(`[apps] the installed app "${rawId}" uses the id of a built-in app; the built-in is served under that id and the installed app is not loaded (its record and files are left as they are)`)
       continue
     }
     const { app, problems } = normalizeInstalledApp(rawApp)

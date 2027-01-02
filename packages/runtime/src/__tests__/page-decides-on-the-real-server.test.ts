@@ -32,7 +32,6 @@ import type { ApprovalRecord } from "../approvals/types.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
-import { installApprovalPageApp } from "../apps/link-gate.js"
 
 /** The page as it ships: the very file the approvals panel is built from, served here as the app's ui. */
 const PAGE_HTML = readFileSync(new URL("../../../../packages/apps/src/approvals/ui/index.html", import.meta.url), "utf8")
@@ -263,6 +262,39 @@ describe("page qui decide", () => {
     const r = await post(base, `/approvals/${a.id}/decision/telegram`, { decision: "reopen" }, bearer(t))
     expect(spy).not.toHaveBeenCalled(); expect(r.status).toBe(403)
   }))
+  it("5c. le panneau complet reste injoignable par le tunnel, avant comme apres l'echange", () => on(async base => {
+    const a = requestApproval(); card(a.id)
+    const statusOf = async (path: string, headers: Record<string, string>) => (await fetch(base + path, { headers: { ...FORWARDED, ...headers } })).status
+    const panel = `/apps/${encodeURIComponent("@agentproto/approvals")}/ui`
+    // Before any exchange: the panel's own origin stays out of reach, and the two reads the panel makes answer "no session".
+    expect([await statusOf(panel, {}), await statusOf("/approvals/inbox", {}), await statusOf("/approvals/rules", {})]).toEqual([403, 401, 401])
+    // After it: the page holds one act, and nothing of the panel — the session opens no door of its own beyond that act.
+    const t = await ok(base, a.id)
+    expect([await statusOf(panel, bearer(t)), await statusOf("/approvals/inbox", bearer(t)), await statusOf("/approvals/rules", bearer(t))]).toEqual([403, 403, 403])
+  }))
+  it("5d. la page annonce son referent, ne se met en cache nulle part, et n'accepte qu'un cadre : Telegram Web", () => on(async base => {
+    const res = await fetch(`${base}/apps/${encodeURIComponent("@agentproto/approval-page")}/ui?approval=apr_1`, { headers: FORWARDED })
+    expect(res.status).toBe(200)
+    expect(res.headers.get("cache-control")).toBe("no-store")
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer")
+    // Telegram Web mounts a Mini App in its own iframe: that origin, and nothing else — not even a second Telegram client.
+    expect(res.headers.get("content-security-policy")).toBe("frame-ancestors https://web.telegram.org")
+    expect(res.headers.get("x-frame-options")).toBeNull()
+    // Another app's page keeps the shared posture: this is one page's own rule, not a change for every page.
+    const other = await fetch(`${base}/apps/${encodeURIComponent(APP_ID)}/ui`, { headers: FORWARDED })
+    expect(other.headers.get("cache-control")).not.toBe("no-store")
+    expect(other.headers.get("referrer-policy")).toBeNull()
+  }))
+  it("5e. une origine du reglage general n'entre pas dans le cadre de la page", () => withServer([OWNER_TG], async base => {
+    const page = await fetch(`${base}/apps/${encodeURIComponent("@agentproto/approval-page")}/ui`, { headers: FORWARDED })
+    const csp = page.headers.get("content-security-policy") ?? ""
+    // The daemon's own list is widened below; the page's frame stays exactly Telegram Web's origin.
+    expect(csp).toBe("frame-ancestors https://web.telegram.org")
+    expect(csp).not.toContain("https://elsewhere.example")
+    // The same request for another app's page does carry the daemon's list: the knob is honoured everywhere but here.
+    const other = await fetch(`${base}/apps/${encodeURIComponent(APP_ID)}/ui`, { headers: FORWARDED })
+    expect(other.headers.get("content-security-policy")).toContain("https://elsewhere.example")
+  }, true, { ...ON, frameAncestors: ["https://elsewhere.example"] }))
   it("6. acte change apres l'affichage : la session ne decide pas le nouvel acte", () => on(async base => {
     const a = requestApproval(); card(a.id); const t = await ok(base, a.id)
     const real = engine.get.bind(engine)
