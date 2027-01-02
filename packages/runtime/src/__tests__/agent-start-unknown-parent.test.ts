@@ -194,4 +194,52 @@ describe("agent_start parentSessionId hint", () => {
     expect(stop.isError).toBeFalsy()
     expect(registry.get(child.id)?.status).toBe("killed")
   })
+
+  it("ignores an unknown attach.parent pin for an attested caller", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const caller = registry.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: fakeSession(), adapterSlug: "mock" })
+    const { start } = await connect(registry, { callerSessionId: caller.id })
+
+    const body = parseToolJson(await start({ attach: { parent: "ses_harness_internal" } }))
+    const child = registry.get(body.id)!
+
+    expect(child.parentSessionId).toBe(caller.id)
+    expect(body.warnings).toEqual(expect.arrayContaining([expect.stringMatching(/ignored unknown attach\.parent.*ses_harness_internal/)]))
+  })
+
+  it("root can stop two children that were spawned with an unknown parent hint", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const root = registry.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: fakeSession(), adapterSlug: "mock" })
+    const asRoot = await connect(registry, { callerSessionId: root.id })
+
+    const a = registry.get(parseToolJson(await asRoot.start({ parentSessionId: "ses_bad_1" })).id)!
+    const b = registry.get(parseToolJson(await asRoot.start({ parentSessionId: "ses_bad_2" })).id)!
+    expect(a.parentSessionId).toBe(root.id)
+    expect(b.parentSessionId).toBe(root.id)
+
+    for (const child of [a, b]) {
+      const stop = await asRoot.client.callTool({ name: "agent_kill", arguments: { sessionId: child.id } }) as { isError?: boolean }
+      expect(stop.isError).toBeFalsy()
+      expect(registry.get(child.id)?.status).toBe("killed")
+    }
+  })
+
+  it("fixes parentage two levels deep (child spawns grandchild with unknown parent)", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    const root = registry.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: fakeSession(), adapterSlug: "mock" })
+    const asRoot = await connect(registry, { callerSessionId: root.id })
+
+    const childBody = parseToolJson(await asRoot.start({ parentSessionId: "ses_bad_child" }))
+    const child = registry.get(childBody.id)!
+    expect(child.parentSessionId).toBe(root.id)
+
+    const asChild = await connect(registry, { callerSessionId: child.id })
+    const grandBody = parseToolJson(await asChild.start({ parentSessionId: "ses_bad_grandchild" }))
+    const grandchild = registry.get(grandBody.id)!
+    expect(grandchild.parentSessionId).toBe(child.id)
+
+    const stop = await asRoot.client.callTool({ name: "agent_kill", arguments: { sessionId: child.id } }) as { isError?: boolean }
+    expect(stop.isError).toBeFalsy()
+    expect(registry.get(child.id)?.status).toBe("killed")
+  })
 })
