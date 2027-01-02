@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { filePermissionCardStore, permissionCardsPath, PERMISSION_CARDS_FILE } from "../approvals/permission-cards.js"
+import { filePermissionCardStore, permissionCardsPath, PERMISSION_CARDS_FILE } from "../reach/permission-cards.js"
 
 let dir: string
 let path: string
