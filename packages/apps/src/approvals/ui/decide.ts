@@ -1,0 +1,104 @@
+/**
+ * Deciding one request from the page a card opened, and saying plainly when it cannot.
+ *
+ * The page opened inside Telegram holds one thing nobody else has: the signed proof of whoever is looking (`initData`, presented
+ * in a request body, never in the address). Everything else it needs comes from the daemon: the act, its hash, and a session
+ * bound to both. This keeps the three steps where they belong — the proof is presented once, the session stays in memory of the
+ * closure (no storage, no address, no reload survival), and a decision always names the hash of the act it comes after.
+ *
+ * Somebody outside Telegram, or after the session is gone, is told they cannot decide here and where the request can be
+ * answered — never shown a button that would fail.
+ */
+
+export type DecideOutcome =
+  /** No signed proof: this is not a page opened from the card's chat. */
+  | { kind: "no-proof" }
+  /** The daemon accepted the proof: the act, its hash, and a session to read and decide it. */
+  | { kind: "ready"; viewedPayloadHash: string }
+  /** The daemon refused, and said only that: the page repeats it and offers no button. */
+  | { kind: "refused"; message: string }
+  /** The decision went through; `text` says what was recorded. */
+  | { kind: "decided"; text: string }
+
+export interface DecideReply {
+  status: number
+  body: unknown
+}
+
+export interface DeciderDeps {
+  approvalId: string
+  /** The signed `initData` of the Mini App, when the page is opened inside Telegram. */
+  initData: string | undefined
+  /** `POST /apps/:appId/link-auth` with the page form of the body. */
+  exchange(body: { approvalId: string; initData: string }): Promise<DecideReply>
+  /** `POST /approvals/:id/decision/telegram`, with the session this page was given. */
+  decide(body: { decision: "approve" | "deny"; viewedPayloadHash: string }, token: string): Promise<DecideReply>
+}
+
+export interface Decider {
+  exchange(): Promise<DecideOutcome>
+  decide(answer: "approve" | "deny"): Promise<DecideOutcome>
+}
+
+const messageOf = (body: unknown): string | undefined => {
+  if (body === null || typeof body !== "object") return undefined
+  const message = (body as Record<string, unknown>).message
+  return typeof message === "string" && message.trim() !== "" ? message : undefined
+}
+
+const hashOf = (body: unknown): string | undefined => {
+  if (body === null || typeof body !== "object") return undefined
+  const act = (body as Record<string, unknown>).act
+  if (act === null || typeof act !== "object") return undefined
+  const hash = (act as Record<string, unknown>).payloadHash
+  return typeof hash === "string" && hash !== "" ? hash : undefined
+}
+
+const tokenOf = (body: unknown): string | undefined => {
+  if (body === null || typeof body !== "object") return undefined
+  const token = (body as Record<string, unknown>).token
+  return typeof token === "string" && token !== "" ? token : undefined
+}
+
+export function createDecider(deps: DeciderDeps): Decider {
+  // The session lives here and nowhere else: not in the address, not in storage, gone on reload.
+  let session: { token: string; viewedPayloadHash: string } | undefined
+
+  return {
+    async exchange() {
+      if (deps.initData === undefined || deps.initData === "") return { kind: "no-proof" }
+      const reply = await deps.exchange({ approvalId: deps.approvalId, initData: deps.initData }).catch(() => undefined)
+      const refused = { kind: "refused" as const, message: messageOf(reply?.body) ?? "This request cannot be opened here." }
+      if (reply === undefined || reply.status !== 200) return refused
+      const token = tokenOf(reply.body)
+      const viewedPayloadHash = hashOf(reply.body)
+      // Half an answer opens nothing: a session without the act it was bound to could not decide honestly.
+      if (token === undefined || viewedPayloadHash === undefined) return refused
+      session = { token, viewedPayloadHash }
+      return { kind: "ready", viewedPayloadHash }
+    },
+
+    async decide(answer) {
+      if (deps.initData === undefined || deps.initData === "") return { kind: "no-proof" }
+      if (session === undefined) return { kind: "refused", message: "This page no longer holds its session: open it again from the card." }
+      const reply = await deps
+        .decide({ decision: answer, viewedPayloadHash: session.viewedPayloadHash }, session.token)
+        .catch(() => undefined)
+      if (reply === undefined) return { kind: "refused", message: "The daemon could not be reached: nothing was recorded." }
+      if (reply.status === 200) {
+        // One session, one decision: a second answer must come from a fresh exchange, never from a replay of this one.
+        session = undefined
+        return { kind: "decided", text: answer === "approve" ? "Approved." : "Refused." }
+      }
+      // A session is spent by its use and by the act moving: either way, the page says so and goes back to the card.
+      session = undefined
+      if (reply.status === 403) {
+        return {
+          kind: "refused",
+          message: messageOf(reply.body) ?? "This request could not be decided: open it again from the card.",
+        }
+      }
+      return { kind: "refused", message: "The decision was not recorded. Try again from the card." }
+    },
+  }
+}
