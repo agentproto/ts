@@ -110,9 +110,10 @@ const MAX_WAIT_BUTTON_CHARS = 28
 const MAX_FORMATTING_ENTITIES = 100
 /** The line a card carries when the chat shows the request but cannot decide it. It names the place that can answer — the window
  *  which asked, on this machine — and promises no page: for this card there is none, so naming one would send its reader to a
- *  place that cannot answer. */
-const ANSWER_WHERE_OPENED =
-  "This request is shown here in full, and is not decided from Telegram: answer it in the window that asked for it, on this machine."
+ *  place that cannot answer. `whole` is what the chat actually got: a card that lost a fragment says so, and never claims the
+ *  request was shown here in full. */
+const answerWhereOpened = (whole: boolean): string =>
+  `${whole ? "This request is shown here in full" : "Part of this request could not be shown here"}, and is not decided from Telegram: answer it in the window that asked for it, on this machine.`
 
 /** How often the open cards are checked against the engine, unless overridden. */
 const DEFAULT_RECONCILE_MS = 30_000
@@ -624,21 +625,22 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     const last = messages[messages.length - 1]!
     if (incomplete) {
       // Cut or lost, and answered elsewhere (`nowhere`): the same closing line as the whole-request case, never the stale
-      // instruction to configure a page — there is no page here to configure, and saying so would send someone nowhere.
+      // instruction to configure a page — there is no page here to configure, and saying so would send someone nowhere. Only
+      // where the page can answer: without it, the line that stands is the one this card always carried.
       const lost = "<b>Cannot be decided from Telegram.</b> Part of this request was cut or could not be sent"
       const why = refusal ? `. ${escapeHtml(refusal)}` : ""
-      const closing =
-        decision === "nowhere"
-          ? `${lost}${why}.\n\n${ANSWER_WHERE_OPENED}`
-          : `${lost}${why || ", and no approval page is configured. Configure approvals.uiBaseUrl, or decide it on another channel."}`
+      const elsewhere = decision === "nowhere" && opts.pageDecides === true
+      const closing = elsewhere
+        ? `${lost}${why}.\n\n${answerWhereOpened(false)}`
+        : `${lost}${why || ", and no approval page is configured. Configure approvals.uiBaseUrl, or decide it on another channel."}`
       await postCard(record.id, token, `${last}\n\n${closing}`, [], { approve: false, refuse: false }, present.ordinal ?? 1)
-      if (decision === "nowhere") return { posted: true }
+      if (elsewhere) return { posted: true }
       return refusal ? { posted: true } : { posted: true, fallback: "approval-page-unavailable" }
     }
     if (decision === "nowhere") {
       // Nothing is offered here, and nothing is promised: the request reached the chat in full, and the line under it says
       // where it is answered instead of naming a page that does not exist.
-      await postCard(record.id, token, `${last}\n\n${ANSWER_WHERE_OPENED}`, [], { approve: false, refuse: false }, present.ordinal ?? 1)
+      await postCard(record.id, token, `${last}\n\n${answerWhereOpened(true)}`, [], { approve: false, refuse: false }, present.ordinal ?? 1)
       return { posted: true }
     }
     await postCard(record.id, token, last, nativeKeyboard(token), { approve: true, refuse: true }, present.ordinal ?? 1)

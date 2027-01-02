@@ -68,6 +68,9 @@ export function createDecider(deps: DeciderDeps): Decider {
     async exchange() {
       if (deps.initData === undefined || deps.initData === "") return { kind: "no-proof" }
       const reply = await deps.exchange({ approvalId: deps.approvalId, initData: deps.initData }).catch(() => undefined)
+      // 400: this daemon does not open the page's door at all (the setting is off). The page reads, exactly as before, and says
+      // nothing about answering elsewhere: there is no elsewhere where this daemon accepts an answer.
+      if (reply?.status === 400) return { kind: "no-proof" }
       const refused = { kind: "refused" as const, message: messageOf(reply?.body) ?? "This request cannot be opened here." }
       if (reply === undefined || reply.status !== 200) return refused
       const token = tokenOf(reply.body)

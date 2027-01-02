@@ -278,14 +278,14 @@ function showSingle(listEl: HTMLElement, noteEl: HTMLElement, statusEl: HTMLElem
   void (async () => {
     const view = await read()
     if (decider === undefined) {
-      panel = { kind: "none", note: ANSWER_ELSEWHERE }
       show(view)
       return
     }
     if (view.kind === "shown" && view.entry.state === "pending") {
       const out = await decider.exchange()
-      // No button unless the daemon accepted the proof and bound this page to the act it shows.
-      panel = out.kind === "ready" ? { kind: "ask" } : { kind: "none", note: out.kind === "refused" ? out.message : ANSWER_ELSEWHERE }
+      // No button unless the daemon accepted the proof and bound this page to the act it shows, and no sentence about answering
+      // elsewhere unless the daemon actually refused: with the setting off, the page reads exactly what it always read.
+      panel = out.kind === "ready" ? { kind: "ask" } : { kind: "none", ...(out.kind === "refused" ? { note: out.message } : {}) }
     } else {
       panel = { kind: "none" }
     }

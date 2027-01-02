@@ -48,6 +48,17 @@ describe("the page's decision", () => {
     expect(exchanges).toEqual([{ approvalId: "apr_1", initData: "proof" }])
   })
 
+  it("reads, and answers nothing, when the daemon does not open the page's door at all", async () => {
+    // 400 is the daemon that has the setting off: there is no door, and no elsewhere to send someone to.
+    const { d } = decider({ exchange: { status: 400, body: { ok: false, error: 'body must be `{ "linkToken": string, "initData": string }`.' } } })
+    expect(await d.exchange()).toEqual({ kind: "no-proof" })
+    // No session was ever held, so an answer is refused as it would be after a reload.
+    expect(await d.decide("approve")).toEqual({
+      kind: "refused",
+      message: "This page no longer holds its session: open it again from the card.",
+    })
+  })
+
   it("repeats the daemon's one sentence when it refuses, and holds no session", async () => {
     const { d } = decider({
       exchange: { status: 403, body: { error: "page_unavailable", message: "This request cannot be opened here." } },
