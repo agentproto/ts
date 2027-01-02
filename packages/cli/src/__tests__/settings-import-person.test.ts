@@ -109,6 +109,15 @@ describe("settings import that mounts an existing bundle", () => {
     }
   }
 
+  it("judges what is written when one key is spelled twice", async () => {
+    onMachine()
+    const mount = { defaults: { harnesses: { codex: { daemonMount: false } } }, "defaults.harnesses.codex.daemonMount": true }
+    for (const config of [{ defaults: { bundles: [] }, "defaults.bundles": ["tools"] }, mount]) {
+      expect(await runSettings(["import", bundle([], config), "--yes"])).toBe(1)
+      expect(existsSync(join(home(), "config.json"))).toBe(false)
+    }
+  })
+
   it("imports it with a person present", async () => {
     onMachine()
     expect(await runSettings(["import", bundle([], mounting["defaults.bundles"]), "--yes"], { interactive: true })).toBe(0)

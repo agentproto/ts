@@ -772,7 +772,7 @@ export async function applySettingsBundle(
  *  is any value that isn't itself a plain object (arrays included, so an
  *  `allowedOrigins: [...]` is one leaf, not N). Mirrors the dotted-path shape
  *  `getConfigKey`/`setConfigKey` already use. */
-function flattenConfig(obj: Record<string, unknown>, prefix = ""): { path: string; value: unknown }[] {
+export function flattenConfig(obj: Record<string, unknown>, prefix = ""): { path: string; value: unknown }[] {
   const out: { path: string; value: unknown }[] = []
   for (const [key, value] of Object.entries(obj)) {
     const path = prefix ? `${prefix}.${key}` : key

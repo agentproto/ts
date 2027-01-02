@@ -20,6 +20,7 @@ import { isatty } from "node:tty"
 import {
   gatherSettingsBundle,
   applySettingsBundle,
+  flattenConfig,
   readSettingsBundle,
   writeSettingsBundle,
   type SettingsApplyReport,
@@ -27,7 +28,7 @@ import {
 } from "../lib/settings-bundle.js"
 import { promptBoolean } from "../lib/setup-prompts.js"
 import { byHandArgv, cliPersonFacts, personPresent, printable, type PersonFacts } from "./mcp-add.js"
-import { ConfigUnreadableError, getConfigKey } from "@agentproto/runtime/config"
+import { ConfigUnreadableError } from "@agentproto/runtime/config"
 
 const USAGE = `agentproto settings — export/import this machine's setup
 
@@ -81,12 +82,18 @@ const SESSION_KEYS: { key: RegExp; inert?: (value: unknown) => boolean }[] = [
   { key: /^acpAgents(\.|$)/ },
 ]
 
-/** The keys among `added` that need a person. */
+/**
+ * The keys among `added` that need a person. Judged on every leaf the import writes, as it writes them: one path
+ * can be spelled both nested and dotted in a bundle.
+ */
 function sessionKeys(config: SettingsBundle["config"], added: readonly string[]): string[] {
-  return added.filter(path => {
-    const rule = SESSION_KEYS.find(r => r.key.test(path))
-    return rule !== undefined && !rule.inert?.(getConfigKey(config, path))
-  })
+  const keys = flattenConfig(config)
+    .filter(({ path, value }) => {
+      const rule = SESSION_KEYS.find(r => r.key.test(path))
+      return rule !== undefined && added.includes(path) && !rule.inert?.(value)
+    })
+    .map(({ path }) => path)
+  return [...new Set(keys)]
 }
 
 export async function runSettings(
