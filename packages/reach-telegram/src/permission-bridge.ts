@@ -76,7 +76,7 @@ export interface StoredPermissionCard {
 export interface PermissionCardStore {
   load(): Promise<readonly StoredPermissionCard[]>
   save(cards: readonly StoredPermissionCard[]): Promise<void>
-  /** Read, compute and write as ONE step no other writer can interleave. Two bridges (or two daemons) sharing a store would
+  /** Rejects when nothing was written. Read, compute and write as ONE step no other writer can interleave. Two bridges (or two daemons) sharing a store would
    *  otherwise each read, each compute from their own state, and the last write would win: a card opened by one is lost, a
    *  card closed by the other comes back. Absent: `load`/`save` are used as they are, which is exact for a memory store. */
   merge?(compute: (current: readonly StoredPermissionCard[]) => readonly StoredPermissionCard[]): Promise<void>
@@ -224,6 +224,8 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
   let timer: ReturnType<typeof setInterval> | undefined
   /** Writes are queued so two closes in flight cannot interleave their file. */
   let writing: Promise<unknown> = Promise.resolve()
+  /** The last write did not go through: the file is behind what this bridge holds, until the sweep writes it. */
+  let unsaved = false
 
   async function call(method: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const creds = await opts.telegramCreds.read(opts.alias)
@@ -268,7 +270,13 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
       if (store.merge) await store.merge(merged)
       else await store.save(merged(await store.load()))
     }
-    const next = writing.then(write).then(() => {}, err => reportError(err))
+    const next = writing.then(write).then(
+      () => void (unsaved = false),
+      err => {
+        unsaved = true
+        reportError(err)
+      },
+    )
     writing = next
     return next
   }
@@ -379,6 +387,8 @@ export function createPermissionTelegramBridge(opts: PermissionTelegramBridgeOpt
   async function reconcile(): Promise<void> {
     // A restore that could not read the bot's token or the file is tried again.
     if (!restored && unsubscribe) await restore()
+    // Without this, a card whose write failed would be unknown to the next run unless another card happened to be written.
+    if (unsaved) await persist()
     for (const token of [...closing.keys()]) await closeCard(token)
     if (byToken.size === 0) return
     let parked: Set<string>

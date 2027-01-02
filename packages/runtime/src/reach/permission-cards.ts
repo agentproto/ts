@@ -37,16 +37,14 @@ function cardOf(value: unknown): StoredPermissionCard | undefined {
   return { permissionId: c.permissionId, token: c.token, messageId: c.messageId, text: c.text, ...(typeof c.scope === "string" ? { scope: c.scope } : {}) }
 }
 
+/** How long one write waits for the store's lock. A holder keeps it for one small read and write; the bridge closes cards one
+ *  after the other behind this wait, and its sweep tries again, so it is short. */
+const CARD_LOCK_WAIT_MS = 250
+
 /**
  * The file-backed card store of the daemon. `path` is overridable so a gateway
  * that keeps its own state dir writes there instead of the daemon's home.
  */
-/** How long one write waits for the store's lock, and how many times a busy store is tried again before the write is skipped. */
-const CARD_LOCK_WAIT_MS = 2_000
-const CARD_LOCK_TRIES = 3
-
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
-
 export function filePermissionCardStore(path: string = permissionCardsPath()): PermissionCardStore {
   const read = async (): Promise<readonly StoredPermissionCard[]> => {
       let raw: string
@@ -68,6 +66,7 @@ export function filePermissionCardStore(path: string = permissionCardsPath()): P
       }
   }
 
+  let said = false
   const write = (cards: readonly StoredPermissionCard[]): void => {
     mkdirSync(dirname(path), { recursive: true })
     const tmp = `${path}.tmp.${process.pid}.${Date.now()}`
@@ -85,26 +84,22 @@ export function filePermissionCardStore(path: string = permissionCardsPath()): P
     },
     /**
      * Read, compute and write under the store's own lock (`withConfigLock`, the family every other writer here uses), so two
-     * bridges sharing this file cannot overwrite each other's cards. A lock that cannot be taken costs neither the cards
-     * already on disk nor the bridge: the write is retried, then skipped and said out loud — the file keeps what it had, and
-     * the running bridge is untouched.
+     * bridges sharing this file cannot overwrite each other's cards. A lock that cannot be taken rejects with nothing
+     * written: the caller still holds its cards and tries again. Said once, until a write goes through.
      */
     async merge(compute) {
-      for (let attempt = 1; attempt <= CARD_LOCK_TRIES; attempt++) {
-        try {
-          await withConfigLock(`${path}.lock`, async () => {
-            write(compute(await read()))
-          }, { waitMs: CARD_LOCK_WAIT_MS })
-          return
-        } catch (err) {
-          if (!(err instanceof ConfigLockError)) throw err
-          console.warn(
-            `[permission-cards] the card store is busy (${err.reason}); the cards on disk are left as they are (attempt ${attempt} of ${CARD_LOCK_TRIES})`,
-          )
-          if (attempt < CARD_LOCK_TRIES) await sleep(50 * attempt)
+      try {
+        await withConfigLock(path, async () => {
+          write(compute(await read()))
+        }, { waitMs: CARD_LOCK_WAIT_MS })
+        said = false
+      } catch (err) {
+        if (err instanceof ConfigLockError && !said) {
+          said = true
+          console.warn(`[permission-cards] the card store cannot be locked (${err.reason}); the file is unchanged and the write will be tried again`)
         }
+        throw err
       }
-      console.warn("[permission-cards] the card store stayed busy; this write is skipped and the cards on disk are unchanged")
     },
   }
 }
