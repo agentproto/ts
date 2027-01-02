@@ -457,30 +457,6 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
       ? { options: sessionConfig.options as SpawnAgentSessionInput["options"] }
       : {}),
   }
-  // Inherit the parent caller's model/access when nothing was specified by the
-  // caller, a favorite/preset, or a space default — and only for the same
-  // harness. Explicit choices always win. Never grant access the parent lacks.
-  const callerParentId = callerScope?.ownerSessionId ?? ctx.input.autoParentSessionId ?? ctx.input.callerSessionId
-  const callerParent = callerParentId ? registry.get(callerParentId) : undefined
-  if (callerParent) {
-    const childHarness = ctx.input.harness ?? ctx.input.adapter
-    const parentHarness = callerParent.harness ?? callerParent.adapter
-    const sameHarness = Boolean(childHarness && parentHarness && childHarness === parentHarness)
-    if (sameHarness) {
-      if (ctx.input.model === undefined && typeof callerParent.model === "string" && callerParent.model.length > 0) {
-        ctx.input = { ...ctx.input, model: callerParent.model }
-      }
-      if (ctx.input.access === undefined && callerParent.accessProfile?.profileRef) {
-        ctx.input = {
-          ...ctx.input,
-          access: {
-            profileRef: callerParent.accessProfile.profileRef,
-            ...(callerParent.accessProfile.subaccount?.id ? { subaccount: callerParent.accessProfile.subaccount.id } : {}),
-          },
-        }
-      }
-    }
-  }
   // ACCOUNT SLOTS (AIP-46 access axis): every `slot:<name>` ref in the merged
   // access (request, preset, harness preset, manifest) becomes the real
   // profile id HERE, before anything reads it: the profile gate, host auth
@@ -1363,6 +1339,47 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
     callerAgentToolsHash = carried.meta.agentToolsHash
     if (carried.exposedToolOptIn) callerExposedToolOptIn = [...carried.exposedToolOptIn]
     if (carried.toolDenyGrants) callerToolDenyGrants = [...carried.toolDenyGrants]
+  }
+  // Inherit parent model/access only when NOTHING is indicated by the caller,
+  // a favorite/preset, a space default, a manifest, or a direct key/route.
+  // Attested caller only (never a caller-provided parent id). Same harness
+  // only. No inheritance across sandbox/machine boundaries. Model is inherited
+  // only together with access, or when the parent has no access profile.
+  {
+    const callerParentId = callerScope?.ownerSessionId ?? ctx.input.autoParentSessionId ?? ctx.input.callerSessionId
+    const callerParent = callerParentId ? registry.get(callerParentId) : undefined
+    if (callerParent) {
+      const childHarness = ctx.input.harness ?? ctx.input.adapter
+      const parentHarness = callerParent.harness ?? callerParent.adapter
+      const sameHarness = Boolean(childHarness && parentHarness && childHarness === parentHarness)
+      const childSandboxed = ctx.input.sandbox !== undefined || ctx.input.cloud !== undefined
+      const parentSandboxed = Boolean(callerParent.sandboxId || callerParent.sandboxProvider)
+      const sameLocation = !childSandboxed && !parentSandboxed
+      const nothingIndicated =
+        ctx.input.model === undefined &&
+        ctx.input.access === undefined &&
+        ctx.input.auth === undefined &&
+        ctx.input.route === undefined
+      if (sameHarness && sameLocation && nothingIndicated) {
+        const parentAccessRef = callerParent.accessProfile?.profileRef
+        if (parentAccessRef) {
+          ctx.input = {
+            ...ctx.input,
+            ...(typeof callerParent.model === "string" && callerParent.model.length > 0
+              ? { model: callerParent.model }
+              : {}),
+            access: {
+              profileRef: parentAccessRef,
+              ...(callerParent.accessProfile?.subaccount?.id
+                ? { subaccount: callerParent.accessProfile.subaccount.id }
+                : {}),
+            },
+          }
+        } else if (typeof callerParent.model === "string" && callerParent.model.length > 0) {
+          ctx.input = { ...ctx.input, model: callerParent.model }
+        }
+      }
+    }
   }
   // The AGENT level of the clerk hook, resolved once and recorded on the
   // descriptor (`clerkHook`) - the daemon's clerk-turn-end controller
