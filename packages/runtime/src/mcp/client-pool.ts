@@ -16,7 +16,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
 import type { ClientCapabilities } from "@modelcontextprotocol/sdk/types.js"
@@ -41,6 +41,8 @@ import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 import { createContentKeyedSchemaValidator } from "./schema-validator-cache.js"
 import { DAEMON_PID_ENV } from "../operator-proof/client.js"
 import { SESSION_ID_ENV } from "../sessions/env.js"
+import { programEnvOf, type ProgramEnv } from "./program-env.js"
+import { agentprotoHome } from "../agentproto-home.js"
 
 /** The connection-relevant slice of a server config — what a transport
  *  needs, nothing about where it was found. `DiscoveredMcp` (and so an
@@ -102,6 +104,30 @@ export function shouldForwardCallerHeaders(config: McpConnectionConfig, optIn = 
   }
 }
 
+const warnedInherited = new Set<string>()
+
+/** Names the variables `env` refers to, with no default, that the daemon does not have. */
+function unsetReferences(env: Record<string, string>): string[] {
+  const names = Object.values(env).flatMap(value =>
+    [...value.matchAll(ENV_PLACEHOLDER)].flatMap(([, name, fallback]) =>
+      fallback === undefined && process.env[name!] === undefined ? [name!] : [],
+    ),
+  )
+  return [...new Set(names)].sort()
+}
+
+/** Once per import and process: names only, never values. */
+function warnInherited(label: string, env: Record<string, string>): void {
+  if (warnedInherited.has(label)) return
+  warnedInherited.add(label)
+  const unset = unsetReferences(env)
+  console.warn(
+    `[mcp] ${label} gets the daemon's whole environment. ` +
+      `Its configuration declares: ${Object.keys(env).sort().join(", ") || "no variable"}.` +
+      (unset.length > 0 ? ` Referenced and not set for the daemon: ${unset.join(", ")}.` : ""),
+  )
+}
+
 export interface OpenMcpClientOptions {
   /** Prefix for config errors, e.g. `import "chrome-devtools"`. */
   label: string
@@ -116,6 +142,8 @@ export interface OpenMcpClientOptions {
    *  for why the fallback is bundling-topology-dependent and should not be
    *  relied on by a caller in a different tsup entry than the daemon). */
   oauthSecrets?: McpOAuthSecretIO
+  /** stdio: which environment the program gets. Default: what `config` is marked with, else `declared`. */
+  programEnv?: ProgramEnv
   /** http/sse only: send the in-flight call's caller headers (see `withCallHeaders`). Default false. */
   forwardCallHeaders?: boolean
 }
@@ -129,13 +157,18 @@ export interface OpenMcpClientOptions {
  * literal `${MISSING_VAR}`, which it usually treats as "use default
  * config" rather than "explicit empty token".
  */
+const ENV_PLACEHOLDER = /\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}/gi
+
+/** Would {@link expandEnvPlaceholders} replace part of this value? */
+export const hasEnvPlaceholder = (value: string): boolean => value.search(ENV_PLACEHOLDER) >= 0
+
 export function expandEnvPlaceholders(
   raw: Record<string, string>
 ): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(raw)) {
     const expanded = v.replace(
-      /\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}/gi,
+      ENV_PLACEHOLDER,
       (_match, name: string, fallback: string | undefined) => {
         const fromEnv = process.env[name]
         if (fromEnv !== undefined) return fromEnv
@@ -161,6 +194,17 @@ export async function safeClose(client: Client | null): Promise<void> {
   }
 }
 
+/** Beside the SDK's default set (`PATH`, `HOME`, …): temporary files and the locale. */
+const EXTRA_PROGRAM_ENV = ["TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE"] as const
+
+function basicProgramEnv(): Record<string, string> {
+  const extra = EXTRA_PROGRAM_ENV.flatMap(key => {
+    const value = process.env[key]
+    return value === undefined ? [] : [[key, value]]
+  })
+  return { ...getDefaultEnvironment(), ...Object.fromEntries(extra) }
+}
+
 /** This process's marker and session id, when it has them: a server's own env never replaces them. */
 function ownIdentityEnv(): Record<string, string> {
   return Object.fromEntries(
@@ -169,6 +213,23 @@ function ownIdentityEnv(): Record<string, string> {
       return value ? [[key, value]] : []
     }),
   )
+}
+
+const PROXY_ENV = /^(https?|all|no)_proxy$/i
+
+/**
+ * For a program that failed to start: the daemon variables it was not given and may need, by name only.
+ * Those its own output mentions, and the proxy settings, which a program can use without saying so.
+ */
+function withheldEnvHint(given: Record<string, string>, output: string): string {
+  const mentioned = new Set(output.match(/[A-Za-z_][A-Za-z0-9_]*/g))
+  const names = Object.keys(process.env)
+    .filter(name => !(name in given) && (PROXY_ENV.test(name) || (/^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(name) && mentioned.has(name))))
+    .sort()
+  const rule = "The program gets a basic environment and the variables its entry declares only"
+  return names.length === 0
+    ? `${rule}.`
+    : `${rule}. Set here and not passed to it: ${names.join(", ")}. Declare in its env the ones it needs.`
 }
 
 /** What the daemon checks before it starts or reaches a server (`launch-guard.ts`). A process without one (the CLI) checks nothing. */
@@ -312,11 +373,31 @@ export async function openMcpClient(
     // literal string `${REPLICATE_API_TOKEN}`.
     await installedLaunchGuard()?.admitStart(config, opts.label)
     const expandedEnv = expandEnvPlaceholders(config.env ?? {})
+    const mode = opts.programEnv ?? programEnvOf(config) ?? "declared"
+    const declaredOnly = mode === "declared"
+    if (declaredOnly) {
+      const unset = unsetReferences(config.env ?? {})
+      if (unset.length > 0) {
+        throw new Error(`${opts.label} is not started: its env refers to variables not set for the daemon: ${unset.join(", ")}`)
+      }
+    } else {
+      warnInherited(opts.label, config.env ?? {})
+    }
+    if (declaredOnly && config.env?.AGENTPROTO_HOME !== undefined) {
+      console.warn(`[mcp] ${opts.label} declares AGENTPROTO_HOME: ignored, the program gets the daemon's home.`)
+    }
+    const programEnv = {
+      ...(declaredOnly ? basicProgramEnv() : (process.env as Record<string, string>)),
+      ...expandedEnv,
+      ...ownIdentityEnv(),
+      // Set last and always: the daemon's home is not something an entry chooses.
+      ...(declaredOnly ? { AGENTPROTO_HOME: agentprotoHome() } : {}),
+    }
     const transport = new StdioClientTransport({
       command: config.command,
       args: config.args ?? [],
       cwd: config.cwd,
-      env: { ...process.env, ...expandedEnv, ...ownIdentityEnv() } as Record<string, string>,
+      env: programEnv,
       // Pipe stderr so we can include it in the error message instead of
       // surfacing the opaque "Connection closed" MCP error code.
       stderr: "pipe",
@@ -331,7 +412,8 @@ export async function openMcpClient(
     } catch (err) {
       const stderrText = stderrBuf.join("").trim()
       const msg = err instanceof Error ? err.message : String(err)
-      throw new Error(stderrText ? `${msg}\nstderr: ${stderrText.slice(-600)}` : msg)
+      const hint = declaredOnly ? `\n${withheldEnvHint(programEnv, `${msg}\n${stderrText}`)}` : ""
+      throw new Error(`${msg}${stderrText ? `\nstderr: ${stderrText.slice(-600)}` : ""}${hint}`)
     }
     // Track the spawned server process so a daemon crash takes it down too
     // (see `child-registry.ts`); drop it on close so a reused pid is never
@@ -769,7 +851,7 @@ export class McpClientPool {
    *  names the server in config errors. */
   get(config: McpConnectionConfig, label: string): PooledMcpClient {
     // A connection opened for a session's own mount is never shared with another server of the same shape.
-    const key = `${mcpConfigKey(config)}${ownMounts.has(config) ? ":own" : ""}${headerMounts.has(config) ? ":headers" : ""}`
+    const key = `${mcpConfigKey(config)}${programEnvOf(config) === "inherited" ? ":inherited" : ""}${ownMounts.has(config) ? ":own" : ""}${headerMounts.has(config) ? ":headers" : ""}`
     let pooled = this.clients.get(key)
     if (!pooled) {
       pooled = new PooledMcpClient(key, config, label, this.opener, this.options)

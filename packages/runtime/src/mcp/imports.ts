@@ -106,6 +106,9 @@ export interface ImportedMcpEntry {
   callTimeoutMs?: number
   /** Local-file actions handled by a companion program instead of the network call. */
   localFiles?: ImportedMcpLocalFileAction[]
+  /** stdio: the program gets a basic environment plus what the entry declares. Set on every new import.
+   *  Absent on an import accepted before: its program gets the daemon's environment. */
+  programEnv?: "declared"
 }
 
 export interface ImportedMcpLocalFileAction {
@@ -364,6 +367,10 @@ export async function saveImportedMcps(
   }
 }
 
+/** Do these two start the same program? Their variables are not compared. */
+export const sameProgram = (a: DiscoveredMcp, b: DiscoveredMcp): boolean =>
+  JSON.stringify([a.type, a.command, a.args ?? [], a.cwd]) === JSON.stringify([b.type, b.command, b.args ?? [], b.cwd])
+
 /**
  * Add (or replace) an import. Snapshots the discovered MCP at
  * import time so the entry stays usable when the source config
@@ -413,6 +420,9 @@ export function addImport(
     if (!parsedLocal.ok) throw new Error(`addImport: ${parsedLocal.reason}`)
     if (parsedLocal.value) next.localFiles = parsedLocal.value.map(f => ({ ...f, ...(f.args ? { args: [...f.args] } : {}) }))
   }
+  // The same program imported again keeps what it had; a new or changed one gets the declared environment.
+  const prior = config.imports.find(e => e.id === input.snapshot.id)
+  if (!prior || prior.programEnv === "declared" || !sameProgram(prior.snapshot, input.snapshot)) next.programEnv = "declared"
   const others = config.imports.filter(e => e.id !== input.snapshot.id)
   return { ...config, imports: [...others, next] }
 }
@@ -508,6 +518,7 @@ function normalize(parsed: unknown): ImportedMcpsConfig {
       const auth = parseAuth(e.auth)
       if (auth) extra.auth = auth
       if (e.forwardCaller === true) extra.forwardCaller = true
+      if (e.programEnv === "declared") extra.programEnv = "declared"
       if (typeof e.appId === "string" && e.appId.trim() !== "") extra.appId = e.appId
       // An allow-list that is present but malformed must fail CLOSED (no
       // tool), never open: a non-array is treated as an empty list.

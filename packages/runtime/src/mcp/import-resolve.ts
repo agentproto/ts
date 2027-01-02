@@ -28,11 +28,13 @@ import { discoverMcps, mcpSourcePaths, type DiscoveredMcp } from "./discovery/in
 import { mcpPlatform } from "./discovery/paths.js"
 import {
   SECRET_REF_MARKER,
+  sameProgram,
   type ImportedMcpEntry,
   type ImportedMcpOrigin,
 } from "./imports.js"
 import { loadWorkspacesConfig } from "../config/workspaces-config.js"
 import { LOCAL_CREDENTIAL_PREFIX, resolveLocalCredentialFile } from "./local-credential-file.js"
+import { markProgramEnv } from "./program-env.js"
 
 export interface ResolvedImportConnection {
   config: McpConnectionConfig
@@ -320,6 +322,9 @@ export async function resolveImportConnection(
     }
   }
 
+  // The daemon's environment goes to the program that was accepted with it: a live source that
+  // now names another one gets what a new import gets.
+  markProgramEnv(config, entry.programEnv ?? (sameProgram(base, entry.snapshot) ? "inherited" : "declared"))
   return {
     config,
     ...(stale ? { stale } : {}),

@@ -93,3 +93,22 @@ it("uses the overridden registry and backs it up before unregistering", async ()
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+describe("the environment the registered program gets", () => {
+  it("is the basic one for a new or changed program, and kept for the same one registered before", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lb-env-"))
+    const path = join(dir, "imported-mcps.json")
+    const read = async () => JSON.parse(await readFile(path, "utf8")).imports[0]
+    await registerLocalBrowser(opts(path))
+    const entry = await read()
+    expect(entry.programEnv).toBe("declared")
+
+    const { programEnv: _, ...before } = entry
+    await writeFile(path, JSON.stringify({ version: 1, imports: [before] }))
+    await registerLocalBrowser(opts(path))
+    expect((await read()).programEnv).toBeUndefined()
+
+    await registerLocalBrowser({ ...opts(path), chromeMcpBin: "/tmp/other-mcp" })
+    expect((await read()).programEnv).toBe("declared")
+  })
+})

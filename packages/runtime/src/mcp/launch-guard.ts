@@ -58,6 +58,7 @@ import { nativeTarget } from "../permissions/target-id.js"
 import { isSensitiveKey } from "../approvals/masked-preview.js"
 import { maskSecrets } from "../approvals/mask-secrets.js"
 import { expandEnvPlaceholders, mcpConfigKey, type LaunchGuard, type McpConnectionConfig } from "./client-pool.js"
+import { programEnvOf } from "./program-env.js"
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { discoverMcps } from "./discovery.js"
 import { resolveImportConnection } from "./import-resolve.js"
@@ -182,6 +183,8 @@ function cardOf(config: McpConnectionConfig, label: string, files: readonly Laun
     ...(config.cwd !== undefined ? { folder: word(config.cwd) } : {}),
     ...(env.length ? { environment: env.map(([name, value]) => `${word(name)}=${isHidden(name, value) ? "(hidden)" : word(value)}`).join(" ") } : {}),
     ...(hiddenValues ? { hiddenValues } : {}),
+    // The same decision `openMcpClient` takes: an unmarked config gets the declared environment.
+    receives: programEnvOf(config) === "inherited" ? "the daemon's whole environment" : "a basic environment and the variables this entry declares",
   }
   const lines = Object.values(card)
   if (lines.some(t => t.length > CARD_LINE_CHARS) || lines.join("").length > CARD_TOTAL_CHARS) {
@@ -193,7 +196,13 @@ function cardOf(config: McpConnectionConfig, label: string, files: readonly Laun
   }
 }
 
-const digestOf = (c: McpConnectionConfig): string =>
+/**
+ * What a record is bound to. The basic environment has its own digest: a yes given on a card that says
+ * "basic" never starts the same command with the daemon's whole environment.
+ */
+const digestOf = (c: McpConnectionConfig): string => `${launchKey(c)}${programEnvOf(c) === "inherited" ? "" : ":declared"}`
+
+const launchKey = (c: McpConnectionConfig): string =>
   mcpConfigKey({
     type: "stdio",
     command: c.command,
@@ -425,6 +434,8 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
     if (accepted.length === 0) return undefined
     const entries = new Map((await loadImportedMcps()).imports.map(entry => [entry.id, entry]))
     for (const record of accepted) {
+      // The identity does not say which environment was announced: a yes for the basic one stays basic.
+      if (record.digest.endsWith(":declared") && programEnvOf(config) === "inherited") continue
       const entry = entries.get(record.importId!)
       if (entry === undefined || entry.snapshot.type !== "stdio") continue
       if ((await importIdentity(entry)) !== record.identity) continue
@@ -437,15 +448,25 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
 
   /** Is this launch on record, its bound files unchanged? */
   async function onRecord(config: McpConnectionConfig): Promise<boolean> {
-    const record = await recordFor(config)
-    if (!record) return false
-    return record.files === undefined || sameFiles(record.files, await launchFiles(config))
+    // A yes for the whole environment covers the basic one, not the other way round.
+    const digests = [digestOf(config), launchKey(config)]
+    let records = (await load()).filter(a => digests.includes(a.digest))
+    if (records.length === 0) {
+      const record = await recordFor(config)
+      records = record ? [record] : []
+    }
+    for (const record of records) {
+      if (record.files === undefined || sameFiles(record.files, await launchFiles(config))) return true
+    }
+    return false
   }
 
   /** A launch once bound to file content keeps that binding: an import never loosens a yes, so a changed or missing file is asked at the next start. */
   async function recordAsWritten(config: McpConnectionConfig, label: string, accepted?: { importId: string; identity?: string }): Promise<void> {
     const digest = digestOf(config)
-    const files = (await load()).find(a => a.digest === digest)?.files
+    // Bound under either environment, whichever of the two is written now.
+    const key = launchKey(config)
+    const files = (await load()).find(a => [key, `${key}:declared`].includes(a.digest) && a.files !== undefined)?.files
     await update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString(), ...(files ? { files } : {}), ...(accepted ?? {}) }])
   }
 

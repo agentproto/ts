@@ -16,6 +16,8 @@
  * An alias already used by an import is refused here. The commit step has to check it again.
  *
  * Waiting proposals are counted apart: 5 for the operator; 4 for all sessions together, 2 for one.
+ * So are the cards sent over an hour, whatever became of them: 10 for the operator; 8 for all sessions
+ * together, 4 for one. That count is read from the approval records, so a restart does not reset it.
  * A session cannot propose a content again for {@link MCP_IMPORT_REFUSED_DELAY_MS} after it was refused.
  * That memory is held in the process and bounded: a daemon restart clears it.
  *
@@ -50,6 +52,14 @@ const MAX_PENDING_OPERATOR = 5
 const MAX_PENDING_SESSIONS = 4
 const MAX_PENDING_PER_SESSION = 2
 const MAX_REMEMBERED = 256
+/**
+ * Cards sent per {@link MCP_IMPORT_CARD_WINDOW_MS}. The numbers are choices, not measurements. A card whose send
+ * failed still counts: what is counted is each proposal that set out to send one.
+ */
+export const MCP_IMPORT_CARD_WINDOW_MS = 60 * 60_000
+const CARDS_OPERATOR = 10
+const CARDS_SESSIONS = 8
+const CARDS_PER_SESSION = 4
 const CHANNEL = "telegram"
 
 const send = (res: ServerResponse, status: number, body: unknown): void => {
@@ -69,11 +79,19 @@ function cardChat(config: AgentprotoConfig, engine: ApprovalsEngine): string | u
   return approvals.permissionTelegramChatId || undefined
 }
 
-function tooManyPending(engine: ApprovalsEngine, requester: ApprovalRequester): boolean {
-  const askers = engine.list({ status: "pending" }).filter(r => r.kind === MCP_IMPORT_KIND).map(r => r.requestedBy)
+interface Bounds {
+  operator: number
+  sessions: number
+  perSession: number
+}
+const PENDING: Bounds = { operator: MAX_PENDING_OPERATOR, sessions: MAX_PENDING_SESSIONS, perSession: MAX_PENDING_PER_SESSION }
+const CARDS: Bounds = { operator: CARDS_OPERATOR, sessions: CARDS_SESSIONS, perSession: CARDS_PER_SESSION }
+
+/** Is the requester's share of these proposals used up? The operator and the sessions are counted apart. */
+function isFull(askers: readonly ApprovalRequester[], requester: ApprovalRequester, bounds: Bounds): boolean {
   const sessions = askers.flatMap(by => ("sessionId" in by ? [by.sessionId] : []))
-  if (!("sessionId" in requester)) return askers.length - sessions.length >= MAX_PENDING_OPERATOR
-  return sessions.length >= MAX_PENDING_SESSIONS || sessions.filter(id => id === requester.sessionId).length >= MAX_PENDING_PER_SESSION
+  if (!("sessionId" in requester)) return askers.length - sessions.length >= bounds.operator
+  return sessions.length >= bounds.sessions || sessions.filter(id => id === requester.sessionId).length >= bounds.perSession
 }
 
 /** What sessions proposed, by request id, oldest first: enough to recognise a content that was refused. */
@@ -159,8 +177,13 @@ export async function handleImportPropose(req: IncomingMessage, res: ServerRespo
     if (wait > 0) {
       throw new ProposalRefused("recently_refused", `the owner refused this content: this session can propose it again in ${Math.ceil(wait / 60_000)} min`, 429)
     }
-    if (tooManyPending(engine, asker.requester)) {
+    const proposals = engine.list().filter(r => r.kind === MCP_IMPORT_KIND)
+    if (isFull(proposals.filter(r => r.status === "pending").map(r => r.requestedBy), asker.requester, PENDING)) {
       throw new ProposalRefused("too_many_pending", "too many proposals are already waiting for an answer", 429)
+    }
+    const since = Date.now() - MCP_IMPORT_CARD_WINDOW_MS
+    if (isFull(proposals.filter(r => Date.parse(r.requestedAt) > since).map(r => r.requestedBy), asker.requester, CARDS)) {
+      throw new ProposalRefused("too_many_cards", "too many cards were sent in the last hour: try again later", 429)
     }
     const { record } = engine.openRequest(
       {
