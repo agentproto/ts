@@ -181,6 +181,17 @@ describe("a page-required request with no page address", () => {
     expect(all).not.toContain("approvals.uiBaseUrl")
   })
 
+  it("names no page on a card whose request has none: it says where the answer is taken, and stops there", async () => {
+    const rec = record({ presentation: "webview", summary: "Short" })
+    const { bridge, sent } = setup(rec)
+    await bridge.announce(rec.id)
+    const all = htmlToPlain(sent.map(m => m.text).join("\n"))
+    expect(all).toContain("the window that asked for it, on this machine")
+    // The line used to open by telling its reader to answer "where it was opened", which reads as the page: this card has none.
+    expect(all).not.toContain("Answer it where it was opened")
+    expect(all).not.toContain("approvals.uiBaseUrl")
+  })
+
   it("a refused page address: the act goes out in full too, with the reason and no button", async () => {
     const rec = record({
       presentation: "webview",
