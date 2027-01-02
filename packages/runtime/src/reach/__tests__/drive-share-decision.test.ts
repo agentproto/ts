@@ -1,77 +1,95 @@
 import { describe, it, expect, vi } from "vitest"
 import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
+import { createApprovalsEngine } from "../../approvals/engine.js"
+import { createSessionEventBus } from "../../sessions/event-bus.js"
+import { ownerProofFromHumans } from "../../approvals/owner-proof.js"
+import { applyReachAnswer } from "../answer.js"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
-function makeEngine(record: any) {
-  const adapterStates = new Map<string, unknown>()
-  return {
-    get: (id: string) => (id === record.id ? record : undefined),
-    list: () => [record],
-    decideByChannel: vi.fn(async () => ({ ...record, status: "approved" })),
-    putAdapterState: (_id: string, _adapter: string, state: unknown) => { adapterStates.set(_id, state) },
-    getAdapterState: () => undefined,
-    removeAdapterState: () => {},
-    listAdapterStates: () => [],
-  } as any
+const OWNER = "owner-1"
+const CHANNEL = "telegram"
+
+function mkEngine() {
+  const dir = mkdtempSync(join(tmpdir(), "appr-drive-"))
+  const sessionEvents = createSessionEventBus()
+  const engine = createApprovalsEngine({
+    homeDir: dir,
+    sessionEvents,
+    channels: [CHANNEL],
+    owner: ownerProofFromHumans([OWNER], CHANNEL),
+  })
+  return { engine, dir, sessionEvents }
+}
+
+function makeRecord(engine: ReturnType<typeof mkEngine>["engine"]) {
+  return engine.request({
+    kind: "mcp-input-required",
+    target: "mcp:drive/share_file",
+    title: "Approve Google Drive share",
+    preview: {
+      act: "Google Drive share request\nTarget (file or folder id): file-9\nPerson: person@example.com\nRole: writer\nExpiration: 2027-01-02T00:00:00Z",
+      serviceText: "Confirm sharing on example.com",
+    },
+    payload: { relay: "drive-share", argsHash: "abc" },
+    channels: [CHANNEL],
+    intake: { personal: true },
+  }, { sessionId: "sess_caller" })
 }
 
 describe("drive share decision (Telegram)", () => {
   it("accepts_only_the_declared_owner_on_telegram", async () => {
+    const { engine, dir } = mkEngine()
+    const record = makeRecord(engine)
+
+    // non-owner on telegram cannot decide
+    const nonOwner = await applyReachAnswer(
+      { approvals: { engine } },
+      { channel: CHANNEL },
+      { dedupeKey: `approval:${record.id}`, option: "approve", actor: { kind: "chat-member", id: "someone-else", verifiedBy: "telegram" } },
+    )
+    expect(nonOwner.ok).toBe(false)
+    expect(engine.get(record.id)?.status).toBe("pending")
+
+    // an HTTP token surface / agent / delegate cannot decide a personal telegram-only card
+    for (const surface of [{ channel: "http" }, { channel: "agent" }, { channel: "delegate" }]) {
+      const res = await applyReachAnswer(
+        { approvals: { engine } },
+        surface as any,
+        { dedupeKey: `approval:${record.id}`, option: "approve", actor: { kind: "chat-member", id: OWNER, verifiedBy: "telegram" } },
+      )
+      expect(res.ok).toBe(false)
+      expect(engine.get(record.id)?.status).toBe("pending")
+    }
+
+    // declared owner on telegram decides via reach/answer.ts
+    const ok = await applyReachAnswer(
+      { approvals: { engine } },
+      { channel: CHANNEL },
+      { dedupeKey: `approval:${record.id}`, option: "approve", actor: { kind: "chat-member", id: OWNER, verifiedBy: "telegram" } },
+    )
+    expect(ok.ok).toBe(true)
+    expect(engine.get(record.id)?.status).toBe("approved")
+
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("service_text_is_sent_inside_a_pre_entity_without_links", async () => {
+    const { engine, dir } = mkEngine()
+    const record = makeRecord(engine)
     const calls: Array<{ url: string; body: any }> = []
     const fetchImpl = vi.fn(async (url: string, init?: any) => {
       calls.push({ url: String(url), body: JSON.parse(init?.body ?? "{}") })
       return { ok: true, json: async () => ({ ok: true, result: { message_id: 1 } }) } as any
     })
-    const record = {
-      id: "apr_1",
-      kind: "mcp-input-required",
-      status: "pending",
-      title: "Approve Google Drive share",
-      preview: { act: "Google Drive share request\nTarget (file or folder id): file-1\nPerson: a@example.com\nRole: reader\nExpiration: no expiration", serviceText: "A service asked to confirm" },
-      channels: ["telegram"],
-      requestedAt: new Date().toISOString(),
-    }
-    const engine = makeEngine(record)
     const bridge = createApprovalTelegramBridge({
       engine,
       telegramCreds: { read: async () => ({ token: "tok" }) } as any,
       alias: "default",
       chatId: "100",
-      allowedUserIds: ["42"],
-      ownerUserIds: ["42"],
-      fetchImpl: fetchImpl as any,
-    })
-    await bridge.announce(record.id)
-    expect(calls.length).toBeGreaterThan(0)
-    // A decision from a different user must not be accepted.
-    const handled = await bridge.handleUpdate({ callback_query: { id: "cb1", from: { id: 999 }, data: `approval:${record.id}:approve`, message: { message_id: 1, chat: { id: 100 } } } })
-    // not the declared owner -> not handled as an approved action
-    expect(engine.decideByChannel).not.toHaveBeenCalled()
-    // either not handled or handled as rejected; the key assertion is no decision
-    expect(handled.handled).toBe(false)
-  })
-
-  it("service_text_is_sent_inside_a_pre_entity_without_links", async () => {
-    const calls: Array<{ url: string; body: any }> = []
-    const fetchImpl = vi.fn(async (url: string, init?: any) => {
-      calls.push({ url: String(url), body: JSON.parse(init?.body ?? "{}") })
-      return { ok: true, json: async () => ({ ok: true, result: { message_id: 1 } }) } as any
-    })
-    const record = {
-      id: "apr_2",
-      kind: "mcp-input-required",
-      status: "pending",
-      title: "Approve Google Drive share",
-      preview: { act: "Google Drive share request\nTarget (file or folder id): file-1\nPerson: a@example.com\nRole: reader\nExpiration: no expiration", serviceText: "Confirm sharing on example.com" },
-      channels: ["telegram"],
-      requestedAt: new Date().toISOString(),
-    }
-    const bridge = createApprovalTelegramBridge({
-      engine: makeEngine(record),
-      telegramCreds: { read: async () => ({ token: "tok" }) } as any,
-      alias: "default",
-      chatId: "100",
-      allowedUserIds: ["42"],
-      ownerUserIds: ["42"],
+      allowedUserIds: [OWNER],
+      ownerUserIds: [OWNER],
       fetchImpl: fetchImpl as any,
     })
     await bridge.announce(record.id)
@@ -80,35 +98,28 @@ describe("drive share decision (Telegram)", () => {
     const body = send!.body
     expect(body.parse_mode).toBeUndefined()
     expect(body.link_preview_options).toEqual({ is_disabled: true })
-    expect(Array.isArray(body.entities)).toBe(true)
-    const pre = body.entities.find((e: any) => e.type === "pre")
+    const pre = (body.entities as any[]).find((e: any) => e.type === "pre")
     expect(pre).toBeTruthy()
     const text: string = body.text
     expect(text.slice(pre.offset, pre.offset + pre.length)).toBe("Confirm sharing on example.com")
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it("renders_full_act_and_separate_service_text_on_telegram", async () => {
+    const { engine, dir } = mkEngine()
+    const record = makeRecord(engine)
     const calls: Array<{ url: string; body: any }> = []
     const fetchImpl = vi.fn(async (url: string, init?: any) => {
       calls.push({ url: String(url), body: JSON.parse(init?.body ?? "{}") })
       return { ok: true, json: async () => ({ ok: true, result: { message_id: 1 } }) } as any
     })
-    const record = {
-      id: "apr_3",
-      kind: "mcp-input-required",
-      status: "pending",
-      title: "Approve Google Drive share",
-      preview: { act: "Google Drive share request\nTarget (file or folder id): file-9\nPerson: person@example.com\nRole: writer\nExpiration: 2027-01-02T00:00:00Z", serviceText: "Service message" },
-      channels: ["telegram"],
-      requestedAt: new Date().toISOString(),
-    }
     const bridge = createApprovalTelegramBridge({
-      engine: makeEngine(record),
+      engine,
       telegramCreds: { read: async () => ({ token: "tok" }) } as any,
       alias: "default",
       chatId: "100",
-      allowedUserIds: ["42"],
-      ownerUserIds: ["42"],
+      allowedUserIds: [OWNER],
+      ownerUserIds: [OWNER],
       fetchImpl: fetchImpl as any,
     })
     await bridge.announce(record.id)
@@ -121,6 +132,10 @@ describe("drive share decision (Telegram)", () => {
     expect(text).toContain("Role: writer")
     expect(text).toContain("Expiration: 2027-01-02T00:00:00Z")
     expect(text).toContain("Service question:")
-    expect(text).toContain("Service message")
+    expect(text).toContain("Confirm sharing on example.com")
+    // service text is separate from act (after label)
+    const idx = text.indexOf("Service question:")
+    expect(idx).toBeGreaterThan(text.indexOf("Expiration:"))
+    rmSync(dir, { recursive: true, force: true })
   })
 })

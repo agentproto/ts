@@ -243,7 +243,7 @@ describe("MCP input_required relay (MRTR)", () => {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(jsonRpcResult(id, {
           resultType: "input_required",
           requestState: `STATE_${calls.length}`,
-          inputRequests: { q: { method: "elicitation/create", params: { message: "Again?", requestedSchema: { type: "object", properties: {} } } } },
+          inputRequests: { approval_choice: { method: "elicitation/create", params: { mode: "form", title: "Confirm", message: "Again?", requestedSchema: { type: "object", properties: { approval_choice: { type: "string", enum: ["ALLOW_ONCE","DENY_ONCE"], enumNames: ["Allow once","Deny once"] } }, required: ["approval_choice"] } } } },
         }))); return
       }
       res.writeHead(404).end()
