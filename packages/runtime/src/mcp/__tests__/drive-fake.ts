@@ -23,7 +23,8 @@ export const question = (over: { state?: unknown; message?: string; choices?: st
   },
 })
 
-export const done = { resultType: "complete", content: [{ type: "text", text: "shared" }] }
+/** The response the service documents for a share it applied. */
+export const done = { resultType: "complete", content: [], structuredContent: { shareableLink: "https://drive.google.com/file/d/f1/view" } }
 
 export interface Script {
   discover?: (res: ServerResponse) => boolean

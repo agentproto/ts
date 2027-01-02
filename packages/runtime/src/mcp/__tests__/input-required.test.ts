@@ -66,6 +66,8 @@ function mkRelay(engine: ApprovalsEngine, url: string, over: Partial<DriveShareR
     getBinding: async () => binding,
     resolveAuthority: async () => ({ allow: true, wouldAsk: false, fingerprint: "fp" }),
     getOAuthOrigin: async () => ORIGIN,
+    getLogin: async () => "login-1",
+    tellOwner: async () => {},
     getAccessToken: async () => "tok",
     endpoint: url,
     ...over,
@@ -276,7 +278,7 @@ describe("Drive share relay", () => {
     expect(silent.calls()).toHaveLength(1)
   })
 
-  it("counts_an_unasked_completion_as_success_only_with_a_permission_id", async () => {
+  it("counts_an_unasked_completion_as_success_only_with_a_proof", async () => {
     const { engine } = mkEngine()
     const proofs = [
       { ...done, structuredContent: { permissionId: "perm-1" } },
@@ -290,8 +292,8 @@ describe("Drive share relay", () => {
       expect(JSON.stringify(out.result)).toContain("perm-1")
     }
     const without = [
-      done,
-      { ...done, structuredContent: { shareableLink: "https://drive.google.com/x" } },
+      { resultType: "complete", content: [{ type: "text", text: "shared" }] },
+      { ...done, structuredContent: { shareableLink: "https://elsewhere.example/x" } },
       { ...done, structuredContent: { permissionId: "" } },
       { ...done, isError: true, structuredContent: { permissionId: "perm-1" } },
     ]
@@ -301,6 +303,40 @@ describe("Drive share relay", () => {
       expect(drive.calls()).toHaveLength(1)
     }
     expect(cards(engine)).toHaveLength(0)
+  })
+
+  it("refuses_an_id_or_an_address_that_could_mislead_on_the_card", async () => {
+    const drive = await driveServer()
+    const { engine } = mkEngine()
+    const relay = mkRelay(engine, drive.url, { defaultDeadlineMs: 500 })
+    for (const emailAddress of ["a@gm\u0430il.com", "andr\u00e9@b.com", "a@b.com\u2800x.co"]) {
+      expect(await share(relay, { args: { ...ARGS, emailAddress } })).toMatchObject({ ok: false, error: expect.stringContaining("plain ASCII") })
+    }
+    for (const fileId of ["f1" + " ".repeat(40) + "Person: other@b.com", "a\u3164b", "a/b"]) {
+      expect(await share(relay, { args: { ...ARGS, fileId } })).toMatchObject({ ok: false, error: expect.stringContaining("letters, digits") })
+    }
+    expect(drive.posts).toHaveLength(0)
+    expect(cards(engine)).toHaveLength(0)
+  })
+
+  it("does_not_count_an_empty_final_response_as_a_success", async () => {
+    const drive = await driveServer({ second: () => ({ resultType: "complete", content: [] }) })
+    const { engine } = mkEngine()
+    const out = await answered(engine, share(mkRelay(engine, drive.url)))
+    expect(out).toMatchObject({ ok: false, effect: "unknown", error: expect.stringContaining("in Drive") })
+  })
+
+  it("never_counts_a_refusal_in_words_as_a_success_in_either_round", async () => {
+    const refusal = { type: "text", text: "Request was denied by policy." }
+    const { engine } = mkEngine()
+    for (const result of [{ resultType: "complete", content: [refusal] }, { ...done, content: [refusal] }]) {
+      for (const round of ["first", "second"] as const) {
+        const drive = await driveServer({ [round]: () => result })
+        const pending = share(mkRelay(engine, drive.url))
+        const out = round === "first" ? await pending : await answered(engine, pending)
+        expect(out).toMatchObject({ ok: false, effect: "unknown", error: expect.stringContaining("in Drive") })
+      }
+    }
   })
 
   it("consumes_one_personal_decision_for_one_post", async () => {
@@ -507,7 +543,7 @@ describe("Drive share relay", () => {
     expect(cards(engine)).toHaveLength(1)
     expect(again.calls()).toHaveLength(2)
 
-    const straight = await driveServer({ first: () => done })
+    const straight = await driveServer({ first: () => ({ resultType: "complete", content: [] }) })
     expect(await share(mkRelay(engine, straight.url))).toMatchObject({ ok: false, effect: "unknown", error: expect.stringContaining("without asking") })
     expect(straight.calls()).toHaveLength(1)
     expect(cards(engine)).toHaveLength(1)

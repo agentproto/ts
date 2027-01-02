@@ -20,8 +20,15 @@ export const DAEMON_ONLY_REQUEST_FIELDS = [
   "reopened",
 ] as const
 
-/** The first daemon-only field the caller supplied, or `undefined`. */
+/** The request kind of the share relay: its card is shown as the daemon's own words, so only the daemon opens it. */
+export const MCP_INPUT_REQUIRED_KIND = "mcp-input-required"
+
+/** Kinds no caller may ask for. */
+const DAEMON_ONLY_KINDS: readonly unknown[] = [MCP_INPUT_REQUIRED_KIND]
+
+/** The first daemon-only field or kind the caller supplied, or `undefined`. */
 export function daemonOnlyFieldSupplied(fields: Readonly<Record<string, unknown>>): string | undefined {
+  if (DAEMON_ONLY_KINDS.includes(fields.kind)) return `kind "${String(fields.kind)}"`
   return DAEMON_ONLY_REQUEST_FIELDS.find(name => Object.hasOwn(fields, name) && fields[name] !== undefined)
 }
 

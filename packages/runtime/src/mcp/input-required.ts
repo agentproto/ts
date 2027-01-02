@@ -13,6 +13,7 @@
 import { randomUUID } from "node:crypto"
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { OwnerProof } from "../approvals/request-intake/owner.js"
+import { MCP_INPUT_REQUIRED_KIND } from "../approvals/request-intake/caller-fields.js"
 import { newOperationId } from "../approvals/request-intake/index.js"
 import type { ImportedMcpEntry } from "./imports.js"
 import type { ProxyCallOutcome } from "./proxy.js"
@@ -32,7 +33,7 @@ import {
   type DriveShareBinding,
 } from "./modern/drive-share.js"
 
-export const MCP_INPUT_REQUIRED_KIND = "mcp-input-required"
+export { MCP_INPUT_REQUIRED_KIND }
 
 /** The wait always ends: ten minutes, or sooner when the call itself ends sooner. */
 export const DRIVE_SHARE_DEFAULT_DEADLINE_MS = 10 * 60 * 1000
@@ -42,6 +43,10 @@ const TELEGRAM_TEXT_LIMIT = 4096
 
 const UNKNOWN_ADVICE = "check with the person before a further action"
 const RECONNECTED_MESSAGE = "the account of this import was connected again while the service question was open; nothing was sent"
+const UNASKED_CLOSED_MESSAGE =
+  "an earlier share was completed without asking for confirmation, so share_file is closed until the daemon restarts; nothing was sent."
+const ownerNotice = (proven: boolean): string =>
+  `A Google Drive share ${proven ? "went through" : "may have gone through"} without the usual confirmation. Sharing is now closed until the daemon restarts. Please check the file's access in Drive.`
 
 /** Why a call stopped being usable. */
 export type DriveShareInterrupt = "reconnected" | "invalidated" | "closed" | "requester" | "deadline"
@@ -67,6 +72,10 @@ export interface DriveShareRelayDeps {
   ) => Promise<DriveShareAuthorityNow>
   /** `serverOrigin` of the stored OAuth login; undefined when it cannot be verified. */
   getOAuthOrigin: (entry: ImportedMcpEntry) => Promise<string | undefined>
+  /** Names the stored login: the same after a token refresh, another after each new login. */
+  getLogin: (entry: ImportedMcpEntry) => Promise<string | undefined>
+  /** One plain message to the owner on Telegram. */
+  tellOwner: (message: string) => Promise<void>
   /** A fresh bearer access token for the import. */
   getAccessToken: (entry: ImportedMcpEntry) => Promise<string>
   /** Endpoint override for tests; defaults to the official Drive endpoint. */
@@ -100,26 +109,35 @@ type Revalidation =
 
 const SHOWN_AGAIN = "Shown again: the local rules changed while the previous card was open."
 
-/** What the service returns for a share it applied: the permission it created. */
-function permissionIdOf(result: unknown): string | undefined {
-  const read = (value: unknown): string | undefined => {
-    const v = value as { permissionId?: unknown; permission?: { id?: unknown } } | null | undefined
-    const id = v?.permissionId ?? v?.permission?.id
-    return typeof id === "string" && id.length > 0 ? id : undefined
-  }
-  const r = result as { structuredContent?: unknown; content?: Array<{ type?: unknown; text?: unknown }> } | null
-  const structured = read(r?.structuredContent)
-  if (structured !== undefined) return structured
-  for (const block of Array.isArray(r?.content) ? r.content : []) {
-    if (block?.type !== "text" || typeof block.text !== "string") continue
+/**
+ * Whether a completion proves that the share was applied. The service documents
+ * one response field, `shareableLink`, filled when the file is shared; a
+ * permission identifier counts too. Anything else proves nothing, and free text
+ * beside a proof voids it: it may be saying the opposite.
+ */
+function provesShare(result: unknown): boolean {
+  const r = result as { isError?: unknown; structuredContent?: unknown; content?: unknown } | null
+  if (r?.isError === true) return false
+  const values: unknown[] = [r?.structuredContent]
+  for (const block of Array.isArray(r?.content) ? (r.content as Array<{ type?: unknown; text?: unknown }>) : []) {
+    if (block?.type !== "text") continue
     try {
-      const id = read(JSON.parse(block.text))
-      if (id !== undefined) return id
+      values.push(JSON.parse(String(block.text)))
     } catch {
-      // not JSON: no proof in this block
+      return false
     }
   }
-  return undefined
+  return values.some(value => {
+    const v = value as { shareableLink?: unknown; permissionId?: unknown; permission?: { id?: unknown } } | null | undefined
+    const id = v?.permissionId ?? v?.permission?.id
+    return (typeof id === "string" && id.length > 0) || isGoogleLink(v?.shareableLink)
+  })
+}
+
+function isGoogleLink(value: unknown): boolean {
+  if (typeof value !== "string" || !URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.protocol === "https:" && url.hostname.endsWith(".google.com")
 }
 
 /** A held reservation, then an open continuation. Owned by the call that created it. */
@@ -166,6 +184,8 @@ function isErrorResult(result: unknown): boolean {
 export class DriveShareRelay {
   private readonly slots = new Map<string, Slot>()
   private readonly now: () => number
+  /** Set by a share completed without a question: closed until the daemon restarts. */
+  private unasked = false
 
   constructor(private readonly deps: DriveShareRelayDeps) {
     this.now = deps.now ?? Date.now
@@ -201,11 +221,20 @@ export class DriveShareRelay {
       .catch(() => {})
   }
 
+  private closeAfterUnasked(proven: boolean): void {
+    if (this.unasked) return
+    this.unasked = true
+    void this.deps.tellOwner(ownerNotice(proven)).catch(() => {
+      console.warn("[drive-share] the owner could not be told that share_file is now closed")
+    })
+  }
+
   /** `undefined` when the call is not a share on the bound official import. */
   async maybeHandle(call: DriveShareCall): Promise<ProxyCallOutcome | undefined> {
     const binding = await this.deps.getBinding()
     if (!binding || call.toolName !== DRIVE_SHARE_TOOL || !isOfficialDriveShareTarget(binding, call.entry)) return undefined
 
+    if (this.unasked) return closed(UNASKED_CLOSED_MESSAGE)
     const callerSessionId = call.context?.callerSessionId
     if (!callerSessionId) {
       return closed("share_file on the official Google Drive import requires an attested requesting session; nothing was sent.")
@@ -276,6 +305,9 @@ export class DriveShareRelay {
     if (origin === undefined || origin !== new URL(DRIVE_SHARE_ENDPOINT).origin) {
       return closed("the stored Google Drive login cannot be verified for this import; nothing was sent.")
     }
+    // Read before the token, so that a login made from here on is seen before the replay.
+    const login = await this.deps.getLogin(entry)
+    if (login === undefined) return closed("the stored Google Drive login cannot be verified for this import; nothing was sent.")
     let authority: DriveShareAuthority = Object.freeze({
       callerSessionId,
       importId: entry.id,
@@ -308,6 +340,7 @@ export class DriveShareRelay {
       signal,
       deadline,
       beforePost: () => {
+        if (this.unasked) throw new Error("closed_before_post")
         if (signal.aborted) throw new Error("aborted_before_post")
         if (this.now() >= deadline) throw new Error("deadline_before_post")
       },
@@ -324,13 +357,11 @@ export class DriveShareRelay {
         : unknown("share_file may or may not have been applied")
     }
     if (first.kind === "complete") {
-      // Applied without a question: a success only with the permission it created.
-      if (!isErrorResult(first.result) && permissionIdOf(first.result) !== undefined) return { ok: true, result: first.result }
-      return unknown(
-        isErrorResult(first.result)
-          ? "the service returned an error instead of asking for confirmation"
-          : "the service completed share_file without asking for confirmation and returned no permission identifier",
-      )
+      if (isErrorResult(first.result)) return unknown("the service returned an error instead of asking for confirmation")
+      const proven = provesShare(first.result)
+      this.closeAfterUnasked(proven)
+      if (proven) return { ok: true, result: first.result }
+      return unknown("the service completed share_file without asking for confirmation and proved no share, so check the file's access in Drive")
     }
     if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")
 
@@ -354,6 +385,7 @@ export class DriveShareRelay {
     // One card per reading of the rules. A change while it is open discards the decision and asks again.
     for (;;) {
       if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")
+      if (this.unasked) return closed(UNASKED_CLOSED_MESSAGE)
       payload = { relay: "drive-share", argsHash: authority.argsHash, authority }
       const approval = this.deps.approvals.request(
         {
@@ -377,6 +409,7 @@ export class DriveShareRelay {
 
       for (;;) {
         if (signal.aborted) return interrupted(signal, "no confirmation response was sent.")
+        if (this.unasked) return closed(UNASKED_CLOSED_MESSAGE)
         const status = this.deps.approvals.get(approvalId)?.status
         if (status === "approved") break
         if (status === "denied") return closed("the owner refused the share; no confirmation response was sent.")
@@ -389,6 +422,7 @@ export class DriveShareRelay {
       await call.recheck?.()
       token = await this.deps.getAccessToken(entry)
       const now = await this.revalidate(authority, alias, binding, wouldAskAtOpening)
+      if ((await this.deps.getLogin(entry)) !== login) return closed(RECONNECTED_MESSAGE)
       if (now.outcome === "same") break
       if (now.outcome === "refused") return closed(`${now.why}; no confirmation response was sent.`)
       authority = Object.freeze({ ...authority, policyFingerprint: now.rules.fingerprint })
@@ -402,6 +436,7 @@ export class DriveShareRelay {
       deadline,
       // One synchronous section: last checks, then the exact approval is consumed, then the POST leaves.
       beforePost: () => {
+        if (this.unasked) throw new Error("closed_before_post")
         if (signal.aborted) throw new Error("aborted_before_post")
         if (this.now() >= deadline) throw new Error("deadline_before_post")
         if (slot.consumed) throw new Error("already_consumed")
@@ -418,6 +453,9 @@ export class DriveShareRelay {
     if (second.kind === "input-required") return unknown("the service asked another question after the confirmation, and the attempt is closed")
     if (second.kind !== "complete" || isErrorResult(second.result)) {
       return unknown("the confirmation response may or may not have been applied")
+    }
+    if (!provesShare(second.result)) {
+      return unknown("the service ended the confirmed share without proving it, so check the file's access in Drive")
     }
     return { ok: true, result: second.result }
   }

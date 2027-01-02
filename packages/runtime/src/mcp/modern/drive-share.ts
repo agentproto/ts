@@ -58,7 +58,9 @@ export function driveShareArgsHash(args: DriveShareArgs): string {
   return sha256Hex(canonicalPayloadFor(args))
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+// Printable ASCII only, so that no look-alike or invisible character can read as another address on the card.
+const EMAIL_RE = /^[\x21-\x3f\x41-\x7e]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i
+const FILE_ID_RE = /^[A-Za-z0-9_-]+$/
 // RFC 3339 date-time (strict enough: date, "T", time, offset/Z). We validate structure and parseability.
 const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 
@@ -90,11 +92,11 @@ export function validateDriveShareArgs(raw: unknown): ShareArgsResult {
     if (!allowed.has(k)) return bad(`share_file argument "${k}" is not allowed by the relay`)
   }
   const { fileId, emailAddress, role, expirationTime } = rec
-  if (typeof fileId !== "string" || fileId.length === 0 || fileId.length > MAX_FIELD_CHARS) {
-    return bad("fileId must be a non-empty string")
+  if (typeof fileId !== "string" || fileId.length === 0 || fileId.length > MAX_FIELD_CHARS || !FILE_ID_RE.test(fileId)) {
+    return bad("fileId must be a Drive id made of letters, digits, - and _")
   }
   if (typeof emailAddress !== "string" || emailAddress.length === 0 || emailAddress.length > MAX_FIELD_CHARS || !EMAIL_RE.test(emailAddress)) {
-    return bad("emailAddress must be a valid email address")
+    return bad("emailAddress must be a valid email address in plain ASCII characters")
   }
   if (typeof role !== "string" || !(DRIVE_SHARE_ROLES as readonly string[]).includes(role)) {
     return bad("role must be one of reader, commenter, writer")

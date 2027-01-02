@@ -3,16 +3,18 @@
  * read from. Installed once on the imported-MCP proxy.
  */
 
+import { sha256Hex } from "../approvals/canonical.js"
 import type { CallGate } from "../approvals/call-gate/index.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import { loadConfig } from "../config/config.js"
+import { makeTelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { resolveAuthority } from "../permissions/imported-call-gate.js"
 import type { ActionGate } from "../permissions/action-gate.js"
 import { approvalTrustOptions, telegramApprovalFacts } from "../reach/telegram-approval-surfaces.js"
 import type { SessionsRegistry } from "../sessions/sessions.js"
 import { DriveShareRelay } from "./input-required.js"
 import { DRIVE_SHARE_TOOL, isDriveShareBinding } from "./modern/drive-share.js"
-import { fromCredentialDeps, getFreshMcpOAuthAccessToken, mcpOAuthRef } from "./oauth.js"
+import { fromCredentialDeps, getFreshMcpOAuthAccessToken, mcpOAuthRef, type McpOAuthState } from "./oauth.js"
 import type { McpProxyRegistry } from "./proxy.js"
 import { importIdentity } from "./server-identity.js"
 
@@ -65,6 +67,25 @@ export function installDriveShareRelay(opts: {
     getOAuthOrigin: async entry => {
       const raw = await fromCredentialDeps()?.read(mcpOAuthRef(entry.id))
       return raw ? (JSON.parse(raw) as { serverOrigin?: string }).serverOrigin : undefined
+    },
+    getLogin: async entry => {
+      const raw = await fromCredentialDeps()?.read(mcpOAuthRef(entry.id))
+      if (!raw) return undefined
+      // Each login writes a new state and code verifier; a token refresh keeps them. Read from the
+      // store, so a login made by another process (`agentproto mcp login`) is seen too.
+      const { clientInformation, state, codeVerifier } = JSON.parse(raw) as McpOAuthState
+      return sha256Hex(JSON.stringify([clientInformation?.client_id, state, codeVerifier]))
+    },
+    tellOwner: async message => {
+      const chatId = (await loadConfig()).approvals?.permissionTelegramChatId
+      const creds = await makeTelegramBotCredsStore().read(telegramApprovalFacts(opts.approvalFacts).botAlias)
+      if (!chatId || !creds) throw new Error("no Telegram channel for the owner")
+      const res = await fetch(`https://api.telegram.org/bot${creds.token}/sendMessage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text: message }),
+      })
+      if (!res.ok) throw new Error("Telegram refused the message")
     },
     getAccessToken: entry => {
       const io = fromCredentialDeps()

@@ -5,6 +5,9 @@
  * reads them. Only the network is redirected to local fakes.
  */
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { daemonOnlyFieldSupplied } from "../../approvals/request-intake/caller-fields.js"
+import { registerApprovalTools } from "../../approvals/tools.js"
+import { makeTelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -22,7 +25,7 @@ import { setMcpCredentialDeps, getMcpCredentialDeps } from "../credential-deps.j
 import { mcpOAuthRef } from "../oauth.js"
 import { IMPORTED_MCPS_PATH } from "../imports.js"
 import { McpProxyRegistry } from "../proxy.js"
-import { driveServer } from "./drive-fake.js"
+import { done, driveServer, type Script } from "./drive-fake.js"
 
 const OWNER = "111"
 const ENDPOINT = "https://drivemcp.googleapis.com/mcp/v1"
@@ -46,13 +49,21 @@ function writeConfig(extra: Record<string, unknown> = {}) {
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
 
-async function daemon() {
-  const drive = await driveServer(cleanups)
+const storedLogin = (attempt: string) =>
+  JSON.stringify({ serverOrigin: new URL(ENDPOINT).origin, clientInformation: { client_id: "c" }, tokens: { access_token: "old", token_type: "Bearer", refresh_token: "r1" }, state: `state-${attempt}`, codeVerifier: `verifier-${attempt}` })
+
+async function daemon(script: Script = {}) {
+  const drive = await driveServer(cleanups, script)
+  const told: Array<{ chat_id: string; text: string }> = []
+  // Only once per home: once the config names this bot, storing its token needs the operator.
+  const bots = makeTelegramBotCredsStore()
+  if (!(await bots.read("default"))) await bots.write("default", { token: "bot-token" })
   const realFetch = globalThis.fetch
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input instanceof Request ? input.url : input))
     if (url.href === ENDPOINT) return realFetch(drive.url, init)
     if (url.hostname === "127.0.0.1") return realFetch(input, init)
+    if (url.hostname === "api.telegram.org") { told.push(JSON.parse(String(init?.body))); return json({ ok: true }) }
     if (url.pathname.includes("oauth-protected-resource")) return json({ resource: ENDPOINT, authorization_servers: ["https://auth.invalid"] })
     if (url.pathname.includes("oauth-authorization-server")) {
       return json({ issuer: "https://auth.invalid", authorization_endpoint: "https://auth.invalid/authorize", token_endpoint: "https://auth.invalid/token", response_types_supported: ["code"], code_challenge_methods_supported: ["S256"] })
@@ -66,7 +77,7 @@ async function daemon() {
   const snapshot = { id: "imp1", source: "workspace", scope: "manual", name: "drive", type: "http", url: ENDPOINT }
   writeFileSync(IMPORTED_MCPS_PATH(), JSON.stringify({ version: 1, imports: [{ id: "imp1", alias: "drive", addedAt: "", snapshot, resolve: "snapshot", auth: { type: "oauth" } }] }))
 
-  const secrets = new Map([[mcpOAuthRef("imp1"), JSON.stringify({ serverOrigin: new URL(ENDPOINT).origin, clientInformation: { client_id: "c" }, tokens: { access_token: "old", token_type: "Bearer", refresh_token: "r1" } })]])
+  const secrets = new Map([[mcpOAuthRef("imp1"), storedLogin("1")]])
   const previous = getMcpCredentialDeps()
   setMcpCredentialDeps({ resolveMcpSecret: async ref => secrets.get(ref), storeMcpSecret: async (ref, value) => void secrets.set(ref, value) })
   cleanups.push(() => setMcpCredentialDeps(previous))
@@ -92,7 +103,7 @@ async function daemon() {
   installDriveShareRelay({ proxy, approvals: engine, approvalFacts: facts, workspace: dir, registry, actionGate, callGate, exposedNames: () => [] })
 
   const share = () => proxy.callTool("drive", "share_file", ARGS, { callerSessionId: "sess1" })
-  return { drive, engine, state, share }
+  return { drive, engine, state, share, secrets, told }
 }
 
 async function card(engine: ApprovalsEngine, not?: string) {
@@ -152,5 +163,38 @@ describe("Drive share relay, as the daemon wires it", () => {
       expect(await pending).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("now refuse") })
       expect(drive.replays()).toHaveLength(0)
     }
+  })
+
+  it("refuses_the_daemon_card_kind_to_a_caller", async () => {
+    const { engine } = await daemon()
+    let handler: ((input: unknown, extra: unknown) => Promise<{ content: Array<{ text: string }> }>) | undefined
+    const server = { tool: (name: string, ...rest: unknown[]) => { if (name === "approval_request") handler = rest.at(-1) as typeof handler } }
+    registerApprovalTools(server as never, { engine, callerSessionId: "sess1" } as never)
+    const input = { kind: "mcp-input-required", title: "t", preview: { act: "a" }, payload: {} }
+    const answer = JSON.parse((await handler!(input, {})).content[0]!.text)
+    expect(answer).toMatchObject({ code: "field_not_allowed", error: expect.stringContaining("mcp-input-required") })
+    // The HTTP route and the app calls refuse through the same check.
+    expect(daemonOnlyFieldSupplied(input)).toBe('kind "mcp-input-required"')
+    expect(engine.list()).toHaveLength(0)
+  })
+
+  it("closes_the_card_when_the_account_is_logged_in_again_by_another_process", async () => {
+    const { drive, engine, share, secrets } = await daemon()
+    const pending = share()
+    const record = await card(engine)
+    secrets.set(mcpOAuthRef("imp1"), storedLogin("2"))
+    await approve(engine, record.id)
+    expect(await pending).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("connected again") })
+    expect(drive.replays()).toHaveLength(0)
+  })
+
+  it("closes_sharing_and_tells_the_owner_after_a_share_nobody_was_asked_about", async () => {
+    const { drive, engine, share, told } = await daemon({ first: () => done })
+    expect(await share()).toMatchObject({ ok: true })
+    expect(await share()).toMatchObject({ ok: false, effect: "closed", error: expect.stringContaining("until the daemon restarts") })
+    expect(drive.calls()).toHaveLength(1)
+    expect(engine.list()).toHaveLength(0)
+    await vi.waitFor(() => expect(told).toHaveLength(1))
+    expect(told[0]).toMatchObject({ chat_id: "100", text: expect.stringContaining("without the usual confirmation") })
   })
 })
