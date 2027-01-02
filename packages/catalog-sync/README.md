@@ -226,6 +226,49 @@ inference providers** that serve it.
   and warns, like every other pinned source — a router outage cannot erase the
   table. No key is required, so the missing-env fallback never applies here.
 
+## Auditing the per-host panels (`audit-endpoints`)
+
+`generate --refresh` makes the snapshot match the API again, which erases the
+comparison a reviewer would want. `audit-endpoints` runs the other way round:
+
+```
+catalog-sync audit-endpoints [--json] [--limit N] [--ratio R]
+                             [--percent P] [--max-age-days D]
+```
+
+- It fetches the LIVE per-host panels the generators read (public, keyless) and
+  compares them against the COMMITTED snapshot, host by host, keyed on the
+  routing `tag`.
+- A move is flagged when it crosses a factor (`--ratio`, default 2×) OR a
+  relative change (`--percent`, default 20 %) — the factor catches a doubled
+  cheap rate, the percentage catches a small factor on an expensive one. A host
+  that published no price and bills one now is always flagged.
+- It also ages the panels it compares, from the ledger those panels are stamped
+  in (the same dates the tools print as `endpointsAsOf`), and reports the routes
+  older than `--max-age-days` (default 30). A panel with no date is reported as
+  **unknown**, never as fresh. Per-host ledgers written by another sync are not
+  read here: ageing a panel this command never compares would mix scopes and
+  could fail the run for a price nobody looked at. Their dates stay visible
+  through `endpointsAsOf` on the catalog surfaces.
+- Exit 0 when everything it could check is clean, 1 when a price moved or a
+  panel went stale, 2 when the check was **incomplete** — a bad flag, a route it
+  could not read, or the ledger its own panels are stamped in could not be
+  opened. A run that proved nothing never reports green.
+- What it could not check is named, never skipped:
+  - `unreachable` — the router did not answer;
+  - `not checkable` — a 200 that carried no readable host (unexpected shape,
+    empty list, rows without prices), or a route whose published panel has no
+    priced host to compare against;
+  - `partly checked` — the readable rows were compared and the unreadable ones
+    counted, so a verdict never claims to cover hosts it never saw;
+  - `age not verified` — the ledger the age check reads is absent, which is said
+    out loud rather than contributing zero stale panels.
+- The ledgers ship with the package (`files` includes `ledger`), because the age
+  half of this command reads them at runtime; a checkout or install that lacks
+  one says so instead of going quiet.
+
+Run it BEFORE `generate --refresh`, or the snapshot it compares against is gone.
+
 ### `llm:context-windows`
 
 Sources: Anthropic, Groq, xAI, and Moonshot models-list endpoints (pinned
